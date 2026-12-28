@@ -13,7 +13,49 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Console, Effect } from "effect";
 
-import { runImageScope, selectImages } from "./image-scope.ts";
+import {
+  resolveReleaseBase,
+  runImageScope,
+  selectImages,
+} from "./image-scope.ts";
+
+it.effect(
+  "release scope retries from the nearest successful release ancestor, not the last green CI",
+  () => {
+    const [head, failed, released, cutoff, legacy, unrelated] = [
+      "a".repeat(40),
+      "b".repeat(40),
+      "c".repeat(40),
+      "d".repeat(40),
+      "e".repeat(40),
+      "f".repeat(40),
+    ] as const;
+    const run = (title: string) => ({ displayTitle: title });
+    const exec = (command: string, args: string[]) => {
+      if (command === "git") {
+        return Effect.succeed(
+          args[0] === "log"
+            ? cutoff
+            : [head, failed, released, cutoff, legacy].join("\n")
+        );
+      }
+      expect(args).toContain("--status");
+      expect(args).toContain("success");
+      expect(args).toContain("release.yaml");
+      return Effect.succeed(
+        JSON.stringify([
+          run(`release ${unrelated}`),
+          run(`release ${head}`),
+          run("ignored CI run"),
+          run(`release ${released}`),
+        ])
+      );
+    };
+    return Effect.gen(function* checkReleaseBase() {
+      expect(yield* resolveReleaseBase(".", "push", exec)).toBe(released);
+    });
+  }
+);
 
 const images = [
   {

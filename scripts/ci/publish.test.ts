@@ -49,6 +49,7 @@ interface Scenario {
   readonly digests?: Readonly<Record<string, string>>;
   readonly args?: readonly string[];
   readonly json?: string;
+  readonly releaseSha?: string;
   readonly reply?: (call: Call) => Reply | undefined;
   readonly concurrent?: boolean;
 }
@@ -153,6 +154,7 @@ const exercise = Effect.fnUntraced(
       GITHUB_SHA: sha,
       IMAGES_JSON:
         scenario.json ?? encodeImages(names.map((name) => ({ name }))),
+      ...(scenario.releaseSha ? { RELEASE_SHA: scenario.releaseSha } : {}),
       RUNNER_TEMP: temp,
     }).pipe(
       Effect.provideService(ChildProcessSpawner, fake),
@@ -381,6 +383,27 @@ it.live(
           .map(({ args }) => args.at(-1))
       ).toStrictEqual([ref("console")]);
       expect(result.predicates).toStrictEqual([provenance, "partial"]);
+    })
+);
+
+it.live(
+  "tags the triggering CI commit rather than the release workflow HEAD",
+  () =>
+    Effect.gen(function* checkReleaseSha() {
+      const releaseSha = "b".repeat(40);
+      const result = yield* exercise({
+        names: ["console"],
+        releaseSha,
+        reply: ({ binary }) =>
+          binary === "gh" ? { stdout: `${releaseSha}\n` } : undefined,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(
+        result.calls.find(({ args }) => args[2] === "create")?.args
+      ).toContain(`${image("console")}:sha-bbbbbbb`);
+      expect(
+        result.calls.find(({ args }) => args[2] === "create")?.args
+      ).toContain(`${image("console")}:latest`);
     })
 );
 

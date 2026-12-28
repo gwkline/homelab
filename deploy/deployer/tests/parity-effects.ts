@@ -17,7 +17,7 @@ const e2eRuns = (scenario: string) => {
   const dispatchConclusion =
     scenario === "e2e-newest-failed" ? "failure" : "success";
   let headConclusion = null;
-  if (scenario === "e2e-head-green") {
+  if (scenario === "e2e-head-green" || scenario.startsWith("release-")) {
     headConclusion = "success";
   } else if (scenario === "e2e-head-cancelled") {
     headConclusion = "cancelled";
@@ -34,7 +34,10 @@ const e2eRuns = (scenario: string) => {
         conclusion: headConclusion,
         event: "push",
         head_sha: commits[0],
-        status: scenario.startsWith("e2e-head-") ? "completed" : "in_progress",
+        status:
+          headConclusion || scenario.startsWith("e2e-head-")
+            ? "completed"
+            : "in_progress",
       },
       {
         conclusion: "success",
@@ -84,6 +87,36 @@ const fakeResponse = (
       argv: [method, ...(accept ? [`Accept: ${accept}`] : []), url],
     })}\n`
   );
+  if (url.includes("/actions/workflows/release.yaml/")) {
+    if (scenario === "release-denied") {
+      return forbidden();
+    }
+    const pending = scenario === "release-pending";
+    const conclusion = scenario === "release-failed" ? "failure" : "success";
+    return Response.json({
+      workflow_runs:
+        scenario === "release-missing"
+          ? []
+          : [
+              {
+                // workflow_run.head_sha in the run title is not the release run's
+                // own HEAD, which may be a newer revision of the default branch.
+                head_sha: "9".repeat(40),
+                display_title: `release ${commits[0]}`,
+                event: "workflow_run",
+                status: pending ? "in_progress" : "completed",
+                conclusion: pending ? null : conclusion,
+              },
+              {
+                head_sha: commits[0],
+                display_title: "ignored CI run",
+                event: "workflow_run",
+                status: "completed",
+                conclusion: "success",
+              },
+            ],
+    });
+  }
   if (url.includes("/actions/workflows/e2e.yaml/")) {
     if (scenario === "e2e-denied") {
       return forbidden();
@@ -154,7 +187,11 @@ const fakeResponse = (
         }
       );
     }
-    const newer = ["sha-5555555", "sha-4444444", "sha-2222222"];
+    const newer = [
+      ...(scenario === "release-not-needed" ? [] : ["sha-5555555"]),
+      "sha-4444444",
+      "sha-2222222",
+    ];
     const rebuilt = url.includes("/worker/") && url.includes("last=");
     const page =
       !url.includes("last=") &&

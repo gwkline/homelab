@@ -295,8 +295,12 @@ export const publish = Effect.fn("publish")(function* publish(
     yield* Console.log("::error::no images to publish");
     return 1;
   }
-  const { GITHUB_REPOSITORY: repo, GITHUB_SHA: sha, RUNNER_TEMP: temp } = env;
-  if (!(repo && sha && temp)) {
+  const { GITHUB_REPOSITORY: repo, RUNNER_TEMP: temp } = env;
+  const sha = env.RELEASE_SHA ?? env.GITHUB_SHA;
+  if (
+    !(repo && sha && temp) ||
+    (env.RELEASE_SHA && !/^[a-f0-9]{40}$/u.test(sha))
+  ) {
     yield* Console.log(
       "::error::GITHUB_REPOSITORY, GITHUB_SHA, and RUNNER_TEMP are required"
     );

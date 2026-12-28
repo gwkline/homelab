@@ -14,7 +14,7 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 
 ## How a change reaches the cluster
 
-- Merging to `main` deploys. The deployer looks for a newer commit with green `ci` and `e2e` every minute and applies the kinds in its target list (`deploy/deployer/src/deploy.ts`) with the new images. Everything else, such as RBAC, Services and the deployer itself, waits for a human to apply it ([deploy/deployer/README.md](deploy/deployer/README.md)). Say in the PR which manual apply it needs.
+- Merging to `main` deploys after green `ci`, `e2e`, and `release` for the same commit. Release publishes changed images or records that none needed publishing. The deployer applies only the kinds in its target list (`deploy/deployer/src/deploy.ts`); RBAC, Services and the deployer itself wait for a human to apply them ([deploy/deployer/README.md](deploy/deployer/README.md)). Say in the PR which manual apply it needs.
 - Change the cluster through git, not with `kubectl apply`, `edit` or `patch` on live objects: the next deployer pass or `kubectl apply -k clusters/home` overwrites them.
 
 ## Credentials
