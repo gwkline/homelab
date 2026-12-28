@@ -1,5 +1,5 @@
 import type { OverviewEvidence } from "@homelab/api/overview-evidence";
-import { Effect, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 
 import type {
   EvidenceInputs,
@@ -111,7 +111,14 @@ export const collectCapacity = (
         limit: Effect.result(
           input.metric(ephemeralLimitQuery, now, ephemeralLimit)
         ),
-        pod: Effect.result(input.workPodStats(podStats)),
+        pod: input.workPodStats(podStats).pipe(
+          Effect.flatMap((summary) =>
+            Effect.map(Clock.currentTimeMillis, (receivedAt) =>
+              usedBytes(summary, receivedAt)
+            )
+          ),
+          Effect.orElseSucceed(() => null)
+        ),
         ssd: Effect.result(input.metric(workSsdQuery, now, workSsd)),
       },
       { concurrency: "unbounded" }
@@ -124,10 +131,7 @@ export const collectCapacity = (
       ...base,
       colocatedPvcClaims: claims,
       ephemeralLimitBytes: null,
-      ephemeralUsedBytes:
-        results.pod._tag === "Success"
-          ? usedBytes(results.pod.success, now)
-          : null,
+      ephemeralUsedBytes: results.pod,
       lastEvictionCause: null,
     };
     if (

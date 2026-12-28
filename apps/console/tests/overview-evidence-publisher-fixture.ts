@@ -43,6 +43,7 @@ interface Fixture {
   recreation?: boolean;
   missingDrill?: boolean;
   deployRecord?: boolean;
+  podSampleOffsetMs?: number;
 }
 
 export const fixture = (settings: Fixture = {}): EvidenceInputs => {
@@ -162,7 +163,10 @@ export const fixture = (settings: Fixture = {}): EvidenceInputs => {
       parse(schema, {
         pods: [
           {
-            "ephemeral-storage": { time: at(0.01), usedBytes: 12 * gib },
+            "ephemeral-storage": {
+              time: iso(now + (settings.podSampleOffsetMs ?? -36_000)),
+              usedBytes: 12 * gib,
+            },
             podRef: { name: "work-t3code-0", namespace: "work" },
           },
           {

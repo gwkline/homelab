@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { ConfigProvider, Effect, FileSystem, Layer } from "effect";
+import { ConfigProvider, Effect, Fiber, FileSystem, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 
@@ -151,6 +151,29 @@ it.effect.each(["missing", "inconsistent", "stale"] as const)(
       expect(
         snapshot.provenance.sources.find(({ id }) => id === "work-t3")?.status
       ).toBe(ssd === "stale" ? "stale" : "unavailable");
+    })
+);
+
+it.effect.each([
+  { offsetMs: 1000, usedBytes: 12 * gib },
+  { offsetMs: 3000, usedBytes: null },
+  { offsetMs: -121_000, usedBytes: null },
+])(
+  "uses the kubelet response time to validate pod storage ($offsetMs ms)",
+  ({ offsetMs, usedBytes }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(now);
+      const input = fixture({ podSampleOffsetMs: offsetMs });
+      const pending = yield* collectOverviewEvidence({
+        ...input,
+        workPodStats: (schema) =>
+          Effect.sleep("2 seconds").pipe(
+            Effect.andThen(input.workPodStats(schema))
+          ),
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("2 seconds");
+      const snapshot = yield* Fiber.join(pending);
+      expect(snapshot.workT3Capacity.ephemeralUsedBytes).toBe(usedBytes);
     })
 );
 
