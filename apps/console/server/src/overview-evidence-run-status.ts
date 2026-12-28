@@ -99,7 +99,7 @@ const runHistory = (
 ) => {
   const successes = [timestamp(lastSuccess, now)];
   const failures: string[] = [];
-  let running = false;
+  const activeStarts: string[] = [];
   for (const { metadata: meta, status } of runs) {
     const completed = timestamp(status?.completionTime, now);
     if (completed !== null) {
@@ -119,14 +119,17 @@ const runHistory = (
         failures.push(at);
       }
     }
-    running ||= (status?.active ?? 0) > 0;
+    const started = timestamp(meta.creationTimestamp, now);
+    if ((status?.active ?? 0) > 0 && started !== null && started >= created) {
+      activeStarts.push(started);
+    }
   }
   const latest =
     successes
       .filter((at) => at !== null && at >= created)
       .toSorted()
       .at(-1) ?? null;
-  return { failedAt: failures.toSorted().at(-1), latest, running };
+  return { activeStarts, failedAt: failures.toSorted().at(-1), latest };
 };
 
 export const scheduledRun = (
@@ -144,7 +147,7 @@ export const scheduledRun = (
     ({ metadata: meta }) =>
       ownedBy(schedule, meta) || (seed && isNasSeed(meta, created, now))
   );
-  const { failedAt, latest, running } = runHistory(
+  const { activeStarts, failedAt, latest } = runHistory(
     runs,
     schedule.status?.lastSuccessfulTime,
     created,
@@ -164,14 +167,31 @@ export const scheduledRun = (
       state: "failed",
     };
   }
-  if (latest === null && running) {
+  if (latest === null && activeStarts.length > 0) {
     return {
       at: null,
       note: "First run in progress; check completion before relying on it.",
       state: "never",
     };
   }
-  if (now - epoch(latest ?? created) > hours * hour) {
+  const interval = hours * hour;
+  const due = epoch(latest ?? created) + interval;
+  if (now > due) {
+    if (
+      latest !== null &&
+      activeStarts.some(
+        (start) =>
+          start >= latest &&
+          epoch(start) <= due &&
+          now - epoch(start) <= interval
+      )
+    ) {
+      return {
+        at: latest,
+        note: "The next run started on time and is still in progress.",
+        state: "ok",
+      };
+    }
     return {
       at: latest,
       note: "No successful run within its expected window.",

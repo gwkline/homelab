@@ -256,7 +256,9 @@ export const collectBackups = (
         now,
         name === "nas-backup"
       );
-      return state.state === "ok" ? { ...state, note } : state;
+      return state.state === "ok"
+        ? { ...state, note: state.note ?? note }
+        : state;
     };
     const datasets = base.map((item) => summarizeDataset(item, run));
     // NAS and Photos are installed separately; missing access to either

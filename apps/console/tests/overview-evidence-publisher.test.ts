@@ -12,6 +12,7 @@ import {
   OverviewEvidenceLive,
   OverviewEvidenceSource,
 } from "../server/src/overview-evidence-rpc.ts";
+import { scheduledRun } from "../server/src/overview-evidence-run-status.ts";
 import { iso } from "../server/src/overview-evidence-time.ts";
 import {
   at,
@@ -21,6 +22,46 @@ import {
   head,
   now,
 } from "./overview-evidence-publisher-fixture.ts";
+
+it.each([
+  { active: 1, age: 2, state: "ok" },
+  { active: 1, age: 0.5, state: "overdue" },
+  { active: 1, age: 25, state: "overdue" },
+  { active: 0, age: 2, state: "overdue" },
+])(
+  "reports $state for a run started $age hours ago with $active active pods",
+  ({ active, age, state }) => {
+    const name = "pg-backup";
+    const lastSuccessfulTime = at(25);
+    const run = scheduledRun(
+      {
+        metadata: { creationTimestamp: at(72), name, uid: name },
+        spec: {},
+        status: { lastSuccessfulTime },
+      },
+      [
+        {
+          metadata: {
+            creationTimestamp: at(age),
+            name: "pg-backup-test",
+            ownerReferences: [
+              { controller: true, kind: "CronJob", name, uid: name },
+            ],
+            uid: "pg-backup-test",
+          },
+          status: { active },
+        },
+      ],
+      24,
+      now,
+      false
+    );
+    expect(run).toMatchObject({ at: lastSuccessfulTime, state });
+    if (state === "ok") {
+      expect(run.note).toContain("still in progress");
+    }
+  }
+);
 
 it.effect(
   "publishes the observed scopes and conservative SSD bytes through the real file reader",
