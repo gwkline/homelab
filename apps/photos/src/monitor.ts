@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import {
   Clock,
   Config,
+  ConfigProvider,
   Console,
   Context,
   Data,
@@ -231,6 +232,11 @@ export const report = Effect.fnUntraced(function* reportObservation(
 
 const encodeStatus = (findings: readonly Finding[]) =>
   JSON.stringify({ disk_status: findings });
+
+export const monitorConfigLayer = (env?: Record<string, string>) =>
+  ConfigProvider.layer(
+    ConfigProvider.fromEnv({ env, preserveEmptyStrings: true })
+  );
 
 export const runMonitor = Effect.fnUntraced(
   function* monitorDisk(test: boolean) {

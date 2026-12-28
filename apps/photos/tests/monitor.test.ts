@@ -22,6 +22,7 @@ import { ConfigProvider, Console, Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 
 import {
+  monitorConfigLayer,
   Notification,
   notify,
   REMINDER_SECONDS,
@@ -299,6 +300,59 @@ it.effect(
         /private|bytes|aaaaaaaa|ntfy\.sh/u
       );
     })
+);
+
+it.effect("a blank media mount still reports low root space", () =>
+  Effect.gen(function* checkBlankMount() {
+    const { directory, snapshot } = stateFixture();
+    const { disk, fixture } = diskFixture();
+    fixture.rootAvailable = 9n;
+    const sent: string[] = [];
+    const output: unknown[] = [];
+    yield* TestClock.setTime(1000);
+    const code = yield* runMonitor(false).pipe(
+      Effect.provide(
+        monitorConfigLayer({
+          CREDENTIALS_DIRECTORY: directory,
+          MEDIA_MOUNT: "",
+          MEDIA_UUID: expected,
+          STATE_DIRECTORY: directory,
+        })
+      ),
+      Effect.provideService(HostDisk, {
+        ...disk,
+        mountKind: (mount) => {
+          assert.equal(mount, "");
+          return Effect.succeed("invalid_mount");
+        },
+      }),
+      Effect.provideService(Notification, {
+        send: (_host, _path, body) =>
+          Effect.sync(() => {
+            sent.push(body);
+            return 200;
+          }),
+      }),
+      Effect.provideService(Console.Console, {
+        ...console,
+        log: (...args: readonly unknown[]) => {
+          output.push(...args);
+        },
+      }),
+      Effect.provide(NodeServices.layer)
+    );
+    assert.equal(code, 1);
+    assert.deepEqual(output, ['{"disk_status":["root","unverified"]}']);
+    assert.deepEqual(decodeJson(readFileSync(snapshot, "utf-8")), {
+      findings: ["root", "unverified"],
+      format: 1,
+      media: null,
+      observed_at: 1,
+    });
+    assert.deepEqual(sent, [
+      "System disk has less than 10% available. Check host storage. Photos storage could not be verified. Check the mount before uploading.",
+    ]);
+  })
 );
 
 it.effect("delivery test needs only the credential directory", () =>
