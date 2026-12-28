@@ -131,7 +131,7 @@ export const preflight = (input: unknown) => {
 
 if (import.meta.main) {
   try {
-    const [, , evidencePath] = process.argv;
+    const [evidencePath] = process.argv.slice(2);
     const evidence = JSON.parse(
       await readFile(
         evidencePath === undefined
