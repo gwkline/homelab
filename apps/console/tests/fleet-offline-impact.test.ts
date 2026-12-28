@@ -1,0 +1,40 @@
+import { it } from "@effect/vitest";
+import { simulateOfflineImpact } from "@homelab/domain/machine-fleet";
+import { expect } from "vitest";
+
+import { projectFleetSnapshot } from "../server/src/fleet-publisher.ts";
+import { syntheticFleet } from "./support/fleet-observations.ts";
+
+const now = 1_796_292_000_000;
+const fixture = syntheticFleet(now);
+const routedFleet = {
+  ...fixture,
+  ingresses: [
+    ...fixture.ingresses,
+    {
+      metadata: { name: "mirror-route", namespace: "demo" },
+      spec: { defaultBackend: { service: { name: "mirror" } } },
+    },
+  ],
+};
+
+it("keeps route dependencies without claiming backend readiness after compound loss", () => {
+  const { hosts } = projectFleetSnapshot(routedFleet, undefined, now);
+  const host = hosts.find(({ id }) => id === "agent-1");
+  expect.assert(host !== undefined);
+  expect(host.offlineImpact.confirmedSurvivors).toContainEqual({
+    kind: "service",
+    name: "mirror (demo)",
+    reason: "A ready backend is already running on another reachable machine.",
+  });
+  const impact = simulateOfflineImpact(host, hosts, [
+    { name: "agent-1", ready: true },
+    { name: "agent-2", ready: false },
+  ]);
+  expect(impact.confirmedSurvivors).toEqual([]);
+  expect(impact.dependentRoutes).toContainEqual({
+    kind: "route",
+    name: "mirror-route (demo)",
+    reason: "This route depends on mirror (demo).",
+  });
+});

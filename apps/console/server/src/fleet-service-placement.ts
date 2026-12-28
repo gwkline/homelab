@@ -83,7 +83,9 @@ export const assessService = <T extends PlacedPod>(
     dependentRoutes.push({
       kind: "route",
       name: route,
-      reason: `${name}: ${reason}`,
+      reason: survives
+        ? `This route depends on ${name}.`
+        : `${name}: ${reason}`,
     });
   }
 };
