@@ -90,16 +90,23 @@ spec:
               command: ["/bin/sh", "-ec"]
               args:
                 - |
+                  test -d /snapshot/state
+                  nas_status=0
                   if [ ! -f /nas/.hermes-backup-nas ] || [ -L /nas/.hermes-backup-nas ] ||
                      [ "$(cat /nas/.hermes-backup-nas)" != hermes-desktop-backup ]; then
                     echo 'Dedicated Hermes backup NAS marker is missing or invalid' >&2
+                    nas_status=1
+                  else
+                    restic -r /nas/repository --password-file /secrets/nas/password \
+                      backup --quiet --host hermes-desktop --tag hermes-state /snapshot/state || nas_status=$?
+                  fi
+                  offsite_status=0
+                  restic --password-file /secrets/offsite/password \
+                    backup --quiet --host hermes-desktop --tag hermes-state --limit-upload 4000 /snapshot/state || offsite_status=$?
+                  if [ "$nas_status" -ne 0 ] || [ "$offsite_status" -ne 0 ]; then
+                    printf 'Hermes backup failed: NAS=%s offsite=%s\n' "$nas_status" "$offsite_status" >&2
                     exit 1
                   fi
-                  test -d /snapshot/state
-                  restic -r /nas/repository --password-file /secrets/nas/password \
-                    backup --quiet --host hermes-desktop --tag hermes-state /snapshot/state
-                  restic --password-file /secrets/offsite/password \
-                    backup --quiet --host hermes-desktop --tag hermes-state --limit-upload 4000 /snapshot/state
               env:
                 - { name: RESTIC_CACHE_DIR, value: /tmp/cache }
                 - name: RESTIC_REPOSITORY

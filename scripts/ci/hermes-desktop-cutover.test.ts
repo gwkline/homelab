@@ -1,4 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, it } from "vitest";
@@ -30,6 +32,16 @@ const render = (directory: string) =>
     expect(document.errors).toStrictEqual([]);
     return document.toJS() as Resource;
   });
+
+interface CronJobTemplate {
+  readonly spec: {
+    readonly template: {
+      readonly spec: {
+        readonly containers: readonly { readonly args: readonly string[] }[];
+      };
+    };
+  };
+}
 
 it("preserves committed WAL contents in both databases and publishes no partial output", () => {
   const fixture = String.raw`
@@ -98,6 +110,78 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
   expect(result.stdout).toContain(
     "Both profile snapshots passed integrity_check and preserved committed WAL rows"
   );
+});
+
+it("attempts offsite backup even when the NAS marker or restic command fails", () => {
+  const job = render(trial).find(
+    ({ kind, metadata }) => kind === "CronJob" && metadata.name === backup
+  );
+  const template = job?.spec?.jobTemplate as CronJobTemplate | undefined;
+  const [container] = template?.spec.template.spec.containers ?? [];
+  const [script] = container?.args ?? [];
+  if (!script) {
+    throw new Error("Missing rendered Hermes restic script");
+  }
+  const fixture = mkdtempSync(path.join(tmpdir(), "hermes-backup-legs-"));
+  const stub = `
+    restic() {
+      case "$1" in
+        -r) echo NAS; return "$NAS_STATUS" ;;
+        --password-file) echo offsite; return "$OFFSITE_STATUS" ;;
+        *) return 99 ;;
+      esac
+    }
+  `;
+  const run = (nasStatus: string, offsiteStatus: string) =>
+    spawnSync(
+      "sh",
+      [
+        "-ec",
+        stub +
+          script
+            .replaceAll("/nas/.hermes-backup-nas", "./nas/.hermes-backup-nas")
+            .replaceAll("/snapshot/state", "./snapshot/state"),
+      ],
+      {
+        cwd: fixture,
+        encoding: "utf-8",
+        env: {
+          PATH: process.env.PATH,
+          NAS_STATUS: nasStatus,
+          OFFSITE_STATUS: offsiteStatus,
+        },
+      }
+    );
+  try {
+    expect(run("0", "0")).toMatchObject({ status: 1, stdout: "" });
+    mkdirSync(path.join(fixture, "snapshot/state"), { recursive: true });
+    expect(run("0", "0")).toMatchObject({
+      status: 1,
+      stdout: "offsite\n",
+      stderr: expect.stringContaining("NAS=1 offsite=0"),
+    });
+    mkdirSync(path.join(fixture, "nas"));
+    writeFileSync(
+      path.join(fixture, "nas/.hermes-backup-nas"),
+      "hermes-desktop-backup\n"
+    );
+    expect(run("3", "0")).toMatchObject({
+      status: 1,
+      stdout: "NAS\noffsite\n",
+      stderr: expect.stringContaining("NAS=3 offsite=0"),
+    });
+    expect(run("0", "2")).toMatchObject({
+      status: 1,
+      stdout: "NAS\noffsite\n",
+      stderr: expect.stringContaining("NAS=0 offsite=2"),
+    });
+    expect(run("0", "0")).toMatchObject({
+      status: 0,
+      stdout: "NAS\noffsite\n",
+    });
+  } finally {
+    rmSync(fixture, { force: true, recursive: true });
+  }
 });
 
 it("renders the suspended backup and operator cron limits outside the active deployment", () => {
