@@ -133,9 +133,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-    outputs:
-      typescript_fixtures_full: ${{ steps.scope.outputs.workspaces == 'all' && steps.scope.outputs.typescript_fixtures != 'false' }}
-      fixture_suites: ${{ steps.scope.outputs.fixture_suites }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -295,9 +292,8 @@ jobs:
         run: node scripts/ci/lanes.ts shell-fixtures
 
   typescript-fixtures:
-    # Route both paths from one scope decision, including full-scan fallback.
-    needs: [unit-tests]
-    if: "!cancelled() && needs.unit-tests.outputs.typescript_fixtures_full == 'true'"
+    needs: [changes]
+    if: needs.changes.outputs.typescript_fixtures != 'false' && needs.changes.outputs.unit_tests_shard_2 != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -317,7 +313,7 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: TypeScript fixture tests
         env:
-          CI_FIXTURE_SUITES: ${{ needs.unit-tests.outputs.fixture_suites }}
+          CI_FIXTURE_SUITES: ${{ needs.changes.outputs.fixture_suites }}
         run: node scripts/ci/lanes.ts typescript-fixtures
 
   photos-runtime-smoke:
@@ -373,6 +369,8 @@ jobs:
       console: ${{ steps.scope.outputs.console }}
       unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
+      typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
+      fixture_suites: ${{ steps.scope.outputs.fixture_suites }}
       photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
