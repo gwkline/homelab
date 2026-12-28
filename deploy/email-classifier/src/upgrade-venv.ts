@@ -314,7 +314,7 @@ const activate = Effect.fnUntraced(function* activate(
     const kubeconfig = process.env.KUBECONFIG;
     const kubectl = kubeconfig
       ? `KUBECONFIG='${kubeconfig.replaceAll("'", "'\"'\"'")}' kubectl`
-      : "kubectl --kubeconfig ~/kubeconfig-homelab";
+      : "kubectl";
     yield* Console.log(
       `Restart when ready: ${kubectl} -n email-agent rollout restart ${deployment}`
     );

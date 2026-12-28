@@ -364,8 +364,12 @@ describe("venv upgrade", () => {
 
   it.effect.each([
     {
-      expected: "kubectl --kubeconfig ~/kubeconfig-homelab",
+      expected: "kubectl",
       kubeconfig: undefined,
+    },
+    {
+      expected: "kubectl",
+      kubeconfig: "",
     },
     {
       expected: `KUBECONFIG='/tmp/my configs/owner'"'"'s config:/tmp/second' kubectl`,
