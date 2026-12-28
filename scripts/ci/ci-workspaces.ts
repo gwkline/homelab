@@ -319,6 +319,7 @@ interface WorkspaceScope {
   readonly knowledgePostgres: boolean;
   readonly photos: boolean;
   readonly photosRuntime: boolean;
+  readonly renovate: boolean;
   readonly shellFixtures: boolean;
   readonly typescriptFixtures: boolean;
   readonly workspaces: readonly string[] | "all";
@@ -462,6 +463,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
           unknownPackage ||
           touches(paths, fixtureInputs.photos),
         photosRuntime: all || touches(paths, fixtureInputs.photosRuntime),
+        renovate: paths === null || paths.includes("renovate.json"),
         shellFixtures:
           all ||
           touches(paths, fixtureInputs.shellFixtures) ||
@@ -1097,6 +1099,7 @@ const formatScope = (
     `knowledge_postgres=${scope.knowledgePostgres}`,
     `photos=${scope.photos}`,
     `photos_runtime=${scope.photosRuntime}`,
+    `renovate=${scope.renovate}`,
     `typescript_fixtures=${scope.typescriptFixtures}`,
     `fixture_suites=${fixtureSuites}`,
     `shell_fixtures=${scope.shellFixtures}`,
