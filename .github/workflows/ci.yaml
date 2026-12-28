@@ -53,18 +53,6 @@ jobs:
         run: node scripts/ci/ci-gates.ts
       # Oxlint and the anti-slop gate, then knip on active workspaces.
       - name: Lint (including Console)
-        env:
-          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
-        run: |
-          pids=()
-          if [[ "$CI_PHOTOS" != false ]]; then
-            node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin" & pids+=("$!")
-            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          fi
-      - name: Verify required Console gates
-        run: node scripts/ci/ci-gates.ts
-      # Oxlint and the anti-slop gate, then knip on active workspaces.
-      - name: Lint (including Console)
         run: |
           pids=()
           npm run lint & pids+=("$!")
