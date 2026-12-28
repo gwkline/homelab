@@ -163,20 +163,55 @@ it("full root test success keeps nonduplicate TypeScript projects and lanes", ()
         "deploy/policies",
         "--project",
         "deploy/tailscale",
-        "--project",
-        "tools/t3code",
       ],
     ]
   );
+  const changedLanes = new Set([
+    "Postgres ops fixture tests",
+    "Shared resource guard and skills build",
+    "Vitest fixture projects",
+  ]);
   const native = (lanes: typeof full) =>
-    lanes.filter((lane) => lane.name !== "Vitest fixture projects");
+    lanes.filter((lane) => !changedLanes.has(lane.name));
   assert.deepEqual(native(afterRoot), native(full));
   assert.deepEqual(typescriptLanes(new Set(rootTestFixtureProjects), true), []);
 });
 
+it("root test success skips the resource guard, not the skills build or other Postgres ops fixtures", () => {
+  assert.deepEqual(
+    commandsFor("apps/shared", "tools/skills", "tools/postgres-ops"),
+    [
+      "node_modules/.bin/vitest run --project shared apps/shared/tests/work-resource-guard.test.ts",
+      "npm --prefix tools/skills run build",
+      "npm --prefix tools/postgres-ops test",
+    ]
+  );
+  assert.deepEqual(
+    typescriptLanes(new Set<FixtureSuite>(["apps/shared"]), true),
+    []
+  );
+  const afterRoot = typescriptLanes(
+    new Set<FixtureSuite>([
+      "apps/shared",
+      "tools/skills",
+      "tools/postgres-ops",
+    ]),
+    true
+  );
+  assert.deepEqual(
+    afterRoot.flatMap((lane) =>
+      lane.commands.map((command) => command.join(" "))
+    ),
+    [
+      "npm --prefix tools/skills run build",
+      "npm --prefix tools/postgres-ops test -- --exclude src/pitr-drill.test.ts",
+    ]
+  );
+});
+
 const repo = path.join(import.meta.dirname, "../..");
 const exec = promisify(execFile);
-const listTestFiles = (...args: string[]) =>
+const listTestFiles = (cwd: string, ...args: string[]) =>
   exec(
     process.execPath,
     [
@@ -185,13 +220,18 @@ const listTestFiles = (...args: string[]) =>
       "--filesOnly",
       ...args,
     ],
-    { cwd: repo }
+    { cwd }
   ).then(({ stdout }) =>
     stdout
       .trim()
       .split("\n")
       .filter(Boolean)
-      .map((line) => line.slice(line.indexOf("] ") + 2))
+      .map((line) => {
+        const file = line.startsWith("[")
+          ? line.slice(line.indexOf("] ") + 2)
+          : line;
+        return path.relative(repo, path.resolve(cwd, file));
+      })
   );
 
 it(
@@ -199,8 +239,11 @@ it(
   () =>
     Promise.all([
       readFile(path.join(repo, "package.json"), "utf-8"),
-      listTestFiles("--no-isolate"),
+      readFile(path.join(repo, "tools/t3code/package.json"), "utf-8"),
+      listTestFiles(repo, "--no-isolate"),
+      listTestFiles(path.join(repo, "tools/t3code"), "tests"),
       listTestFiles(
+        repo,
         "--config",
         "scripts/ci/fixtures.vitest.config.ts",
         ...[...rootTestFixtureProjects].flatMap((project) => [
@@ -208,18 +251,29 @@ it(
           project,
         ])
       ),
-    ]).then(([manifest, rootFiles, fixtureFiles]) => {
-      assert.match(
-        manifest,
-        /"test": "[^"]*npm test -w apps\/photos(?: |")[^\n]* && vitest run --no-isolate"/u
-      );
-      assert.ok(fixtureFiles.length > 0);
-      const rootInventory = new Set(rootFiles);
-      assert.deepEqual(
-        fixtureFiles.filter((file) => !rootInventory.has(file)),
-        []
-      );
-    }),
+    ]).then(
+      ([manifest, t3codeManifest, rootFiles, t3codeFiles, fixtureFiles]) => {
+        assert.match(
+          manifest,
+          /"test": "[^"]*npm test -w apps\/photos(?: |")[^\n]* && vitest run --no-isolate"/u
+        );
+        assert.match(manifest, /npm test -w apps\/photos -w tools\/t3code &&/u);
+        assert.match(t3codeManifest, /"test": "vitest run tests"/u);
+        assert.ok(t3codeFiles.length > 0);
+        assert.ok(fixtureFiles.length > 0);
+        const rootInventory = new Set([...rootFiles, ...t3codeFiles]);
+        assert.deepEqual(
+          fixtureFiles.filter((file) => !rootInventory.has(file)),
+          []
+        );
+        assert.ok(
+          rootFiles.includes("apps/shared/tests/work-resource-guard.test.ts")
+        );
+        assert.ok(
+          rootFiles.includes("tools/postgres-ops/src/pitr-drill.test.ts")
+        );
+      }
+    ),
   15_000
 );
 

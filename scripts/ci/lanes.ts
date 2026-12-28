@@ -53,6 +53,7 @@ export const rootTestFixtureProjects = new Set<FixtureSuite>([
   "deploy/image-policy",
   "tools/apps-iac",
   "tools/new-job",
+  "tools/t3code",
   "tools/workspace",
 ]);
 
@@ -124,13 +125,15 @@ export const typescriptLanes = (
     },
     {
       commands: [
-        ...when("apps/shared", [
-          "node_modules/.bin/vitest",
-          "run",
-          "--project",
-          "shared",
-          "apps/shared/tests/work-resource-guard.test.ts",
-        ]),
+        ...(rootTestsPassed
+          ? []
+          : when("apps/shared", [
+              "node_modules/.bin/vitest",
+              "run",
+              "--project",
+              "shared",
+              "apps/shared/tests/work-resource-guard.test.ts",
+            ])),
         ...when("tools/skills", [
           "npm",
           "--prefix",
@@ -162,6 +165,9 @@ export const typescriptLanes = (
         "--prefix",
         "tools/postgres-ops",
         "test",
+        ...(rootTestsPassed
+          ? ["--", "--exclude", "src/pitr-drill.test.ts"]
+          : []),
       ]),
       name: "Postgres ops fixture tests",
     },
