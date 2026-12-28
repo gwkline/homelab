@@ -2,13 +2,13 @@
 
 Two Deployments in `agents` over the `knowledge` database ([deploy/postgres](../postgres/README.md)), both running the `knowledge` image ([apps/knowledge](../../apps/knowledge/README.md)) with their own entrypoint:
 
-- `knowledge-ingest`: queue API (`/v1/ingest`, `/v1/ingest/version`, `/v1/sources`, `/v1/sync-jobs`) and a worker that fetches git sources or URLs, chunks, embeds, and upserts. Cluster-internal only. `/v1/ingest/version` publishes inline document content directly (the git-free path); the other event kinds still resolve content from their source.
+- `knowledge-ingest`: queue API (`/v1/ingest`, `/v1/ingest/version`, `/v1/backlog`, `/v1/sources`, `/v1/sync-jobs`) and a worker that fetches git sources or URLs, chunks, embeds, and upserts. Cluster-internal only. `/v1/ingest/version` publishes inline document content directly (the git-free path); the other event kinds still resolve content from their source.
 - `knowledge-retrieval`: `POST /v1/search` (BM25 + vector, RRF fusion, cited chunks), plus a passthrough to ingest so clients need one base URL. Exposed at `https://knowledge.<tailnet>`.
 
 ## Prerequisites
 
 - `pg-primary` is healthy with the `knowledge` database.
-- 1Password items `knowledge-db` and `knowledge-api-token` (contracts in `base/externalsecret.yaml`). Optionally `knowledge-search-token`, which allows search, source listing, GitHub source sync, and job lookup in `KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE` (`personal` in the home deployment), but not raw ingestion or version publishing. A configured scoped token without a valid namespace fails startup rather than becoming cluster-wide. The `knowledge-db` password must match Secret `database/pg-primary-knowledge-owner`.
+- 1Password items `knowledge-db` and `knowledge-api-token` (contracts in `base/externalsecret.yaml`). Optionally `knowledge-search-token`, which allows search, source listing, GitHub source sync, and job lookup in `KNOWLEDGE_RETRIEVAL_SEARCH_NAMESPACE` (`personal` in the home deployment), but not raw ingestion, version publishing, or the personal backlog. A configured scoped token without a valid namespace fails startup rather than becoming cluster-wide. The `knowledge-db` password must match Secret `database/pg-primary-knowledge-owner`.
 - `github-token` in `agents` (for private git sources).
 
 ## Apply
@@ -39,4 +39,47 @@ Re-embed after a provider outage or model change by running `knowledge backfill`
 
 Remove a registered source with authenticated `DELETE /v1/corpora/<namespace>/sources/<id>`. This removes its registration and sync state and takes its live documents out of default search results.
 
-Both services go NotReady (`/readyz`) while Postgres is unreachable and reconnect on their own. Pool size and statement timeouts are set by `KNOWLEDGE_INGEST_PG_POOL_MAX`, `KNOWLEDGE_INGEST_STATEMENT_TIMEOUT_MS`, `KNOWLEDGE_PG_POOL_MAX`, and `KNOWLEDGE_TIMEOUT_MS` (retrieval's request deadline doubles as its statement timeout). Finished ingest jobs drop their document text, and after `KNOWLEDGE_INGEST_JOB_RETENTION_DAYS` (14) they are deleted, except each source's latest sync and failure.
+Both services go NotReady (`/readyz`) while Postgres is unreachable and reconnect on their own. Pool size and statement timeouts are set by `KNOWLEDGE_INGEST_PG_POOL_MAX`, `KNOWLEDGE_INGEST_STATEMENT_TIMEOUT_MS`, `KNOWLEDGE_PG_POOL_MAX`, and `KNOWLEDGE_TIMEOUT_MS` (retrieval's request deadline doubles as its statement timeout). Finished ingest jobs drop their document text, and after `KNOWLEDGE_INGEST_JOB_RETENTION_DAYS` (14) they are deleted, except each source's latest sync and failure and the `personal` namespace's `document-version` jobs, which are the [backlog](../../apps/knowledge/README.md#personal-backlog) audit trail.
+
+## Ingest private content from a Mac
+
+The Mac extracts the content; the cluster cannot read the Mac's filesystem or call its local gateways. Choose the transport based on how the content is maintained:
+
+| Source kind | How content reaches Knowledge |
+| --- | --- |
+| `github` | Use a private Git repository for a recurring collection, such as rendered mail digests or message history. The crawler reads the registered repository and ref. |
+| `url` / `web` | A `document` job sent to `/v1/ingest` fetches content from a URL reachable by ingest. |
+| `file` | There is no filesystem crawler. A `document` job sent to `/v1/ingest` with this kind fails because it needs a mounted filesystem. Submit the text inline through `/v1/backlog` instead; a local path alone is not enough. |
+
+### Recurring collections via private Git
+
+1. Use a private repository and ref already registered as a `github` source in `personal`. The cluster's `github-token` must be able to read it; the Mac needs its own Git credentials to push. Keep credentials out of the repository.
+2. Run the extractor on the Mac on a schedule (for example, daily). Render deterministic Markdown at stable paths, commit additions, updates, and deletions, then push to the registered ref before triggering a sync. If non-secret extractor state needs to travel with the repository, keep it in a crawler-excluded directory such as `.cache/`, not alongside the Markdown. The Git sync is incremental, deduplicates unchanged content by hash, and tombstones deleted documents.
+3. From the Mac on the tailnet, set `KNOWLEDGE_BASE_URL` to the retrieval URL (`https://knowledge.<tailnet>`, without a trailing slash), load the shared API bearer into `KNOWLEDGE_TOKEN` from your secret store, and set `SOURCE_ID` to the registered source ID. Trigger and check the sync through retrieval (requires `curl` and `jq`):
+
+   ```sh
+   knowledge_api() {
+     curl --fail-with-body --silent --show-error \
+       --header "Authorization: Bearer ${KNOWLEDGE_TOKEN:?load the shared API bearer}" "$@"
+   }
+
+   knowledge_api --request POST "$KNOWLEDGE_BASE_URL/v1/sources/$SOURCE_ID/sync"
+   ```
+
+   Set `JOB_ID` to the returned `jobId`, then repeat the status request until the sync job is `succeeded` or `dead`. Acceptance is not proof that documents were indexed: the sync queues document versions separately. Check the source while those versions publish:
+
+   ```sh
+   knowledge_api "$KNOWLEDGE_BASE_URL/v1/sync-jobs/$JOB_ID"
+   knowledge_api "$KNOWLEDGE_BASE_URL/v1/sources" |
+     jq -e --arg id "$SOURCE_ID" \
+       '.sources[] | select(.namespace == "personal" and .sourceId == $id) |
+        {documentCount, lastError, lastSyncAt, currentJob}'
+   ```
+
+   Check that `lastSyncAt` advances and `currentJob` clears, and compare `documentCount` with the previous run. The count is not proof that individual edits or deletions took effect; verify those in `personal` search. If `lastError` is non-null, check its timestamp and message (`lastError` can refer to an older failure), fix any current error, and retry.
+
+### Individual documents via the personal backlog
+
+For notes, saved articles, or loose documents that don't need a Git mirror, send `POST /v1/backlog` through the same retrieval base URL with `{sourceId, externalId, content}`. Supply UTF-8 text (at most 1 MiB), not a path for ingest to fetch. Backlog calls require the shared API bearer; the scoped search token cannot use them.
+
+The first submission auto-registers the source as `file` in `personal`; use a separate ID from your Git source. Keep `externalId` stable per document within that source. An unchanged submission returns its existing job, changed text creates a new version, and resubmitting a `dead` item retries it. A successful `POST` queues work; use `GET /v1/backlog` to check job status or `GET /v1/backlog?status=dead` to see failures. The listing shows up to 200 recent `document-version` jobs in `personal`, including Git jobs, so match the submission by source and job ID. The [personal backlog CLI](../../apps/knowledge/README.md#personal-backlog) provides `knowledge backlog add` and `knowledge backlog list` for the same API.

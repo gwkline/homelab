@@ -86,6 +86,7 @@ const assertCleanedUp = (calls: readonly string[]) => {
 };
 
 const immichPull = /^pull -q ghcr\.io\/immich-app\/immich-server:/u;
+const sharingCall = /^exec .* \/tmp\/sharing\.mjs /u;
 
 it.live(
   "retries a transient image pull failure and runs the smoke test",
@@ -138,9 +139,22 @@ it.live(
       );
       assert.deepStrictEqual(
         calls
-          .filter((call) => call.includes("/tmp/smoke/sharing.ts"))
+          .filter((call) => sharingCall.test(call))
           .map((call) => call.split(" ").at(-1)),
         ["control", "restricted", "restored"]
+      );
+      assert.strictEqual(
+        count(calls, /^cp .*\/sharing\.mjs \S+:\/tmp\/sharing\.mjs$/u),
+        2
+      );
+      assert.strictEqual(count(calls, /node_modules\/effect/u), 0);
+      assert.strictEqual(
+        count(calls, /^cp .*\/tests\/geodata\/\. \S+:\/build\/geodata\/$/u),
+        2
+      );
+      assert.strictEqual(
+        count(calls, /^exec \S+ sh -c curl .*\/api\/server\/ping$/u),
+        3
       );
       assert.match(
         calls.find((call) => call.includes("pg_restore")) ?? "",
@@ -176,6 +190,19 @@ it.live(
   30_000
 );
 
+it.live(
+  "does not start sharing checks if the geodata fixture cannot be staged",
+  () =>
+    Effect.gen(function* geodataCopyFails() {
+      const { calls, code, output } = yield* verify("/build/geodata/");
+      assert.strictEqual(code, 1, output);
+      assert.match(output, /docker cp exited with code 1/u);
+      assert.strictEqual(count(calls, sharingCall), 0);
+      assertCleanedUp(calls);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  30_000
+);
+
 for (const [name, failOn] of [
   ["the restore command fails", "--jobs=2"],
   ["the database archive is empty", "empty-dump"],
@@ -188,7 +215,7 @@ for (const [name, failOn] of [
         assert.strictEqual(code, 1, output);
         assert.match(output, /docker exec exited with code 1/u);
         assert.strictEqual(
-          count(calls, /^exec .* \/tmp\/smoke\/sharing\.ts restored$/u),
+          count(calls, /^exec .* \/tmp\/sharing\.mjs restored$/u),
           0
         );
         assertCleanedUp(calls);

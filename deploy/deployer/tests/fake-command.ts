@@ -1,10 +1,5 @@
+// Keep this shim Node-only (no Effect imports) so fake-command subprocesses start quickly in CI.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-
-import type { KubeObject } from "@homelab/apps-iac/deployer";
-import { Effect, Layer } from "effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
-
-import type { DeployerReconciler } from "../src/deploy.ts";
 
 class FixtureExitError extends Error {
   readonly code: number;
@@ -19,259 +14,44 @@ class FixtureExitError extends Error {
 const normalize = (text: string) =>
   text.replaceAll(/\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b/gu, "<time>");
 
-const sha = "3".repeat(40);
-const old = "1".repeat(40);
-const commits = ["5".repeat(40), "4".repeat(40), sha, "2".repeat(40), old];
-
-const e2eRuns = (scenario: string) => {
-  if (scenario === "e2e-invalid") {
-    return { workflow_runs: null };
-  }
-  if (scenario === "e2e-missing") {
-    return { workflow_runs: [] };
-  }
-  const dispatchConclusion =
-    scenario === "e2e-newest-failed" ? "failure" : "success";
-  let headConclusion = null;
-  if (scenario === "e2e-head-green") {
-    headConclusion = "success";
-  } else if (scenario === "e2e-head-cancelled") {
-    headConclusion = "cancelled";
-  }
+export const sha = "3".repeat(40);
+export const old = "1".repeat(40);
+export const commits = [
+  "5".repeat(40),
+  "4".repeat(40),
+  sha,
+  "2".repeat(40),
+  old,
+];
+const workWindow = "deployer.homelab/work-t3code-maintenance-window";
+const workConsumed = "deployer.homelab/work-t3code-maintenance-consumed";
+const workApproval = (scenario: string) => {
+  const window = JSON.stringify({
+    ...(scenario.endsWith("-break-glass")
+      ? { breakGlass: true, reason: "fixture" }
+      : {}),
+    expiresAt: scenario.endsWith("-expired")
+      ? "2026-01-01T08:30:00Z"
+      : "2026-01-01T09:30:00Z",
+    id: "fixture-approval",
+    startsAt: scenario.endsWith("-expired")
+      ? "2026-01-01T08:00:00Z"
+      : "2026-01-01T08:30:00Z",
+  });
   return {
-    workflow_runs: [
-      {
-        conclusion: "success",
-        event: "pull_request",
-        head_sha: commits[0],
-        status: "completed",
-      },
-      {
-        conclusion: headConclusion,
-        event: "push",
-        head_sha: commits[0],
-        status: scenario.startsWith("e2e-head-") ? "completed" : "in_progress",
-      },
-      {
-        conclusion: "success",
-        event: "push",
-        head_sha: commits[0],
-        status: "completed",
-      },
-      {
-        conclusion: "success",
-        event: "push",
-        head_sha: commits[1],
-        status: "completed",
-      },
-      {
-        conclusion: dispatchConclusion,
-        event: "workflow_dispatch",
-        head_sha: sha,
-        status: "completed",
-      },
-      {
-        conclusion: "success",
-        event: "push",
-        head_sha: sha,
-        status: "completed",
-      },
-    ].filter(
-      (run) => scenario !== "e2e-head-missing" || run.head_sha !== commits[0]
-    ),
+    ...(scenario.endsWith("-approved") ||
+    scenario.endsWith("-break-glass") ||
+    scenario.endsWith("-expired") ||
+    scenario.endsWith("-consumed") ||
+    scenario.endsWith("-conflict") ||
+    scenario.endsWith("-startup")
+      ? { [workWindow]: window }
+      : {}),
+    ...(scenario.endsWith("-consumed")
+      ? { [workConsumed]: '["fixture-approval","another-approval"]' }
+      : {}),
   };
 };
-
-const forbidden = () => new Response(null, { status: 403 });
-
-// oxlint-disable-next-line complexity -- The fixture dispatches HTTP requests for all parity scenarios.
-const fakeResponse = (
-  method: string,
-  url: string,
-  headers: Headers,
-  scenario: string,
-  trace: string
-): Response => {
-  const accept = headers.get("accept");
-  appendFileSync(
-    trace,
-    `${JSON.stringify({
-      tool: "http",
-      argv: [method, ...(accept ? [`Accept: ${accept}`] : []), url],
-    })}\n`
-  );
-  if (url.includes("/actions/workflows/e2e.yaml/")) {
-    if (scenario === "e2e-denied") {
-      return forbidden();
-    }
-    const e2e = e2eRuns(scenario);
-    if (scenario === "e2e-truncated") {
-      return new Response('{"workflow_runs":[');
-    }
-    if (scenario === "e2e-full-page") {
-      const runs = e2e.workflow_runs ?? [];
-      return Response.json({
-        workflow_runs: Array.from({ length: 100 }, (_, index) => ({
-          ...runs[index % runs.length],
-          display_title: "x".repeat(12_000),
-        })),
-      });
-    }
-    return Response.json(e2e);
-  }
-  if (url.startsWith("https://api.github.com/")) {
-    if (scenario === "api-denied") {
-      return forbidden();
-    }
-    const workflowRuns = [
-      [commits[0], "in_progress", null],
-      [commits[0], "completed", "success"],
-      [commits[1], "completed", "failure"],
-      [sha, "completed", "failure"],
-      [sha, "completed", "success"],
-      [commits[3], "completed", "cancelled"],
-      [old, "completed", "success"],
-    ].map(([head_sha, status, conclusion]) => ({
-      head_sha,
-      status:
-        scenario === "ci-null-status" && status === "in_progress"
-          ? null
-          : status,
-      conclusion: scenario === "no-green" ? "failure" : conclusion,
-    }));
-    return Response.json({ workflow_runs: workflowRuns });
-  }
-  if (url.startsWith("https://ghcr.io/token?")) {
-    return Response.json(
-      scenario === "invalid-token" ? {} : { token: "fixture-anonymous-pull" }
-    );
-  }
-  if (headers.get("authorization") !== "Bearer fixture-anonymous-pull") {
-    return forbidden();
-  }
-  if (url.includes("/tags/list")) {
-    if (scenario === "registry-denied") {
-      return forbidden();
-    }
-    if (scenario === "null-tags") {
-      return Response.json({ tags: null });
-    }
-    if (scenario === "missing-tags") {
-      return Response.json({});
-    }
-    if (scenario === "invalid-tags") {
-      return Response.json({ tags: "sha-1111111" });
-    }
-    if (scenario === "invalid-link") {
-      return Response.json(
-        { tags: [] },
-        {
-          headers: { Link: '<https://example.com/registry>; rel="next"' },
-        }
-      );
-    }
-    const newer = ["sha-5555555", "sha-4444444", "sha-2222222"];
-    const rebuilt = url.includes("/worker/") && url.includes("last=");
-    const page =
-      !url.includes("last=") &&
-      url.includes("/worker/") &&
-      !url.includes("/factory/");
-    let tags = newer;
-    if (scenario === "empty-tags") {
-      tags = [];
-    } else if (!page && scenario !== "no-image") {
-      tags = [...newer, rebuilt ? "sha-3333333" : "sha-1111111"];
-    }
-    return Response.json(
-      { tags },
-      {
-        headers: page
-          ? {
-              LiNk: '</v2/gwkline/homelab/worker/tags/list?last=sha-2222222>; rel="next"',
-            }
-          : {},
-      }
-    );
-  }
-  if (url.includes("/manifests/")) {
-    if (scenario === "digest-denied") {
-      return forbidden();
-    }
-    return new Response(null, {
-      headers:
-        scenario === "no-digest"
-          ? {}
-          : {
-              "Docker-Content-Digest":
-                scenario === "invalid-digest"
-                  ? "sha256:broken"
-                  : `sha256:${(url.endsWith("3333333") ? "3" : "1").repeat(64)}`,
-            },
-    });
-  }
-  throw new Error(`unexpected HTTP request: ${method} ${url}`);
-};
-
-export const fixtureHttp = (scenario: string, trace: string) =>
-  Layer.succeed(
-    HttpClient.HttpClient,
-    HttpClient.make((request, url) =>
-      Effect.sync(() =>
-        HttpClientResponse.fromWeb(
-          request,
-          fakeResponse(
-            request.method,
-            url.href,
-            new Headers(request.headers),
-            scenario,
-            trace
-          )
-        )
-      )
-    )
-  );
-
-export const withFixtureHttp = (scenario: string, trace: string) =>
-  Effect.provide(fixtureHttp(scenario, trace));
-
-const recordReconciliation = (
-  trace: string,
-  stage: string,
-  manifests: readonly KubeObject[]
-) =>
-  appendFileSync(
-    trace,
-    `${JSON.stringify({ tool: "alchemy", argv: ["reconcile", stage], input: manifests })}\n`
-  );
-
-export const withFixtureReconciler = (
-  reconciler: typeof DeployerReconciler,
-  scenario: string,
-  trace: string
-) =>
-  Effect.provideService(
-    reconciler,
-    (
-      manifests: readonly KubeObject[],
-      _work: string,
-      stage: string,
-      onlyLegacy: boolean
-    ) =>
-      Effect.gen(function* reconcileFixture() {
-        if (onlyLegacy) {
-          return;
-        }
-        const { err, ExitCode, out } = yield* Effect.promise(
-          () => import("../src/shared.ts")
-        );
-        yield* Effect.sync(() => recordReconciliation(trace, stage, manifests));
-        if (scenario === "apply-denied") {
-          yield* err("fixture: apply forbidden\n");
-          return yield* Effect.fail(new ExitCode(13));
-        }
-        yield* out("fixture: applied\n");
-      })
-  );
 
 interface FixtureCondition {
   readonly message?: string;
@@ -322,6 +102,16 @@ const terminatingPod = (reason: string, deletionTimestamp: string) => ({
 });
 
 const stalledPods: Record<string, readonly FixturePod[]> = {
+  "stalled-stateful-pinned-absent": [
+    pendingPod(
+      "0/2 nodes are available: 2 node(s) didn't match Pod's node affinity/selector. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling."
+    ),
+  ],
+  "stalled-stateful-pinned-busy": [
+    pendingPod(
+      "0/2 nodes are available: 1 Insufficient cpu, 1 node(s) didn't match Pod's node affinity/selector."
+    ),
+  ],
   "stalled-stateful-evicting": [
     terminatingPod("DeletionByTaintManager", "2999-01-01T00:00:00Z"),
   ],
@@ -392,7 +182,9 @@ export const fakeCommand = (
     );
   const image = "ghcr.io/gwkline/homelab/";
   const id = "aaaa0000-1111-2222-3333-444444444444";
-  const stateful = scenario.startsWith("stateful");
+  const workDeploy = scenario.startsWith("work-deploy-");
+  const workRollback = scenario.startsWith("work-rollback-");
+  const stateful = workRollback || scenario.startsWith("stateful");
   const kind = stateful ? "StatefulSet" : "Deployment";
   const revision = "deployer.homelab/revision";
   const history = "deployer.homelab/history";
@@ -401,7 +193,9 @@ export const fakeCommand = (
   const shape = {
     apiVersion: "apps/v1",
     kind,
-    metadata: { namespace: "agents", name: "app" },
+    metadata: workRollback
+      ? { namespace: "work", name: "work-t3code" }
+      : { namespace: "agents", name: "app" },
     spec: { replicas: 3 },
   };
   const template = (name: string) => ({
@@ -448,6 +242,59 @@ export const fakeCommand = (
     },
     spec: { ...live.spec, template: previous.template },
     status: { observedGeneration: 12, updateRevision: "restored" },
+  };
+  const workContainer = {
+    name: "app",
+    image: `${image}worker@sha256:${"3".repeat(64)}`,
+    imagePullPolicy: "IfNotPresent",
+  };
+  const work = {
+    ...live,
+    kind: "StatefulSet",
+    metadata: { ...live.metadata, name: "work-t3code", namespace: "work" },
+    spec: {
+      replicas: 1,
+      template: { metadata: {}, spec: { containers: [workContainer] } },
+    },
+  };
+  const workBefore = {
+    ...work,
+    spec: {
+      ...work.spec,
+      template: {
+        metadata: {
+          annotations: { "kubectl.kubernetes.io/restartedAt": "restart" },
+        },
+        spec: {
+          containers: [
+            {
+              ...workContainer,
+              ...(scenario.endsWith("-unchanged") ||
+              scenario.endsWith("-security")
+                ? {}
+                : { image: `${image}worker@sha256:${"1".repeat(64)}` }),
+              ...(scenario.endsWith("-security")
+                ? {
+                    securityContext: { readOnlyRootFilesystem: true },
+                    volumeMounts: [{ name: "tmp", mountPath: "/tmp" }],
+                  }
+                : {}),
+            },
+          ],
+        },
+      },
+    },
+  };
+  const queueFixture = {
+    data: {
+      outcome: "{}",
+      request: JSON.stringify({
+        app: { ...shape.metadata, kind, uid: "app-uid" },
+        id,
+        previous,
+      }),
+    },
+    metadata: { annotations: workApproval(scenario), resourceVersion: "12" },
   };
   const count = (fragment: string) =>
     existsSync(trace)
@@ -508,10 +355,14 @@ export const fakeCommand = (
             );
           } else if (
             resource === "deploy/t3code-desktop/base" &&
-            scenario.startsWith("desktop-")
+            (scenario.startsWith("desktop-") || workDeploy)
           ) {
             stdout(
               `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: t3code-desktop\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+            );
+          } else if (resource === "deploy/work-t3code/base" && workDeploy) {
+            stdout(
+              `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: work-t3code\n  namespace: work\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
             );
           }
           break;
@@ -534,7 +385,13 @@ export const fakeCommand = (
           break;
         }
         case "apply": {
-          if (!ns) {
+          if (
+            workDeploy &&
+            ns === "work" &&
+            args.includes("--dry-run=server")
+          ) {
+            json(work);
+          } else if (!ns) {
             stop(99, "unexpected kubectl apply in deployer\n");
           } else if (
             args.includes("--dry-run=server") &&
@@ -579,6 +436,8 @@ export const fakeCommand = (
                 },
               },
             });
+          } else if (resource === "configmap" && (workDeploy || workRollback)) {
+            json(queueFixture);
           } else if (resource === "configmap") {
             const app = {
               namespace: "agents",
@@ -665,6 +524,15 @@ export const fakeCommand = (
               spec: {
                 ...live.spec,
                 selector: { matchLabels: { app: "app" } },
+                template: {
+                  ...live.spec.template,
+                  spec: {
+                    ...live.spec.template.spec,
+                    nodeSelector: {
+                      "kubernetes.io/hostname": "gkline-desktop",
+                    },
+                  },
+                },
               },
               status: {
                 conditions: [
@@ -678,7 +546,13 @@ export const fakeCommand = (
                 ],
               },
             });
-          } else if (scenario.startsWith("desktop-")) {
+          } else if (workDeploy && resource === "statefulset/work-t3code") {
+            if (scenario.endsWith("-unreadable")) {
+              stdout("{");
+            } else {
+              json(count('"reconcile","workT3code"') > 0 ? work : workBefore);
+            }
+          } else if (scenario.startsWith("desktop-") || workDeploy) {
             json(
               resource === "statefulset/t3code-desktop"
                 ? {
@@ -690,7 +564,11 @@ export const fakeCommand = (
             );
           } else {
             json(
-              foundApply > 1 || scenario === "already-applied" ? restored : live
+              foundApply > 1 ||
+                scenario === "already-applied" ||
+                scenario === "work-rollback-resumed"
+                ? restored
+                : live
             );
           }
           break;
@@ -709,7 +587,10 @@ export const fakeCommand = (
         case "rollout": {
           if (
             scenario === "rollout-failed" ||
-            scenario.startsWith("stalled-")
+            scenario.startsWith("stalled-") ||
+            (scenario.endsWith("-startup") &&
+              resource === "status" &&
+              args.includes("statefulset/work-t3code"))
           ) {
             stop(1, "fixture: rollout failed\n");
           }
@@ -718,7 +599,17 @@ export const fakeCommand = (
         }
         case "patch": {
           if (resource === "configmap" && args.includes("agents")) {
-            stdout("fixture: patched configmap\n");
+            if (flag("-p").includes(workConsumed)) {
+              if (scenario.endsWith("-conflict")) {
+                stop(1, "fixture: conflicting claim\n");
+              }
+              json({
+                ...queueFixture,
+                metadata: { ...queueFixture.metadata, resourceVersion: "13" },
+              });
+            } else {
+              stdout("fixture: patched configmap\n");
+            }
             break;
           }
           if (scenario === "patch-denied") {

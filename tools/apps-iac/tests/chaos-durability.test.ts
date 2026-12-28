@@ -1,17 +1,16 @@
 import { Providers } from "@alchemy.run/kubernetes";
-import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { ProcessLive } from "@homelab/process/live";
 import { collection } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
-import { Effect, Layer } from "effect";
+import { Effect } from "effect";
 
 import { objectId } from "../src/objects.ts";
 import type { KubeObject } from "../src/objects.ts";
 import { applyBatches, apps, renderApps } from "../src/stack.ts";
+import { RenderFixtures } from "./kustomize-cache.ts";
 
-it.effect(
+it.live(
   "retains every resource in the full Alchemy app stack under an outer destroy policy",
   () =>
     Effect.gen(function* retainFullStack() {
@@ -42,9 +41,7 @@ it.effect(
       for (const id of ids) {
         expect(stack.resources[id]?.RemovalPolicy, id).toBe("retain");
       }
-    }).pipe(
-      Effect.provide(Layer.provideMerge(ProcessLive, NodeServices.layer))
-    ),
+    }).pipe(Effect.provide(RenderFixtures)),
   60_000
 );
 

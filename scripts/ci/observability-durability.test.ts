@@ -252,15 +252,23 @@ describe.each([
       ])
     );
     for (const [suffix, item, keys] of [
-      ["b2", "backblaze-b2", ["keyID", "appKey"]],
-      ["restic", "restic-nas-password", ["password"]],
+      [
+        "b2",
+        "backblaze-b2",
+        [
+          ["keyID", "key_id"],
+          ["appKey", "secret_key"],
+        ],
+      ],
+      ["restic", "restic-nas", [["password", "password"]]],
     ] as const) {
       const secret = `${backup}-${suffix}`;
       expect(get(docs, "ExternalSecret", secret).spec).toMatchObject({
-        data: keys.map((key) => ({
-          remoteRef: { key: `${item}/${key}` },
-          secretKey: key,
+        data: keys.map(([secretKey, field]) => ({
+          remoteRef: { key: `${item}/${field}` },
+          secretKey,
         })),
+        refreshInterval: "24h",
         secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
         target: { name: secret },
       });
@@ -314,13 +322,13 @@ describe.each([
       get(render("policies"), "NetworkPolicy", "agents-egress-default").spec
     ).toMatchObject({
       podSelector: {
-        matchExpressions: [
+        matchExpressions: expect.arrayContaining([
           {
             key: "app",
             operator: "NotIn",
             values: expect.arrayContaining([backup]),
           },
-        ],
+        ]),
       },
     });
   });

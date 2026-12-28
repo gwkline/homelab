@@ -1,14 +1,12 @@
 import { fileURLToPath } from "node:url";
 
 import { Providers } from "@alchemy.run/kubernetes";
-import { NodeServices } from "@effect/platform-node";
 import { assert, expect, it, layer } from "@effect/vitest";
 import { Process } from "@homelab/process";
-import { ProcessLive } from "@homelab/process/live";
 import { collection } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
-import { ConfigProvider, Effect, Layer, Schema } from "effect";
+import { ConfigProvider, Effect, Schema } from "effect";
 
 import { onlyKindsConfig } from "../src/config.ts";
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
@@ -31,12 +29,8 @@ import {
 import type { KubeObject } from "../src/objects.ts";
 import { postgresModule } from "../src/postgres.ts";
 import { applyBatches, apps, renderApps } from "../src/stack.ts";
-import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
+import { RenderFixtures as Live, renderOptions } from "./kustomize-cache.ts";
 
-const Live = PrewarmedKustomizeCache.pipe(
-  Layer.provide(ProcessLive),
-  Layer.provideMerge(NodeServices.layer)
-);
 const RENDER_TIMEOUT = 60_000;
 const byId = (objects: readonly KubeObject[]) =>
   objects.toSorted((left, right) =>
@@ -45,6 +39,7 @@ const byId = (objects: readonly KubeObject[]) =>
 
 const expectedDeployerTargets = {
   "deploy/console/base": ["Deployment"],
+  "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],
   "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
   "deploy/t3code-desktop/base": ["StatefulSet"],
@@ -147,6 +142,7 @@ it.effect("propagates typed module errors", () =>
 
 const postgresResourceIds = [
   "postgresql.cnpg.io:Cluster:database:pg-primary",
+  "barmancloud.cnpg.io:ObjectStore:database:pg-primary-backup",
   "postgresql.cnpg.io:ScheduledBackup:database:pg-primary-barman-daily",
   ":PersistentVolumeClaim:database:pg-backup",
   "batch:CronJob:database:pg-backup",
@@ -194,7 +190,28 @@ it.effect("parses an optional, comma-separated kind filter", () =>
   })
 );
 
-layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
+const RoleRules = Schema.Array(
+  Schema.Struct({
+    apiGroups: Schema.Array(Schema.String),
+    resourceNames: Schema.optionalKey(Schema.Array(Schema.String)),
+    resources: Schema.Array(Schema.String),
+    verbs: Schema.Array(Schema.String),
+  })
+);
+
+const deployerNeeds = ({ apiVersion, kind }: KubeObject) => ({
+  group: apiVersion.includes("/")
+    ? apiVersion.slice(0, apiVersion.indexOf("/"))
+    : "",
+  resource:
+    kind === "NetworkPolicy" ? "networkpolicies" : `${kind.toLowerCase()}s`,
+  verbs:
+    kind === "Deployment" || kind === "StatefulSet"
+      ? ["get", "create", "patch", "list", "watch"]
+      : ["get", "create", "patch"],
+});
+
+layer(Live, renderOptions)("app stack manifests", (test) => {
   test.effect(
     "registers Postgres with stable identities and retain policy, without the operator",
     () =>
@@ -329,6 +346,66 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
   );
 
   test.effect(
+    "grants the deployer's ServiceAccount what each targeted object needs",
+    () =>
+      Effect.gen(function* deployerGrants() {
+        const rbac = yield* kustomize("deploy/deployer/base");
+        const grants = yield* Effect.forEach(
+          rbac.filter(({ kind }) => kind === "Role"),
+          (role) =>
+            Schema.decodeUnknownEffect(RoleRules)(role["rules"]).pipe(
+              Effect.map((rules) => ({
+                namespace: role.metadata.namespace,
+                rules,
+              }))
+            )
+        );
+        const bound = new Set(
+          rbac
+            .filter(({ kind }) => kind === "RoleBinding")
+            .map(({ metadata }) => metadata.namespace)
+        );
+        const missing: string[] = [];
+        for (const [base, kinds] of Object.entries(deployerTargets)) {
+          for (const object of yield* kustomize(base)) {
+            if (!kinds.includes(object.kind)) {
+              continue;
+            }
+            const { name, namespace } = object.metadata;
+            const rules = grants
+              .filter((role) => role.namespace === namespace)
+              .flatMap((role) => role.rules);
+            const allows = (group: string, resource: string, verb: string) =>
+              bound.has(namespace) &&
+              rules.some(
+                (rule) =>
+                  rule.apiGroups.includes(group) &&
+                  rule.resources.includes(resource) &&
+                  rule.verbs.includes(verb) &&
+                  (rule.resourceNames?.includes(name) ?? true)
+              );
+            const { group, resource, verbs } = deployerNeeds(object);
+            // A grant by name is for an object an operator creates first.
+            const bootstrapped = rules.some((rule) =>
+              rule.resourceNames?.includes(name)
+            );
+            missing.push(
+              ...verbs
+                .filter((verb) => !(bootstrapped && verb === "create"))
+                .filter((verb) => !allows(group, resource, verb))
+                .map((verb) => `${verb} ${resource} in ${namespace}`)
+            );
+            if (verbs.includes("watch") && !allows("", "pods", "list")) {
+              missing.push(`list pods in ${namespace}`);
+            }
+          }
+        }
+        expect([...new Set(missing)]).toEqual([]);
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
     "matches the deployer's exact ownership and excludes it by default",
     () =>
       Effect.gen(function* ownership() {
@@ -360,15 +437,22 @@ layer(Live, { timeout: "60 seconds" })("app stack manifests", (test) => {
         expect(expected.length).toBeGreaterThan(0);
         expect(byId(classified)).toEqual(byId(expected));
 
-        const { desktop, regular } = yield* renderDeployerBatches(
+        const { desktop, regular, workT3code } = yield* renderDeployerBatches(
           fileURLToPath(repoRoot)
         );
         expect(desktop.map(({ metadata }) => metadata.name)).toEqual([
           "t3code-desktop",
         ]);
-        expect(byId([...regular, ...desktop]).map(objectId)).toEqual(
-          byId(expected).map(objectId)
-        );
+        expect(
+          workT3code.map(({ kind, metadata }) => [
+            kind,
+            metadata.namespace,
+            metadata.name,
+          ])
+        ).toEqual([["StatefulSet", "work", "work-t3code"]]);
+        expect(
+          byId([...regular, ...desktop, ...workT3code]).map(objectId)
+        ).toEqual(byId(expected).map(objectId));
 
         const ownedIds = new Set(expected.map(objectId));
         const normal = (yield* renderApps()).flat();

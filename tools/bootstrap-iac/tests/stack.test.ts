@@ -23,7 +23,8 @@ const stackObjects = Effect.gen(function* stackObjects() {
   );
   const bases = yield* Effect.forEach(
     Object.values(sources.kustomizations),
-    kustomize
+    kustomize,
+    { concurrency: 2 }
   );
   return [...files, ...bases].flat();
 });
@@ -51,6 +52,57 @@ layer(Live, { timeout: "60 seconds" })("bootstrap stack objects", (test) => {
         const ids = (yield* render).map(objectId);
         expect(ids.length).toBeGreaterThan(50);
         expect(new Set(ids).size).toBe(ids.length);
+      }),
+    RENDER_TIMEOUT
+  );
+
+  test.effect(
+    "pins the Barman operator and sidecar and retains cert-manager TLS",
+    () =>
+      Effect.gen(function* barmanTls() {
+        const objects = yield* kustomize(
+          sources.kustomizations.pluginBarmanCloud
+        );
+        const find = (kind: string, name: string) =>
+          objects.find(
+            ({ kind: type, metadata }) =>
+              type === kind && metadata.name === name
+          );
+        const digest = "@sha256:[0-9a-f]{64}$";
+        expect(find("Deployment", "barman-cloud")?.["spec"]).toMatchObject({
+          template: {
+            spec: {
+              containers: [
+                expect.objectContaining({
+                  env: [
+                    {
+                      name: "SIDECAR_IMAGE",
+                      value: expect.stringMatching(
+                        new RegExp(
+                          `plugin-barman-cloud-sidecar:.*${digest}`,
+                          "u"
+                        )
+                      ),
+                    },
+                  ],
+                  image: expect.stringMatching(
+                    new RegExp(`plugin-barman-cloud:.*${digest}`, "u")
+                  ),
+                }),
+              ],
+            },
+          },
+        });
+        expect(find("Issuer", "selfsigned-issuer")).toBeDefined();
+        for (const peer of ["client", "server"]) {
+          expect(
+            find("Certificate", `barman-cloud-${peer}`)?.["spec"]
+          ).toMatchObject({
+            issuerRef: { name: "selfsigned-issuer" },
+            secretName: `barman-cloud-${peer}-tls`,
+          });
+        }
+        expect(objects.some(({ kind }) => kind === "Secret")).toBeFalsy();
       }),
     RENDER_TIMEOUT
   );

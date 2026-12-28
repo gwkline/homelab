@@ -133,12 +133,12 @@ Forbidden — that is correct behavior, not a bug to work around.
         data: [
           {
             remoteRef: {
-              key: "openrouter/OPENROUTER_API_KEY",
+              key: "openrouter/token",
             },
             secretKey: "OPENROUTER_API_KEY",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",
@@ -149,39 +149,6 @@ Forbidden — that is correct behavior, not a bug to work around.
           template: {
             data: {
               OPENROUTER_API_KEY: "{{ .OPENROUTER_API_KEY | trim }}",
-            },
-            engineVersion: "v2",
-          },
-        },
-      },
-    },
-    {
-      apiVersion: "external-secrets.io/v1",
-      kind: "ExternalSecret",
-      metadata: {
-        name: "hermes-console-api",
-        namespace: "agents",
-      },
-      spec: {
-        data: [
-          {
-            remoteRef: {
-              key: "hermes-console-api/token",
-            },
-            secretKey: "token",
-          },
-        ],
-        refreshInterval: "1h",
-        secretStoreRef: {
-          kind: "ClusterSecretStore",
-          name: "onepassword",
-        },
-        target: {
-          creationPolicy: "Owner",
-          name: "hermes-console-api",
-          template: {
-            data: {
-              token: "{{ .token | trim }}",
             },
             engineVersion: "v2",
           },

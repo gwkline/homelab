@@ -33,6 +33,7 @@ export const coreModules = [
   base("victoriametrics"),
   base("deployer"),
   base("work-docker-vm"),
+  base("work-ssd-headroom"),
   base("work-t3code"),
   base("work-t3code-desktop"),
   base("email-classifier"),
@@ -71,6 +72,11 @@ const renderManifestModule = Effect.fnUntraced(function* renderManifestModule(
         .map((policy) => [objectId(policy), policy])
     );
     objects = objects.map((object) => policies.get(objectId(object)) ?? object);
+  }
+  if (module.base === "deploy/work-ssd-headroom/base") {
+    const home = yield* kustomize("clusters/home/base");
+    const ids = new Set(objects.map(objectId));
+    objects = home.filter((object) => ids.has(objectId(object)));
   }
   return {
     module,

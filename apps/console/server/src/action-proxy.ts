@@ -1,4 +1,4 @@
-import { ByteSize, Config, Effect, Layer } from "effect";
+import { ByteSize, Config, Effect, FileSystem, Layer } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
@@ -13,6 +13,7 @@ import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
 export const actionProxy = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* callerAuth;
+    const fs = yield* FileSystem.FileSystem;
     const client = yield* HttpClient.HttpClient;
     const endpoint = yield* Config.String("CONSOLE_ACTION_EXECUTOR").pipe(
       Config.option
@@ -24,7 +25,9 @@ export const actionProxy = Layer.unwrap(
             return HttpServerResponse.empty({ status: 503 });
           }
           const caller = yield* Effect.result(
-            tailnetCallerFrom(auth, request.headers)
+            tailnetCallerFrom(auth, request.headers).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs)
+            )
           );
           const login = request.headers["tailscale-user-login"];
           if (caller._tag === "Failure" || !login) {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { EmailPrediction } from "@homelab/api/models";
+import type { EmailInput, EmailPrediction } from "@homelab/api/models";
 import { ModelsRpcs } from "@homelab/api/models";
 import { Effect, Layer } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -12,15 +12,13 @@ import {
   ModelFeedbackOperatorLive,
 } from "./model-feedback-operator.ts";
 import { ModelInference, ModelInferenceLive } from "./model-inference.ts";
-import {
-  TrainingSource,
-  TrainingSourceUnconfigured,
-} from "./training-source.ts";
+import { TrainingSourceLive } from "./training-live.ts";
+import { TrainingSource } from "./training-source.ts";
 
 export const modelsLive = Layer.mergeAll(
   ModelInferenceLive,
   ModelFeedbackOperatorLive,
-  TrainingSourceUnconfigured
+  TrainingSourceLive
 );
 
 const handlers = ModelsRpcs.toLayer(
@@ -30,7 +28,11 @@ const handlers = ModelsRpcs.toLayer(
     const training = yield* TrainingSource;
     const predictions = new WeakMap<
       Rpc.ServerClient,
-      Pick<typeof EmailPrediction.Type, "label" | "model_version">
+      Pick<typeof EmailPrediction.Type, "label" | "model_version"> & {
+        readonly actor: string | undefined;
+        readonly email: EmailInput;
+        readonly ids: Map<string, string>;
+      }
     >();
     return {
       ChangeModelRelease: Effect.fnUntraced(function* (change, { headers }) {
@@ -43,13 +45,19 @@ const handlers = ModelsRpcs.toLayer(
         }
         return yield* training.change(actor, change);
       }, Effect.uninterruptible),
-      ClassifyEmail: (email, { client }) =>
+      ClassifyEmail: (email, { client, headers }) =>
         classify(email).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
               if (result._tag === "available") {
                 const { label, model_version } = result.prediction;
-                predictions.set(client, { label, model_version });
+                predictions.set(client, {
+                  actor: headers["tailscale-user-login"],
+                  email,
+                  ids: new Map(),
+                  label,
+                  model_version,
+                });
               } else {
                 predictions.delete(client);
               }
@@ -79,14 +87,21 @@ const handlers = ModelsRpcs.toLayer(
         }
         const prediction = predictions.get(client);
         if (
-          prediction?.label !== feedback.predictedLabel ||
-          prediction.label === feedback.correctLabel
+          !prediction?.actor ||
+          prediction.actor !== headers["tailscale-user-login"] ||
+          prediction.label !== feedback.predictedLabel ||
+          prediction.label === feedback.correctLabel ||
+          prediction.email.from !== feedback.email.from ||
+          prediction.email.subject !== feedback.email.subject ||
+          prediction.email.snippet !== feedback.email.snippet
         ) {
           return "invalid" as const;
         }
+        const id = prediction.ids.get(feedback.correctLabel) ?? randomUUID();
+        prediction.ids.set(feedback.correctLabel, id);
         return yield* save(headers, {
           ...feedback,
-          id: randomUUID(),
+          id,
           modelVersion: prediction.model_version,
         });
       }, Effect.uninterruptible),
@@ -94,10 +109,11 @@ const handlers = ModelsRpcs.toLayer(
   })
 );
 
-export const modelsRpcLayer = <E>(
+export const modelsRpcLayer = <E, R>(
   inference: Layer.Layer<
     ModelInference | ModelFeedbackOperator | TrainingSource,
-    E
+    E,
+    R
   >
 ) =>
   RpcServer.layerHttp({

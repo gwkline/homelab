@@ -10,7 +10,12 @@ import { SlowFirstSequencer, slowFiles } from "./vitest-sequencer.ts";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const classifierTests = [
   "deploy/email-classifier/src/gpu-proxy.test.ts",
+  "deploy/email-classifier/src/upgrade-venv.test.ts",
   "deploy/email-classifier/src/worker.test.ts",
+];
+const binarySmokeTests = [
+  "apps/knowledge/tests/retrieval/boot-order.test.ts",
+  "apps/knowledge-embedder/tests/embed-smoke.test.ts",
 ];
 const others = Array.from(
   { length: 9 },
@@ -40,13 +45,17 @@ it("every pinned slow file exists", () => {
   }
 });
 
-it("the two shards partition the files, with the classifier tests in shard 2", async () => {
+it("partitions files with the binary smoke tests on shard 1 and classifier tests on shard 2", async () => {
   const first = ids(await sequencer(1).shard(specs));
   const second = ids(await sequencer(2).shard(specs));
   expect([...first, ...second].toSorted()).toStrictEqual(ids(specs).toSorted());
   for (const file of classifierTests) {
     expect(first).not.toContain(file);
     expect(second).toContain(file);
+  }
+  for (const file of binarySmokeTests) {
+    expect(first).toContain(file);
+    expect(second).not.toContain(file);
   }
 });
 
@@ -69,4 +78,22 @@ it("starts the expensive fixture on each shard ahead of unpinned files", async (
   expect(ids(await second.sort(await second.shard(specs)))[0]).toBe(
     "apps/shared/tests/work-resource-guard.test.ts"
   );
+});
+
+it("starts the workspace-scope fixture second on shard 2", async () => {
+  const file = "scripts/ci/ci-workspaces.test.ts";
+  const second = sequencer(2);
+  expect(ids(await sequencer(1).shard(specs))).not.toContain(file);
+  // oxlint-disable-next-line unicorn/no-array-sort -- Vitest API, not Array#sort
+  const sorted = ids(await second.sort(await second.shard(specs)));
+  expect(sorted[1]).toBe(file);
+});
+
+it("starts the security invariants fixture second on shard 1", async () => {
+  const file = "tools/apps-iac/tests/security-invariants.test.ts";
+  const first = sequencer(1);
+  expect(ids(await sequencer(2).shard(specs))).not.toContain(file);
+  // oxlint-disable-next-line unicorn/no-array-sort -- Vitest API, not Array#sort
+  const sorted = ids(await first.sort(await first.shard(specs)));
+  expect(sorted[1]).toBe(file);
 });

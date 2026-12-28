@@ -19,6 +19,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { Headers } from "effect/http";
@@ -62,7 +63,7 @@ const decide = (auth: CallerAuth, input: Input): Effect.Effect<Decision> =>
   Effect.match(callerFrom(auth, input), {
     onFailure: (failure): Decision => ({ ok: false, reason: failure.reason }),
     onSuccess: (caller): Decision => ({ caller: caller.name, ok: true }),
-  });
+  }).pipe(Effect.provide(NodeFileSystem.layer));
 
 const expectRefused = (decision: Decision, reason: string): void => {
   assert.equal(decision.ok, false, "expected the caller to be refused");

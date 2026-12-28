@@ -390,6 +390,7 @@ export const manifests = {
                   },
                 },
               },
+              { podSelector: { matchLabels: { app: "work-ssd-headroom" } } },
             ],
             ports: [
               {

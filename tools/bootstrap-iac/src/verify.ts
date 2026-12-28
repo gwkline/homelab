@@ -86,6 +86,8 @@ const check = Effect.fnUntraced(function* check(cluster: KindCluster) {
     ["external-secrets", "external-secrets-cert-controller"],
     ["cosign-system", "policy-controller-webhook"],
     ["cnpg-system", "cnpg-controller-manager"],
+    ["cert-manager", "cert-manager-webhook"],
+    ["cnpg-system", "barman-cloud"],
   ] as const) {
     yield* kubectl([
       "-n",
@@ -119,10 +121,17 @@ const check = Effect.fnUntraced(function* check(cluster: KindCluster) {
   for (const namespace of [
     "external-secrets",
     "cnpg-system",
+    "cert-manager",
     "cosign-system",
   ]) {
     yield* kubectl(["-n", namespace, "get", "networkpolicy/allow-webhook"]);
   }
+  yield* kubectl([
+    "-n",
+    "cnpg-system",
+    "get",
+    "networkpolicy/allow-barman-cloud",
+  ]);
   // Round-trips the ESO admission webhook through the default-deny policies.
   yield* runCommand("kubectl", ["create", "--dry-run=server", "-f", "-"], {
     ...cluster,

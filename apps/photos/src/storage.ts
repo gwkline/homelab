@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import nodePath from "node:path";
 
 import {
@@ -8,6 +7,7 @@ import {
   Effect,
   FileSystem,
   Layer,
+  Option,
   Schema,
   Stream,
 } from "effect";
@@ -45,12 +45,6 @@ export class HostDisk extends Context.Service<
   }
 >()("homelab/photos/HostDisk") {}
 
-const statIdentity = (path: string) =>
-  Effect.tryPromise({
-    catch: () => new DiskProbeError(),
-    try: () => stat(path, { bigint: true }),
-  });
-
 const dedicatedMount = Effect.fnUntraced(
   function* probeMountKind(fs: FileSystem.FileSystem, path: string) {
     if (!nodePath.isAbsolute(path)) {
@@ -60,18 +54,24 @@ const dedicatedMount = Effect.fnUntraced(
     if (real !== path) {
       return "invalid_mount" as const;
     }
-    const target = yield* statIdentity(real);
-    if (!target.isDirectory()) {
+    const target = yield* fs.stat(real);
+    if (target.type !== "Directory") {
       return "invalid_mount" as const;
     }
-    const root = yield* statIdentity("/");
+    const root = yield* fs.stat("/");
     if (target.dev === root.dev) {
       return "missing_or_root" as const;
     }
-    const parent = yield* statIdentity(nodePath.dirname(real));
-    return target.dev === parent.dev && target.ino !== parent.ino
-      ? ("missing_or_root" as const)
-      : ("dedicated" as const);
+    const parent = yield* fs.stat(nodePath.dirname(real));
+    if (target.dev !== parent.dev) {
+      return "dedicated" as const;
+    }
+    if (Option.isNone(target.ino) || Option.isNone(parent.ino)) {
+      return yield* new DiskProbeError();
+    }
+    return target.ino.value === parent.ino.value
+      ? ("dedicated" as const)
+      : ("missing_or_root" as const);
   },
   Effect.mapError(() => new DiskProbeError())
 );

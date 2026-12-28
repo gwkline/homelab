@@ -1,6 +1,6 @@
-# Default-deny ingress for the operator namespaces and `default`. Only the
-# admission webhooks take inbound connections; they are called by the API
-# server, which is not a pod, so their ports are open to any source. The one
+# Default-deny ingress for the operator namespaces and `default`. The API
+# server is not a pod, so admission webhook ports are open to any source.
+# Barman Cloud's gRPC port is only open to the CNPG operator. The one
 # operator metrics port scraped is the ESO controller's, which
 # deploy/eso/base/metrics.yaml opens to VictoriaMetrics. Kubelet probes are
 # node-local traffic, which kube-router always admits.
@@ -51,6 +51,53 @@ spec:
   ingress:
     - ports:
         - { protocol: TCP, port: 9443 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-barman-cloud
+  namespace: cnpg-system
+spec:
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - port: 9090
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: barman-cloud
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: cert-manager
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-webhook
+  namespace: cert-manager
+spec:
+  ingress:
+    - ports:
+        - port: 10250
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: cert-manager
+      app.kubernetes.io/name: webhook
+  policyTypes:
+    - Ingress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

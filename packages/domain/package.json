@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     "./machine": "./src/machine.ts",
+    "./fleet": "./src/fleet.ts",
+    "./machine-fleet": "./src/machine-fleet.ts",
     "./pod": "./src/pod.ts",
     "./quantity": "./src/quantity.ts",
     "./series": "./src/series.ts",
@@ -31,10 +33,14 @@
     "./workload": "./src/workload.ts",
     "./factory-run": "./src/factory-run.ts",
     "./topology": "./src/topology.ts",
+    "./scheduling": "./src/scheduling.ts",
     "./cron": "./src/cron.ts",
     "./devtool": "./src/devtool.ts",
     "./deploy": "./src/deploy.ts",
-    "./knowledge": "./src/knowledge.ts"
+    "./knowledge": "./src/knowledge.ts",
+    "./travel": "./src/travel.ts",
+    "./travel-dates": "./src/travel-dates.ts",
+    "./travel-schema": "./src/travel-schema.ts"
   },
   "scripts": {
     "test": "vitest run",

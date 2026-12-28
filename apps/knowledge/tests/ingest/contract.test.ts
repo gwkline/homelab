@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { it } from "@effect/vitest";
+import { onTestFinished, vi } from "vitest";
 
 import { createApp } from "../../server/ingest/app.ts";
 import { baseConfig } from "../../server/ingest/config.ts";
@@ -70,7 +71,13 @@ it("readiness reports database down when the probe times out", async () => {
     logger: noopLogger,
     store: hungStore,
   });
-  const res = await app.request("/readyz");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const response = app.request("/readyz");
+  await vi.advanceTimersByTimeAsync(2000);
+  const res = await response;
   assert.equal(res.status, 503);
   const hung = await getJson(res);
   assert.deepEqual(hung["checks"], { database: "down" });

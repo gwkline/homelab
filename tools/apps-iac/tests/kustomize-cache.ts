@@ -1,55 +1,54 @@
 import path from "node:path";
 
-import { Process } from "@homelab/process";
-import type { CommandResult } from "@homelab/process/command";
+import { NodeServices } from "@effect/platform-node";
+import { ProcessLive } from "@homelab/process/live";
 import { Effect, Layer } from "effect";
 
 import { coreModules, extraModules, knowledgeModule } from "../src/modules.ts";
-import { kustomize } from "../src/objects.ts";
+import { KustomizeRender, kustomize } from "../src/objects.ts";
+
+export const renderOptions = {
+  excludeTestServices: true,
+  timeout: "60 seconds",
+} as const;
 
 export const KustomizeCache = Layer.effect(
-  Process,
+  KustomizeRender,
   Effect.gen(function* makeCache() {
-    const process = yield* Process;
-    const results = new Map<string, Map<string, CommandResult>>();
-    return Process.of({
-      run: (spec) => {
-        const { args, command, cwd, ...options } = spec;
-        const [action, base] = args;
-        if (
-          command !== "kubectl" ||
-          action !== "kustomize" ||
-          args.length !== 2 ||
-          base === undefined ||
-          Object.keys(options).length > 0
-        ) {
-          return process.run(spec);
-        }
-        return Effect.gen(function* cachedRender() {
-          const key = path.resolve(cwd ?? ".");
-          const renders = results.get(key);
-          const cached = renders?.get(base);
-          if (cached !== undefined) {
-            return cached;
-          }
-          const result = yield* process.run(spec);
-          if (result.exitCode === 0) {
-            const current = results.get(key) ?? new Map();
-            results.set(key, current.set(base, result));
-          }
-          return result;
-        });
-      },
+    const render = yield* KustomizeRender;
+    const results = new Map<string, ReturnType<typeof render>>();
+    return Effect.fnUntraced(function* cachedRender(base: string, cwd: string) {
+      const key = `${path.resolve(cwd)}\0${base}`;
+      let cached = results.get(key);
+      if (cached === undefined) {
+        cached = yield* Effect.cached(
+          render(base, cwd).pipe(
+            Effect.onError(() => Effect.sync(() => results.delete(key)))
+          )
+        );
+        results.set(key, cached);
+      }
+      return structuredClone(yield* cached);
     });
   })
 );
 
 // Renderers build the bases one at a time; filling the cache up front runs
 // those kubectl processes side by side.
-export const PrewarmedKustomizeCache = Layer.effectDiscard(
+export const RenderFixtures = Layer.effectDiscard(
   Effect.forEach(
-    [...coreModules, knowledgeModule, ...extraModules],
-    (module) => ("base" in module ? kustomize(module.base) : Effect.void),
-    { concurrency: 8, discard: true }
+    [
+      "clusters/home/base",
+      "deploy/postgres/base",
+      ...[...coreModules, knowledgeModule, ...extraModules].flatMap((module) =>
+        "base" in module ? [module.base] : []
+      ),
+    ],
+    (base) => kustomize(base),
+    { concurrency: 4, discard: true }
   )
-).pipe(Layer.provideMerge(KustomizeCache));
+).pipe(
+  Layer.provideMerge(KustomizeCache),
+  Layer.provideMerge(ProcessLive),
+  Layer.provideMerge(NodeServices.layer)
+);

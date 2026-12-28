@@ -67,11 +67,11 @@ export const manifests = {
       spec: {
         data: [
           {
-            remoteRef: { key: "opencode-go/api-key" },
+            remoteRef: { key: "opencode-go/token" },
             secretKey: "api_key",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
         target: {
           creationPolicy: "Owner",

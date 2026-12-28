@@ -1,9 +1,21 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { DataTableNarrow } from "@homelab/design/DataTable/Narrow";
 import { ResultSummary } from "@homelab/design/ResultSummary";
+import { Status } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
+import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
 import { AppRoute } from "../registry/routes.ts";
+import {
+  availabilityOf,
+  drainingOf,
+  fleetRoleSummary,
+  gpuOf,
+  headroomOf,
+  lastSeenOf,
+  modelEligibilityOf,
+  storageOf,
+} from "./fleet-evidence.ts";
 import {
   MachinesMessage,
   MachinesPageDef,
@@ -12,6 +24,7 @@ import {
   lastChangeOf,
   pageCountOf,
   pageSizeValueOf,
+  statusDataOf,
   statusOf,
 } from "./machines-page-def.ts";
 import { percentOf, UsageCell } from "./machines-usage.ts";
@@ -27,6 +40,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
         MachinesWatch["usageIssues"][number]
       >;
       readonly rows: readonly Machine[];
+      readonly inventory: ReadonlyMap<string, MachineFleetHost> | undefined;
       readonly currentPage: number;
       readonly pageSize: number;
       readonly filter: string;
@@ -37,9 +51,9 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
       usage,
       issues,
       rows,
+      inventory,
       currentPage,
       pageSize,
-
       filter,
     } = props;
     const pageCount = pageCountOf(rows.length, pageSize);
@@ -51,10 +65,14 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
       h.h2.class("sr-only").children("Machine list"),
       DataTableNarrow(h, {
         caption: "Machines in this cluster",
-        cardValue: (machine: Machine, key) =>
-          key === "cpu" || key === "memory" || key === "disk"
-            ? UsageCell(h, machine, usage, issues, key)
-            : undefined,
+        cardValue: (machine: Machine, key) => {
+          if (key === "cpu" || key === "memory" || key === "disk") {
+            return UsageCell(h, machine, usage, issues, key);
+          }
+          return key === "status"
+            ? Status(h, statusDataOf(machine), statusOf(machine))
+            : undefined;
+        },
         columns: [
           {
             cell: (machine: Machine) => machine.name,
@@ -67,6 +85,12 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             key: "status",
             label: "Status",
             priority: 2,
+          },
+          {
+            cell: (machine: Machine) => fleetRoleSummary(machine, inventory),
+            key: "roles",
+            label: "Role",
+            priority: 3,
           },
           ...(["cpu", "memory", "disk"] as const).map((field, index) => ({
             cell: (machine: Machine) => {
@@ -90,29 +114,47 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
         ],
         empty: filter === "" ? "No machines." : "No machines match.",
         mode: "cards",
-        rowDisclosure: (machine) => [
-          { label: "Roles", value: machine.roles.join(", ") || "Unavailable" },
-          { label: "Address", value: machine.internalIp ?? "Unavailable" },
-          { label: "Age", value: ageOf(machine.created, watch.lastUpdatedAt) },
-          {
-            label: "Last change",
-            value: lastChangeOf(machine, watch.lastUpdatedAt),
-          },
-          {
-            label: "CPU capacity",
-            value:
-              machine.cpuCores > 0
-                ? `${machine.cpuCores} cores`
-                : "Unavailable",
-          },
-          {
-            label: "Memory capacity",
-            value:
-              machine.memoryBytes > 0
-                ? `${(machine.memoryBytes / 1_073_741_824).toFixed(1)} GiB`
-                : "Unavailable",
-          },
-        ],
+        rowDisclosure: (machine) => {
+          const host = inventory?.get(machine.name);
+          const headroom = headroomOf(host);
+          const gpu = gpuOf(host);
+          return [
+            { label: "Last seen", value: lastSeenOf(host) },
+            { label: "Drain", value: drainingOf(host) },
+            { label: "Availability", value: availabilityOf(host) },
+            { label: "Model eligibility", value: modelEligibilityOf(host) },
+            { label: "CPU (Allocatable / Requested)", value: headroom.cpu },
+            {
+              label: "Memory (Allocatable / Requested)",
+              value: headroom.memory,
+            },
+            { label: "GPU", value: `${gpu.installed} · VRAM ${gpu.vram}` },
+            ...storageOf(host),
+            { label: "Address", value: machine.internalIp ?? "Unavailable" },
+            {
+              label: "Age",
+              value: ageOf(machine.created, watch.lastUpdatedAt),
+            },
+            {
+              label: "Last change",
+              value: lastChangeOf(machine, watch.lastUpdatedAt),
+            },
+            {
+              label: "CPU capacity",
+              value:
+                machine.cpuCores > 0
+                  ? `${machine.cpuCores} cores`
+                  : "Unavailable",
+            },
+            {
+              label: "Memory capacity",
+              value:
+                machine.memoryBytes > 0
+                  ? `${(machine.memoryBytes / 1_073_741_824).toFixed(1)} GiB`
+                  : "Unavailable",
+            },
+          ];
+        },
         rowHref: (machine: Machine) =>
           AppRoute.Machine.href({ params: { name: machine.name } }),
         rowKey: (machine: Machine) => machine.name,

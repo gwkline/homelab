@@ -6,6 +6,7 @@ resources:
   - networkpolicy.yaml
   - kube-api-egress.yaml
   - egress-canary.yaml
+  - sandbox-job-admission.yaml
 
 configMapGenerator:
   - name: egress-canary-script

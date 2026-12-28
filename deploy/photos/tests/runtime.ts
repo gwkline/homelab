@@ -21,8 +21,7 @@ ALTER DATABASE immich OWNER TO immich_app;
 const EXTENSIONS_SQL = `CREATE EXTENSION IF NOT EXISTS vchord CASCADE;
 CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;
 `;
-const PING =
-  'node -e "fetch(\\"http://127.0.0.1:2283/api/server/ping\\").then(r=>process.exit(r.ok?0:1))"';
+const PING = "curl -fsS --max-time 1 http://127.0.0.1:2283/api/server/ping";
 const PERMANENT_PULL_ERROR =
   /\b(?:manifest unknown|not found|unauthorized|denied|authentication required)\b/iu;
 const TRANSIENT_PULL_ERROR =
@@ -311,23 +310,20 @@ const program = Effect.gen(function* verifyRuntime() {
   env.member_a = yield* secret(24);
   env.member_b = yield* secret(24);
 
-  // The server image has Node but no dependencies, so the sharing check
-  // travels with the `effect` package it imports.
-  const smoke = path.join(work, "smoke");
-  const effectPackage = new URL(".", import.meta.resolve("effect/package.json"))
-    .pathname;
-  yield* fs.makeDirectory(path.join(smoke, "node_modules"), {
-    recursive: true,
-  });
-  yield* fs.writeFileString(
-    path.join(smoke, "package.json"),
-    '{"type":"module"}'
-  );
-  yield* fs.copyFile(
-    path.join(photos, "tests/sharing.ts"),
-    path.join(smoke, "sharing.ts")
-  );
-  yield* run(["-R", "a+rX", smoke], { command: "chmod" });
+  const sharing = path.join(work, "sharing.mjs");
+  const bundleSharing = yield* timed(
+    "sharing bundle",
+    run(
+      [
+        "build",
+        "--target=node",
+        "--outfile",
+        sharing,
+        path.join(photos, "tests/sharing.ts"),
+      ],
+      { command: "bun", stdout: "ignore" }
+    ).pipe(Effect.andThen(fs.chmod(sharing, 0o644)))
+  ).pipe(Effect.forkScoped);
 
   const database = Effect.gen(function* databaseProgram() {
     const db = yield* create([
@@ -442,15 +438,15 @@ const program = Effect.gen(function* verifyRuntime() {
           path.join(photos, "base/config.json"),
           `${server}:/tmp/config.json`,
         ]),
-        run(["cp", smoke, `${server}:/tmp/`]).pipe(
-          Effect.andThen(
-            run([
-              "cp",
-              effectPackage,
-              `${server}:/tmp/smoke/node_modules/effect`,
-            ])
-          )
+        Fiber.join(bundleSharing).pipe(
+          Effect.andThen(run(["cp", sharing, `${server}:/tmp/sharing.mjs`]))
         ),
+        // Keep normal metadata-worker bootstrap without importing world data.
+        run([
+          "cp",
+          `${path.join(photos, "tests/geodata")}/.`,
+          `${server}:/build/geodata/`,
+        ]),
         // Keep the anonymous media volume through the restart, as with a bound claim.
         run([
           "run",
@@ -502,7 +498,7 @@ const program = Effect.gen(function* verifyRuntime() {
           "member_b",
           server,
           "node",
-          "/tmp/smoke/sharing.ts",
+          "/tmp/sharing.mjs",
           phase,
         ])
       );
@@ -548,9 +544,10 @@ const program = Effect.gen(function* verifyRuntime() {
     );
     return db;
   });
-  const [db, server] = yield* Effect.all([prepareDatabase, services], {
-    concurrency: "unbounded",
-  });
+  const [db, server] = yield* Effect.all(
+    [prepareDatabase, timed("original services", services)],
+    { concurrency: "unbounded" }
+  );
   yield* exercise(server, "control");
   yield* quiet(["stop", server]);
   yield* policy(db, "disable-links");
@@ -587,16 +584,19 @@ const program = Effect.gen(function* verifyRuntime() {
   // restriction here, since that would conceal permissions lost in recovery.
   const restoreDatabase = Effect.gen(function* restoreDatabaseProgram() {
     const restoredDb = yield* timed("restored postgres init", database);
-    yield* run(
-      [
-        "exec",
-        "-i",
-        restoredDb,
-        "sh",
-        "-c",
-        "umask 077; cat > /tmp/db.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich /tmp/db.dump",
-      ],
-      { stdin: fs.stream(dump) }
+    yield* timed(
+      "pg_restore",
+      run(
+        [
+          "exec",
+          "-i",
+          restoredDb,
+          "sh",
+          "-c",
+          "umask 077; cat > /tmp/db.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich /tmp/db.dump",
+        ],
+        { stdin: fs.stream(dump) }
+      )
     );
     yield* policy(restoredDb, "check-links");
     return restoredDb;
