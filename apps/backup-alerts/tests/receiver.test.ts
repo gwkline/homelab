@@ -185,6 +185,22 @@ it("groups schedules in the same cause and rate-limits repeat reminders", async 
   expect(sent[0]).toContain("backup/nas-restore-drill, database/pg-backup");
 });
 
+it("reports only newly affected schedules when vmalert posts each stale rule separately", async () => {
+  const { advance, post, sent } = await fixture();
+  expect((await post([alert(stale, missing)])).ok).toBe(true);
+  expect((await post([alert(stale, failure)])).ok).toBe(true);
+  expect((await post([alert(stale, missing)])).ok).toBe(true);
+  expect((await post([alert(stale, failure)])).ok).toBe(true);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toContain(missing);
+  expect(sent[0]).not.toContain(failure);
+  expect(sent[1]).toContain(failure);
+  expect(sent[1]).not.toContain(missing);
+  advance(60_000);
+  expect((await post([alert(stale, failure)])).ok).toBe(true);
+  expect(sent[2]).toContain(`${missing}, ${failure}`);
+});
+
 it("retries a failing destination only twice and keeps readiness degraded until acceptance", async () => {
   const { health, post, sent, setBrokerStatus } = await fixture({
     status: 500,

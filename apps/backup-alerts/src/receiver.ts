@@ -167,18 +167,17 @@ export const createReceiver = ({
         // An expired lease is not evidence that a backup recovered.
         const recovered =
           incident.active.size === 0 && incident.delivered.size > 0;
-        const changed = keys.some((key) => !incident.delivered.has(key));
-        const due =
-          keys.length > 0 &&
-          (changed || time - incident.lastSent >= reminderMs);
-        if (!recovered && !due) {
+        const newKeys = keys.filter((key) => !incident.delivered.has(key));
+        const reminderDue = time - incident.lastSent >= reminderMs;
+        const toReport = reminderDue ? keys : newKeys;
+        if (!recovered && toReport.length === 0) {
           return;
         }
         const description = descriptions[incident.cause];
         const activeMessage =
           incident.cause === outage
             ? description
-            : `${description} ${keys.join(", ")}.`;
+            : `${description} ${toReport.join(", ")}.`;
         const message = recovered
           ? `Backup alert cleared: ${incident.cause} (${[...incident.delivered].join(", ")}).`
           : activeMessage;
@@ -186,7 +185,9 @@ export const createReceiver = ({
         if (!incident.failed) {
           acceptedAt = new Date(now()).toISOString();
           incident.lastSent = time;
-          incident.delivered = new Set(keys);
+          incident.delivered = recovered
+            ? new Set()
+            : new Set([...incident.delivered, ...toReport]);
         }
       })
     );
