@@ -39,6 +39,12 @@ Local dev on the laptop keeps `EMAIL_CLASSIFIER_HOME` outside the repo (for exam
 
 `read-later` was considered and dropped: the mailbox shows no behavior that separates it from `mark-read`, so v2 keeps three classes.
 
+### Review sender profiles
+
+With `EMAIL_CLASSIFIER_HOME` set to a private directory outside the checkout, run `python3 src/sender_profiles.py` from this directory after the history sweep. It reads the cached `mine/threads_raw.jsonl` and any `mine/xmeta_raw.jsonl` tails; it does not fetch mail. The default window is 365 days ending at the newest message in the sweep. Use `--window-days` and `--cutoff` to reproduce a window; a date-only cutoff means midnight UTC. Replies after the cutoff can still count for in-window incoming messages. Gmail labels reflect the export, not a mailbox snapshot at the cutoff.
+
+Review `eval/sender-profiles.md` before using any of the derived labels. The versioned `data/sender_profiles.json` records the window, thresholds, counts, rates, and median response latency. Read-through is the share not classified as unread, not an open rate. The default rules require at least three messages and try respond (30%), archive (80%), then mark-read (70%); senders that meet none of the rules go to review. See `--help` for threshold and output overrides. Both outputs contain sender addresses, not message subjects, snippets, or bodies. Keep them private; this command does not change the serving classifier.
+
 ### v2 data expansion
 
 The v1 dataset (1,381 rows, 57 respond) was the constraint, not the model class. v2 expands it to ~2.9k rows:
