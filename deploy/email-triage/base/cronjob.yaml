@@ -18,7 +18,9 @@ spec:
         spec:
           automountServiceAccountToken: false
           containers:
-            - env:
+            - args:
+                - --dry-run
+              env:
                 - name: GMAIL_TRANSPORT
                   value: executor
                 - name: EXECUTOR_URL
@@ -35,6 +37,8 @@ spec:
                   value: stdout
                 - name: RUNS_DIR
                   value: /tmp/email-triage-runs
+                - name: TRIAGE_MODE
+                  value: dry-run
               image: ghcr.io/gwkline/homelab/email-triage:latest@sha256:18031dd17bdd5a9873b641ce582ee9634e73f9c3442df267f78d9bc9380bfc02
               imagePullPolicy: Always
               name: triage
@@ -66,3 +70,4 @@ spec:
               name: tmp
   schedule: 15 * * * *
   successfulJobsHistoryLimit: 3
+  suspend: true

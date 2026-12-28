@@ -147,7 +147,11 @@ export const initialRunState: RunState = {
 
 export interface VerificationFailure {
   readonly id: string;
-  readonly problem: string;
+  readonly problem:
+    | "readback_missing"
+    | "readback_error"
+    | "inbox_present"
+    | "unread_lost";
 }
 
 export interface RunSummary {

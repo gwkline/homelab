@@ -23,6 +23,7 @@ export const manifests = {
                 automountServiceAccountToken: false,
                 containers: [
                   {
+                    args: ["--dry-run"],
                     env: [
                       { name: "GMAIL_TRANSPORT", value: "executor" },
                       {
@@ -46,6 +47,7 @@ export const manifests = {
                       },
                       { name: "LOG_SINK", value: "stdout" },
                       { name: "RUNS_DIR", value: "/tmp/email-triage-runs" },
+                      { name: "TRIAGE_MODE", value: "dry-run" },
                     ],
                     // Digest-pin the signed publish (sigstore policy rejects
                     // unsigned staging digests; bare :latest never moves).
@@ -76,6 +78,7 @@ export const manifests = {
         },
         schedule: "15 * * * *",
         successfulJobsHistoryLimit: 3,
+        suspend: true,
       },
     },
   ],
