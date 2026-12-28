@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 
 import {
   backupSchedules,
@@ -130,8 +131,14 @@ export const preflight = (input: unknown) => {
 
 if (import.meta.main) {
   try {
+    const evidencePath = process.argv[2];
     const evidence = JSON.parse(
-      await readFile(process.argv[2] ?? "/dev/stdin", "utf-8")
+      await readFile(
+        evidencePath === undefined
+          ? "/dev/stdin"
+          : resolve(process.env.INIT_CWD ?? process.cwd(), evidencePath),
+        "utf-8"
+      )
     );
     const result = preflight(evidence);
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

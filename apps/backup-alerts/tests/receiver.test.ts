@@ -1,6 +1,11 @@
 // @effect-diagnostics asyncFunction:off -- loopback HTTP fixtures
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, expect, it } from "vitest";
 
@@ -42,6 +47,31 @@ const stale = "BackupScheduleStale";
 const failed = "LatestBackupJobFailed";
 const missing = "backup/nas-restore-drill";
 const failure = "database/pg-backup";
+
+it("reads relative evidence from the invoking directory when npm runs inside the workspace", () => {
+  const original = mkdtempSync(join(tmpdir(), "backup-preflight-"));
+  const workspace = fileURLToPath(new URL("../", import.meta.url));
+  try {
+    writeFileSync(
+      join(original, "evidence.json"),
+      JSON.stringify({ humanReceiptConfirmed: true })
+    );
+    const result = spawnSync(
+      process.execPath,
+      ["src/preflight.ts", "evidence.json"],
+      {
+        cwd: workspace,
+        encoding: "utf-8",
+        env: { ...process.env, INIT_CWD: original },
+      }
+    );
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ humanReceipt: "pass" });
+  } finally {
+    rmSync(original, { recursive: true });
+  }
+});
 
 const alert = (
   alertname: string,
