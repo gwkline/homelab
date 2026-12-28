@@ -131,17 +131,14 @@ export const createReceiver = ({
     return acceptedAt ? "pass" : "unknown";
   };
 
-  const reconcile = async (
-    alerts: readonly Alert[],
-    publish: NonNullable<ReceiverOptions["send"]>
-  ) => {
-    const time = now();
-    const resolveKey = (incident: (typeof incidents)[number], key: string) => {
-      incident.active.delete(key);
-      if (incident.delivered.delete(key)) {
-        incident.cleared.add(key);
-      }
-    };
+  const resolveKey = (incident: (typeof incidents)[number], key: string) => {
+    incident.active.delete(key);
+    if (incident.delivered.delete(key)) {
+      incident.cleared.add(key);
+    }
+  };
+
+  const updateSource = (alerts: readonly Alert[], time: number) => {
     const source = incidents.find(({ cause }) => cause === outage);
     const sourceWasDown = (source?.active.size ?? 0) > 0;
     for (const { key, ends } of alerts.filter(
@@ -149,10 +146,8 @@ export const createReceiver = ({
     )) {
       if (ends > time) {
         source?.active.set(key, ends);
-      } else {
-        if (source) {
-          resolveKey(source, key);
-        }
+      } else if (source) {
+        resolveKey(source, key);
       }
     }
     const sourceDown = [...(source?.active.values() ?? [])].some(
@@ -164,6 +159,14 @@ export const createReceiver = ({
     } else if (sourceDown) {
       recheckAt = undefined;
     }
+    return sourceDown;
+  };
+
+  const updateSchedules = (
+    alerts: readonly Alert[],
+    time: number,
+    sourceDown: boolean
+  ) => {
     for (const { cause, key, ends } of alerts) {
       if (cause === outage) {
         continue;
@@ -197,6 +200,15 @@ export const createReceiver = ({
       deferredStale.clear();
       recheckAt = undefined;
     }
+  };
+
+  const reconcile = async (
+    alerts: readonly Alert[],
+    publish: NonNullable<ReceiverOptions["send"]>
+  ) => {
+    const time = now();
+    const sourceDown = updateSource(alerts, time);
+    updateSchedules(alerts, time, sourceDown);
     await Promise.all(
       incidents.map(async (incident) => {
         if (incident.active.size === 0 && incident.cleared.size === 0) {
