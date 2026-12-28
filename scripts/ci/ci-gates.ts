@@ -519,23 +519,27 @@ const checkProblems = (job: Job | undefined) => {
 const postgresStartName =
   "Start Postgres with pgvector and pg_textsearch in the background";
 const photosPrefetchName = "Prefetch pinned Photos images";
-const postgresWait = "node scripts/ci/knowledge-pg.ts";
-const postgresTest = "npm test -w apps/knowledge";
 const postgresScope = changesScopeCondition("knowledge_postgres");
 const photosRuntimeScope = changesScopeCondition("photos_runtime");
 const consoleScope = changesScopeCondition("console");
 const consoleSetupName = "Install Chromium and build Console web assets";
-const galleryName = "Console Gallery keyboard and axe / Photos runtime smoke";
-const galleryScope = `${consoleScope} || ${photosRuntimeScope}`;
-const galleryRun = [
+const galleryName = "Console Gallery keyboard and axe";
+const galleryRun =
+  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts";
+const e2eRuntimeName =
+  "Knowledge suites against Postgres / Photos runtime smoke";
+const e2eRuntimeScope = `${postgresScope} || ${photosRuntimeScope}`;
+const e2eRuntimeRun = [
   "status=0",
   'if [[ "$PHOTOS_RUNTIME_SCOPE" != false ]]; then',
   '  timeout 12m node deploy/photos/tests/runtime.ts > "$RUNNER_TEMP/photos-runtime.log" 2>&1 &',
   "  photos_pid=$!",
   "fi",
-  'if [[ "$CONSOLE_SCOPE" != false ]]; then',
-  '  echo "::group::Console Gallery keyboard and axe"',
-  "  npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts || status=$?",
+  'if [[ "$KNOWLEDGE_POSTGRES_SCOPE" != false ]]; then',
+  '  echo "::group::Knowledge suites against Postgres"',
+  "  node scripts/ci/knowledge-pg.ts &&",
+  "    DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge npm test -w apps/knowledge ||",
+  "    status=$?",
   '  echo "::endgroup::"',
   "fi",
   `if [[ -n "\${photos_pid:-}" ]]; then`,
@@ -546,9 +550,8 @@ const galleryRun = [
   "fi",
   'exit "$status"',
 ].join("\n");
-const galleryEnv = {
-  CONSOLE_SCOPE: `\${{ needs.changes.outputs.console }}`,
-  CONSOLE_WEB_BUILT: "1",
+const e2eRuntimeEnv = {
+  KNOWLEDGE_POSTGRES_SCOPE: `\${{ needs.changes.outputs.knowledge_postgres }}`,
   PHOTOS_RUNTIME_SCOPE: `\${{ needs.changes.outputs.photos_runtime }}`,
 };
 const consolePerfName = "Console budgets and production smoke";
@@ -606,30 +609,25 @@ const e2ePrefetchProblems = (steps: readonly Step[]) => {
   });
 };
 
-const e2eRuntimeProblems = (steps: readonly Step[], install: number) => {
-  const afterInstall = steps.slice(install + 1);
-  const wait = afterInstall.findIndex((step) => step.run === postgresWait);
-  const knowledge = afterInstall.findIndex((step) => step.run === postgresTest);
-  const postgres = afterInstall[knowledge];
-  const problems = [];
-  if (
-    !requiredE2eStep(afterInstall[wait], postgresWait, postgresScope) ||
-    knowledge <= wait ||
-    !requiredE2eStep(postgres, postgresTest, postgresScope) ||
-    postgres?.env?.DATABASE_URL !==
-      "postgresql://postgres:knowledge@localhost:5432/knowledge"
-  ) {
-    problems.push(
-      "e2e must wait for scoped Postgres readiness before running Knowledge suites against it"
-    );
-  }
-  return problems;
+const e2eRuntimeProblems = (steps: readonly Step[], perf: number) => {
+  const index = steps.findIndex((step) => step.name === e2eRuntimeName);
+  const runtime = steps[index];
+  return index > perf &&
+    index === steps.length - 1 &&
+    requiredE2eStep(runtime, e2eRuntimeRun, e2eRuntimeScope) &&
+    Object.entries(e2eRuntimeEnv).every(
+      ([key, value]) => runtime?.env?.[key] === value
+    )
+    ? []
+    : [
+        `${e2eRuntimeName} must run independently scoped suites at the end of e2e, after Console perf`,
+      ];
 };
 
 const e2eSuiteProblems = (workflow: Workflow) => {
   const browserSteps = workflow.jobs?.[e2eJob]?.steps ?? [];
   const check = workflow.jobs?.check?.steps ?? [];
-  const { checkIndex, installIndex, problems } = verifyDependencies(
+  const { checkIndex, problems } = verifyDependencies(
     e2eJob,
     browserSteps,
     consoleSetupName,
@@ -651,21 +649,19 @@ const e2eSuiteProblems = (workflow: Workflow) => {
   );
   const gallery = afterSetup[galleryIndex];
   if (
-    !requiredE2eStep(gallery, galleryRun, galleryScope) ||
-    !Object.entries(galleryEnv).every(
-      ([key, value]) => gallery?.env?.[key] === value
-    ) ||
+    !requiredE2eStep(gallery, galleryRun, consoleScope) ||
+    gallery?.env?.CONSOLE_WEB_BUILT !== "1" ||
     check.some((step) => step.name === galleryName)
   ) {
     problems.push(
-      `${galleryName} must run as independently scoped parallel suites after scoped Chromium installation in e2e, not check`
+      `${galleryName} must run after scoped Chromium installation and reuse the web build in e2e, not check`
     );
   }
   const perfIndex = afterSetup.findIndex(
     (step) => step.name === consolePerfName
   );
   if (
-    perfIndex <= galleryIndex ||
+    perfIndex !== galleryIndex + 1 ||
     !requiredE2eStep(
       afterSetup[perfIndex],
       "npm run perf",
@@ -675,13 +671,13 @@ const e2eSuiteProblems = (workflow: Workflow) => {
     check.some((step) => step.name === consolePerfName)
   ) {
     problems.push(
-      "Console production gate must run after Gallery and Photos join in e2e, not check"
+      "Console production gate must run immediately after Gallery in e2e, not check"
     );
   }
   return [
     ...problems,
     ...e2ePrefetchProblems(browserSteps),
-    ...e2eRuntimeProblems(browserSteps, installIndex),
+    ...e2eRuntimeProblems(afterSetup, perfIndex),
   ];
 };
 
@@ -1827,8 +1823,7 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
       [consoleSetupName, "e2e must install headless Chromium once"],
       [galleryName, galleryName],
       [consolePerfName, "Console production gate must run"],
-      [postgresWait, "e2e must wait for scoped Postgres readiness"],
-      [postgresTest, "e2e must wait for scoped Postgres readiness"],
+      [e2eRuntimeName, e2eRuntimeName],
     ] as const
   ).map(([key, problem]): [Workflow, string] => {
     const copy = structuredClone(workflow);
@@ -1844,10 +1839,16 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
     latePrefetch,
     "e2e must run scoped Prefetch pinned Photos images",
   ]);
-  for (const key of Object.keys(galleryEnv)) {
+  const missingWebBuilt = structuredClone(workflow);
+  delete stepOf(missingWebBuilt, e2eJob, (step) => step.name === galleryName)
+    .env?.CONSOLE_WEB_BUILT;
+  fixtures.push([missingWebBuilt, galleryName]);
+  for (const key of Object.keys(e2eRuntimeEnv)) {
     const copy = structuredClone(workflow);
-    delete stepOf(copy, e2eJob, (step) => step.name === galleryName).env?.[key];
-    fixtures.push([copy, galleryName]);
+    delete stepOf(copy, e2eJob, (step) => step.name === e2eRuntimeName).env?.[
+      key
+    ];
+    fixtures.push([copy, e2eRuntimeName]);
   }
   const earlyPerf = structuredClone(workflow);
   const earlyPerfSteps = stepsOf(earlyPerf, e2eJob);
@@ -1863,6 +1864,13 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
     ...earlyPerfSteps.splice(perfIndex, 1)
   );
   fixtures.push([earlyPerf, "Console production gate must run"]);
+  const earlyRuntime = structuredClone(workflow);
+  const runtimeSteps = stepsOf(earlyRuntime, e2eJob);
+  const runtimeIndex = runtimeSteps.findIndex(
+    (step) => step.name === e2eRuntimeName
+  );
+  runtimeSteps.splice(perfIndex, 0, ...runtimeSteps.splice(runtimeIndex, 1));
+  fixtures.push([earlyRuntime, e2eRuntimeName]);
   const extraOutput = structuredClone(workflow);
   needed(jobOf(extraOutput, "changes").outputs, "changes outputs").workspaces =
     workspaceOutput;
@@ -1927,10 +1935,17 @@ const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
     [
       [
         e2eJob,
-        galleryName,
+        e2eRuntimeName,
         'wait "$photos_pid" || status=$?',
         'wait "$photos_pid" || true',
-        galleryName,
+        e2eRuntimeName,
+      ],
+      [
+        e2eJob,
+        e2eRuntimeName,
+        "node scripts/ci/knowledge-pg.ts &&",
+        "node scripts/ci/knowledge-pg.ts ||",
+        e2eRuntimeName,
       ],
       [
         e2eJob,
