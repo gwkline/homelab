@@ -38,6 +38,10 @@ spec:
           - loki-backup
           - t3code
           - victoriametrics-backup
+          - write-like-gavin
+      - key: homelab.gwkline.io/ssd-headroom-managed
+        operator: NotIn
+        values: ["true"]
   policyTypes: [Egress]
   egress:
     - to:

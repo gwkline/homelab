@@ -1,0 +1,180 @@
+import {
+  OverviewEvidence,
+  OverviewEvidenceRpcs,
+} from "@homelab/api/overview-evidence";
+import type { OverviewDataset } from "@homelab/api/overview-evidence";
+import {
+  Config,
+  Context,
+  DateTime,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+} from "effect";
+import { RpcServer } from "effect/rpc";
+
+const GIB = 1024 ** 3;
+const FRESHNESS_MS = 2 * 60 * 1000;
+const sources = [
+  { id: "connectivity", label: "Connectivity and placement" },
+  { id: "work-t3", label: "Work T3 capacity" },
+  { id: "backups", label: "Backup and restore" },
+  { id: "deploy", label: "Deployment" },
+];
+const datasets: readonly Pick<OverviewDataset, "id" | "label" | "scope">[] = [
+  { id: "nas", label: "NAS", scope: "NAS files" },
+  { id: "photos", label: "Photos", scope: "Photo library" },
+  { id: "postgres", label: "Postgres", scope: "Database backups" },
+  { id: "work-t3", label: "Work T3", scope: "Workspace and application state" },
+  { id: "executor", label: "Executor", scope: "Executor state" },
+];
+
+export const emptyOverviewEvidence = (
+  generatedAt: string
+): OverviewEvidence => ({
+  connectivity: { nodeConditions: [], placementRisks: [], routes: [] },
+  datasets: datasets.map((dataset) => ({
+    ...dataset,
+    backup: { lastCompletedAt: null, note: null, state: "unavailable" },
+    cadenceHours: null,
+    restore: { lastVerifiedAt: null, note: null, state: "unavailable" },
+  })),
+  deploy: {
+    deferredWorkloads: [],
+    deployedRevision: null,
+    detailsHref: null,
+    lastPassAt: null,
+    lastPassOutcome: "unknown",
+    latestGreenMainRevision: null,
+    manualChanges: [],
+    nextStep: null,
+    observedAt: null,
+    state: "unavailable",
+  },
+  provenance: {
+    generatedAt,
+    sources: sources.map((source) => ({
+      ...source,
+      observedAt: null,
+      status: "unavailable",
+    })),
+  },
+  workT3Capacity: {
+    buildStartFloorBytes: 25 * GIB,
+    colocatedPvcClaims: [],
+    ephemeralLimitBytes: null,
+    ephemeralUsedBytes: null,
+    lastEvictionCause: null,
+    observedAt: null,
+    serverThresholdBytes: 22 * GIB,
+    sharedSsdAvailableBytes: null,
+    state: "unavailable",
+  },
+});
+
+export class OverviewEvidenceSource extends Context.Service<
+  OverviewEvidenceSource,
+  { readonly read: Effect.Effect<OverviewEvidence> }
+>()("console/OverviewEvidenceSource") {}
+
+const decodeEvidence = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OverviewEvidence)
+);
+
+const isFresh = (at: string | null, now: DateTime.Utc) =>
+  at !== null &&
+  Option.exists(DateTime.make(at), (observed) => {
+    const age = DateTime.toEpochMillis(now) - DateTime.toEpochMillis(observed);
+    return age >= 0 && age <= FRESHNESS_MS;
+  });
+
+const refreshProvenance = (
+  snapshot: OverviewEvidence,
+  now: DateTime.Utc
+): OverviewEvidence => ({
+  ...snapshot,
+  provenance: {
+    generatedAt: DateTime.formatIso(now),
+    sources: snapshot.provenance.sources.map((source) =>
+      source.status === "live" && !isFresh(source.observedAt, now)
+        ? { ...source, status: "stale" }
+        : source
+    ),
+  },
+});
+
+const failedRead = (
+  snapshot: OverviewEvidence,
+  generatedAt: string,
+  state: "denied" | "unavailable"
+): OverviewEvidence => ({
+  ...snapshot,
+  deploy: { ...snapshot.deploy, state },
+  provenance: {
+    generatedAt,
+    sources: snapshot.provenance.sources.map((source) => ({
+      ...source,
+      status:
+        state === "unavailable" && source.observedAt !== null ? "stale" : state,
+    })),
+  },
+  workT3Capacity: { ...snapshot.workT3Capacity, state },
+});
+
+export const OverviewEvidenceLive = Layer.effect(
+  OverviewEvidenceSource,
+  Effect.gen(function* () {
+    const path = yield* Config.option(
+      Config.String("CONSOLE_OVERVIEW_EVIDENCE_PATH")
+    ).pipe(Effect.orElseSucceed(() => Option.none()));
+    const fs = yield* FileSystem.FileSystem;
+    const lastGood = yield* Ref.make<OverviewEvidence | null>(null);
+    return {
+      read: Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const generatedAt = DateTime.formatIso(now);
+        if (Option.isNone(path)) {
+          return emptyOverviewEvidence(generatedAt);
+        }
+        return yield* fs.readFileString(path.value).pipe(
+          Effect.flatMap(decodeEvidence),
+          Effect.tap((snapshot) => Ref.set(lastGood, snapshot)),
+          Effect.map((snapshot) => refreshProvenance(snapshot, now)),
+          Effect.catch((error) =>
+            Effect.map(Ref.get(lastGood), (snapshot) =>
+              failedRead(
+                snapshot ?? emptyOverviewEvidence(generatedAt),
+                generatedAt,
+                error._tag === "PlatformError" &&
+                  error.reason._tag === "PermissionDenied"
+                  ? "denied"
+                  : "unavailable"
+              )
+            )
+          )
+        );
+      }),
+    };
+  })
+);
+
+export const overviewEvidenceRpc = (
+  source: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>
+) =>
+  RpcServer.layerHttp({
+    group: OverviewEvidenceRpcs,
+    path: "/rpc/overview-evidence",
+    protocol: "websocket",
+  }).pipe(
+    Layer.provide(
+      OverviewEvidenceRpcs.toLayer(
+        OverviewEvidenceSource.use(({ read }) =>
+          Effect.succeed({ GetOverviewEvidence: () => read })
+        )
+      )
+    ),
+    Layer.provide(source)
+  );

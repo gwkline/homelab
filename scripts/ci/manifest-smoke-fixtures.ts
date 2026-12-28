@@ -1,3 +1,5 @@
+import { sandboxJobCanaryFinalizer } from "../../deploy/policies/sandbox-job-fixtures.ts";
+
 type Probe = readonly [
   account: string,
   verb: string,
@@ -111,12 +113,14 @@ subjects:
     name: manifest-smoke-canary
     namespace: sandbox
 ---
-# Minimal admitted Job: proves the ServiceAccount resolves, the token is
+# Operator-only Job: proves the ServiceAccount resolves, the token is
 # projected, and a container actually runs and exits 0 in sandbox (PSA
 # restricted, default-deny ingress netpol).
 apiVersion: batch/v1
 kind: Job
 metadata:
+  finalizers:
+    - ${sandboxJobCanaryFinalizer}
   labels:
     app: manifest-smoke-canary
   name: manifest-smoke-canary

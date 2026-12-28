@@ -12,6 +12,8 @@ const checks = [
   "-n external-secrets rollout status deploy/external-secrets-cert-controller --timeout=180s",
   "-n cosign-system rollout status deploy/policy-controller-webhook --timeout=180s",
   "-n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=180s",
+  "-n cert-manager rollout status deploy/cert-manager-webhook --timeout=180s",
+  "-n cnpg-system rollout status deploy/barman-cloud --timeout=180s",
   "get mutatingwebhookconfiguration policy.sigstore.dev -o jsonpath={.webhooks[*].matchConditions[*].name}",
   "get mutatingwebhookconfiguration policy.sigstore.dev -o jsonpath={.metadata.managedFields[*].manager}",
   "get validatingwebhookconfiguration policy.sigstore.dev -o jsonpath={.metadata.managedFields[*].manager}",
@@ -20,7 +22,9 @@ const checks = [
   "get proxyclass homelab homelab-core-standalone homelab-ingress",
   "-n external-secrets get networkpolicy/allow-webhook",
   "-n cnpg-system get networkpolicy/allow-webhook",
+  "-n cert-manager get networkpolicy/allow-webhook",
   "-n cosign-system get networkpolicy/allow-webhook",
+  "-n cnpg-system get networkpolicy/allow-barman-cloud",
   "create --dry-run=server -f -",
 ];
 

@@ -196,6 +196,7 @@ export const manifests = {
                     value: "/home/node/.t3/cache/npm",
                   },
                   { name: "UV_CACHE_DIR", value: "/home/node/.t3/cache/uv" },
+                  { name: "CARGO_HOME", value: "/home/node/.t3/cache/cargo" },
                   {
                     name: "CURSOR_API_KEY",
                     valueFrom: {
@@ -221,6 +222,7 @@ export const manifests = {
                 securityContext: {
                   allowPrivilegeEscalation: false,
                   capabilities: { drop: ["ALL"] },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -236,6 +238,7 @@ export const manifests = {
                     readOnly: true,
                   },
                   { mountPath: "/data", name: "data" },
+                  { mountPath: "/home/node", name: "home" },
                   { mountPath: "/home/node/.t3", name: "t3state" },
                   {
                     mountPath: "/usr/local/bin/work-vm",
@@ -248,6 +251,7 @@ export const manifests = {
                     name: "work-github-token",
                     readOnly: true,
                   },
+                  { mountPath: "/tmp", name: "tmp" },
                 ],
               },
             ],
@@ -286,6 +290,8 @@ export const manifests = {
                   claimName: "t3state-work-t3code-desktop",
                 },
               },
+              { emptyDir: {}, name: "home" },
+              { emptyDir: {}, name: "tmp" },
             ],
           },
         },

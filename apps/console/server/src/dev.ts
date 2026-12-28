@@ -1,6 +1,8 @@
 // The dev/fixture entry: the deterministic Kubernetes and metrics
 // boundaries, so the UI, its screenshots, and its tests run without a
 // cluster. Pretty logs, because a person is reading them.
+import { fileURLToPath } from "node:url";
+
 import { NodeRuntime } from "@effect/platform-node";
 import type { AuditEntry } from "@homelab/api/actions";
 import {
@@ -29,10 +31,17 @@ import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts"
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { modelsFixture } from "./models-fixture.ts";
+import { OverviewEvidenceFixture } from "./overview-evidence-fixture.ts";
 import { fixtureImmich } from "./photos/immich-fixture.ts";
 import { consoleServer } from "./server.ts";
+import { TrainingSourceLive } from "./training-live.ts";
 
 const { env: fixtureEnvironment } = process;
+
+// slop: the dev entry defaults the local publisher to a checked-in synthetic file.
+fixtureEnvironment.CONSOLE_FLEET_SNAPSHOT_PATH ??= fileURLToPath(
+  new URL("../../fixtures/fleet-snapshot.json", import.meta.url)
+);
 
 // The screenshot archive pins this entry's clock through
 // CONSOLE_SHOTS_NOW; nothing else sets it, and the pin is the
@@ -127,6 +136,7 @@ const audit: AuditEntry[] = [];
 const server = consoleServer(
   kubernetes,
   metrics,
+  OverviewEvidenceFixture,
   localDiskFixture,
   KnowledgeSearchFixture(knowledgeFixtureState),
   LogSearchFixture,
@@ -134,9 +144,14 @@ const server = consoleServer(
   KnowledgeCorpusFixture(knowledgeFixtureState, audit),
   actionFixtureRoute(audit),
   // slop: the dev entry selects the local fixture availability.
-  modelsFixture(
-    fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true",
-    audit
+  Layer.merge(
+    modelsFixture(
+      fixtureEnvironment.CONSOLE_FIXTURE_MODELS_OFFLINE === "true",
+      audit
+    ),
+    fixtureEnvironment.CONSOLE_TRAINING_ENABLED === "true"
+      ? TrainingSourceLive
+      : Layer.empty
   ),
   fixtureImmich()
 ).pipe(

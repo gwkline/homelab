@@ -1,0 +1,15 @@
+{
+  "name": "@homelab/write-like-gavin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig src/main.ts --outfile dist/write-like-gavin",
+    "start": "node --experimental-strip-types src/main.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@homelab/domain": "workspace:*",
+    "effect": "4.2.1"
+  }
+}

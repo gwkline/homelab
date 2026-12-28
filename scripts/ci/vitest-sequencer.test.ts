@@ -10,7 +10,12 @@ import { SlowFirstSequencer, slowFiles } from "./vitest-sequencer.ts";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const classifierTests = [
   "deploy/email-classifier/src/gpu-proxy.test.ts",
+  "deploy/email-classifier/src/upgrade-venv.test.ts",
   "deploy/email-classifier/src/worker.test.ts",
+];
+const binarySmokeTests = [
+  "apps/knowledge/tests/retrieval/boot-order.test.ts",
+  "apps/knowledge-embedder/tests/embed-smoke.test.ts",
 ];
 const others = Array.from(
   { length: 9 },
@@ -40,13 +45,17 @@ it("every pinned slow file exists", () => {
   }
 });
 
-it("the two shards partition the files, with the classifier tests in shard 2", async () => {
+it("partitions files with the binary smoke tests on shard 1 and classifier tests on shard 2", async () => {
   const first = ids(await sequencer(1).shard(specs));
   const second = ids(await sequencer(2).shard(specs));
   expect([...first, ...second].toSorted()).toStrictEqual(ids(specs).toSorted());
   for (const file of classifierTests) {
     expect(first).not.toContain(file);
     expect(second).toContain(file);
+  }
+  for (const file of binarySmokeTests) {
+    expect(first).toContain(file);
+    expect(second).not.toContain(file);
   }
 });
 

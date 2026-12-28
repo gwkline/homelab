@@ -38,14 +38,17 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `knowledge-db` (`username`, `password`, `databaseUrl`) | agents | `knowledge-db` → `username`, `password` | knowledge-ingest, knowledge-retrieval | Same item as `pg-primary-knowledge-owner` |
 | `pg-primary-knowledge-owner` (basic-auth) | database | `knowledge-db` → `username`, `password` | CNPG managed role `knowledge_owner`, `pg-backup` CronJob (pg_dump) | CNPG applies a changed password to the role; restart the knowledge Deployments after rotating. The backup CronJob reads it fresh on each run |
 | `pg-backup-b2` (`keyID`, `appKey`) | database | `pg-backup-b2` → `keyID`, `appKey` | `pg-primary` CNPG Barman Cloud WAL archiving and base backups | B2 application key scoped to `gwkline-homelab-pg-pitr` |
-| `knowledge-api-token` (`token`) | agents, sandbox | `knowledge-api-token` → `token` | knowledge services | Admin bearer: every knowledge route, including ingest (`openssl rand -base64 32`) |
+| `knowledge-api-token` (`token`) | agents, sandbox | `knowledge-api-token` → `token` | knowledge services; Write-like-Gavin in agents | Admin bearer: every knowledge route, including ingest (`openssl rand -base64 32`) |
+| `write-like-gavin-token` (`token`) | agents | `write-like-gavin-token` → `token` | Write-like-Gavin | Dedicated bearer for the internal rewrite endpoint; grants access to cited style excerpts. Do not share with other principals |
 | `knowledge-search-token` (`token`) | agents | `knowledge-search-token` → `token` | knowledge-retrieval and Console (optional) | Corpus-scoped bearer for search, source listing, GitHub source sync and job lookup; no raw ingest or version publishing (`openssl rand -base64 32`). Restart knowledge-retrieval and Console after creating or rotating |
 | `panel-auth` (`users`, `tokens`) | agents | `panel-auth` → `users`, `tokens` | retired Panel; retained pending manual live cutover | Preserve the existing Secret during source retirement. Do not remove it until operators verify no external caller still depends on it. |
 | `console-auth` (`users`) | agents | `console-auth` → `users` | console and console-actions (optional mounts; identity checks deny access without it) | `name=tailscale-login` pairs for Console access. The executor also requires its separate action allowlist for writes; independent of the retained Panel credentials |
 | `console-tool-auth` (`tokens`) | agents | `console-tool-auth` → `tokens` | console only (optional projection) | Newline-separated `name=token` pairs for agent tools. Use distinct random tokens, not Console action or retired Panel credentials. File changes are read on each request. |
+| `console-training` (`database-url`) | agents | `console-training` → `database-url` (opt-in) | console only | Dedicated aggregate-only login until release is explicitly approved. |
+| `console-training-release` (`token`) | agents | `console-training-release` → `token` (opt-in) | console only | Bearer credential for the approved email release controller only. |
 | `cloudbeaver-admin` (`username`, `password`) | agents | `cloudbeaver-admin` → `username`, `password` | none — **orphaned**: CloudBeaver was removed; no consumer syncs this Secret | Seeds the admin of an empty workspace only; delete or archive the vault item when convenient |
 | `grafana-admin` (`admin-password`) | agents | `grafana-admin` → `password` | none — **orphaned**: Grafana was removed; no consumer syncs this Secret | Delete or archive the vault item when convenient |
-| `grafana-ntfy` (`url`) | agents | `grafana-ntfy` → `url` | none — **orphaned** as a Kubernetes Secret: Grafana was removed; only the planned Photos host consumer remains (row below) | `https://ntfy.sh/<topic>`; the topic name is the credential |
+| `grafana-ntfy` (`url`) | agents | `grafana-ntfy` → `url` | `work-ssd-headroom` CronJob | Existing HTTPS notification destination; the topic is a credential. Do not print it, change destinations, or recreate the Secret during monitor adoption. |
 | `grafana-ntfy` (`url`) | agents → media host (planned) | Existing ESO target `grafana-ntfy` → `url` via approved host credential delivery | Optional Photos disk monitor, systemd credential `notify-url` | Inactive until a protected delivery path exists. No API permissions for the monitor. Refresh host credential on rotation. Now the item's only prospective consumer |
 | `operator-oauth` (`client_id`, `client_secret`) | tailscale | `tailscale-operator-oauth` → `client_id`, `client_secret` | tailscale-operator | OAuth client created with `tag:k8s-operator`; rotation in `deploy/tailscale/README.md` |
 | `executor-pat` (`token`) | agents | `executor-pat` → `credential` | Executor MCP consumers: hermes Mac clients, the email-triage CronJob, homelab agent tooling | Org-scoped Executor personal access token (Bearer on `https://executor.<tailnet>/mcp`). Rotate only from the dashboard (Account settings → Tokens) then update the vault item; ESO picks it up on the next sync |
@@ -74,8 +77,14 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `pvc-backup-b2` (`keyID`, `appKey`) | email-agent | Deliver from `backblaze-b2` or a bucket-scoped key restricted to the classifier repository prefix | Refresh the Secret after rotating the key. The shared External Secrets store does not serve this namespace |
 | `pvc-backup-restic` (`password`) | email-agent | Deliver from `restic-nas-password` or store a separate repository password in 1Password and deliver it through the same protected path | Must match the initialized classifier repository. Do not put values in command arguments or Git |
 | `onepassword-service-account` (`token`) | external-secrets | `node tools/host-ops/src/onepassword-sa-main.ts` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
-| `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only work mount; no personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
+| `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only desktop work mount; no agent-1 or personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
 | `executor-auth` (`api-key`, `encryption-key`) | agents | `npm exec -- executor-auth-secret` (one-time, idempotent-guarded; plain `kubectl create`, no last-applied annotation) | Headless key material supplied at boot, never saved by the app: EXECUTOR_ENCRYPTION_KEY encrypts stored OAuth credentials on the /app/data PVC — never rotate in place, a new key makes stored credentials undecryptable. MCP consumer auth is separate (browser OAuth or a dashboard-minted personal access token). If migrated to 1Password, item values must match exactly (ESO's first sync would overwrite the Secret) |
+
+## Host-only k3s snapshot credentials
+
+| File | Source | Consumer |
+| --- | --- | --- |
+| `/etc/rancher/k3s/config.yaml.d/20-etcd-s3.yaml` (root-owned, `0600`) | `pg-backup-b2` → `keyID` as `etcd-s3-access-key` and `appKey` as `etcd-s3-secret-key`; also set `etcd-s3: true` | k3s server etcd snapshot upload; provision and rotate [on each control-plane node](runbook-server-cluster.md#off-site-etcd-snapshots), outside Git and Kubernetes |
 
 ## Host-only Work VM backup files
 
@@ -108,8 +117,6 @@ Not credentials anyone holds; each controller recreates its own on a rebuild.
 | `webhook-certs` | cosign-system | policy-controller |
 | `operator`, `ts-*` | tailscale | Tailscale operator (node state per proxy) |
 | `sh.helm.release.v1.*` | cosign-system, tailscale | Helm release records |
-| `work-docker-watch-token` | agents | Kubernetes ServiceAccount token controller; `work-docker-watch` can only get named `work/work-t3code-0` metadata. Used only by the host source-set refresher, never mounted in work or the guest |
-| `work-docker-desktop-watch-token` | agents | Kubernetes ServiceAccount token controller; `work-docker-desktop-watch` can only get named `work/work-t3code-desktop-0` metadata. Used only by the desktop host source-set refresher, never mounted in work or the guest |
 
 ## Not Kubernetes Secrets
 
@@ -120,7 +127,7 @@ Not credentials anyone holds; each controller recreates its own on a rebuild.
 | t3code opencode `auth.json` | t3code PVC, entered in a session | User-held; never synced |
 | CLI logins (Claude, Codex) | hermes and t3code PVC homes | Survive rollouts, lost with the PVC |
 
-Out of scope: CI's per-run `GITHUB_TOKEN` and ordinary projected Kubernetes ServiceAccount tokens. The long-lived host-only Docker metadata credential is listed above.
+Out of scope: CI's per-run `GITHUB_TOKEN`, ordinary projected Kubernetes ServiceAccount tokens, and the short-lived [host-only Docker watcher tokens](../deploy/work-docker-vm/README.md#watcher-token-rotation).
 
 ## Re-verify
 

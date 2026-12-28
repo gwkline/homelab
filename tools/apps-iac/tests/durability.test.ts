@@ -1,7 +1,5 @@
-import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { ProcessLive } from "@homelab/process/live";
-import { Effect, Layer } from "effect";
+import { Effect } from "effect";
 
 import {
   disruptionBudgetViolations,
@@ -10,6 +8,7 @@ import {
 } from "../src/durability.ts";
 import type { KubeObject } from "../src/objects.ts";
 import { renderApps } from "../src/stack.ts";
+import { RenderFixtures } from "./kustomize-cache.ts";
 
 const deployment = (pod: object = {}, replicas?: number): KubeObject => ({
   apiVersion: "apps/v1",
@@ -192,7 +191,7 @@ it("counts CNPG pooler instances for budgets selecting operator-created pods", (
   ]);
 });
 
-it.effect(
+it.live(
   "checks HA invariants on the full Alchemy stack, including deployer targets and extras",
   () =>
     Effect.gen(function* checkRenderedStack() {
@@ -214,8 +213,6 @@ it.effect(
         },
       };
       expect(disruptionBudgetViolations([...objects, coreDns])).toEqual([]);
-    }).pipe(
-      Effect.provide(Layer.provideMerge(ProcessLive, NodeServices.layer))
-    ),
+    }).pipe(Effect.provide(RenderFixtures)),
   60_000
 );

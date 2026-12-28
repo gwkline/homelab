@@ -453,9 +453,9 @@ it.live(
 it.each([
   ["1/2", 7],
   ["1/2", 0],
-  ["2/2", 0],
+  ["2/2", 7],
 ] as const)(
-  "workspace shard %s builds both bundles before Vitest (build exit %i)",
+  "workspace shard %s builds bundles only if it runs the smoke suites (build exit %i)",
   { timeout: 30_000 },
   (shard, exitCode) => {
     const cwd = mkdtempSync(path.join(tmpdir(), "ci-workspaces-shard-"));
@@ -487,20 +487,35 @@ it.each([
         },
       }
     );
-    expect(child.status).toBe(exitCode);
+    const builds = shard === "1/2";
+    const expectedExit = builds ? exitCode : 0;
+    expect(child.status).toBe(expectedExit);
     expect(child.stderr).toBe(
-      exitCode === 0 ? `err: exec -- vitest run --shard=${shard}\n` : ""
+      expectedExit === 0
+        ? `err: exec -- vitest run --no-isolate --shard=${shard}\n`
+        : ""
     );
     expect(
       child.stdout.split("\n").filter((line) => line.startsWith("> npm "))
-    ).toStrictEqual([
-      "> npm run build -w apps/knowledge",
-      "> npm run build -w apps/knowledge-embedder",
-    ]);
-    expect(child.stdout).toMatch(/^err: run build -w apps\/knowledge$/mu);
-    if (exitCode === 0) {
+    ).toStrictEqual(
+      builds
+        ? [
+            "> npm run build -w apps/knowledge",
+            "> npm run build -w apps/knowledge-embedder",
+          ]
+        : []
+    );
+    if (builds) {
+      expect(child.stdout).toMatch(/^err: run build -w apps\/knowledge$/mu);
+    } else {
+      expect(child.stdout).not.toMatch(/run build/u);
+    }
+    if (expectedExit === 0) {
       expect(child.stdout).toMatch(
-        new RegExp(`^out: exec -- vitest run --shard=${shard}$`, "mu")
+        new RegExp(
+          `^out: exec -- vitest run --no-isolate --shard=${shard}$`,
+          "mu"
+        )
       );
     } else {
       expect(child.stdout).not.toMatch(/vitest/u);
@@ -530,6 +545,18 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
     expect(selectFixtureSuites(["deploy/tailscale/base/acl.yaml"])).toBe(
       "deploy/policies,deploy/tailscale,tools/apps-iac"
     );
+    expect(
+      selectFixtureSuites([
+        "tools/t3code/src/cli.ts",
+        "packages/domain/src/index.ts",
+      ])
+    ).toBe("apps/shared,deploy/policies,render,tools/apps-iac,tools/t3code");
+    expect(
+      selectFixtureSuites([
+        "tools/t3code/src/cli.ts",
+        "packages/domain/src/scheduling.ts",
+      ])
+    ).toBe("apps/shared,deploy/policies,render,tools/apps-iac,tools/t3code");
     for (const paths of [
       null,
       [".github/workflows/ci.yaml"],
@@ -540,7 +567,7 @@ it.live("TypeScript fixture suites follow what each one reads", () =>
       ["tools/fetch-pinned/src/main.ts"],
       ["packages/unknown/src/index.ts"],
       // A fixture input that no suite lists.
-      ["tools/t3code/src/cli.ts", "packages/domain/src/index.ts"],
+      ["tools/t3code/src/cli.ts", "scripts/ci/vitest-sequencer.ts"],
     ]) {
       expect(selectFixtureSuites(paths)).toBe("all");
     }

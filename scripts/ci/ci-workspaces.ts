@@ -199,6 +199,7 @@ export const homeRenderBases = [
   "tailscale",
   "victoriametrics",
   "work-docker-vm",
+  "work-ssd-headroom",
   "work-t3code",
   "work-t3code-desktop",
 ].map((app) => `deploy/${app}/base`);
@@ -288,12 +289,16 @@ const manifestDriftInputs = [
   "tailscale",
   "victoriametrics",
   "work-docker-vm",
+  "work-ssd-headroom",
   "work-t3code",
   "work-t3code-desktop",
+  "write-like-gavin",
 ].flatMap((base) => [`deploy/${base}/base`, `deploy/${base}/manifests.ts`]);
 const consumers: readonly (readonly [string, readonly string[]])[] = [
   ["deploy/console", [consoleWorkspace, "packages/k8s"]],
+  ["deploy/longhorn", ["scripts/ci", "tools/host-ops"]],
   ["models/email-classifier/fetch", ["apps/email-triage"]],
+  ["apps/knowledge/server", ["apps/write-like-gavin"]],
   ...manifestDriftInputs.map((input) => [input, ["scripts/ci"]] as const),
   ...["deploy/postgres/base", "deploy/postgres/manifests.ts"].map(
     (input) => [input, ["scripts/ci", "tools/apps-iac"]] as const
@@ -661,6 +666,8 @@ const e2eInputs = [
       "deploy/components/labels",
       "deploy/eso",
       "deploy/cnpg",
+      "deploy/cert-manager",
+      "deploy/plugin-barman-cloud",
       "deploy/image-policy",
       "deploy/operator-policies",
       "deploy/policies",
@@ -823,6 +830,9 @@ const captureNpm = Effect.fnUntraced(function* captureNpm(
   );
 }, Effect.scoped);
 
+// Most of an isolated run is re-importing effect for each file.
+const vitestRun = ["exec", "--", "vitest", "run", "--no-isolate"];
+
 const testBundleBuilds = [
   ["run", "build", "-w", "apps/knowledge"],
   ["run", "build", "-w", "apps/knowledge-embedder"],
@@ -877,8 +887,10 @@ const runFullTests = Effect.fnUntraced(function* runFullTests(
       message: "Invalid CI_VITEST_SHARD",
     });
   }
-  yield* buildTestBundles(options);
-  yield* npm(options, "exec", "--", "vitest", "run", `--shard=${shard}`);
+  if (shard === "1/2") {
+    yield* buildTestBundles(options);
+  }
+  yield* npm(options, ...vitestRun, `--shard=${shard}`);
 });
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));
@@ -957,7 +969,7 @@ const runScoped = Effect.fnUntraced(function* runScoped(
     yield* npm(options, "test", ...native);
   }
   if (projects.length > 0) {
-    yield* npm(options, "exec", "--", "vitest", "run", ...projects);
+    yield* npm(options, ...vitestRun, ...projects);
   }
 });
 

@@ -25,7 +25,7 @@ From bare machines to Ready k3s nodes, plus the one-time external accounts. The 
 
 1. Flash `ubuntu-24.04.x-live-server-amd64.iso` with [balenaEtcher](https://etcher.balena.io/) or `dd`.
 2. Installer: Ubuntu Server (no extras), DHCP, **use entire disk** with the default LVM layout (bootstrap grows the root volume to fill it), user `<user>`, hostname `agent-1`, `agent-2`, …, **[x] Install OpenSSH server**, no snaps.
-3. Reboot and reserve each host's LAN IP in DHCP. Set `ip` (server 1), `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. Keep `cni-ip` unchanged. For a standalone server without HA addresses, repeat its reserved LAN IP in the remaining fields; do not pick unused-looking addresses on a live LAN.
+3. Reboot and reserve each host's LAN IP in DHCP. Set `ip` (server 1), `server-2`, `server-3`, and `api-vip` in `clusters/home/node/node.yaml` before applying the core set. For a standalone server without HA addresses, repeat its reserved LAN IP in the remaining fields; do not pick unused-looking addresses on a live LAN.
 
 Headless physical hosts also need `nomodeset`, or a reboot without a monitor can hang:
 
@@ -116,15 +116,58 @@ export KUBECONFIG=~/kubeconfig-homelab
 kubectl get nodes
 ```
 
-Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to the LAN; that name targets one server, not the HA address. Bootstrap writes the tailnet SANs and optional LAN VIP to `/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml` on each server. Never add `insecure-skip-tls-verify`. If a SAN is missing, check the host's drop-in and repeat bootstrap with the correct VIP and original init/join invocation.
+Use `<server>.<tailnet>.ts.net` instead of the VIP only when there's no route to the LAN; that name targets one server, not the HA address. Bootstrap writes the tailnet DNS and IP SANs and optional LAN VIP to `/etc/rancher/k3s/config.yaml.d/10-tailnet.yaml` on each server. If the tailnet IP is missing from the serving certificate, check the host's drop-in and have the operator add the missing `tls-san` entry and verify the renewed certificate during an approved k3s maintenance window. Keep the cluster CA in the kubeconfig, remove any `insecure-skip-tls-verify` setting, and verify through the intended endpoint with `kubectl --kubeconfig ~/kubeconfig-homelab get --raw=/readyz`.
+
+Keep kubectl on the same major version and within one minor of the server. If kubectl is too old, run `brew upgrade kubernetes-cli` or install a matching release from [dl.k8s.io](https://dl.k8s.io/). If it is too new, install a matching release instead of upgrading. This local check looks for a configured CA and checks client skew against the [repo's k3s pin](../tools/host-ops/src/versions.ts). Use `--server-version` if the deployed version differs. It does not connect to the API or verify the certificate.
+
+```sh
+node tools/host-ops/src/admin-hygiene-main.ts --kubeconfig ~/kubeconfig-homelab
+```
+
+For an opt-in, read-only check of verified API access off LAN, see [Remote API access](remote-api-access.md). LAN VIP verification alone does not prove off-LAN access survives a server failure.
+
+## Gate the one-to-three transition
+
+`quorum-gate` reads files you supply and `clusters/home/node/node.yaml`, and prints the phase, reasons, next human step, forbidden actions, read-only checks and rollback. It never contacts a host or runs bootstrap, so its verdict is only as good as the evidence. Run `preflight` before every step that changes a server, and `postflight` after the second join. After that join, `preflight` only warns about the VIP, failover and DNS results, because Keepalived, CoreDNS HA and the failover drill produce them; `postflight` requires all three. Do not start the drill while `VIP_NOT_SERVING` is shown. Exit 0 passes, 3 blocks, 1 means unreadable input and 2 wrong usage.
+
+```sh
+node tools/host-ops/src/quorum-gate-main.ts preflight --fixture tools/host-ops/fixtures/quorum-gate/standalone-baseline.json --now 2026-07-01T13:00:00Z
+node tools/host-ops/src/quorum-gate-main.ts postflight --fixture tools/host-ops/fixtures/quorum-gate/healthy-three.json --node-config tools/host-ops/fixtures/quorum-gate/node-ha.yaml --now 2026-07-01T13:00:00Z
+```
+
+For real hardware, keep `--inventory`, `--observed` and `--evidence` JSON files outside Git. The first two use the fleet inventory field names (logical IDs; extra fields are ignored). Copy the shape of the `evidence` section in [healthy-three.json](../tools/host-ops/fixtures/quorum-gate/healthy-three.json); unknown fields there are rejected. Record `"unknown"` or `"untested"` for anything not checked. Never put a token or key in a file, and do not read key files to fill one in. The report shows logical IDs only, no addresses or identities.
+
+| Evidence | Collect read-only, on an approved session |
+| --- | --- |
+| Datastore | `sudo test -f /var/lib/rancher/k3s/server/db/state.db`, `sudo test -d /var/lib/rancher/k3s/server/db/etcd/member`, and whether `datastore-endpoint` is configured. Node count and roles prove nothing. |
+| Server | `k3s --version`, `sudo k3s secrets-encrypt status`, critical flags (including the Helm and cloud controller switches, egress selector mode and embedded registry) from `/etc/rancher/k3s/` and the unit, certificate SANs. `identityRef` and `clusterCaRef` are private aliases you assign after comparing host and public CA identity. |
+| Hardware | Always-on approval, wired NIC and reservation, independent boot, SSD suitability and measured etcd WAL fsync p99 (10 ms or less, the [etcd guidance](https://etcd.io/docs/v3.5/faq/#what-does-the-etcd-warning-apply-entries-took-too-long-mean)) under representative load. |
+| Membership | `etcdctl member list` and `endpoint health --cluster` with `--command-timeout=5s` ([Verify HA](#verify-ha)), including learners. |
+| Network | Reserved addresses, VIP excluded from DHCP and unused, same segment with VRRP allowed, `kubernetes` EndpointSlice addresses, the applied CIDRs of every `homelab.gwkline.io/kube-api-egress=true` policy (one list per policy), VIP holder and `/readyz`. |
+| DNS | Ready CoreDNS replicas and the number of hosts they run on. |
+| Recovery | Verified, protected off-host backup of datastore, server token, encryption config, k3s config and unit; a passed restore rehearsal; separate workload volume protection. |
+| Remote fallback | A passed off-LAN API test ([#975](https://github.com/gwkline/homelab/issues/975)). A working LAN VIP is not this test, and a VIP that answers for one server is not HA. |
+
+There are two valid paths. If either new host is not ready, **retain one server** and add approved hosts as workers only; it stays a single point of failure, and repeated addresses in `node.yaml` are fine. Otherwise **prepare both new servers before touching the first**: recovery evidence, conversion if the datastore is SQLite, verification of the first member, then the two joins one at a time in one attended window, then `postflight`. An intermittent desktop stays a worker. Never settle on two voters or add a fourth.
+
+| Stage | Rollback or recovery |
+| --- | --- |
+| SQLite, before conversion | Make no change. |
+| Converted, no join yet | Stop k3s and restore the complete pre-migration data, configuration and unit; later writes are lost. |
+| One member after a failed join | Keep the first server serving, start no other join, fix the candidate. |
+| Two members | Both are needed for quorum. Keep both online and finish the third join; escalate if it cannot be fixed, without removing a member. |
+| Three members, one down | Restore it before any other disruption. |
+| Quorum lost | Bring stopped members back; only if they cannot return, follow [Recover lost quorum](#recover-lost-quorum). |
+
+After any join, never restore the old SQLite copy, replay `--cluster-init`, or remove members or reset automatically.
 
 ## Migrate an existing SQLite server
 
 1. Reserve distinct addresses for the three servers and VIP. Commit and apply the updated API policies with `KUBECONFIG=~/kubeconfig-homelab kubectl apply -k clusters/home` before additional servers become API endpoints. Do not change the first server's identity, k3s version, or data directory during the conversion. Check the secrets-encryption prerequisites below first.
 2. Schedule downtime. Stop `k3s`; take a consistent, protected off-host copy of `/var/lib/rancher/k3s/server` (including SQLite, the token and encryption state), `/etc/rancher/k3s`, and the k3s systemd unit and environment. Back up workload volumes separately. Verify the copy before restarting. If conversion fails before any servers join, stop k3s and restore the complete pre-migration data and configuration, including the old unit without `--cluster-init`. Restoring it later would discard post-backup changes.
 3. On the existing server run `K3S_API_VIP=<api-vip> ./bootstrap/bootstrap.sh server`. The installer's `--cluster-init` restarts k3s and converts existing SQLite data to embedded etcd in place. Verify the API and existing objects before proceeding, and create an on-demand snapshot with `sudo k3s etcd-snapshot save --name pre-ha-join`.
-4. Join servers 2 and 3 using the first server's LAN IP, set up Keepalived on all three, then join the worker through the VIP. If the worker is already enrolled, re-run its bootstrap against the VIP without deleting its node or data. Test failover before switching operator kubeconfigs.
-5. Apply [CoreDNS HA](#apply-coredns-ha) and run [HA verification](#verify-ha). The scheduled compressed etcd snapshots are written locally four times a day, retaining eight scheduled snapshots per server. Keep verified off-host copies with the corresponding server token; snapshots do not protect local PVC data.
+4. Run the [preflight](#gate-the-one-to-three-transition), then join servers 2 and 3 one at a time in the same attended window using the first server's LAN IP, set up Keepalived on all three, then join the worker through the VIP. If the worker is already enrolled, re-run its bootstrap against the VIP without deleting its node or data. Test failover before switching operator kubeconfigs.
+5. Apply [CoreDNS HA](#apply-coredns-ha) and run [HA verification](#verify-ha). Enable [off-site etcd snapshots](#off-site-etcd-snapshots) separately; snapshots do not protect local PVC data.
 
 ### Apply CoreDNS HA
 
@@ -169,20 +212,21 @@ Expect two Ready replicas, preferably on distinct hosts, and a PDB with minimum 
 
 Then continue with [rebuild-runbook.md](rebuild-runbook.md) section 3.2; 3.1 is the bootstrap above.
 
-## Upgrading pinned k3s / Tailscale
+## Upgrading pinned Tailscale
+
+k3s upgrades and rollback are in [k3s-upgrade-runbook.md](k3s-upgrade-runbook.md).
 
 Deliberate, never automatic. Version and installer sha256 always change together.
 
-1. Hash the installers at the new immutable tags:
+1. Hash the installer at the new immutable tag:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/k3s-io/k3s/<new-tag>/install.sh | sha256sum
    curl -fsSL https://raw.githubusercontent.com/tailscale/tailscale/v<new>/scripts/installer.sh | sha256sum
    ```
 
-2. Update `K3S_VERSION` + `K3S_INSTALLER_SHA256` and/or `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `tools/host-ops/src/versions.ts` (env overrides allow upgrading a node before the repo change lands).
-3. Take and copy an etcd snapshot before the upgrade. Upgrade one server at a time using its original init/join invocation and `K3S_API_VIP`; ensure two peers stay online and check node readiness and etcd health before each next server. Then upgrade the agent against the VIP; check `k3s --version` and `tailscale version`.
-4. Run `node tools/host-ops/src/rebuild-check-main.ts`.
+2. Update `TAILSCALE_VERSION` + `TAILSCALE_INSTALLER_SHA256` in `tools/host-ops/src/versions.ts` (env overrides allow upgrading a node before the repo change lands).
+3. Bootstrap also installs the pinned k3s, so clear any [k3s drift](k3s-upgrade-runbook.md#cadence) first, and take and copy an etcd snapshot.
+4. Re-run `bootstrap/bootstrap.sh` on each node, one at a time, with its original role and `K3S_API_VIP`; ensure two peers stay online and check node readiness and etcd health before each next server. Then check `tailscale version`. A server without `--cluster-init` history (SQLite) is converted to embedded etcd by this, so read [the migration steps](#migrate-an-existing-sqlite-server) first.
 
 ## Secrets encryption and the audit log
 
@@ -202,6 +246,41 @@ Rotate the key later with the last three commands. The key is in `/var/lib/ranch
 
 API audit events go to `/var/lib/rancher/k3s/server/logs/audit.log`, rotated at 100 MB, keeping 10 files or 30 days. `bootstrap/audit-policy.yaml` logs metadata for every request and full bodies for RBAC writes. It never logs Secret or ConfigMap bodies.
 
+## Off-site etcd snapshots
+
+k3s writes compressed snapshots every six hours and keeps eight scheduled snapshots per server locally. B2 upload is opt-in. It shares the [private PostgreSQL PITR bucket](runbook-postgres-pitr.md#before-enabling) under the `etcd-snapshots/` prefix, with retention of 28 scheduled snapshots across the cluster, not per server. Keep a protected off-host copy of the corresponding k3s server token; a snapshot alone cannot restore onto a new host.
+
+1. Confirm embedded etcd and secrets encryption are enabled. Provision the bucket-scoped `pg-backup-b2` key in 1Password if not already present; it needs to list, read, write and delete objects.
+2. On each control-plane node, one at a time, install the updated non-secret drop-in from the repository root:
+
+   ```sh
+   sudo install -o root -g root -m 0600 bootstrap/k3s-server-config.yaml /etc/rancher/k3s/config.yaml.d/05-server.yaml
+   ```
+
+   Create `/etc/rancher/k3s/config.yaml.d/20-etcd-s3.yaml` as root-owned and run `sudo chmod 0600 /etc/rancher/k3s/config.yaml.d/20-etcd-s3.yaml` before entering values in a protected editor. Set `etcd-s3: true`, `etcd-s3-access-key` to `keyID`, and `etcd-s3-secret-key` to `appKey`. Keep the file off agents and out of Git, and do not put keys in shell commands.
+
+3. Run `sudo systemctl restart k3s` and wait for the node to be Ready and [etcd healthy](#verify-ha) before moving to the next server. On each server, verify a manual upload:
+
+   ```sh
+   sudo k3s etcd-snapshot save --name manual-b2-check
+   sudo k3s etcd-snapshot ls
+   ```
+
+   Look for the `s3://` entry for the manual snapshot, not just the local entry. After the next six-hour schedule, verify a scheduled snapshot from each server appears in the same prefix.
+
+### Rehearse a B2 restore in a VM
+
+Use a disposable VM isolated from the live cluster and production services, allowing B2 access for the download. With k3s stopped, use the same k3s version, copy the `etcd-s3-*` settings and `secrets-encryption: true` from `05-server.yaml` into the VM's k3s config, and provision the same root-only `20-etcd-s3.yaml` drop-in. Do not carry over live join or network settings.
+
+Set `token` to the original k3s server token in a root-owned `0600` k3s config drop-in. Set `snapshot_name` to the exact B2 filename from the snapshot list (not the `s3://` URL or prefix):
+
+```sh
+snapshot_name='replace-with-the-B2-snapshot-filename'
+sudo k3s server --cluster-reset --etcd-s3 --cluster-reset-restore-path="$snapshot_name"
+```
+
+Wait for the reset to succeed. Remove the VM's credential drop-in before starting k3s normally without reset flags, so the drill cannot upload to or prune the production prefix. Verify API readiness and representative restored objects without exposing Secret values. Record the snapshot time, elapsed time and result in the [drill log](rebuild-runbook.md#5-drill-log), then destroy the VM.
+
 ## When a node dies
 
 - **Agent node:** reinstall Ubuntu (step 2), then `./bootstrap/bootstrap.sh agent <api-vip>` with the same token.
@@ -219,7 +298,7 @@ sudo k3s server --cluster-reset
 sudo systemctl start k3s
 ```
 
-This reconstitutes membership around the surviving datastore. If that data is unusable, use `sudo k3s server --cluster-reset --cluster-reset-restore-path=<snapshot-path>` instead, with the matching server token in k3s configuration (or a protected token file) before invoking restore; recovery loses writes after the snapshot. Wait for the reset command to exit successfully before starting the unit normally, without reset flags. Confirm readiness and one healthy etcd member, then move aside the stale `/var/lib/rancher/k3s/server/db` on each fenced peer while stopped and join them one at a time. See the [k3s snapshot restore procedure](https://docs.k3s.io/cli/etcd-snapshot#restoring-snapshots) before making changes.
+This reconstitutes membership around the surviving datastore. If that data is unusable, use `sudo k3s server --cluster-reset --etcd-s3=false --cluster-reset-restore-path="$snapshot_path"` instead, setting `snapshot_path` to the absolute path of the local snapshot and providing the matching server token in k3s configuration (or via a protected token file) before invoking restore. Recovery loses writes after the snapshot. Wait for the reset command to exit successfully before starting the unit normally, without reset flags. Confirm readiness and one healthy etcd member, then move aside the stale `/var/lib/rancher/k3s/server/db` on each fenced peer while stopped and join them one at a time. See the [k3s snapshot restore procedure](https://docs.k3s.io/cli/etcd-snapshot#restoring-snapshots) before making changes.
 
 ### Measure failover on an existing cluster
 

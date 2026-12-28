@@ -305,6 +305,7 @@ export const manifests = {
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -318,6 +319,10 @@ export const manifests = {
                     mountPath: "/secrets-github",
                     name: "github-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "tmp",
                   },
                   {
                     mountPath: "/tmp/git-cache",
@@ -361,6 +366,13 @@ export const manifests = {
                   ],
                   secretName: "github-token",
                 },
+              },
+              {
+                emptyDir: {
+                  medium: "Memory",
+                  sizeLimit: "64Mi",
+                },
+                name: "tmp",
               },
               {
                 emptyDir: {
@@ -487,6 +499,7 @@ export const manifests = {
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -500,6 +513,10 @@ export const manifests = {
                     mountPath: "/secrets-search",
                     name: "knowledge-search-token",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "tmp",
                   },
                 ],
               },
@@ -556,6 +573,13 @@ export const manifests = {
                   optional: true,
                   secretName: "knowledge-search-token",
                 },
+              },
+              {
+                emptyDir: {
+                  medium: "Memory",
+                  sizeLimit: "64Mi",
+                },
+                name: "tmp",
               },
             ],
           },

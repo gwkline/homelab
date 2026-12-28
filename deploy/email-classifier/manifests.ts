@@ -82,6 +82,7 @@ export const manifests = {
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -98,6 +99,10 @@ export const manifests = {
                     mountPath: "/app",
                     name: "api-code",
                     readOnly: true,
+                  },
+                  {
+                    mountPath: "/tmp",
+                    name: "api-tmp",
                   },
                 ],
                 workingDir: "/app",
@@ -167,6 +172,7 @@ export const manifests = {
                   capabilities: {
                     drop: ["ALL"],
                   },
+                  readOnlyRootFilesystem: true,
                   runAsNonRoot: true,
                   runAsUser: 1000,
                 },
@@ -178,6 +184,12 @@ export const manifests = {
                   },
                   periodSeconds: 10,
                 },
+                volumeMounts: [
+                  {
+                    mountPath: "/tmp",
+                    name: "gateway-tmp",
+                  },
+                ],
               },
             ],
             securityContext: {
@@ -204,6 +216,19 @@ export const manifests = {
                   name: "email-classifier-api",
                 },
                 name: "api-code",
+              },
+              {
+                emptyDir: {
+                  sizeLimit: "256Mi",
+                },
+                name: "api-tmp",
+              },
+              {
+                emptyDir: {
+                  medium: "Memory",
+                  sizeLimit: "64Mi",
+                },
+                name: "gateway-tmp",
               },
             ],
           },

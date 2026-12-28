@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: write-like-gavin
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: write-like-gavin
+  template:
+    metadata:
+      labels:
+        app: write-like-gavin
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - env:
+            - name: CHAT_MODEL_NAME
+              value: qwen3:8b
+            - name: KNOWLEDGE_API_TOKEN_FILE
+              value: /secrets/knowledge/token
+            - name: WRITE_LIKE_GAVIN_TOKEN_FILE
+              value: /secrets/rewrite/token
+          image: ghcr.io/gwkline/homelab/write-like-gavin:latest
+          imagePullPolicy: Always
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          name: write-like-gavin
+          ports:
+            - containerPort: 3000
+              name: http
+          readinessProbe:
+            timeoutSeconds: 3
+            httpGet:
+              path: /readyz
+              port: http
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - mountPath: /secrets/knowledge
+              name: knowledge-token
+              readOnly: true
+            - mountPath: /secrets/rewrite
+              name: rewrite-token
+              readOnly: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: knowledge-token
+          secret:
+            secretName: knowledge-api-token
+        - name: rewrite-token
+          secret:
+            secretName: write-like-gavin-token

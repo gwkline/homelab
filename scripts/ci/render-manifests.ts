@@ -43,8 +43,10 @@ import {
 } from "../../deploy/tailscale/manifests.ts";
 import { manifests as victoriaMetrics } from "../../deploy/victoriametrics/manifests.ts";
 import { manifests as workDockerVm } from "../../deploy/work-docker-vm/manifests.ts";
+import { manifests as workSsdHeadroom } from "../../deploy/work-ssd-headroom/manifests.ts";
 import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
 import { manifests as workT3code } from "../../deploy/work-t3code/manifests.ts";
+import { manifests as writeLikeGavin } from "../../deploy/write-like-gavin/manifests.ts";
 import { isMain, setExitCode } from "./gate-cli.ts";
 import { ManifestDocuments } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
@@ -77,8 +79,10 @@ export const bases = {
   tailscale,
   victoriametrics: victoriaMetrics,
   "work-docker-vm": workDockerVm,
+  "work-ssd-headroom": workSsdHeadroom,
   "work-t3code": workT3code,
   "work-t3code-desktop": workT3codeDesktop,
+  "write-like-gavin": writeLikeGavin,
 } satisfies Readonly<Record<string, ManifestBundle>>;
 
 const postgresPassthrough = [

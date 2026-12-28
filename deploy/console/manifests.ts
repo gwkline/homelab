@@ -1435,6 +1435,26 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                       "http://email-classifier.email-agent.svc.cluster.local",
                   },
                   {
+                    name: "CONSOLE_TRAINING_DATABASE_URL",
+                    valueFrom: {
+                      secretKeyRef: {
+                        key: "database-url",
+                        name: "console-training",
+                        optional: true,
+                      },
+                    },
+                  },
+                  {
+                    name: "CONSOLE_TRAINING_RELEASE_TOKEN",
+                    valueFrom: {
+                      secretKeyRef: {
+                        key: "token",
+                        name: "console-training-release",
+                        optional: true,
+                      },
+                    },
+                  },
+                  {
                     name: "CONSOLE_KNOWLEDGE_API_TOKEN",
                     valueFrom: {
                       secretKeyRef: {
@@ -1455,6 +1475,12 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   {
                     configMapRef: {
                       name: "console-ask-mac",
+                      optional: true,
+                    },
+                  },
+                  {
+                    configMapRef: {
+                      name: "console-training",
                       optional: true,
                     },
                   },

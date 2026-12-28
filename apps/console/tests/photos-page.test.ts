@@ -1,6 +1,7 @@
 import { it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
+import { TestClock } from "effect/testing";
 import { Router } from "effect/ui";
 import { TestHost, TestQuery } from "effect/ui/testing";
 import { afterAll, assert, beforeAll, vi } from "vitest";
@@ -42,8 +43,8 @@ const render = (
       const root = yield* TestHost.mount(PhotosPageLive, {
         route: AppRoute.Photos(search),
       });
-      // The photo list is debounced, so one settle is too early for it.
-      yield* Effect.sleep("400 millis");
+      yield* TestHost.settle;
+      yield* TestClock.adjust("250 millis");
       yield* TestHost.settle;
       return root.text();
     }).pipe(
@@ -62,7 +63,7 @@ const render = (
     );
   });
 
-it.live("groups the timeline by capture day", () =>
+it.effect("groups the timeline by capture day", () =>
   Effect.gen(function* () {
     const text = yield* render({});
     assert.include(text, "Sunday, 20 December 2026");
@@ -72,7 +73,7 @@ it.live("groups the timeline by capture day", () =>
   })
 );
 
-it.live("shows albums, then one album's photos under its name", () =>
+it.effect("shows albums, then one album's photos under its name", () =>
   Effect.gen(function* () {
     const list = yield* render({ search: { view: "albums" } });
     assert.include(list, "Family");
@@ -87,7 +88,7 @@ it.live("shows albums, then one album's photos under its name", () =>
   })
 );
 
-it.live("explains empty results", () =>
+it.effect("explains empty results", () =>
   Effect.gen(function* () {
     assert.include(
       yield* render({ search: { q: "nothing-like-this" } }),
@@ -100,7 +101,7 @@ it.live("explains empty results", () =>
   })
 );
 
-it.live("explains why there is no library to show", () =>
+it.effect("explains why there is no library to show", () =>
   Effect.gen(function* () {
     assert.include(
       yield* render({}, { immich: ImmichLive }),
@@ -117,7 +118,7 @@ it.live("explains why there is no library to show", () =>
   })
 );
 
-it.live("links to Immich only when the link is enabled", () =>
+it.effect("links to Immich only when the link is enabled", () =>
   Effect.gen(function* () {
     assert.notInclude(yield* render({}), "Open Immich");
     assert.include(

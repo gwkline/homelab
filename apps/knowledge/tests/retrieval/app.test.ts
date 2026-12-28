@@ -157,6 +157,8 @@ it("the scoped token cannot publish versions, ingest content, or use unknown rou
 
     for (const [method, path] of [
       ["POST", "/v1/ingest/version"],
+      ["POST", "/v1/backlog"],
+      ["GET", "/v1/backlog"],
       ["POST", "/v1/ingest"],
       ["GET", "/v1/anything-added-later"],
     ] as const) {
@@ -428,12 +430,45 @@ it("the OpenAPI document describes every served route", async () => {
       "/v1/sources/{sourceId}/sync",
       "/v1/sync-jobs/{jobId}",
       "/v1/ingest/version",
+      "/v1/backlog",
       "/healthz",
       "/readyz",
       "/metrics",
     ]) {
       assert.ok(path in doc.paths, path);
     }
+  } finally {
+    await app.dispose();
+  }
+});
+
+it("personal chunks only reach callers that ask for the personal namespace", async () => {
+  const [ops] = documents();
+  assert.ok(ops);
+  const app = harness({
+    store: new MemoryStore({
+      documents: [
+        ops,
+        { ...ops, documentId: "doc-personal", namespace: "personal" },
+      ],
+    }),
+  });
+  const found = async (namespace?: string): Promise<string[]> => {
+    const res = await post(app, "/v1/search", {
+      query: "restart postgres",
+      ...(namespace === undefined ? {} : { namespace }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      results: { documentId: string }[];
+    };
+    return [...new Set(body.results.map((r) => r.documentId))];
+  };
+  try {
+    assert.deepEqual(await found(), ["doc-ops"]);
+    assert.deepEqual(await found("default"), ["doc-ops"]);
+    assert.deepEqual(await found("homelab-docs"), []);
+    assert.deepEqual(await found("personal"), ["doc-personal"]);
   } finally {
     await app.dispose();
   }

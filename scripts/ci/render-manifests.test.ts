@@ -15,7 +15,11 @@ import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { isMap, parseAllDocuments } from "yaml";
 
+import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
+import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
+import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
+import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as longhorn } from "../../deploy/longhorn/manifests.ts";
 import {
   canaryNodeImage,
@@ -23,7 +27,13 @@ import {
   manifests as policies,
 } from "../../deploy/policies/manifests.ts";
 import { manifests as postgres } from "../../deploy/postgres/manifests.ts";
+import { manifests as t3codeDesktop } from "../../deploy/t3code-desktop/manifests.ts";
 import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
+import { manifests as victoriaMetrics } from "../../deploy/victoriametrics/manifests.ts";
+import { manifests as workSsdHeadroom } from "../../deploy/work-ssd-headroom/manifests.ts";
+import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
+import { manifests as workT3code } from "../../deploy/work-t3code/manifests.ts";
+import { publicInternet } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
 import {
   bases,
@@ -34,7 +44,12 @@ import {
 
 it("registers every non-vendored deploy base for drift checks", () => {
   const deployDir = path.join(import.meta.dirname, "../../deploy");
-  const vendored = new Set(["cnpg", "eso"]);
+  const vendored = new Set([
+    "cert-manager",
+    "cnpg",
+    "eso",
+    "plugin-barman-cloud",
+  ]);
   const managed = readdirSync(deployDir, { withFileTypes: true })
     .filter(
       (entry) =>
@@ -46,6 +61,167 @@ it("registers every non-vendored deploy base for drift checks", () => {
     .toSorted();
 
   expect(Object.keys(bases).toSorted()).toStrictEqual(managed);
+});
+
+it("limits the SSD monitor identity to the existing state ConfigMap", () => {
+  const [account, role, binding] = workSsdHeadroom["rbac.yaml"];
+  expect(workSsdHeadroom["rbac.yaml"]).toHaveLength(3);
+  expect(account).toMatchObject({
+    kind: "ServiceAccount",
+    metadata: { name: "work-ssd-headroom", namespace: "agents" },
+  });
+  expect(role).toMatchObject({ kind: "Role", metadata: account?.metadata });
+  expect(role && "rules" in role ? role.rules : undefined).toStrictEqual([
+    {
+      apiGroups: [""],
+      resourceNames: ["work-ssd-headroom-state"],
+      resources: ["configmaps"],
+      verbs: ["get", "patch"],
+    },
+  ]);
+  expect(binding).toMatchObject({
+    kind: "RoleBinding",
+    metadata: account?.metadata,
+    roleRef: {
+      apiGroup: "rbac.authorization.k8s.io",
+      kind: "Role",
+      name: "work-ssd-headroom",
+    },
+    subjects: [
+      {
+        kind: "ServiceAccount",
+        name: "work-ssd-headroom",
+        namespace: "agents",
+      },
+    ],
+  });
+});
+
+it("templates a single bounded and hardened SSD monitor schedule using the existing Secret", () => {
+  const [job] = workSsdHeadroom["cronjob.yaml"];
+  expect(job).toMatchObject({
+    kind: "CronJob",
+    metadata: { name: "work-ssd-headroom", namespace: "agents" },
+    spec: {
+      concurrencyPolicy: "Forbid",
+      schedule: "*/10 * * * *",
+      suspend: true,
+    },
+  });
+  if (!job) {
+    throw new Error("missing SSD monitor job");
+  }
+  expect(job.spec.jobTemplate.spec).toMatchObject({
+    activeDeadlineSeconds: 90,
+    backoffLimit: 0,
+  });
+  expect(job.spec.jobTemplate.spec.template.metadata.labels).toEqual({
+    app: "work-ssd-headroom",
+    "homelab.gwkline.io/ssd-headroom-managed": "true",
+  });
+  expect(job.spec.jobTemplate.spec.template.spec).toStrictEqual({
+    automountServiceAccountToken: true,
+    containers: [
+      {
+        env: [
+          {
+            name: "NOTIFY_URL",
+            valueFrom: { secretKeyRef: { key: "url", name: "grafana-ntfy" } },
+          },
+        ],
+        image:
+          "ghcr.io/gwkline/homelab/work-ssd-headroom@sha256:9866521ceb274330fd640805172261a8bf0648aa67cdfa2c61e187cb87a2fa8b",
+        name: "work-ssd-headroom",
+        resources: {
+          limits: { cpu: "200m", memory: "128Mi" },
+          requests: { cpu: "25m", memory: "48Mi" },
+        },
+        securityContext: {
+          allowPrivilegeEscalation: false,
+          capabilities: { drop: ["ALL"] },
+          readOnlyRootFilesystem: true,
+          runAsNonRoot: true,
+          runAsUser: 1000,
+        },
+      },
+    ],
+    restartPolicy: "Never",
+    securityContext: { seccompProfile: { type: "RuntimeDefault" } },
+    serviceAccountName: "work-ssd-headroom",
+  });
+});
+
+it("limits SSD egress and admits the monitor through the existing VM ingress policy", () => {
+  const [egress] = workSsdHeadroom["netpol.yaml"];
+  expect(egress?.spec).toStrictEqual({
+    egress: [
+      {
+        ports: [
+          { port: 443, protocol: "TCP" },
+          { port: 6443, protocol: "TCP" },
+        ],
+        to: [
+          "10.43.0.1/32",
+          "127.0.0.2/32",
+          "127.0.0.3/32",
+          "127.0.0.4/32",
+          "127.0.0.5/32",
+        ].map((cidr) => ({ ipBlock: { cidr } })),
+      },
+      {
+        ports: [
+          { port: 53, protocol: "UDP" },
+          { port: 53, protocol: "TCP" },
+        ],
+        to: [
+          {
+            namespaceSelector: {
+              matchLabels: { "kubernetes.io/metadata.name": "kube-system" },
+            },
+            podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+          },
+        ],
+      },
+      {
+        ports: [{ port: 8428, protocol: "TCP" }],
+        to: [{ podSelector: { matchLabels: { app: "victoriametrics" } } }],
+      },
+      {
+        ports: [{ port: 443, protocol: "TCP" }],
+        to: [publicInternet],
+      },
+    ],
+    podSelector: { matchLabels: { app: "work-ssd-headroom" } },
+    policyTypes: ["Egress"],
+  });
+  const ingress = victoriaMetrics["netpol.yaml"].find(
+    ({ metadata }) => metadata.name === "allow-console-to-victoriametrics"
+  );
+  expect(ingress?.spec).toStrictEqual({
+    ingress: [
+      {
+        from: [
+          { podSelector: { matchLabels: { app: "console" } } },
+          { podSelector: { matchLabels: { app: "work-ssd-headroom" } } },
+        ],
+        ports: [{ port: 8428, protocol: "TCP" }],
+      },
+    ],
+    podSelector: { matchLabels: { app: "victoriametrics" } },
+    policyTypes: ["Ingress"],
+  });
+  const defaults = policies["networkpolicy.yaml"].find(
+    ({ metadata }) => metadata.name === "agents-egress-default"
+  );
+  expect(defaults?.spec.podSelector).toMatchObject({
+    matchExpressions: expect.arrayContaining([
+      {
+        key: "homelab.gwkline.io/ssd-headroom-managed",
+        operator: "NotIn",
+        values: ["true"],
+      },
+    ]),
+  });
 });
 
 it.live("committed YAML matches the typed manifests", () =>
@@ -331,7 +507,7 @@ spec:
   }
 );
 
-it("configures Longhorn for 2-replica failover with single-node degradation tolerance", () => {
+it("configures Longhorn for 2-replica volumes without unsafe defaults", () => {
   const [sc] = longhorn["storageclass.yaml"];
   expect(sc.kind).toBe("StorageClass");
   expect(sc.metadata.name).toBe("longhorn-replicated");
@@ -362,12 +538,12 @@ it("configures Longhorn for 2-replica failover with single-node degradation tole
   );
   expect(values).toContain("defaultClass: false");
   expect(values).toContain("defaultReplicaCount: 2");
-  expect(values).toContain("replicaSoftAntiAffinity: true");
-  expect(values).toContain("allowVolumeCreationWithDegradedAvailability: true");
+  expect(values).toContain("replicaSoftAntiAffinity: false");
   expect(values).toContain(
-    "nodeDownPodDeletionPolicy: delete-both-statefulset-and-deployment-pod"
+    "allowVolumeCreationWithDegradedAvailability: false"
   );
-  expect(values).toContain("storageOverProvisioningPercentage: 200");
+  expect(values).toContain("nodeDownPodDeletionPolicy: do-nothing");
+  expect(values).toContain("storageOverProvisioningPercentage: 100");
   expect(values).toContain("enabled: false");
 
   const [defaultDeny, internalPolicy, webhookPolicy] = longhorn["netpol.yaml"];
@@ -412,4 +588,134 @@ it("wires hermes and t3code failover readiness without changing existing PVC Sto
 
   const [t3state] = t3code["t3state-pvc.yaml"];
   expect("storageClassName" in t3state.spec).toBe(false);
+});
+
+it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app containers", () => {
+  interface ContainerCheck {
+    readonly env?: readonly {
+      readonly name: string;
+      readonly value?: string;
+    }[];
+    readonly name: string;
+    readonly securityContext?: { readonly readOnlyRootFilesystem?: boolean };
+    readonly volumeMounts?: readonly {
+      readonly mountPath: string;
+      readonly name: string;
+    }[];
+  }
+  interface PodSpecCheck {
+    readonly containers?: readonly ContainerCheck[];
+    readonly initContainers?: readonly ContainerCheck[];
+    readonly volumes?: readonly {
+      readonly emptyDir?: Record<string, unknown>;
+      readonly name: string;
+    }[];
+  }
+
+  const podSpecOf = (doc: Record<string, unknown>): PodSpecCheck => {
+    const spec = doc.spec as Record<string, unknown>;
+    const template = (
+      doc.kind === "CronJob"
+        ? (
+            (spec.jobTemplate as Record<string, unknown>).spec as Record<
+              string,
+              unknown
+            >
+          ).template
+        : spec.template
+    ) as Record<string, unknown>;
+    return template.spec as PodSpecCheck;
+  };
+
+  const workloads: readonly {
+    readonly doc: Record<string, unknown>;
+    readonly requiredEmptyDirs: Readonly<Record<string, readonly string[]>>;
+  }[] = [
+    { doc: consoleManifests["deployment.yaml"][0], requiredEmptyDirs: {} },
+    {
+      doc: emailClassifier["deployment.yaml"][0],
+      requiredEmptyDirs: { api: ["/tmp"], gateway: ["/tmp"] },
+    },
+    {
+      doc: emailTriage["cronjob.yaml"][0],
+      requiredEmptyDirs: { triage: ["/tmp"] },
+    },
+    {
+      doc: hermes["statefulset.yaml"][0],
+      requiredEmptyDirs: { hermes: ["/tmp"], "skills-sync": ["/tmp"] },
+    },
+    {
+      doc: knowledge["deployment-knowledge-embedder.yaml"][0],
+      requiredEmptyDirs: { "knowledge-embedder": ["/tmp"] },
+    },
+    {
+      doc: knowledge["deployment-knowledge-ingest.yaml"][0],
+      requiredEmptyDirs: { "knowledge-ingest": ["/tmp", "/tmp/git-cache"] },
+    },
+    {
+      doc: knowledge["deployment-knowledge-retrieval.yaml"][0],
+      requiredEmptyDirs: { "knowledge-retrieval": ["/tmp"] },
+    },
+    {
+      doc: knowledge["cronjob-knowledge-reconcile.yaml"][0],
+      requiredEmptyDirs: {},
+    },
+    {
+      doc: t3code["statefulset.yaml"][0],
+      requiredEmptyDirs: {
+        "skills-sync": ["/tmp"],
+        t3code: ["/home/node", "/tmp"],
+      },
+    },
+    {
+      doc: t3codeDesktop["statefulset.yaml"][0],
+      requiredEmptyDirs: { t3code: ["/home/node", "/tmp"] },
+    },
+    {
+      doc: workT3code["statefulset.yaml"][0],
+      requiredEmptyDirs: { "work-t3code": ["/home/node", "/tmp"] },
+    },
+    {
+      doc: workT3codeDesktop["statefulset.yaml"][0],
+      requiredEmptyDirs: { "work-t3code": ["/home/node", "/tmp"] },
+    },
+  ];
+
+  for (const { doc, requiredEmptyDirs } of workloads) {
+    const podSpec = podSpecOf(doc);
+    const emptyDirNames = new Set(
+      (podSpec.volumes ?? [])
+        .filter((volume) => volume.emptyDir !== undefined)
+        .map((volume) => volume.name)
+    );
+    const allContainers = [
+      ...(podSpec.initContainers ?? []),
+      ...(podSpec.containers ?? []),
+    ];
+    expect(allContainers.length).toBeGreaterThan(0);
+    for (const container of allContainers) {
+      expect(container.securityContext?.readOnlyRootFilesystem).toBe(true);
+      const expectedPaths = requiredEmptyDirs[container.name] ?? [];
+      for (const mountPath of expectedPaths) {
+        const mount = (container.volumeMounts ?? []).find(
+          (entry) => entry.mountPath === mountPath
+        );
+        expect(mount).toBeDefined();
+        expect(emptyDirNames.has(mount?.name ?? "")).toBe(true);
+      }
+    }
+  }
+
+  for (const doc of [
+    t3code["statefulset.yaml"][0],
+    t3codeDesktop["statefulset.yaml"][0],
+    workT3code["statefulset.yaml"][0],
+    workT3codeDesktop["statefulset.yaml"][0],
+  ]) {
+    const main = podSpecOf(doc).containers?.[0];
+    expect(main?.env).toContainEqual({
+      name: "CARGO_HOME",
+      value: "/home/node/.t3/cache/cargo",
+    });
+  }
 });

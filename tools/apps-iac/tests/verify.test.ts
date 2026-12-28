@@ -1,24 +1,18 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { NodeServices } from "@effect/platform-node";
 import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem";
 import { expect, layer } from "@effect/vitest";
-import { ProcessLive } from "@homelab/process/live";
-import { Cause, Effect, Layer, Schema } from "effect";
+import { Cause, Effect, Schema } from "effect";
 
 import { fakeSpawner } from "../../bootstrap-iac/tests/fake-spawner.ts";
 import { renderApps } from "../src/stack.ts";
 import { verify } from "../src/verify.ts";
-import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
+import { RenderFixtures as Render, renderOptions } from "./kustomize-cache.ts";
 
 const RENDER_TIMEOUT = 60_000;
 const decodeList = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ items: Schema.Array(Schema.Unknown) }))
-);
-const Render = PrewarmedKustomizeCache.pipe(
-  Layer.provide(ProcessLive),
-  Layer.provideMerge(NodeServices.layer)
 );
 
 const npm = (action: string, stage: string) =>
@@ -64,7 +58,7 @@ const run = (fails: (call: string) => boolean = () => false) =>
     return { calls, exit, inputs, stages };
   });
 
-layer(Render, { timeout: "60 seconds" })("apps IaC verification", (test) => {
+layer(Render, renderOptions)("apps IaC verification", (test) => {
   test.effect(
     "applies every object, then redeploys with fresh state",
     () =>

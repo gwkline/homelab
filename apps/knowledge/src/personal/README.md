@@ -1,0 +1,9 @@
+# Synthetic personal knowledge index
+
+This module has no runtime entry point. To opt in, instantiate `createSyntheticPersonalIndex` in a test with an explicit trusted owner and source binding and append synthetic manual revisions via its fixture controls. Do not derive the binding from the lookup request. The lookup admission rule is the exact `"manual"` marker used by the #987 owner/source boundary. There is no connection to the Console preview, legacy import paths, shared index, or models. Any runtime wiring requires separate owner/source-boundary review.
+
+Each sync processes the next source revision, replacing changed record versions and applying deletes in a single in-memory snapshot with its cursor. If there is no next revision, sync only refreshes verification; failed preparation does not advance the cursor. The timestamp is the last successful sync that reached the end of the source. A known backlog, a sync failure after a commit, or exceeding the freshness threshold makes the last committed snapshot stale. Lag is elapsed time since verification, not a claim about when a note was authored. An empty state means the source was verified and has no searchable chunks; a fresh source can still return zero matches. An unverified source with no snapshot, an unauthorized lookup, and a revoked source are unavailable.
+
+To disable, revoke the source (clears the index and cursor before any further lookup), or discard the instance. Nothing persists across instances and there are no deployed settings, migrations, or backfill to roll back.
+
+The separate [personal ingestion v2 transport and operator migration checklist](MIGRATION_CHECKLIST.md) models a dedicated-source gateway using localhost fixtures only. It does not connect to this manual index or authorize a migration or activation.

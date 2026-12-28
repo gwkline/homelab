@@ -1,6 +1,6 @@
 # Operator bootstrap stack
 
-An [Alchemy v2](https://v2.alchemy.run) stack for the operators a new cluster needs before [the core set](../../docs/rebuild-runbook.md): PriorityClasses, External Secrets Operator, policy-controller with its webhook hardening, CloudNativePG, the Tailscale operator with its ProxyClasses, and the operator NetworkPolicies. Bootstrapping does not create an ingress ProxyGroup; follow the [opt-in HA procedure](../../deploy/tailscale/README.md#opt-in-ha-ingress) separately.
+An [Alchemy v2](https://v2.alchemy.run) stack for the operators a new cluster needs before [the core set](../../docs/rebuild-runbook.md): PriorityClasses, External Secrets Operator, policy-controller with its webhook hardening, CloudNativePG, cert-manager and the Barman Cloud plugin, the Tailscale operator with its ProxyClasses, and the operator NetworkPolicies. Bootstrapping does not create an ingress ProxyGroup; follow the [opt-in HA procedure](../../deploy/tailscale/README.md#opt-in-ha-ingress) separately.
 
 With Node 24, kubectl and helm installed, after `bun install --frozen-lockfile`:
 
