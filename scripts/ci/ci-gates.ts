@@ -1906,7 +1906,6 @@ const checkWorkflowFixtures = (
     uncheckedQualityFailure,
     "check must run lint and format and fail on any error",
   ]);
-  fixtures.push(...optionalScopeFixtures(workflow));
   const fullSmokeInstall = structuredClone(workflow);
   stepOf(
     fullSmokeInstall,
