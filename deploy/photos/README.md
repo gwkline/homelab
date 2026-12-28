@@ -87,7 +87,9 @@ Then confirm that an unrelated client is still denied. This starts a temporary p
 
 ```sh
 image=$(KUBECONFIG=~/kubeconfig-homelab kubectl -n photos get deployment immich-cache -o 'jsonpath={.spec.template.spec.containers[0].image}')
-KUBECONFIG=~/kubeconfig-homelab kubectl -n default run photos-denial-probe --rm -i --restart=Never --labels=app=immich-server --image="$image" --command -- bash -c 'getent hosts immich-db.photos.svc.cluster.local && timeout 5 bash -c "</dev/tcp/kubernetes.default.svc/443" || exit 2; if timeout 5 bash -c "</dev/tcp/immich-db.photos.svc.cluster.local/5432"; then echo reached; exit 1; fi; echo denied'
+KUBECONFIG=~/kubeconfig-homelab kubectl -n default run photos-denial-probe --rm -i --restart=Never --labels=app=immich-server --image="$image" \
+  --override-type=strategic --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"runAsGroup":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"photos-denial-probe","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' \
+  --command -- bash -c 'getent hosts immich-db.photos.svc.cluster.local && timeout 5 bash -c "</dev/tcp/kubernetes.default.svc/443" || exit 2; if timeout 5 bash -c "</dev/tcp/immich-db.photos.svc.cluster.local/5432"; then echo reached; exit 1; fi; echo denied'
 ```
 
 Only `denied` with exit 0 passes. On `reached`, close access to Photos and review every policy that selects the database. Exit 2 proves nothing. A stopped PostgreSQL also refuses connections, so `denied` counts only if the `connected` command above still succeeds after the probe. Afterwards run `rm -r "$work"`.
