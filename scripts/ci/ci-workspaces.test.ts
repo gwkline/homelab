@@ -669,7 +669,10 @@ const newPackage = {
       yaml,
     }
   ),
-  "packages/c/package.json": manifest("c"),
+  "packages/c/package.json": JSON.stringify({
+    name: "@homelab/c",
+    scripts: { test: "vitest run" },
+  }),
   "tsconfig.check.json": tsconfig(["a", "b", "c"]),
   "vitest.config.ts": vitestConfig(["a", "b", "c"]),
 };
@@ -693,9 +696,14 @@ it.live.each([
   ["a workspace dependency", addedDependency, ["packages/a"]],
   ["a new package", newPackage, ["packages/c"]],
   [
-    "a new package without tests",
+    "a new package without a Vitest project",
     { ...newPackage, "vitest.config.ts": baseFiles["vitest.config.ts"] },
     ["packages/c"],
+  ],
+  [
+    "a new package without a test script",
+    { ...newPackage, "packages/c/package.json": manifest("c") },
+    "all",
   ],
   [
     "a changed resolution",

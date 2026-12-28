@@ -8,6 +8,7 @@ import {
   Data,
   Effect,
   FileSystem,
+  Option,
   Predicate,
   Schema,
   Stream,
@@ -642,6 +643,10 @@ const typecheckConfig = Schema.fromJsonString(
     [Schema.Record(Schema.String, Schema.Unknown)]
   )
 );
+const testable = Schema.fromJsonString(
+  Schema.Struct({ scripts: Schema.Struct({ test: Schema.NonEmptyString }) })
+);
+const decodeTestable = Schema.decodeOption(testable);
 const projectLine = /^\s*"(?<project>[^"]+)",$/u;
 
 // Which of the new workspaces tsconfig.check.json registers, or none if it
@@ -706,6 +711,13 @@ const attributeSharedPaths = Effect.fnUntraced(function* attributeSharedPaths(
   const added = new Set(
     changed.filter((path) => !Object.hasOwn(lock.before.workspaces ?? {}, path))
   );
+  const manifests = yield* Effect.all(
+    [...added].map((path) => exec("git", ["show", `HEAD:${path}/package.json`]))
+  );
+  // A scoped run calls each selected workspace's test script.
+  if (manifests.some((text) => Option.isNone(decodeTestable(text)))) {
+    return paths;
+  }
   const attributed = new Set(["bun.lock"]);
   if (added.size > 0 && paths.includes("tsconfig.check.json")) {
     const registered = yield* registeredWorkspaces(
