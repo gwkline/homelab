@@ -43,7 +43,7 @@ export const manifests = {
                       },
                     ],
                     image:
-                      "ghcr.io/gwkline/homelab/work-ssd-headroom:activation-required",
+                      "ghcr.io/gwkline/homelab/work-ssd-headroom@sha256:9866521ceb274330fd640805172261a8bf0648aa67cdfa2c61e187cb87a2fa8b",
                     name,
                     resources: {
                       limits: { cpu: "200m", memory: "128Mi" },
