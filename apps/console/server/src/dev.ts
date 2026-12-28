@@ -81,7 +81,7 @@ const server = Layer.unwrap(
         config.trainingEnabled ? TrainingSourceLive : Layer.empty
       ),
       fixtureImmich()
-    ).pipe(Layer.provide(devFleetDefaults));
+    ).pipe(Layer.provide(devFleetDefaults()));
     if (Option.isNone(config.shotsNow)) {
       return fixture;
     }

@@ -95,7 +95,7 @@ it.effect(
       const read = (env: Readonly<Record<string, string>>) =>
         Config.String("CONSOLE_FLEET_SNAPSHOT_PATH").pipe(
           Effect.provide(
-            devFleetDefaults.pipe(
+            devFleetDefaults(env).pipe(
               Layer.provide(
                 ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))
               )
@@ -112,6 +112,7 @@ it.effect(
         yield* read({ CONSOLE_FLEET_SNAPSHOT_PATH: "/override.json" }),
         "/override.json"
       );
+      assert.equal(yield* read({ CONSOLE_FLEET_SNAPSHOT_PATH: "" }), "");
     })
 );
 

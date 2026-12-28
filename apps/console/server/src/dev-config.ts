@@ -35,10 +35,23 @@ export const devFixtureConfig = Config.all({
   trainingEnabled: enabled("CONSOLE_TRAINING_ENABLED"),
 });
 
-export const devFleetDefaults = ConfigProvider.layerAdd(
-  ConfigProvider.fromUnknown({
-    CONSOLE_FLEET_SNAPSHOT_PATH: fileURLToPath(
-      new URL("../../fixtures/fleet-snapshot.json", import.meta.url)
-    ),
-  })
-);
+const fleetSnapshotPath = "CONSOLE_FLEET_SNAPSHOT_PATH";
+const fleetSnapshotDefaults = ConfigProvider.fromUnknown({
+  [fleetSnapshotPath]: fileURLToPath(
+    new URL("../../fixtures/fleet-snapshot.json", import.meta.url)
+  ),
+});
+
+export const devFleetDefaults = (env?: Record<string, string>) => {
+  const provider = ConfigProvider.fromEnv({
+    env,
+    preserveEmptyStrings: true,
+  }).pipe(ConfigProvider.orElse(fleetSnapshotDefaults));
+  return ConfigProvider.layerAdd(
+    ConfigProvider.make((path) =>
+      path.length === 1 && path[0] === fleetSnapshotPath
+        ? provider.load(path)
+        : fleetSnapshotDefaults.load(path)
+    )
+  );
+};
