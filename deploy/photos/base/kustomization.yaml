@@ -7,7 +7,6 @@ resources:
   - networkpolicy.yaml
   - workloads.yaml
   - backup.yaml
-  - overview-evidence-rbac.yaml
 
 configMapGenerator:
   - name: photos-settings

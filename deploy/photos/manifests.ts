@@ -315,7 +315,6 @@ export const manifests = {
         "networkpolicy.yaml",
         "workloads.yaml",
         "backup.yaml",
-        "overview-evidence-rbac.yaml",
       ],
     }),
   ],
