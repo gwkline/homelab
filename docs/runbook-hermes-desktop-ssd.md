@@ -83,6 +83,8 @@ The marker and writable state must never exist under the unmounted path. The mar
 
 Run on the desktop. Enter the full approved Tailnet HTTPS origin for the Ingress's short hostname (`hermes-desktop`); confirm it with the tailnet operator before publishing the route. Do not use a public hostname or put the real origin in Git. These files are initial trial settings: do not overwrite migrated configs.
 
+Install the files as root with numeric ownership for the container. No host account or group needs to exist for UID/GID 10000.
+
 ```sh
 (
   set -eu
@@ -95,11 +97,13 @@ Run on the desktop. Enter the full approved Tailnet HTTPS origin for the Ingress
   IFS= read -r origin
   printf '%s\n' "$origin" | grep -Eq '^https://hermes-desktop\.[a-z0-9.-]+$'
   sudo test ! -e "$mnt/state/config.yaml"
+  sudo test ! -L "$mnt/state/config.yaml"
   sudo test ! -e "$mnt/state/profiles/homelab/config.yaml"
+  sudo test ! -L "$mnt/state/profiles/homelab/config.yaml"
   printf 'webapp:\n  enabled: true\n  host: 0.0.0.0\n  port: 9120\n  public_url: %s\n' "$origin" |
-    sudo -u '#10000' tee "$mnt/state/config.yaml" >/dev/null
-  printf '{}\n' | sudo -u '#10000' tee "$mnt/state/profiles/homelab/config.yaml" >/dev/null
-  sudo chmod 0600 "$mnt/state/config.yaml" "$mnt/state/profiles/homelab/config.yaml"
+    sudo install -m 0600 -o 10000 -g 10000 /dev/stdin "$mnt/state/config.yaml"
+  printf '{}\n' |
+    sudo install -m 0600 -o 10000 -g 10000 /dev/stdin "$mnt/state/profiles/homelab/config.yaml"
 )
 ```
 
