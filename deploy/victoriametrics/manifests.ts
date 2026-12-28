@@ -18,6 +18,22 @@ export const victoriaMetricsImage =
 export const vmAlertImage =
   "victoriametrics/vmalert:v1.156.0@sha256:4fea7d1a888d4db4ff18804434ef0f3ca8eb6482e289c50d32001c2db218287c";
 
+// renovate: datasource=docker depName=quay.io/prometheus/node-exporter
+const nodeExporterImage =
+  "quay.io/prometheus/node-exporter:v1.11.1@sha256:0f422f62c15f154af8d8572b23d623aebfb10cec73a5c654d18f911f3f9df241";
+const nodeExporterName = "node-exporter";
+const nodeExporterNamespace = "node-metrics";
+const nodeExporterApp = { app: nodeExporterName };
+const nodeExporterNamespaceSelector = {
+  matchLabels: { "kubernetes.io/metadata.name": nodeExporterNamespace },
+};
+const victoriaMetricsApp = { app: "victoriametrics" };
+const nodeExporterPort = { port: 9100, protocol: "TCP" } as const;
+const rootFilesystem = '{job="node-exporter",mountpoint="/"}';
+const rootAvailable = `node_filesystem_avail_bytes${rootFilesystem}`;
+const rootSize = `(node_filesystem_size_bytes${rootFilesystem} > 0)`;
+const exporterUp = 'up{job="node-exporter"}';
+
 const metricsUrl = "http://victoriametrics.agents.svc:8428";
 const backupAlertApp = { app: "backup-alerts" };
 const backupSchedules = [
@@ -103,11 +119,59 @@ ${photosBackupSchedules.map((schedule) => scheduleStale(schedule, true)).join("\
           summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"
 `;
 
+const operationalRules = `groups:
+  - name: homelab-operations
+    interval: 1m
+    rules:
+      - alert: NodeRootFilesystemNearlyFull
+        expr: >-
+          (max by (node) (100 * (1 - ${rootAvailable} / ${rootSize})) >= 90)
+          and on (node) (${exporterUp} == 1)
+        for: 15m
+        annotations:
+          summary: "{{ $labels.node }} root filesystem is at least 90% used"
+      - alert: NodeRootFilesystemMetricsDown
+        expr: >-
+          (${exporterUp} == 0)
+          or absent(${exporterUp})
+          or ((${exporterUp} == 1) unless on (node) (${rootAvailable} and ${rootSize}))
+        for: 15m
+        annotations:
+          summary: "VictoriaMetrics cannot read the node root filesystem metrics{{ if $labels.node }} for {{ $labels.node }}{{ end }}"
+      - alert: KnowledgeBacklogDeep
+        expr: knowledge_backlog_depth{job="knowledge-ingest"} > 100
+        for: 15m
+        annotations:
+          summary: "The Knowledge personal backlog has more than 100 items awaiting completion"
+      - alert: KnowledgeBacklogDrainStale
+        expr: >-
+          (knowledge_backlog_depth{job="knowledge-ingest"} > 0)
+          and (time() - knowledge_backlog_oldest_outstanding_timestamp_seconds{job="knowledge-ingest"} > 86400)
+          and (time() - knowledge_backlog_last_success_timestamp_seconds{job="knowledge-ingest"} > 86400)
+        for: 15m
+        annotations:
+          summary: "The Knowledge personal backlog has had work waiting and no successful completion for over 24 hours"
+      - alert: KnowledgeBacklogMetricsDown
+        expr: max(up{job="knowledge-ingest"}) == 0 or absent(up{job="knowledge-ingest"})
+        for: 15m
+        annotations:
+          summary: "VictoriaMetrics cannot scrape Knowledge backlog metrics"
+      - alert: ImageAdmissionWebhookDown
+        expr: >-
+          (
+            kube_deployment_status_replicas_available{namespace="cosign-system",deployment="policy-controller-webhook"} == 0
+            or absent(kube_deployment_status_replicas_available{namespace="cosign-system",deployment="policy-controller-webhook"})
+          ) and on () (up{job="kube-state-metrics"} == 1)
+        for: 5m
+        annotations:
+          summary: "The image admission webhook has no available replicas"
+`;
+
 export const manifests = {
   "backup-alerts.yaml": [
     {
       apiVersion: "v1",
-      data: { "backup.yaml": backupRules },
+      data: { "backup.yaml": backupRules, "operations.yaml": operationalRules },
       kind: "ConfigMap",
       metadata: { name: "backup-alert-rules", namespace: "agents" },
     },
@@ -126,7 +190,7 @@ export const manifests = {
             containers: [
               {
                 args: [
-                  "-rule=/rules/backup.yaml",
+                  "-rule=/rules/*.yaml",
                   "-configCheckInterval=1m",
                   `-datasource.url=${metricsUrl}`,
                   `-remoteRead.url=${metricsUrl}`,
@@ -343,6 +407,7 @@ export const manifests = {
       resources: [
         "victoriametrics.yaml",
         "kube-state-metrics.yaml",
+        "node-exporter.yaml",
         "backup-alerts.yaml",
         "rbac.yaml",
         "netpol.yaml",
@@ -354,6 +419,29 @@ export const manifests = {
     }),
   ],
   "netpol.yaml": [
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: {
+        name: "victoriametrics-egress-node-exporter",
+        namespace: "agents",
+      },
+      spec: {
+        egress: [
+          {
+            ports: [nodeExporterPort],
+            to: [
+              {
+                namespaceSelector: nodeExporterNamespaceSelector,
+                podSelector: { matchLabels: nodeExporterApp },
+              },
+            ],
+          },
+        ],
+        podSelector: { matchLabels: victoriaMetricsApp },
+        policyTypes: ["Egress"],
+      },
+    },
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
@@ -477,6 +565,146 @@ export const manifests = {
       },
     },
   ],
+  "node-exporter.yaml": [
+    {
+      apiVersion: "v1",
+      kind: "Namespace",
+      metadata: {
+        labels: {
+          "pod-security.kubernetes.io/audit": "baseline",
+          "pod-security.kubernetes.io/enforce": "privileged",
+          "pod-security.kubernetes.io/warn": "baseline",
+        },
+        name: nodeExporterNamespace,
+      },
+    },
+    {
+      apiVersion: "apps/v1",
+      kind: "DaemonSet",
+      metadata: { name: nodeExporterName, namespace: nodeExporterNamespace },
+      spec: {
+        selector: { matchLabels: nodeExporterApp },
+        template: {
+          metadata: { labels: nodeExporterApp },
+          spec: {
+            automountServiceAccountToken: false,
+            containers: [
+              {
+                args: [
+                  "--collector.disable-defaults",
+                  "--collector.filesystem",
+                  "--collector.filesystem.mount-points-include=^/$",
+                  "--path.procfs=/host/proc",
+                  "--path.rootfs=/host",
+                  "--web.disable-exporter-metrics",
+                ],
+                image: nodeExporterImage,
+                name: nodeExporterName,
+                ports: [
+                  { containerPort: nodeExporterPort.port, name: "metrics" },
+                ],
+                resources: {
+                  limits: { memory: "64Mi" },
+                  requests: { cpu: "10m", memory: "24Mi" },
+                },
+                securityContext: {
+                  allowPrivilegeEscalation: false,
+                  capabilities: { drop: ["ALL"] },
+                  privileged: false,
+                  readOnlyRootFilesystem: true,
+                  runAsGroup: 65_534,
+                  runAsNonRoot: true,
+                  runAsUser: 65_534,
+                },
+                volumeMounts: [
+                  {
+                    mountPath: "/host",
+                    name: "rootfs",
+                    readOnly: true,
+                    recursiveReadOnly: "Enabled",
+                  },
+                ],
+              },
+            ],
+            nodeSelector: { "kubernetes.io/os": "linux" },
+            securityContext: { seccompProfile: { type: "RuntimeDefault" } },
+            tolerations: [
+              {
+                effect: "NoSchedule",
+                key: "node-role.kubernetes.io/control-plane",
+                operator: "Exists",
+              },
+              {
+                effect: "NoSchedule",
+                key: "node-role.kubernetes.io/master",
+                operator: "Exists",
+              },
+            ],
+            volumes: [
+              { hostPath: { path: "/", type: "Directory" }, name: "rootfs" },
+            ],
+          },
+        },
+        updateStrategy: { type: "RollingUpdate" },
+      },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: {
+        name: "allow-victoriametrics-to-node-exporter",
+        namespace: nodeExporterNamespace,
+      },
+      spec: {
+        ingress: [
+          {
+            from: [
+              {
+                namespaceSelector: {
+                  matchLabels: { "kubernetes.io/metadata.name": "agents" },
+                },
+                podSelector: { matchLabels: victoriaMetricsApp },
+              },
+            ],
+            ports: [nodeExporterPort],
+          },
+        ],
+        podSelector: { matchLabels: nodeExporterApp },
+        policyTypes: ["Ingress", "Egress"],
+      },
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "Role",
+      metadata: {
+        name: "node-exporter-discovery",
+        namespace: nodeExporterNamespace,
+      },
+      rules: [
+        { apiGroups: [""], resources: ["pods"], verbs: ["list", "watch"] },
+      ],
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "RoleBinding",
+      metadata: {
+        name: "node-exporter-discovery",
+        namespace: nodeExporterNamespace,
+      },
+      roleRef: {
+        apiGroup: "rbac.authorization.k8s.io",
+        kind: "Role",
+        name: "node-exporter-discovery",
+      },
+      subjects: [
+        {
+          kind: "ServiceAccount",
+          name: "victoriametrics",
+          namespace: "agents",
+        },
+      ],
+    },
+  ],
   "rbac.yaml": [
     {
       apiVersion: "v1",
@@ -564,6 +792,29 @@ scrape_configs:
   - job_name: kube-state-metrics
     static_configs:
       - targets: ["kube-state-metrics.agents.svc:8080"]
+
+  - job_name: node-exporter
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: ["${nodeExporterNamespace}"]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+        regex: "${nodeExporterName};metrics"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: instance
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "node_filesystem_(avail|size)_bytes"
+        action: keep
+
+  - job_name: knowledge-ingest
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["knowledge-ingest.agents.svc:3100"]
 
   # ESO's controller: ExternalSecret Ready conditions for alerting.
   - job_name: external-secrets

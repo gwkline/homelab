@@ -148,7 +148,11 @@ it.live(
       );
       assert.deepEqual(ingest?.ingress, [
         {
-          from: [peer("knowledge-retrieval"), peer("knowledge-reconcile")],
+          from: [
+            peer("knowledge-retrieval"),
+            peer("knowledge-reconcile"),
+            peer("victoriametrics"),
+          ],
           ports: [ingestPort],
         },
       ]);

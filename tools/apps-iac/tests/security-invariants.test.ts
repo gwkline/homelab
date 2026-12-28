@@ -134,6 +134,7 @@ const podTemplate = (object: KubeObject): Record<string, unknown> | null => {
 
 const node = (hostname: string, controlPlane = false) => ({
   "kubernetes.io/hostname": hostname,
+  "kubernetes.io/os": "linux",
   ...(controlPlane && { "node-role.kubernetes.io/control-plane": "true" }),
 });
 const single = [node("gkline-desktop", true)];

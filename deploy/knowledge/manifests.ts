@@ -945,6 +945,7 @@ export const manifests = {
                 },
               },
               { podSelector: { matchLabels: { app: "knowledge-reconcile" } } },
+              { podSelector: { matchLabels: { app: "victoriametrics" } } },
             ],
             ports: [
               {

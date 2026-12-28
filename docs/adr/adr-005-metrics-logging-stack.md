@@ -64,5 +64,5 @@ Grafana + single-node VictoriaMetrics + kube-state-metrics + kubelet/cAdvisor sc
 ## Consequences
 
 - Superseded with D1: fits the D1 budget with headroom on one 8 GB node.
-- kube-prometheus-stack's prebuilt alerts and node-exporter metrics are deliberately forgone; revisit node-exporter only if kubelet/cAdvisor metrics prove insufficient.
+- kube-prometheus-stack's prebuilt alerts are not used. A separate, filesystem-only node-exporter supplies root filesystem statistics that the kubelet/cAdvisor scrapes do not provide.
 - Telemetry is disposable; do not start backing up these PVCs without revisiting this ADR.

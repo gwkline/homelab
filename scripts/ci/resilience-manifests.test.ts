@@ -260,6 +260,217 @@ it("only alerts on active Photos schedules and always monitors the Work VM drill
   );
 });
 
+it("loads operations alerts alongside backup alerts with database scrape and kube-state-metrics guards", () => {
+  const [config, evaluator] = metrics["backup-alerts.yaml"];
+  expect(config.data["backup.yaml"]).toContain("BackupScheduleStale");
+  expect(evaluator.spec.template.spec.containers[0]?.args).toEqual(
+    expect.arrayContaining(["-rule=/rules/*.yaml", "-notifier.blackhole"])
+  );
+  expect(YAML.parse(config.data["operations.yaml"])).toMatchObject({
+    groups: [
+      {
+        name: "homelab-operations",
+        rules: [
+          {
+            alert: "NodeRootFilesystemNearlyFull",
+            expr: [
+              '(max by (node) (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))) >= 90)',
+              'and on (node) (up{job="node-exporter"} == 1)',
+            ].join(" "),
+            for: "15m",
+          },
+          {
+            alert: "NodeRootFilesystemMetricsDown",
+            expr: [
+              '(up{job="node-exporter"} == 0)',
+              'or absent(up{job="node-exporter"})',
+              'or ((up{job="node-exporter"} == 1) unless on (node) (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} and (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0)))',
+            ].join(" "),
+            for: "15m",
+          },
+          {
+            alert: "KnowledgeBacklogDeep",
+            expr: 'knowledge_backlog_depth{job="knowledge-ingest"} > 100',
+            for: "15m",
+          },
+          {
+            alert: "KnowledgeBacklogDrainStale",
+            expr: [
+              '(knowledge_backlog_depth{job="knowledge-ingest"} > 0)',
+              'and (time() - knowledge_backlog_oldest_outstanding_timestamp_seconds{job="knowledge-ingest"} > 86400)',
+              'and (time() - knowledge_backlog_last_success_timestamp_seconds{job="knowledge-ingest"} > 86400)',
+            ].join(" "),
+            for: "15m",
+          },
+          {
+            alert: "KnowledgeBacklogMetricsDown",
+            expr: 'max(up{job="knowledge-ingest"}) == 0 or absent(up{job="knowledge-ingest"})',
+            for: "15m",
+          },
+          {
+            alert: "ImageAdmissionWebhookDown",
+            expr: expect.stringMatching(
+              /kube_deployment_status_replicas_available\{namespace="cosign-system",deployment="policy-controller-webhook"\} == 0\s+or absent\(kube_deployment_status_replicas_available\{namespace="cosign-system",deployment="policy-controller-webhook"\}\)\s+\) and on \(\) \(up\{job="kube-state-metrics"\} == 1\)/u
+            ),
+            for: "5m",
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("runs a root-only exporter with a recursively read-only host mount in an isolated namespace", () => {
+  const [namespace, daemon, ingress, role, binding] =
+    metrics["node-exporter.yaml"];
+  expect(namespace.metadata.labels).toEqual({
+    "pod-security.kubernetes.io/audit": "baseline",
+    "pod-security.kubernetes.io/enforce": "privileged",
+    "pod-security.kubernetes.io/warn": "baseline",
+  });
+  const pod = daemon.spec.template.spec;
+  const [container] = pod.containers;
+  expect(pod.automountServiceAccountToken).toBe(false);
+  expect(pod.volumes).toEqual([
+    { hostPath: { path: "/", type: "Directory" }, name: "rootfs" },
+  ]);
+  expect(container).toMatchObject({
+    args: expect.arrayContaining([
+      "--collector.disable-defaults",
+      "--collector.filesystem",
+      "--collector.filesystem.mount-points-include=^/$",
+      "--path.procfs=/host/proc",
+      "--path.rootfs=/host",
+    ]),
+    image: expect.stringMatching(
+      /^quay\.io\/prometheus\/node-exporter:[^@]+@sha256:[0-9a-f]{64}$/u
+    ),
+    securityContext: {
+      allowPrivilegeEscalation: false,
+      capabilities: { drop: ["ALL"] },
+      privileged: false,
+      readOnlyRootFilesystem: true,
+      runAsNonRoot: true,
+    },
+    volumeMounts: [
+      {
+        mountPath: "/host",
+        name: "rootfs",
+        readOnly: true,
+        recursiveReadOnly: "Enabled",
+      },
+    ],
+  });
+  expect(daemon.metadata.namespace).toBe(namespace.metadata.name);
+  expect(ingress.spec).toEqual({
+    ingress: [
+      {
+        from: [
+          {
+            namespaceSelector: {
+              matchLabels: { "kubernetes.io/metadata.name": "agents" },
+            },
+            podSelector: { matchLabels: { app: "victoriametrics" } },
+          },
+        ],
+        ports: [{ port: 9100, protocol: "TCP" }],
+      },
+    ],
+    podSelector: daemon.spec.selector,
+    policyTypes: ["Ingress", "Egress"],
+  });
+  expect(role.rules).toEqual([
+    { apiGroups: [""], resources: ["pods"], verbs: ["list", "watch"] },
+  ]);
+  expect(role.metadata.namespace).toBe(namespace.metadata.name);
+  expect(binding.metadata.namespace).toBe(namespace.metadata.name);
+  expect(binding.roleRef).toMatchObject({
+    kind: "Role",
+    name: role.metadata.name,
+  });
+  expect(binding.subjects).toEqual([
+    { kind: "ServiceAccount", name: "victoriametrics", namespace: "agents" },
+  ]);
+
+  const scrape = metrics["victoriametrics.yaml"].find(
+    (doc) => doc.kind === "ConfigMap"
+  );
+  expect(YAML.parse(scrape?.data["promscrape.yml"] ?? "")).toMatchObject({
+    scrape_configs: expect.arrayContaining([
+      {
+        job_name: "node-exporter",
+        kubernetes_sd_configs: [
+          { namespaces: { names: [namespace.metadata.name] }, role: "pod" },
+        ],
+        metric_relabel_configs: [
+          {
+            action: "keep",
+            regex: "node_filesystem_(avail|size)_bytes",
+            source_labels: ["__name__"],
+          },
+        ],
+        relabel_configs: [
+          {
+            action: "keep",
+            regex: "node-exporter;metrics",
+            source_labels: [
+              "__meta_kubernetes_pod_label_app",
+              "__meta_kubernetes_pod_container_port_name",
+            ],
+          },
+          {
+            source_labels: ["__meta_kubernetes_pod_node_name"],
+            target_label: "node",
+          },
+          {
+            source_labels: ["__meta_kubernetes_pod_node_name"],
+            target_label: "instance",
+          },
+        ],
+      },
+    ]),
+  });
+});
+
+it("scrapes Knowledge ingest through its internal Service without exposing it via Ingress", () => {
+  const scrape = metrics["victoriametrics.yaml"].find(
+    (doc) => doc.kind === "ConfigMap"
+  );
+  expect(YAML.parse(scrape?.data["promscrape.yml"] ?? "")).toMatchObject({
+    scrape_configs: expect.arrayContaining([
+      {
+        job_name: "knowledge-ingest",
+        metrics_path: "/metrics",
+        static_configs: [{ targets: ["knowledge-ingest.agents.svc:3100"] }],
+      },
+    ]),
+  });
+
+  const [service] = knowledge["service-knowledge-ingest.yaml"];
+  const [ingress] = knowledge["ingress-knowledge.yaml"];
+  expect(service.spec).toMatchObject({
+    ports: [{ port: 3100 }],
+    type: "ClusterIP",
+  });
+  expect(ingress.spec.defaultBackend.service.name).not.toBe(
+    service.metadata.name
+  );
+  const policy = knowledge["netpol-knowledge.yaml"].find(
+    (doc) => doc.metadata.name === "allow-to-knowledge-ingest"
+  );
+  expect(policy?.spec).toMatchObject({
+    ingress: [
+      {
+        from: expect.arrayContaining([
+          { podSelector: { matchLabels: { app: "victoriametrics" } } },
+        ]),
+        ports: [{ port: 3100, protocol: "TCP" }],
+      },
+    ],
+    podSelector: { matchLabels: service.spec.selector },
+  });
+});
+
 it("verifies the offsite Work VM disk without access to the source node", () => {
   const drill = nas["pvc-backups.yaml"]
     .filter((doc) => doc.kind === "CronJob")

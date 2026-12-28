@@ -281,6 +281,53 @@ data:
               )
             annotations:
               summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"
+  operations.yaml: >
+    groups:
+      - name: homelab-operations
+        interval: 1m
+        rules:
+          - alert: NodeRootFilesystemNearlyFull
+            expr: >-
+              (max by (node) (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))) >= 90)
+              and on (node) (up{job="node-exporter"} == 1)
+            for: 15m
+            annotations:
+              summary: "{{ $labels.node }} root filesystem is at least 90% used"
+          - alert: NodeRootFilesystemMetricsDown
+            expr: >-
+              (up{job="node-exporter"} == 0)
+              or absent(up{job="node-exporter"})
+              or ((up{job="node-exporter"} == 1) unless on (node) (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} and (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0)))
+            for: 15m
+            annotations:
+              summary: "VictoriaMetrics cannot read the node root filesystem metrics{{ if $labels.node }} for {{ $labels.node }}{{ end }}"
+          - alert: KnowledgeBacklogDeep
+            expr: knowledge_backlog_depth{job="knowledge-ingest"} > 100
+            for: 15m
+            annotations:
+              summary: "The Knowledge personal backlog has more than 100 items awaiting completion"
+          - alert: KnowledgeBacklogDrainStale
+            expr: >-
+              (knowledge_backlog_depth{job="knowledge-ingest"} > 0)
+              and (time() - knowledge_backlog_oldest_outstanding_timestamp_seconds{job="knowledge-ingest"} > 86400)
+              and (time() - knowledge_backlog_last_success_timestamp_seconds{job="knowledge-ingest"} > 86400)
+            for: 15m
+            annotations:
+              summary: "The Knowledge personal backlog has had work waiting and no successful completion for over 24 hours"
+          - alert: KnowledgeBacklogMetricsDown
+            expr: max(up{job="knowledge-ingest"}) == 0 or absent(up{job="knowledge-ingest"})
+            for: 15m
+            annotations:
+              summary: "VictoriaMetrics cannot scrape Knowledge backlog metrics"
+          - alert: ImageAdmissionWebhookDown
+            expr: >-
+              (
+                kube_deployment_status_replicas_available{namespace="cosign-system",deployment="policy-controller-webhook"} == 0
+                or absent(kube_deployment_status_replicas_available{namespace="cosign-system",deployment="policy-controller-webhook"})
+              ) and on () (up{job="kube-state-metrics"} == 1)
+            for: 5m
+            annotations:
+              summary: "The image admission webhook has no available replicas"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -302,7 +349,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - args:
-            - -rule=/rules/backup.yaml
+            - -rule=/rules/*.yaml
             - -configCheckInterval=1m
             - -datasource.url=http://victoriametrics.agents.svc:8428
             - -remoteRead.url=http://victoriametrics.agents.svc:8428

@@ -27,6 +27,11 @@ it.skipIf(!hasLiveDb)(
       try {
         const provider = await Effect.runPromise(createFakeEmbeddingProvider());
         const store = new PgIngestStore(query);
+        assert.deepEqual(await store.backlogMetrics(), {
+          depth: 0,
+          lastSuccessSeconds: null,
+          oldestOutstandingSeconds: null,
+        });
         const sink = new PgKnowledgeSink(runtime, {
           config: await Effect.runPromise(
             resolveEmbeddingWorkerConfig({ provider })
@@ -106,6 +111,15 @@ it.skipIf(!hasLiveDb)(
               item.status === "succeeded" && item.externalId === "diary.md"
           )
         );
+        const drained = await store.backlogMetrics();
+        assert.equal(drained.depth, 0);
+        assert.equal(drained.oldestOutstandingSeconds, null);
+        const lastSuccess = Math.max(
+          ...items.map((item) => Date.parse(item.finishedAt ?? ""))
+        );
+        assert.ok(
+          Math.abs((drained.lastSuccessSeconds ?? 0) * 1000 - lastSuccess) < 1
+        );
 
         assert.equal(
           (await store.deleteSource("manual", "personal")).documentsTombstoned,
@@ -115,12 +129,21 @@ it.skipIf(!hasLiveDb)(
         await submit("zanzibar travel plans");
         assert.ok(await has("personal", "zanzibar"));
 
-        await submitBacklogItem(store, {
+        const queued = await submitBacklogItem(store, {
           content: "still queued",
           externalId: "queued.md",
           sourceId: "manual",
         });
         await store.claim({ limit: 1, workerId: "mid-run" });
+        const active = await store.backlogMetrics();
+        assert.equal(active.depth, 1);
+        assert.ok(
+          Math.abs(
+            (active.oldestOutstandingSeconds ?? 0) * 1000 -
+              Date.parse(queued.job.enqueuedAt)
+          ) < 1
+        );
+        assert.ok(active.lastSuccessSeconds !== null);
         await store.deleteSource("manual", "personal");
         assert.deepEqual(await store.listBacklog({ limit: 10 }), []);
       } finally {

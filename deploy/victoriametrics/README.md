@@ -1,15 +1,19 @@
 # VictoriaMetrics
 
-Single-node VictoriaMetrics plus kube-state-metrics in `agents`: the metrics backend for Console ([ADR-005](../../docs/adr/adr-005-metrics-logging-stack.md)). Scrape interval 30s, retention 30 days. The 15Gi PVC is not a limit: local-path doesn't enforce sizes, so the data shares the node filesystem the `homelab-node-filesystem` alert watches. `-storage.minFreeDiskSpaceBytes=15GB` makes VictoriaMetrics refuse writes before the node reaches its disk eviction threshold ([ADR-005 D3](../../docs/adr/adr-005-metrics-logging-stack.md#d3-retention-and-disk-budget)). It uses built-in promscrape: no vmagent, operators, or CRDs.
+Single-node VictoriaMetrics plus kube-state-metrics in `agents`: the metrics backend for Console ([ADR-005](../../docs/adr/adr-005-metrics-logging-stack.md)). Scrape interval 30s, retention 30 days. The 15Gi PVC is not a limit: local-path doesn't enforce sizes, so the data shares the node filesystem that `NodeRootFilesystemNearlyFull` watches. `-storage.minFreeDiskSpaceBytes=15GB` makes VictoriaMetrics refuse writes before the node reaches its disk eviction threshold ([ADR-005 D3](../../docs/adr/adr-005-metrics-logging-stack.md#d3-retention-and-disk-budget)). It uses built-in promscrape: no vmagent, operators, or CRDs.
 
 Scrape targets (ConfigMap `victoriametrics-scrape`):
 
 - kubelet `/metrics` and `/metrics/cadvisor` for every node, scraped directly at the node's InternalIP on port 10250 and verified against the cluster CA.
 - kube-state-metrics, limited by its `--resources` allowlist to nodes, pods, jobs/cronjobs, deployments/statefulsets/daemonsets, and PVCs.
+- One node-exporter pod per Linux node, discovered in `node-metrics`. It collects only root filesystem statistics; VictoriaMetrics keeps available and total bytes. The namespace permits a recursively read-only host mount, with Baseline audit/warn; the pod itself runs without root, privileges, or a ServiceAccount token. The exporter admits only VictoriaMetrics on TCP 9100, has no egress, and has no Service.
 - The ESO controller, through Service `external-secrets/external-secrets-metrics` (`deploy/eso/base/metrics.yaml`), for ExternalSecret readiness.
+- Knowledge ingest, through its internal Service on port 3100, for aggregate personal backlog gauges.
 - VictoriaMetrics itself.
 
 k3s metrics-server is not scraped; nothing consumes its series.
+
+The vmalert deployment records backup and operations alert state in VictoriaMetrics (`ALERTS`); it does not send notifications. The operations rules flag a full or unobservable node root filesystem, a personal backlog over 100 actionable jobs, outstanding work older than 24 hours with no completion in that time, an unavailable Knowledge metrics scrape, and an unavailable or missing image admission webhook while kube-state-metrics is reachable. See the [node storage policy](../../docs/node-storage-policy.md#capacity-and-retention) for disk response.
 
 ## Apply
 
@@ -20,7 +24,7 @@ kubectl apply -k deploy/victoriametrics/base
 
 Apply both bases by hand after merge; the workload deployer does not sync VictoriaMetrics or its backup resources. Apply the shared policies first so the backup pod is excluded from broad agents egress.
 
-Scraping uses the read-only `victoriametrics` ServiceAccount, which can read `nodes/metrics` and discover nodes. It has no `nodes/proxy`, so it cannot exec, attach, or read host logs through the kubelet. Only the backup Job uses B2 credentials.
+Scraping uses the read-only `victoriametrics` ServiceAccount, which can read `nodes/metrics`, discover nodes, and list/watch pods in `node-metrics`. It has no `nodes/proxy`, so it cannot exec, attach, or read host logs through the kubelet. Only the backup Job uses B2 credentials.
 
 ## Verify
 
@@ -28,6 +32,8 @@ Scraping uses the read-only `victoriametrics` ServiceAccount, which can read `no
 kubectl -n agents port-forward svc/victoriametrics 8428:8428 &
 curl -s 'http://localhost:8428/api/v1/query?query=up'
 ```
+
+After changing the scrape ConfigMap, have the operator restart the VictoriaMetrics StatefulSet if the running scraper has not loaded the new jobs. Check that `up{job="node-exporter"}` and `node_filesystem_size_bytes{job="node-exporter",mountpoint="/"}` have one healthy series per Linux node.
 
 ## Notes
 

@@ -14,6 +14,7 @@ import { deriveSourceKey, resolveGitSourceConfig } from "../../src/git/sync.ts";
 import type { SqlQuery } from "../postgres.ts";
 import {
   ACTIVE_SYNC_JOB_SQL,
+  BACKLOG_METRICS_SQL,
   CLAIM_SQL,
   COMPLETE_SQL,
   DELETE_SOURCE_SQL,
@@ -42,6 +43,7 @@ import { githubSyncRepositoryUrl } from "./source-url.ts";
 import type {
   BacklogFilter,
   BacklogItem,
+  BacklogMetrics,
   ClaimedJob,
   ClaimRequest,
   DeleteSourceResult,
@@ -124,6 +126,12 @@ const PositiveCount = Schema.Union([
 // re-encoded here, so an ISO string stays exactly what the source reported.
 const Timestamp = Schema.Union([Schema.Date, Schema.String]);
 const NullableTimestamp = Schema.NullOr(Timestamp);
+
+const BacklogMetricsRow = Schema.Struct({
+  depth: Count,
+  last_success_seconds: Schema.NullOr(Schema.Finite),
+  oldest_outstanding_seconds: Schema.NullOr(Schema.Finite),
+});
 
 const JobRowSchema = Schema.Struct({
   attempts: Count,
@@ -703,6 +711,19 @@ export class PgIngestStore implements IngestStore {
       sources.push(source.success);
     }
     return sources;
+  }
+
+  async backlogMetrics(): Promise<BacklogMetrics> {
+    const [row] = await runQuery(this.query, BACKLOG_METRICS_SQL, []);
+    const result = decode(BacklogMetricsRow, row, "row", "backlog metrics");
+    if (Result.isFailure(result)) {
+      throw result.failure;
+    }
+    return {
+      depth: result.success.depth,
+      lastSuccessSeconds: result.success.last_success_seconds,
+      oldestOutstandingSeconds: result.success.oldest_outstanding_seconds,
+    };
   }
 
   async listBacklog(filter: BacklogFilter): Promise<BacklogItem[]> {
