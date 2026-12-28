@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import {
@@ -7,14 +8,18 @@ import {
   Data,
   Effect,
   FileSystem,
+  Option,
   Predicate,
   Schema,
   Stream,
 } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import YAML from "yaml";
 
 import { isMain, runCommand, setExitCode } from "./gate-cli.ts";
+import { changedLockWorkspaces } from "./image-scope.ts";
+import type { Lock } from "./image-scope.ts";
 
 const repoRoot = nodePath.join(import.meta.dirname, "../..");
 const references = Schema.fromJsonString(
@@ -45,6 +50,7 @@ const shared = [
   "scripts/ci/ci-gates.ts",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
+  "scripts/ci/image-scope.ts",
   "scripts/ci/install-bun.sh",
   "tsconfig.base.json",
 ];
@@ -629,6 +635,111 @@ class WorkspaceGateFailure extends Data.TaggedError("WorkspaceGateFailure")<{
   readonly message: string;
 }> {}
 
+const typecheckConfig = Schema.fromJsonString(
+  Schema.StructWithRest(
+    Schema.Struct({
+      references: Schema.Array(Schema.Struct({ path: Schema.String })),
+    }),
+    [Schema.Record(Schema.String, Schema.Unknown)]
+  )
+);
+const testable = Schema.fromJsonString(
+  Schema.Struct({ scripts: Schema.Struct({ test: Schema.NonEmptyString }) })
+);
+const decodeTestable = Schema.decodeOption(testable);
+const projectLine = /^\s*"(?<project>[^"]+)",$/u;
+
+// Which of the new workspaces tsconfig.check.json registers, or none if it
+// changes in any other way.
+const registeredWorkspaces = Effect.fnUntraced(function* registeredWorkspaces(
+  before: string,
+  after: string,
+  added: ReadonlySet<string>
+) {
+  const decode = Schema.decodeEffect(typecheckConfig);
+  const old = yield* decode(before);
+  const next = yield* decode(after);
+  const registered = next.references.filter(({ path }) => added.has(path));
+  const rest = next.references.filter(({ path }) => !added.has(path));
+  return isDeepStrictEqual({ ...next, references: rest }, old)
+    ? new Set(registered.map(({ path }) => path))
+    : new Set<string>();
+});
+
+const onlyAddsProjects = (
+  before: string,
+  after: string,
+  projects: ReadonlySet<string>
+) =>
+  after
+    .split("\n")
+    .filter(
+      (line) => !projects.has(line.match(projectLine)?.groups?.project ?? "")
+    )
+    .join("\n") === before;
+
+// A lockfile change confined to workspace records concerns only those
+// workspaces, and so does registering a new one for typecheck and tests.
+// Anything else keeps the shared paths, which run everything.
+const attributeSharedPaths = Effect.fnUntraced(function* attributeSharedPaths(
+  base: string,
+  paths: readonly string[],
+  exec: Execute
+) {
+  if (!paths.includes("bun.lock")) {
+    return paths;
+  }
+  const versions = (path: string) =>
+    Effect.all([
+      exec("git", ["show", `${base}:${path}`]),
+      exec("git", ["show", `HEAD:${path}`]),
+    ]);
+  const [before, after] = yield* versions("bun.lock");
+  // bun.lock is JSON with trailing commas, which the YAML parser accepts.
+  const lock = yield* Effect.try({
+    catch: () =>
+      new WorkspaceGateFailure({ message: "bun.lock could not be parsed" }),
+    try: () => ({
+      after: YAML.parse(after) as Lock,
+      before: YAML.parse(before) as Lock,
+    }),
+  });
+  const changed = changedLockWorkspaces(lock.before, lock.after);
+  if (!changed?.length) {
+    return paths;
+  }
+  const added = new Set(
+    changed.filter((path) => !Object.hasOwn(lock.before.workspaces ?? {}, path))
+  );
+  const manifests = yield* Effect.all(
+    [...added].map((path) => exec("git", ["show", `HEAD:${path}/package.json`]))
+  );
+  // A scoped run calls each selected workspace's test script.
+  if (manifests.some((text) => Option.isNone(decodeTestable(text)))) {
+    return paths;
+  }
+  const attributed = new Set(["bun.lock"]);
+  if (added.size > 0 && paths.includes("tsconfig.check.json")) {
+    const registered = yield* registeredWorkspaces(
+      ...(yield* versions("tsconfig.check.json")),
+      added
+    );
+    if (registered.size > 0) {
+      attributed.add("tsconfig.check.json");
+      if (
+        paths.includes("vitest.config.ts") &&
+        onlyAddsProjects(...(yield* versions("vitest.config.ts")), registered)
+      ) {
+        attributed.add("vitest.config.ts");
+      }
+    }
+  }
+  return [
+    ...paths.filter((path) => !attributed.has(path)),
+    ...changed.map((workspace) => `${workspace}/package.json`),
+  ];
+});
+
 const sharedE2eInputs = [
   ".github/workflows/e2e.yaml",
   "scripts/ci/ci-workspaces.ts",
@@ -1013,7 +1124,17 @@ export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
     yield* loadWorkspaceScope(repo);
   if (operation === "scope") {
     const base = yield* resolveBaseCommit(env, exec);
-    const paths = yield* changedPaths(base, exec);
+    const changed = yield* changedPaths(base, exec);
+    const paths =
+      base && changed
+        ? yield* attributeSharedPaths(base, changed, exec).pipe(
+            Effect.catch(() =>
+              Console.warn(
+                "Could not attribute shared files; running their full scope"
+              ).pipe(Effect.as(changed))
+            )
+          )
+        : changed;
     const scope = scopeForPaths(paths);
     const selection =
       scope.workspaces === "all" ? "all" : encodeSelection(scope.workspaces);
