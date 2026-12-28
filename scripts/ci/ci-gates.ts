@@ -271,6 +271,9 @@ const optionalScopeCondition = (name: string, flag: string) =>
     : changesScopeCondition(flag);
 const coreJobs = ["changes", "unit-tests", "validate"];
 const pinnedToolJobs = new Set(["validate", tsFixturesJob]);
+const installPinnedTools =
+  'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
+const addToolsToPath = 'echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"';
 const validateScopeRun = [
   `${installPinnedTools} &`,
   "tools_pid=$!",
@@ -516,10 +519,13 @@ const validationScopeProblems = (verify: Step | undefined) => {
   }
   if (
     verify?.env?.CI_WORKSPACES !== workspaceOutput ||
+    verify.env?.CI_PHOTOS !== `\${{ steps.scope.outputs.photos }}` ||
     verify.env?.CI_SHELL_FIXTURES !==
       `\${{ steps.scope.outputs.shell_fixtures }}`
   ) {
-    problems.push("validate must pass workspace and shell fixture scopes");
+    problems.push(
+      "validate must pass workspace, Photos, and shell fixture scopes"
+    );
   }
   return problems;
 };
@@ -586,10 +592,13 @@ const requiredConsoleStep = (
 const galleryGateProblems = (workflow: Workflow) => {
   const browserSteps = workflow.jobs?.console?.steps ?? [];
   const check = workflow.jobs?.validate?.steps ?? [];
-  const chromium = "npx playwright install --only-shell chromium";
-  if (browserSteps.filter((step) => step.run === chromium).length !== 1) {
-    problems.push("console must install headless Chromium once");
-  }
+  const { checkIndex, problems } = verifyDependencies(
+    "console",
+    browserSteps,
+    consoleSetupName,
+    (step) => step.name === consoleSetupName
+  );
+  const setup = browserSteps[checkIndex];
   if (
     !requiredConsoleStep(setup, consoleSetupRun) ||
     browserSteps.filter((step) => step.run?.includes(chromiumInstall))
@@ -1894,12 +1903,12 @@ const checkWorkflowFixtures = (
     [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
     ...parallelStepFixtures(workflow),
     ...verifyEnvFixtures(workflow),
-    ...validationFixtures(workflow)
-  );
+    ...validationFixtures(workflow),
+  ];
   const earlyPhotos = structuredClone(workflow);
   const validationSteps = stepsOf(earlyPhotos, "validate");
   const photosIndex = validationSteps.findIndex(
-    (step) => step.run === photosFixtureStep
+    (step) => step.name === photosFixtureName
   );
   validationSteps.unshift(...validationSteps.splice(photosIndex, 1));
   fixtures.push([
