@@ -18,6 +18,18 @@ operatorConfig:
       memory: 64Mi
     limits:
       memory: 256Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+    runAsNonRoot: true
+    runAsUser: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  # tsnet writes local log files under XDG_CONFIG_HOME even with Secret-backed state.
+  extraEnv:
+    - name: XDG_CONFIG_HOME
+      value: /tmp
   # Every UI is reached through it (deploy/policies/base/priorityclasses.yaml).
   priorityClassName: homelab-platform
 
