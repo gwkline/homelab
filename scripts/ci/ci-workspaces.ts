@@ -11,7 +11,6 @@ import {
   Option,
   Predicate,
   Schema,
-  Stream,
 } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
@@ -319,6 +318,7 @@ interface WorkspaceScope {
   readonly knowledgePostgres: boolean;
   readonly photos: boolean;
   readonly photosRuntime: boolean;
+  readonly renovate: boolean;
   readonly shellFixtures: boolean;
   readonly typescriptFixtures: boolean;
   readonly workspaces: readonly string[] | "all";
@@ -462,6 +462,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
           unknownPackage ||
           touches(paths, fixtureInputs.photos),
         photosRuntime: all || touches(paths, fixtureInputs.photosRuntime),
+        renovate: paths === null || paths.includes("renovate.json"),
         shellFixtures:
           all ||
           touches(paths, fixtureInputs.shellFixtures) ||
@@ -919,90 +920,8 @@ const npm = Effect.fnUntraced(function* npm(
   }
 }, Effect.scoped);
 
-const captureNpm = Effect.fnUntraced(function* captureNpm(
-  options: NpmOptions,
-  args: string[]
-) {
-  const spawner = yield* ChildProcessSpawner;
-  const child = yield* spawner.spawn(
-    ChildProcess.make("npm", args, {
-      ...options,
-      stderr: "pipe",
-      stdin: "ignore",
-      stdout: "pipe",
-    })
-  );
-  return yield* Effect.all(
-    {
-      output: child.all.pipe(Stream.decodeText(), Stream.mkString),
-      status: child.exitStatus,
-    },
-    { concurrency: "unbounded" }
-  );
-}, Effect.scoped);
-
 // Most of an isolated run is re-importing effect for each file.
 const vitestRun = ["exec", "--", "vitest", "run", "--no-isolate"];
-
-const testBundleBuilds = [
-  ["run", "build", "-w", "apps/knowledge"],
-  ["run", "build", "-w", "apps/knowledge-embedder"],
-];
-
-const writeBuildLogs = (text: string): Effect.Effect<void> =>
-  Effect.callback((resume) => {
-    process.stdout.write(text, () => resume(Effect.void));
-  });
-
-const buildTestBundles = Effect.fnUntraced(function* buildTestBundles(
-  options: NpmOptions
-) {
-  const results = yield* Effect.forEach(
-    testBundleBuilds,
-    (args) => Effect.result(captureNpm(options, args)),
-    { concurrency: "unbounded" }
-  );
-  let code = 0;
-  const log: string[] = [];
-  for (const [index, result] of results.entries()) {
-    log.push(`\n> npm ${testBundleBuilds[index]?.join(" ")}\n`);
-    if (result._tag === "Failure") {
-      log.push(`${String(result.failure)}\n`);
-      code ||= 1;
-      continue;
-    }
-    const { output, status } = result.success;
-    log.push(output);
-    if (status._tag === "Signaled") {
-      log.push(`npm terminated by ${status.signal}\n`);
-      code ||= 1;
-    } else {
-      code ||= status.code;
-    }
-  }
-  yield* writeBuildLogs(log.join(""));
-  if (code !== 0) {
-    return yield* new NpmExit({ code });
-  }
-});
-
-const runFullTests = Effect.fnUntraced(function* runFullTests(
-  options: NpmOptions
-) {
-  const shard = options.env.CI_VITEST_SHARD;
-  if (!shard) {
-    return yield* npm(options, "test");
-  }
-  if (shard !== "1/2" && shard !== "2/2") {
-    return yield* new WorkspaceGateFailure({
-      message: "Invalid CI_VITEST_SHARD",
-    });
-  }
-  if (shard === "1/2") {
-    yield* buildTestBundles(options);
-  }
-  yield* npm(options, ...vitestRun, `--shard=${shard}`);
-});
 
 const selectionSchema = Schema.fromJsonString(Schema.Array(Schema.String));
 const testManifest = Schema.fromJsonString(
@@ -1021,7 +940,7 @@ const runScoped = Effect.fnUntraced(function* runScoped(
   const raw = options.env.CI_WORKSPACES || "all";
   if (raw === "all") {
     return yield* operation === "test"
-      ? runFullTests(options)
+      ? npm(options, "test")
       : npm(options, "run", "typecheck");
   }
   const selected = yield* Effect.result(
@@ -1097,10 +1016,10 @@ const formatScope = (
     `knowledge_postgres=${scope.knowledgePostgres}`,
     `photos=${scope.photos}`,
     `photos_runtime=${scope.photosRuntime}`,
+    `renovate=${scope.renovate}`,
     `typescript_fixtures=${scope.typescriptFixtures}`,
     `fixture_suites=${fixtureSuites}`,
     `shell_fixtures=${scope.shellFixtures}`,
-    `unit_tests_shard_2=${scope.workspaces === "all"}`,
     `deployer=${scope.deployer}`,
   ].join("\n");
 
