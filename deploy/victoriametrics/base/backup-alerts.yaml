@@ -288,11 +288,14 @@ data:
         rules:
           - alert: NodeRootFilesystemNearlyFull
             expr: >-
-              (max by (node) (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))) >= 90)
+              max by (node) (
+                (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0)) >= 90)
+                or (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} < 18e9 and (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))
+              )
               and on (node) (up{job="node-exporter"} == 1)
             for: 15m
             annotations:
-              summary: "{{ $labels.node }} root filesystem is at least 90% used"
+              summary: "{{ $labels.node }} root filesystem is at least 90% used or has less than 18 GB available"
           - alert: NodeRootFilesystemMetricsDown
             expr: >-
               (up{job="node-exporter"} == 0)

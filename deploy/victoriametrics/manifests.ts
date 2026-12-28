@@ -125,11 +125,14 @@ const operationalRules = `groups:
     rules:
       - alert: NodeRootFilesystemNearlyFull
         expr: >-
-          (max by (node) (100 * (1 - ${rootAvailable} / ${rootSize})) >= 90)
+          max by (node) (
+            (100 * (1 - ${rootAvailable} / ${rootSize}) >= 90)
+            or (${rootAvailable} < 18e9 and ${rootSize})
+          )
           and on (node) (${exporterUp} == 1)
         for: 15m
         annotations:
-          summary: "{{ $labels.node }} root filesystem is at least 90% used"
+          summary: "{{ $labels.node }} root filesystem is at least 90% used or has less than 18 GB available"
       - alert: NodeRootFilesystemMetricsDown
         expr: >-
           (${exporterUp} == 0)

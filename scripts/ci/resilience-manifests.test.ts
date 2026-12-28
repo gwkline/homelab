@@ -274,9 +274,12 @@ it("loads operations alerts alongside backup alerts with database scrape and kub
           {
             alert: "NodeRootFilesystemNearlyFull",
             expr: [
-              '(max by (node) (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))) >= 90)',
+              "max by (node) (",
+              '  (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0)) >= 90)',
+              '  or (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} < 18e9 and (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))',
+              ")",
               'and on (node) (up{job="node-exporter"} == 1)',
-            ].join(" "),
+            ].join("\n"),
             for: "15m",
           },
           {
