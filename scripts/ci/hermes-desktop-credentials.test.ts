@@ -48,14 +48,13 @@ const inventory = () => {
       continue;
     }
     const match =
-      /^\| `(?<name>[a-z0-9-]+)` \| `hermes-desktop` \| `(?<secretKey>[A-Za-z0-9_]+)` \| `(?<pointer>[a-z0-9-]+\/[A-Za-z0-9_]+)` \|/u.exec(
+      /^\| `(?<name>[a-z0-9-]+)` \| `hermes-desktop` \| `(?<secretKey>[A-Za-z0-9_]+)` \| `(?<pointer>[a-z0-9-]+\/[A-Za-z0-9_-]+)` \|/u.exec(
         row
       );
     const { name, pointer, secretKey } = match?.groups ?? {};
     if (!name || !secretKey || !pointer) {
       throw new Error(`Invalid Hermes credential inventory row: ${row}`);
     }
-    expect(pointer).toBe(`${name}/${secretKey}`);
     const data = entries.get(name) ?? [];
     expect(data.map((entry) => entry.secretKey)).not.toContain(secretKey);
     data.push({ remoteRef: { key: pointer }, secretKey });
@@ -78,6 +77,7 @@ it("allows only the isolated vault and inventory-backed references, not literal 
             auth: {
               serviceAccountSecretRef: bootstrapSecretRef,
             },
+            cache: { maxSize: 64, ttl: "15m" },
             vault: namespace,
           },
         },
@@ -89,7 +89,7 @@ it("allows only the isolated vault and inventory-backed references, not literal 
       metadata: { name, namespace },
       spec: {
         data,
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: { kind: "ClusterSecretStore", name: storeName },
         target: { creationPolicy: "Owner", name },
       },

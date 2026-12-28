@@ -38,11 +38,11 @@ Check store readiness, each ExternalSecret's conditions and refresh time, and co
 
 ## 1Password caching and quota recovery
 
-The store explicitly opts into `onepasswordSDK.cache` with `ttl: "5m"` (duration string) and `maxSize: 128` (integer). Omitting the block disables successful-read caching; an empty block uses upstream defaults. This cache covers `GetSecret`/`GetSecretMap` reads, evicts least-recently-used entries when full, and invalidates relevant entries for writes/deletes. Cached values can be stale until their TTL expires; this does not change ExternalSecret refresh intervals or refresh credentials already loaded into a process environment.
+The shared store explicitly opts into `onepasswordSDK.cache` with `ttl: "15m"` (duration string) and `maxSize: 128` (integer). Omitting the block disables successful-read caching; an empty block uses upstream defaults. This cache covers `GetSecret`/`GetSecretMap` reads, evicts least-recently-used entries when full, and invalidates relevant entries for writes/deletes. Cached values can be stale until their TTL expires; this does not refresh credentials already loaded into a process environment.
 
 The shared provider-client caching fix [#5894](https://github.com/external-secrets/external-secrets/pull/5894) shipped in [ESO v2.1.0](https://github.com/external-secrets/external-secrets/releases/tag/v2.1.0), so it was already present in both 2.10.0 and the previous 2.14.0 bundle. Upgrading to 2.15.0 is not a new fix for that bug and does not replenish an exhausted 1Password quota.
 
-Five-minute successful-read caching can reduce duplicate reads in a reconciliation burst. It cannot reuse values across hourly refreshes, and failures (including 429, missing items and ambiguous fields) are not cached. Missing or ambiguous references therefore continue to create demand on retries. Do not infer an hourly/daily quota or reset time from ESO's error wording, and do not claim an upgrade alone cures 429s.
+The 24-hour refresh interval reduces steady-state calls. The 15-minute successful-read cache can reduce duplicate reads in a reconciliation burst, but it cannot reuse values across daily refreshes, and failures (including 429, missing items and ambiguous fields) are not cached. See the [secrets inventory](../../docs/secrets-inventory.md#contract) for on-demand reconciliation after rotation. Do not infer an hourly/daily quota or reset time from ESO's error wording, and do not claim an upgrade alone cures 429s.
 
 For recovery, the authorized operator must:
 

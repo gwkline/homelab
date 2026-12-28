@@ -31,17 +31,21 @@ const secretEnv = (name: string, secret: string, key: string) => ({
   valueFrom: { secretKeyRef: { key, name: secret } },
 });
 
-const storedSecret = (name: string, item: string, keys: readonly string[]) =>
+const storedSecret = (
+  name: string,
+  item: string,
+  fields: readonly (readonly [secretKey: string, field: string])[]
+) =>
   ({
     apiVersion: "external-secrets.io/v1",
     kind: "ExternalSecret",
     metadata: { name, namespace },
     spec: {
-      data: keys.map((key) => ({
-        remoteRef: { key: `${item}/${key}` },
-        secretKey: key,
+      data: fields.map(([secretKey, field]) => ({
+        remoteRef: { key: `${item}/${field}` },
+        secretKey,
       })),
-      refreshInterval: "1h",
+      refreshInterval: "24h",
       secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
       target: { name },
     },
@@ -229,8 +233,11 @@ export const observabilityBackup = ({
         : []),
     ],
     "backup-secrets.yaml": [
-      storedSecret(b2, "backblaze-b2", ["keyID", "appKey"]),
-      storedSecret(password, "restic-nas-password", ["password"]),
+      storedSecret(b2, "backblaze-b2", [
+        ["keyID", "key_id"],
+        ["appKey", "secret_key"],
+      ]),
+      storedSecret(password, "restic-nas", [["password", "password"]]),
     ],
     "pdb.yaml": [disruptionBudget(name), disruptionBudget(collector)],
   } satisfies ManifestBundle;

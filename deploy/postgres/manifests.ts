@@ -344,10 +344,11 @@ const pooler = (type: "rw" | "ro") => {
 
 export const manifests = {
   "backup.yaml": [
-    externalSecret(offsiteB2, namespace, "backblaze-b2", ["keyID", "appKey"]),
-    externalSecret(offsitePassword, namespace, "restic-nas-password", [
-      "password",
+    externalSecret(offsiteB2, namespace, "backblaze-b2", [
+      ["keyID", "key_id"],
+      ["appKey", "secret_key"],
     ]),
+    externalSecret(offsitePassword, namespace, "restic-nas", ["password"]),
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",

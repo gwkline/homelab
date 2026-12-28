@@ -11,8 +11,8 @@ Encrypted, deduplicated, compressed offsite copy of everything under `/srv/nas` 
 
 ## Secrets (docs/secrets-inventory.md has the rows)
 
-- `backblaze-b2` → `keyID`, `appKey` (bucket-scoped key)
-- `restic-nas-password` → `password` (repo encryption key — **its loss makes the offsite copy unrecoverable**; it exists only in 1Password)
+- `backblaze-b2` → `key_id`, `secret_key` (bucket-scoped key; Secret keys remain `keyID`, `appKey`)
+- `restic-nas` → `password` (repo encryption key — **its loss makes the offsite copy unrecoverable**; it exists only in 1Password)
 
 ## Schedules
 

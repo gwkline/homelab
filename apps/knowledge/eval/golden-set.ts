@@ -110,7 +110,7 @@ export const GOLDEN_DOCS: readonly GoldenDoc[] = [
   doc(
     "secrets",
     "External Secrets and 1Password rotation",
-    "External Secrets Operator reads the homelab vault through ClusterSecretStore onepassword. Its credential is the Secret external-secrets/onepassword-service-account. Item and field names must match remoteRef.key and its property; do not rename only one side. ExternalSecrets refresh hourly. File-mounted consumers can pick up rotations; environment-variable consumers need a rollout restart after the Kubernetes Secret refreshes."
+    "External Secrets Operator reads the homelab vault through ClusterSecretStore onepassword. Its credential is the Secret external-secrets/onepassword-service-account. The remoteRef.key contains the exact item/field path. ExternalSecrets refresh every 24 hours; the 1Password SDK caches successful reads for 15 minutes. For a rotation, request a sync with the force-sync annotation and check that the Secret has refreshed before restarting environment-variable consumers. File-mounted consumers can pick up rotations."
   ),
   doc(
     "photos",

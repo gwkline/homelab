@@ -87,6 +87,17 @@ it("stops before bootstrap on an absent or substitute mount", () => {
   for (const {
     valueFrom: { secretKeyRef },
   } of env) {
+    if (secretKeyRef.name === "hermes-console-api") {
+      expect(secretKeyRef).toMatchObject({ key: "token", optional: true });
+      expect(
+        resources.some(
+          (entry) =>
+            entry.kind === "ExternalSecret" &&
+            entry.metadata.name === secretKeyRef.name
+        )
+      ).toBe(false);
+      continue;
+    }
     expect(resource("ExternalSecret", secretKeyRef.name).spec).toMatchObject({
       data: expect.arrayContaining([
         expect.objectContaining({ secretKey: secretKeyRef.key }),
