@@ -36,6 +36,8 @@ jobs:
       console: ${{ steps.scope.outputs.console }}
       unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
+      typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
+      fixture_suites: ${{ steps.scope.outputs.fixture_suites }}
       photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
