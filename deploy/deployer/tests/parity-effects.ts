@@ -93,6 +93,19 @@ const fakeResponse = (
     }
     const pending = scenario === "release-pending";
     const conclusion = scenario === "release-failed" ? "failure" : "success";
+    const failedRerun =
+      scenario === "release-rerun-failed"
+        ? [
+            {
+              head_sha: "9".repeat(40),
+              display_title: `release ${commits[0]}`,
+              event: "workflow_run",
+              status: "completed",
+              conclusion: "failure",
+              updated_at: "2026-06-01T01:00:00Z",
+            },
+          ]
+        : [];
     return Response.json({
       workflow_runs:
         scenario === "release-missing"
@@ -106,7 +119,9 @@ const fakeResponse = (
                 event: "workflow_run",
                 status: pending ? "in_progress" : "completed",
                 conclusion: pending ? null : conclusion,
+                updated_at: "2026-06-01T00:00:00Z",
               },
+              ...failedRerun,
               {
                 head_sha: commits[0],
                 display_title: "ignored CI run",

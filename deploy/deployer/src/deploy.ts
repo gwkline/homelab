@@ -103,6 +103,7 @@ const WorkflowRuns = Schema.Struct({
       event: Schema.optionalKey(Schema.String),
       head_sha: Schema.String,
       status: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      updated_at: Schema.optionalKey(Schema.String),
     })
   ),
 });
@@ -160,7 +161,13 @@ const readRuns = Effect.fnUntraced(function* readRuns(
       fail(`cannot parse ${label} runs from the GitHub API; applying nothing`)
     )
   );
-  return runs.workflow_runs
+  const records =
+    workflow === "release"
+      ? runs.workflow_runs.toSorted((a, b) =>
+          (b.updated_at ?? "").localeCompare(a.updated_at ?? "")
+        )
+      : runs.workflow_runs;
+  return records
     .filter(
       ({ event }) =>
         workflow !== "e2e" || event === "push" || event === "workflow_dispatch"
@@ -186,6 +193,18 @@ const workflowState = (
     return "not started";
   }
   return latest.status === "completed" ? latest.conclusion : latest.status;
+};
+
+const newestRunByCommit = <A extends { sha: string }>(
+  records: readonly A[]
+) => {
+  const newest = new Map<string, A>();
+  for (const record of records) {
+    if (!newest.has(record.sha)) {
+      newest.set(record.sha, record);
+    }
+  }
+  return newest;
 };
 
 const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
@@ -750,7 +769,7 @@ const fullPass = (work: string, pass: PassState) =>
     )).trim();
     const release = cutover ? yield* readRuns("release", pass) : [];
     const published = new Set(
-      release
+      [...newestRunByCommit(release).values()]
         .filter(
           ({ conclusion, status }) =>
             status === "completed" && conclusion === "success"

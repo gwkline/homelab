@@ -45,6 +45,7 @@ const deployCases = [
   ["release-not-needed", 0, "deploying 5555555"],
   ["release-pending", 0, "deploying 3333333"],
   ["release-failed", 0, "deploying 3333333"],
+  ["release-rerun-failed", 0, "deploying 3333333"],
   ["release-missing", 0, "deploying 3333333"],
   ["release-denied", 1, "cannot read RELEASE runs"],
   ["no-green", 1, "no commit in the last 100"],
