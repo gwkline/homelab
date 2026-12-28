@@ -13,7 +13,7 @@ spec:
     namespace: hermes-desktop
     name: hermes-desktop-backup-nas
   local:
-    path: /srv/nas/hermes-desktop
+    path: /srv/hermes-backup-nas
   nodeAffinity:
     required:
       nodeSelectorTerms:

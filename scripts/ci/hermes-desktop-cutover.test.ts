@@ -113,7 +113,7 @@ it("renders the suspended backup and operator cron limits outside the active dep
   };
   expect(get("PersistentVolume", nas).spec).toMatchObject({
     claimRef: { name: nas, namespace },
-    local: { path: "/srv/nas/hermes-desktop" },
+    local: { path: "/srv/hermes-backup-nas" },
     persistentVolumeReclaimPolicy: "Retain",
     storageClassName: "",
   });
