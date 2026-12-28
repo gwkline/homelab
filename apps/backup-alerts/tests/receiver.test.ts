@@ -215,7 +215,9 @@ it("does not clear a known missing schedule when its metrics disappear", async (
 
 it("clears a deferred resolution after metrics return even if vmalert never resends it", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => vi.useRealTimers());
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const { advance, post, sent } = await fixture();
   expect((await post([alert(stale, missing)])).ok).toBe(true);
   expect((await post([alert("BackupMetricsSourceDown", "")])).ok).toBe(true);
