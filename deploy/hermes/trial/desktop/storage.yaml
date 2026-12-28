@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: hermes-desktop-state
+spec:
+  capacity:
+    storage: 400Gi
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: hermes-desktop
+    name: hermes-desktop-state
+  local:
+    path: /mnt/hermes-state
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [gkline-desktop]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hermes-desktop-state
+  namespace: hermes-desktop
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: hermes-desktop-state
+  resources:
+    requests:
+      storage: 400Gi
