@@ -152,6 +152,25 @@ it("groups a source outage without sending a fleet of missing-schedule alerts", 
   ]);
 });
 
+it("does not clear a known missing schedule when its metrics disappear", async () => {
+  const { post, sent } = await fixture();
+  expect((await post([alert(stale, missing)])).ok).toBe(true);
+  expect((await post([alert("BackupMetricsSourceDown", "")])).ok).toBe(true);
+  expect((await post([alert(stale, missing, start)])).ok).toBe(true);
+  expect((await post([alert("BackupMetricsSourceDown", "", start)])).ok).toBe(
+    true
+  );
+  expect(sent).toEqual([
+    "Backup schedules missing or overdue. Check CronJob presence and last successful run: backup/nas-restore-drill.",
+    "Backup schedule metrics unavailable. Check kube-state-metrics and its scrape.",
+    "Backup alert cleared: BackupMetricsSourceDown (kube-state-metrics).",
+  ]);
+  expect((await post([alert(stale, missing, start)])).ok).toBe(true);
+  expect(sent[3]).toBe(
+    "Backup alert cleared: BackupScheduleStale (backup/nas-restore-drill)."
+  );
+});
+
 it("groups schedules in the same cause and rate-limits repeat reminders", async () => {
   const { advance, post, sent } = await fixture();
   const alerts = [alert(stale, failure), alert(stale, missing)];

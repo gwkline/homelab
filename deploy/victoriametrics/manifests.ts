@@ -62,7 +62,7 @@ const backupRules = `groups:
     rules:
       - alert: BackupMetricsSourceDown
         expr: min(up{job="kube-state-metrics"}) != 1 or absent(up{job="kube-state-metrics"})
-        for: 5m
+        for: 0m
         annotations:
           summary: "Backup schedule metrics are unavailable"
 ${backupSchedules.map((schedule) => scheduleStale(schedule)).join("\n")}

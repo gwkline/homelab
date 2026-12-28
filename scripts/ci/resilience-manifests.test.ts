@@ -128,13 +128,16 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
           expect.objectContaining({
             alert: "BackupMetricsSourceDown",
             expr: 'min(up{job="kube-state-metrics"}) != 1 or absent(up{job="kube-state-metrics"})',
-            for: "5m",
+            for: "0m",
           }),
           expect.objectContaining({ alert: "LatestBackupJobFailed" }),
         ]),
       },
     ],
   });
+  expect(rules.indexOf("- alert: BackupMetricsSourceDown")).toBeLessThan(
+    rules.indexOf("- alert: BackupScheduleStale")
+  );
   for (const cron of [
     ...postgres["backup.yaml"],
     ...nas["jobs.yaml"],

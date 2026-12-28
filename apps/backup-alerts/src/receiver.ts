@@ -127,7 +127,23 @@ export const createReceiver = ({
     publish: NonNullable<ReceiverOptions["send"]>
   ) => {
     const time = now();
+    const source = incidents.find(({ cause }) => cause === outage);
+    for (const { key, ends } of alerts.filter(
+      ({ cause }) => cause === outage
+    )) {
+      if (ends > time) {
+        source?.active.set(key, ends);
+      } else {
+        source?.active.delete(key);
+      }
+    }
+    const sourceDown = [...(source?.active.values() ?? [])].some(
+      (ends) => ends > time
+    );
     for (const { cause, key, ends } of alerts) {
+      if (cause === outage || (cause === stale && sourceDown && ends <= time)) {
+        continue;
+      }
       const incident = incidents.find((candidate) => candidate.cause === cause);
       if (ends > time) {
         incident?.active.set(key, ends);
@@ -135,10 +151,6 @@ export const createReceiver = ({
         incident?.active.delete(key);
       }
     }
-    const sourceDown = incidents.some(
-      ({ active, cause }) =>
-        cause === outage && [...active.values()].some((ends) => ends > time)
-    );
     await Promise.all(
       incidents.map(async (incident) => {
         if (incident.cause === stale && sourceDown) {
