@@ -241,16 +241,13 @@ const optionalScopes = {
   "unit-tests-shard-2": "unit_tests_shard_2",
 };
 const optionalJobs = Object.keys(optionalScopes);
-const changesScopeFlags = Object.entries(optionalScopes)
-  .filter(([name]) => name !== tsFixturesJob)
-  .map(([, flag]) => flag);
-const optionalScopeRoute = (name: string, flag: string) =>
+const changesScopeFlags = [...Object.values(optionalScopes), "fixture_suites"];
+const changesScopeCondition = (flag: string) =>
+  `needs.changes.outputs.${flag} != 'false'`;
+const optionalScopeCondition = (name: string, flag: string) =>
   name === tsFixturesJob
-    ? { condition: fullTsFixturesJobScope, upstream: "unit-tests" }
-    : {
-        condition: `needs.changes.outputs.${flag} != 'false'`,
-        upstream: "changes",
-      };
+    ? `${changesScopeCondition(flag)} && ${changesScopeCondition(optionalScopes["unit-tests-shard-2"])}`
+    : changesScopeCondition(flag);
 const coreJobs = ["changes", "unit-tests", "validate"];
 const pinnedToolJobs = new Set(["validate", tsFixturesJob]);
 const installPinnedTools =
@@ -1657,13 +1654,13 @@ const validationFixtures = (workflow: Workflow): [Workflow, string][] =>
 const optionalScopeFixtures = (workflow: Workflow) => {
   const fixtures: [Workflow, string][] = [];
   for (const [name, flag] of Object.entries(optionalScopes)) {
-    const { upstream, condition } = optionalScopeRoute(name, flag);
+    const condition = optionalScopeCondition(name, flag);
     const unscoped = structuredClone(workflow);
     delete jobOf(unscoped, name).if;
     fixtures.push([unscoped, `${name} must use ${condition}`]);
     const independent = structuredClone(workflow);
     delete jobOf(independent, name).needs;
-    fixtures.push([independent, `${name} must depend only on ${upstream}`]);
+    fixtures.push([independent, `${name} must depend only on changes`]);
     for (const downstream of ["ci", "build"]) {
       const missing = structuredClone(workflow);
       jobOf(missing, downstream).needs = depsOf(missing, downstream).filter(
@@ -1877,13 +1874,19 @@ const checkWorkflowFixtures = (
     jobOf(serialized, name).needs = ["console"];
     fixtures.push([serialized, `${name} must start independently`]);
   }
-  const missingScopeOutput = structuredClone(workflow);
-  const { outputs } = jobOf(missingScopeOutput, "changes");
-  delete outputs?.unit_tests_shard_2;
-  fixtures.push([
-    missingScopeOutput,
-    "changes must export the unit_tests_shard_2 scope output",
-  ]);
+  for (const flag of [
+    "unit_tests_shard_2",
+    "typescript_fixtures",
+    "fixture_suites",
+  ]) {
+    const missingScopeOutput = structuredClone(workflow);
+    const { outputs } = jobOf(missingScopeOutput, "changes");
+    delete outputs?.[flag];
+    fixtures.push([
+      missingScopeOutput,
+      `changes must export the ${flag} scope output`,
+    ]);
+  }
   const missingScopeManifest = structuredClone(workflow);
   const sparse = needed(
     checkoutStep(jobOf(missingScopeManifest, "changes"))?.with,
