@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
@@ -50,6 +51,7 @@ const setup = Effect.fnUntraced(function* (
   });
   const app = HttpRouter.toWebHandler(
     makePersonalReminderInboxRoutes(engine).pipe(
+      HttpRouter.provideRequest(NodeFileSystem.layer),
       Layer.provide(Layer.succeed(ConfigProvider.ConfigProvider, env))
     ),
     { disableLogger: true }

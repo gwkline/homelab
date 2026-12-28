@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { personalApi } from "@homelab/api/personal";
 import {
   Clock,
@@ -71,6 +72,7 @@ export const app = (
     );
     const handler = HttpRouter.toWebHandler(
       personalRoutes(store).pipe(
+        HttpRouter.provideRequest(NodeFileSystem.layer),
         Layer.provide(Layer.succeed(ConfigProvider.ConfigProvider, env))
       )
     );

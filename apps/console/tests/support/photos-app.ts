@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 
@@ -32,6 +33,7 @@ export const photosApp = (
     });
     const app = HttpRouter.toWebHandler(
       photosRoutes(immich).pipe(
+        HttpRouter.provideRequest(NodeFileSystem.layer),
         Layer.provide(Layer.succeed(ConfigProvider.ConfigProvider, env))
       ),
       { disableLogger: true }

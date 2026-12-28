@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { Headers } from "effect/http";
@@ -119,5 +120,5 @@ it.effect("only a unique configured owner can trigger a read", () =>
     assert.equal(allowed.headers["cache-control"], "private, no-store");
     writeFileSync(users, "owner=a@example.invalid\nowner=b@example.invalid");
     assert.equal((yield* denied("owner", headers)).status, 403);
-  })
+  }).pipe(Effect.provide(NodeFileSystem.layer))
 );
