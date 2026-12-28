@@ -122,14 +122,14 @@ it.live(
   () =>
     parseWorkflow(
       "ci.yaml",
-      "jobs: { stage: { needs: changes }, ci: { needs: tests-extra }, build: { needs: [changes, stage] } }"
+      "jobs: { image: { needs: changes }, ci: { needs: tests-extra }, publish: { needs: [changes, image] } }"
     ).pipe(
       Effect.tap((workflow) =>
         Effect.sync(() => {
-          expect(workflow.jobs?.stage?.needs).toBe("changes");
-          expect(workflow.jobs?.build?.needs).toStrictEqual([
+          expect(workflow.jobs?.image?.needs).toBe("changes");
+          expect(workflow.jobs?.publish?.needs).toStrictEqual([
             "changes",
-            "stage",
+            "image",
           ]);
           expect(workflowProblems(workflow, [])).toContain(
             "ci must depend on tests"
