@@ -815,6 +815,11 @@ const e2eInputs = [
     ],
   ],
 ] as const;
+// No Kind suite reads these, though they sit inside the directories above.
+const e2eExclusions = [
+  ":(exclude,glob)**/*.md",
+  ":(exclude,glob)deploy/*/tests/**",
+];
 
 export const selectE2eChecks = Effect.fnUntraced(function* selectE2eChecks<
   E,
@@ -867,6 +872,7 @@ export const selectE2eChecks = Effect.fnUntraced(function* selectE2eChecks<
         "--",
         ...sharedE2eInputs,
         ...paths,
+        ...e2eExclusions,
       ])
     );
     if (diff._tag === "Failure") {
