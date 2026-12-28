@@ -47,7 +47,6 @@ const shared = [
   "package.json",
   "bun.lock",
   "bunfig.toml",
-  "scripts/ci/ci-gates.ts",
   "scripts/ci/ci-workspaces.ts",
   "scripts/ci/gate-cli.ts",
   "scripts/ci/image-scope.ts",
@@ -163,11 +162,7 @@ const buildDependencyGraphs = Effect.fnUntraced(function* buildDependencyGraphs(
   };
 });
 
-const fullWorkspaceInputs = [
-  "scripts/ci/vitest-sequencer.ts",
-  "tsconfig.check.json",
-  "vitest.config.ts",
-];
+const fullWorkspaceInputs = ["tsconfig.check.json", "vitest.config.ts"];
 const knowledgePostgresInputs = [
   "apps/knowledge",
   "packages/domain",
@@ -178,7 +173,6 @@ const knowledgePostgresInputs = [
   "bunfig.toml",
   ".npmrc",
   ".github/workflows/ci.yaml",
-  "scripts/ci/ci-gates.ts",
   "scripts/ci/install-bun.sh",
   "scripts/ci/knowledge-pg.ts",
 ];

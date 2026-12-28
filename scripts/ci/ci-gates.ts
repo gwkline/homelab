@@ -1399,7 +1399,11 @@ const scopeFixtures: readonly [
   [["package.json"], fullScope],
   [[".npmrc"], fullScope],
   [[".github/workflows/ci.yaml"], fullScope],
-  [["scripts/ci/ci-gates.ts"], fullScope],
+  [["scripts/ci/ci-gates.ts"], { workspaces: ["scripts/ci"] }],
+  [
+    ["scripts/ci/vitest-sequencer.ts"],
+    { typescriptFixtures: true, workspaces: ["scripts/ci"] },
+  ],
   [["scripts/ci/ci-workspaces.ts"], fullScope],
   [["scripts/ci/gate-cli.ts"], fullScope],
   [["tsconfig.base.json"], fullScope],
