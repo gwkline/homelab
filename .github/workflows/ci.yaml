@@ -53,18 +53,10 @@ jobs:
         run: node scripts/ci/ci-gates.ts
       # Oxlint and the anti-slop gate, then knip on active workspaces.
       - name: Lint (including Console)
-        env:
-          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
         run: |
           pids=()
-          if [[ "$CI_PHOTOS" != false ]]; then
-            node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin" & pids+=("$!")
-            echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          fi
           npm run lint & pids+=("$!")
           npx oxfmt --check . & pids+=("$!")
-          npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")
-          npm run eval:style -w apps/knowledge & pids+=("$!")
           status=0
           for pid in "${pids[@]}"; do
             wait "$pid" || status=$?
@@ -81,26 +73,13 @@ jobs:
           key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
       - name: Typecheck (including Console)
-        if: steps.scope.outputs.workspaces != '[]' || steps.scope.outputs.photos != 'false'
+        if: steps.scope.outputs.workspaces != '[]'
         env:
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
-          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
         run: |
-          photos_pid=
-          if [[ "$CI_PHOTOS" != false ]]; then
-            node scripts/ci/lanes.ts photos-fixtures &
-            photos_pid=$!
-          fi
-          status=0
-          if [[ "$CI_WORKSPACES" != '[]' ]]; then
-            # Restored outputs may be newer than this checkout; still compare input contents.
-            (find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} + &&
-              node scripts/ci/ci-workspaces.ts typecheck) || status=$?
-          fi
-          if [[ -n "$photos_pid" ]]; then
-            wait "$photos_pid" || status=$?
-          fi
-          exit "$status"
+          # Restored outputs may be newer than this checkout; still compare input contents.
+          find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} +
+          node scripts/ci/ci-workspaces.ts typecheck
       - name: Save TypeScript build info
         if: github.ref == 'refs/heads/main' && steps.scope.outputs.workspaces != '[]' && steps.tsbuildinfo.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -176,29 +155,34 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/classifier-test"
           "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
           echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
-      - name: Install pinned tools for scoped TypeScript fixtures
-        if: steps.scope.outputs.workspaces != 'all' && steps.scope.outputs.typescript_fixtures != 'false'
+      - name: Install pinned tools for Photos and scoped TypeScript fixtures
+        if: steps.scope.outputs.photos != 'false' || (steps.scope.outputs.workspaces != 'all' && steps.scope.outputs.typescript_fixtures != 'false')
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Unit tests (including Console)
-        if: steps.scope.outputs.workspaces != '[]' || steps.scope.outputs.typescript_fixtures != 'false'
         env:
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
           CI_VITEST_SHARD: ${{ steps.scope.outputs.workspaces == 'all' && '1/2' || '' }}
           CI_TYPESCRIPT_FIXTURES: ${{ steps.scope.outputs.typescript_fixtures }}
           CI_FIXTURE_SUITES: ${{ steps.scope.outputs.fixture_suites }}
+          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
         run: |
-          fixture_pid=
+          pids=()
+          npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")
+          npm run eval:style -w apps/knowledge & pids+=("$!")
           if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
-            node scripts/ci/lanes.ts typescript-fixtures &
-            fixture_pid=$!
+            node scripts/ci/lanes.ts typescript-fixtures & pids+=("$!")
+          fi
+          if [[ "$CI_PHOTOS" != false ]]; then
+            node scripts/ci/lanes.ts photos-fixtures &
+            pids+=("$!")
           fi
           status=0
           node scripts/ci/ci-workspaces.ts test || status=$?
-          if [[ -n "$fixture_pid" ]]; then
-            wait "$fixture_pid" || status=$?
-          fi
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=$?
+          done
           exit "$status"
 
   unit-tests-shard-2:
