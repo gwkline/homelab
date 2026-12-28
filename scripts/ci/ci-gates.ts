@@ -1,6 +1,7 @@
 // Keep the single required CI check tied to the Console and fixture gates it promises.
 import { deepStrictEqual } from "node:assert/strict";
 import nodePath from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import type { PlatformError } from "effect";
@@ -44,7 +45,11 @@ const jobSchema = Schema.Struct({
   "timeout-minutes": Schema.optional(Schema.Unknown),
 });
 const jobsSchema = Schema.Record(Schema.String, jobSchema);
-const workflowSchema = Schema.Struct({ jobs: Schema.optional(jobsSchema) });
+const workflowSchema = Schema.Struct({
+  jobs: Schema.optional(jobsSchema),
+  on: Schema.optional(Schema.Unknown),
+  "run-name": Schema.optional(Schema.String),
+});
 type Step = typeof stepSchema.Type;
 type Job = typeof jobSchema.Type;
 type Jobs = typeof jobsSchema.Type;
@@ -257,13 +262,16 @@ const optionalScopes = {
   "unit-tests-shard-2": "unit_tests_shard_2",
 };
 const optionalJobs = Object.keys(optionalScopes);
-const changesScopeFlags = [...Object.values(optionalScopes), "fixture_suites"];
-const changesScopeCondition = (flag: string) =>
-  `needs.changes.outputs.${flag} != 'false'`;
-const optionalScopeCondition = (name: string, flag: string) =>
+const checkScopeFlags = Object.entries(optionalScopes)
+  .filter(([name]) => name !== tsFixturesJob)
+  .map(([, flag]) => flag);
+const optionalScopeRoute = (name: string, flag: string) =>
   name === tsFixturesJob
-    ? `${changesScopeCondition(flag)} && ${changesScopeCondition(optionalScopes["unit-tests-shard-2"])}`
-    : changesScopeCondition(flag);
+    ? { condition: fullTsFixturesJobScope, upstream: "unit-tests" }
+    : {
+        condition: `needs.check.outputs.${flag} != 'false'`,
+        upstream: "check",
+      };
 const coreJobs = ["check", "unit-tests", "validate"];
 const pinnedToolJobs = new Set(["validate", tsFixturesJob]);
 const validateScopeRun = [
@@ -755,8 +763,7 @@ const unitGateProblems = (workflow: Workflow) => {
   return problems;
 };
 
-const stageCondition =
-  "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
+const stageCondition = "needs.changes.outputs.images != '[]'";
 const stageSettled =
   "(needs.stage.result == 'success' || needs.stage.result == 'failure')";
 
@@ -776,7 +783,7 @@ const aggregateStep = (jobs: Jobs) =>
     (step) => step.name === "Require Console and repository checks"
   );
 const aggregateGuard = `test "\${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false`;
-const strictlyRequiredJobs = ["changes", ...coreJobs];
+const strictlyRequiredJobs = coreJobs;
 const requiredJobs = [...strictlyRequiredJobs, ...optionalJobs];
 const independentJobProblems = (jobs: Jobs) => {
   const problems = [];
@@ -788,14 +795,11 @@ const independentJobProblems = (jobs: Jobs) => {
   }
   return problems;
 };
-const imageGateMatches = (name: string, clauses: readonly string[]) => {
-  const imageClauses =
-    name === "publish"
-      ? [...stageCondition.split(" && "), stageSettled]
-      : [
-          "needs.changes.outputs.images != '[]'",
-          "(github.event_name == 'pull_request' || github.ref != 'refs/heads/main')",
-        ];
+const imageGateMatches = (clauses: readonly string[]) => {
+  const imageClauses = [
+    "needs.check.outputs.images != '[]'",
+    "(github.event_name == 'pull_request' || github.ref != 'refs/heads/main')",
+  ];
   const expectedClauses = [
     "always()",
     "!cancelled()",
@@ -827,7 +831,7 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
     ...independentJobProblems(jobs),
     ...aggregateProblems(jobs, aggregate, aggregateTests),
   ];
-  for (const downstream of ["ci", "build", "publish"]) {
+  for (const downstream of ["ci", "build"]) {
     const gate = jobs[downstream];
     const clauses = String(gate?.if).split(/\s+&&\s+/u);
     for (const name of requiredJobs) {
@@ -845,7 +849,7 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
         problems.push(`${downstream} must require ${name} to succeed${skip}`);
       }
     }
-    if (downstream !== "ci" && !imageGateMatches(downstream, clauses)) {
+    if (downstream !== "ci" && !imageGateMatches(clauses)) {
       problems.push(
         `${downstream} must explicitly gate image work on scope and dependency results`
       );
@@ -887,6 +891,7 @@ const publishReleaseProblems = (publish: Job | undefined) => {
     Object.hasOwn(release, "if") ||
     Object.hasOwn(release, "continue-on-error") ||
     release.env?.IMAGES_JSON !== `\${{ needs.changes.outputs.images }}` ||
+    release.env?.RELEASE_SHA !== `\${{ github.event.workflow_run.head_sha }}` ||
     release.env?.GH_TOKEN !== `\${{ github.token }}`
   ) {
     return ["publish must run the staged image release script"];
@@ -894,13 +899,42 @@ const publishReleaseProblems = (publish: Job | undefined) => {
   return [];
 };
 
-// `stage` pushes while the checks are still running, so it must leave nothing
-// deployable: no tag, and no way to sign or attest.
-const stagedImageProblems = ({ jobs = {} }: Workflow) => {
+const releaseEventCondition =
+  "github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success' && contains(fromJSON('[\"push\",\"workflow_dispatch\",\"schedule\"]'), github.event.workflow_run.event)";
+const releaseTriggerProblems = (workflow: Workflow) => {
   const problems = [];
+  if (
+    !isDeepStrictEqual(workflow.on, {
+      workflow_run: {
+        branches: ["main"],
+        types: ["completed"],
+        workflows: ["ci"],
+      },
+    }) ||
+    workflow["run-name"] !==
+      `\${{ ${releaseEventCondition} && format('release {0}', github.event.workflow_run.head_sha) || 'ignored CI run' }}`
+  ) {
+    problems.push("release must record the validated main CI commit");
+  }
+  if (workflow.jobs?.changes?.if !== releaseEventCondition) {
+    problems.push("release scope must run only after successful main CI");
+  }
+  return problems;
+};
+const stagedImageProblems = (workflow: Workflow) => {
+  const { jobs = {} } = workflow;
+  const problems = releaseTriggerProblems(workflow);
   const stage = jobs.stage ?? {};
   if (String(stage.needs) !== "changes" || stage.if !== stageCondition) {
-    problems.push("stage must run on main alongside the checks, after changes");
+    problems.push("stage must run after scoped image selection");
+  }
+  for (const job of ["changes", "stage", "publish"]) {
+    if (
+      checkoutStep(jobs[job])?.with?.ref !==
+      `\${{ github.event.workflow_run.head_sha }}`
+    ) {
+      problems.push(`release ${job} must check out the validated commit`);
+    }
   }
   const pushes = (stage.steps ?? []).filter((step) =>
     String(step.uses).startsWith("docker/build-push-action@")
@@ -920,28 +954,28 @@ const stagedImageProblems = ({ jobs = {} }: Workflow) => {
   }
   problems.push(...releaseOutsidePublishProblems(jobs));
   if (
-    !dependencyList(jobs.publish?.needs).includes("stage") ||
-    !String(jobs.publish?.if).includes(stageSettled)
+    String(jobs.publish?.needs) !== "changes,stage" ||
+    jobs.publish?.if !==
+      `always() && !cancelled() && needs.changes.result == 'success' && ${stageCondition} && ${stageSettled}`
   ) {
     problems.push("publish must wait for stage");
   }
   problems.push(...publishReleaseProblems(jobs.publish));
-  if (!dependencyList(jobs.ci?.needs).includes("stage")) {
-    problems.push("ci must depend on stage");
+  if (jobs.publish?.permissions?.["id-token"] !== "write") {
+    problems.push("publish must hold the signing identity");
   }
   return problems;
 };
 
 const scopeSelectionProblems = (workflow: Workflow) => {
   const problems = [];
-  for (const jobName of ["changes", ...coreJobs]) {
+  for (const jobName of coreJobs) {
     const job = workflow.jobs?.[jobName];
     if (job?.permissions?.actions !== "read") {
       problems.push(`${jobName} must request actions: read for main scoping`);
     }
     const steps = job?.steps ?? [];
-    // `changes` delays every later job, so it runs on Bun without Node setup.
-    const runtime = jobName === "changes" ? "bun" : "node";
+    const runtime = "node";
     const selection = verifyDependencies(
       jobName,
       steps,
@@ -970,51 +1004,24 @@ const scopeSelectionProblems = (workflow: Workflow) => {
   return problems;
 };
 
-const checkConfig = "tsconfig.check.json";
-const scopeInputsFor = (workspaces: readonly string[]) => [
-  "package.json",
-  "bun.lock",
-  "bunfig.toml",
-  ".github/bun-cli/package.json",
-  ".github/bun-cli/package-lock.json",
-  "scripts/ci/ci-workspaces.ts",
-  "scripts/ci/gate-cli.ts",
-  "scripts/ci/image-scope.ts",
-  "scripts/ci/install-bun.sh",
-  checkConfig,
-  "packages/github/vitest.config.ts",
-  ...workspaces.map((directory) => `${directory}/package.json`),
-];
-const changesScopeProblems = (
-  changes: Job | undefined,
-  scopeInputs: readonly string[]
-) => {
+const checkScopeProblems = (check: Job | undefined) => {
   const problems = [];
-  const checkout = checkoutStep(changes)?.with;
-  const patterns = String(checkout?.["sparse-checkout"]).trim().split(/\n\s*/u);
-  for (const path of scopeInputs) {
-    if (
-      checkout?.["sparse-checkout-cone-mode"] !== false ||
-      !patterns.some((pattern) => nodePath.matchesGlob(`/${path}`, pattern))
-    ) {
-      problems.push(`changes sparse checkout must include ${path}`);
-    }
+  if (checkoutStep(check)?.with?.["fetch-depth"] !== 0) {
+    problems.push("check must fetch history for the scope comparison");
   }
-  if (checkout?.["fetch-depth"] !== 0) {
-    problems.push("changes must fetch history for the scope comparison");
-  }
-  const imageScope = changes?.steps?.find((step) => step.id === "diff");
+  const imageScope = check?.steps?.find((step) => step.id === "diff");
   if (
     imageScope?.run !==
       'bun scripts/ci/image-scope.ts --github-output "$BASE"' ||
     imageScope.env?.BASE !== `\${{ steps.scope.outputs.base }}` ||
-    imageScope.if !== undefined
+    imageScope.if !==
+      "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
   ) {
-    problems.push("changes must run image scope against the selected base");
+    problems.push("check must run PR image scope against the selected base");
   }
-  for (const flag of changesScopeFlags) {
-    if (changes?.outputs?.[flag] !== `\${{ steps.scope.outputs.${flag} }}`) {
-      problems.push(`changes must export the ${flag} scope output`);
+  for (const flag of checkScopeFlags) {
+    if (check?.outputs?.[flag] !== `\${{ steps.scope.outputs.${flag} }}`) {
+      problems.push(`check must export the ${flag} scope output`);
     }
   }
   return problems;
@@ -1041,7 +1048,7 @@ const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
       step.id === "scope" ||
       String(step.run).includes("scripts/ci/ci-workspaces.ts scope")
     ) {
-      problems.push(`${jobName} must reuse scope from changes`);
+      problems.push(`${jobName} must reuse scope from check`);
     }
     if (Object.hasOwn(step, "continue-on-error")) {
       problems.push(`${jobName} steps must not set continue-on-error`);
@@ -1072,13 +1079,10 @@ const optionalJobProblems = (workflow: Workflow) => {
   return problems;
 };
 
-const scopedJobProblems = (
-  workflow: Workflow,
-  scopeInputs: readonly string[]
-) => {
+const scopedJobProblems = (workflow: Workflow) => {
   const problems = [
     ...scopeSelectionProblems(workflow),
-    ...changesScopeProblems(workflow.jobs?.changes, scopeInputs),
+    ...checkScopeProblems(workflow.jobs?.check),
     ...optionalJobProblems(workflow),
   ];
   for (const jobName of [
@@ -1174,11 +1178,11 @@ const homeRenderProblems = (
   ];
 };
 
-export const workflowProblems = (
-  workflow: Workflow,
-  workspaces: readonly string[]
-): string[] => {
+export const workflowProblems = (workflow: Workflow): string[] => {
   const problems = [];
+  if (["changes", "stage", "publish"].some((name) => workflow.jobs?.[name])) {
+    problems.push("ci must not allocate a runner for image release");
+  }
   const quality = checkQualityStep(workflow);
   if (!quality) {
     problems.push(`missing required step: ${checkQualityName}`);
@@ -1191,7 +1195,7 @@ export const workflowProblems = (
     ...unitGateProblems(workflow),
     ...gateProblems(workflow),
     ...galleryGateProblems(workflow),
-    ...stagedImageProblems(workflow),
+    ...releaseOutsidePublishProblems(workflow.jobs ?? {}),
     ...validateProblems(workflow)
   );
   return problems;
@@ -1223,7 +1227,7 @@ const missingUnitFixture = (workflow: Workflow) => {
 
 const missingUnitDependencyFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
+  jobOf(copy, "build").needs = depsOf(copy, "build").filter(
     (job) => job !== "unit-tests"
   );
   return copy;
@@ -1275,8 +1279,10 @@ const changedTypeScriptFixtures = (
 
 const missingKnowledgeSuccessRequirementFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  jobOf(copy, "publish").if =
-    "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
+  jobOf(copy, "build").if = String(jobOf(copy, "build").if).replace(
+    ` && ${resultClause(knowledgePostgresJob)}`,
+    ""
+  );
   return copy;
 };
 
@@ -1794,7 +1800,7 @@ const movedUnitStepFixtures = (workflow: Workflow): [Workflow, string][] =>
 
 const checkWorkflowFixtures = (
   workflow: Workflow,
-  workspaces: readonly string[],
+  release: Workflow,
   directories: readonly string[]
 ) => {
   const fixtureSuite = needed(vitestFixtureSuites[0], "Vitest fixture suite");
@@ -1820,10 +1826,7 @@ const checkWorkflowFixtures = (
   }
   const fixtures: [Workflow, string][] = [
     [missingUnitFixture(workflow), "Unit tests (including Console)"],
-    [
-      missingUnitDependencyFixture(workflow),
-      "publish must depend on unit-tests",
-    ],
+    [missingUnitDependencyFixture(workflow), "build must depend on unit-tests"],
     [lateInstallFixture(workflow), "install dependencies before verify.sh"],
     [missingNodeFixture(workflow), "set up pinned Node 24"],
     [
@@ -1854,7 +1857,7 @@ const checkWorkflowFixtures = (
     ],
     [
       missingKnowledgeSuccessRequirementFixture(workflow),
-      "publish must require knowledge-postgres to succeed",
+      "build must require knowledge-postgres to succeed",
     ],
     [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
     ...parallelStepFixtures(workflow),
@@ -1910,8 +1913,8 @@ const checkWorkflowFixtures = (
     fixtures.push([unscoped, `${name} must use ${condition}`]);
     const independent = structuredClone(workflow);
     delete jobOf(independent, name).needs;
-    fixtures.push([independent, `${name} must depend only on changes`]);
-    for (const downstream of ["ci", "build", "publish"]) {
+    fixtures.push([independent, `${name} must depend only on ${upstream}`]);
+    for (const downstream of ["ci", "build"]) {
       const missing = structuredClone(workflow);
       jobOf(missing, downstream).needs = depsOf(missing, downstream).filter(
         (dependency) => dependency !== name
@@ -2027,30 +2030,22 @@ const checkWorkflowFixtures = (
     jobOf(serialized, name).needs = ["check"];
     fixtures.push([serialized, `${name} must start independently`]);
   }
-  for (const flag of [
-    "unit_tests_shard_2",
-    "typescript_fixtures",
-    "fixture_suites",
-  ]) {
-    const missingScopeOutput = structuredClone(workflow);
-    delete jobOf(missingScopeOutput, "changes").outputs?.[flag];
-    fixtures.push([
-      missingScopeOutput,
-      `changes must export the ${flag} scope output`,
-    ]);
-  }
+  const missingScopeOutput = structuredClone(workflow);
+  const { outputs } = jobOf(missingScopeOutput, "check");
+  delete outputs?.unit_tests_shard_2;
+  fixtures.push([
+    missingScopeOutput,
+    "check must export the unit_tests_shard_2 scope output",
+  ]);
   const missingScopeManifest = structuredClone(workflow);
   const sparse = needed(
-    checkoutStep(jobOf(missingScopeManifest, "changes"))?.with,
-    "sparse checkout"
+    checkoutStep(jobOf(missingScopeManifest, "check"))?.with,
+    "checkout"
   );
-  sparse["sparse-checkout"] = String(sparse["sparse-checkout"]).replace(
-    "/apps/*/package.json",
-    ""
-  );
+  sparse["fetch-depth"] = 1;
   fixtures.push([
     missingScopeManifest,
-    "changes sparse checkout must include apps/console/package.json",
+    "check must fetch history for the scope comparison",
   ]);
   const stagePush = (copy: Workflow) =>
     needed(
@@ -2110,33 +2105,32 @@ const checkWorkflowFixtures = (
     ],
     [
       (copy) => {
-        const release = stepOf(
+        const sign = stepOf(
           copy,
           "publish",
           (step) => step.run === publishCommand
         );
-        release.run = `${publishCommand} --dry-run`;
+        sign.run = `${publishCommand} --dry-run`;
       },
       "publish must run the staged image release script",
     ],
     [
-      (copy) =>
-        (jobOf(copy, "ci").needs = depsOf(copy, "ci").filter(
-          (job) => job !== "stage"
-        )),
-      "ci must depend on stage",
+      (copy) => (jobOf(copy, "changes").if = "always()"),
+      "release scope must run only after successful main CI",
     ],
   ];
   for (const [change, expected] of stageChanges) {
-    const copy = structuredClone(workflow);
+    const copy = structuredClone(release);
     change(copy);
-    fixtures.push([copy, expected]);
+    if (
+      !stagedImageProblems(copy).some((problem) => problem.includes(expected))
+    ) {
+      throw new Error(`missing release regression fixture: ${expected}`);
+    }
   }
   for (const [fixture, expected] of fixtures) {
     if (
-      !workflowProblems(fixture, workspaces).some((problem) =>
-        problem.includes(expected)
-      )
+      !workflowProblems(fixture).some((problem) => problem.includes(expected))
     ) {
       throw new Error(
         `missing-gate regression fixture was not caught: ${expected}`
@@ -2200,9 +2194,11 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
       .pipe(Effect.flatMap((text) => parseWorkflow(path, text)));
   const ciPath = ".github/workflows/ci.yaml";
   const e2ePath = ".github/workflows/e2e.yaml";
+  const releasePath = ".github/workflows/release.yaml";
   const workflow = yield* readWorkflow(ciPath);
   const e2e = yield* readWorkflow(e2ePath);
-  const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
+  const release = yield* readWorkflow(releasePath);
+  const { scopeForPaths } = yield* loadWorkspaceScope(repo);
   const directories = yield* kustomizedDirs(repo, "clusters/home");
   const manifest = yield* Schema.decodeEffect(rootManifest)(
     yield* fs.readFileString(nodePath.join(repo, "package.json"))
@@ -2220,7 +2216,9 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
   const problems = [
     ...jobTimeoutProblems(ciPath, workflow),
     ...jobTimeoutProblems(e2ePath, e2e),
-    ...workflowProblems(workflow, workspaces),
+    ...jobTimeoutProblems(releasePath, release),
+    ...stagedImageProblems(release),
+    ...workflowProblems(workflow),
     ...kindSeparationProblems(workflow),
     ...runtimeGateProblems(e2e),
     ...homeRenderProblems(homeRenderBases, directories),
@@ -2244,7 +2242,7 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
           paths?.join(", ") ?? "full scope"
         );
       }
-      checkWorkflowFixtures(workflow, workspaces, directories);
+      checkWorkflowFixtures(workflow, release, directories);
       checkRuntimeFixtures(e2e);
     },
   });

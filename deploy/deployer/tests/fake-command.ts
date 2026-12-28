@@ -215,7 +215,13 @@ export const fakeCommand = (
       generation: 11,
       resourceVersion: "99",
       annotations: {
-        [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
+        [revision]: [
+          "e2e-head-green",
+          "release-success",
+          "release-not-needed",
+        ].includes(scenario)
+          ? commits[0]
+          : sha,
         [intent]: JSON.stringify(shape),
         [history]: JSON.stringify({
           good: { revision: sha, at: "now", template: template("current") },
@@ -317,6 +323,12 @@ export const fakeCommand = (
         }
         case "rev-list": {
           stdout(`${commits.join("\n")}\n`);
+          break;
+        }
+        case "log": {
+          if (scenario.startsWith("release-")) {
+            stdout(`${commits[1]}\n`);
+          }
           break;
         }
         case "sparse-checkout":

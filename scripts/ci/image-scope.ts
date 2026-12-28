@@ -25,6 +25,16 @@ export type Lock = Record<string, unknown> & {
 
 const rootManifest = "package.json";
 const lockfile = "bun.lock";
+const releaseWorkflow = ".github/workflows/release.yaml";
+const releaseTitle = /^release (?<sha>[a-f0-9]{40})$/u;
+const commitSha = /^[a-f0-9]{40}$/u;
+const successfulReleaseRuns = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ displayTitle: Schema.String }))
+);
+const successfulCiRuns = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ event: Schema.String, headSha: Schema.String }))
+);
+const eligibleCiEvents = new Set(["push", "workflow_dispatch", "schedule"]);
 const imageSelection = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ dir: Schema.String, name: Schema.String }))
 );
@@ -332,10 +342,103 @@ class MissingImageScopeOutput extends Data.TaggedError(
   readonly message: string;
 }> {}
 
+export const resolveReleaseBase = Effect.fnUntraced(
+  function* resolveReleaseBase<E, R>(
+    cwd: string,
+    event: string | undefined,
+    exec: (
+      command: string,
+      args: string[],
+      options: { cwd: string }
+    ) => Effect.Effect<string, E, R>
+  ) {
+    if (!eligibleCiEvents.has(event ?? "")) {
+      return yield* Effect.die(
+        "Image release must follow a trusted main CI event"
+      );
+    }
+    const git = (...args: string[]) => exec("git", args, { cwd });
+    const cutoff = (yield* git(
+      "log",
+      "--first-parent",
+      "-1",
+      "--diff-filter=A",
+      "--format=%H",
+      "HEAD",
+      "--",
+      releaseWorkflow
+    )).trim();
+    if (!commitSha.test(cutoff)) {
+      return yield* Effect.die("No release cutover found on this commit");
+    }
+    if (event !== "push") {
+      return;
+    }
+    const githubRuns = (
+      workflow: string,
+      fields: string,
+      workflowEvent?: string
+    ) =>
+      exec(
+        "gh",
+        [
+          "run",
+          "list",
+          "--workflow",
+          workflow,
+          "--branch",
+          "main",
+          "--status",
+          "success",
+          "--limit",
+          "100",
+          "--json",
+          fields,
+          ...(workflowEvent ? ["--event", workflowEvent] : []),
+        ],
+        { cwd }
+      );
+    const releases = yield* Schema.decodeEffect(successfulReleaseRuns)(
+      yield* githubRuns("release.yaml", "displayTitle", "workflow_run")
+    );
+    const successful = new Set(
+      releases.flatMap(({ displayTitle }) => {
+        const sha = releaseTitle.exec(displayTitle)?.groups?.sha;
+        return sha ? [sha] : [];
+      })
+    );
+    const lineage = (yield* git("rev-list", "--first-parent", "HEAD"))
+      .trim()
+      .split("\n");
+    const cutoverIndex = lineage.indexOf(cutoff);
+    if (cutoverIndex === -1) {
+      return yield* Effect.die(
+        "Release cutover is not in first-parent history"
+      );
+    }
+    const base = lineage
+      .slice(1, cutoverIndex + 1)
+      .find((sha) => successful.has(sha));
+    if (base) {
+      return base;
+    }
+    const legacy = yield* Schema.decodeEffect(successfulCiRuns)(
+      yield* githubRuns("ci.yaml", "headSha,event")
+    );
+    const legacyGreen = new Set(
+      legacy
+        .filter((run) => eligibleCiEvents.has(run.event))
+        .map(({ headSha }) => headSha)
+    );
+    return lineage.slice(cutoverIndex + 1).find((sha) => legacyGreen.has(sha));
+  }
+);
+
 export const runImageScope = Effect.fnUntraced(function* runImageScope(
   cwd: string,
   args: readonly string[],
-  outputPath: string | undefined
+  outputPath: string | undefined,
+  releaseEvent?: string
 ) {
   const [command, base] = args;
   if (command === "--github-output") {
@@ -344,7 +447,11 @@ export const runImageScope = Effect.fnUntraced(function* runImageScope(
         message: "GITHUB_OUTPUT is required",
       });
     }
-    return yield* imageScope(cwd, base, outputPath);
+    const selectedBase =
+      base === "--release"
+        ? yield* resolveReleaseBase(cwd, releaseEvent, runCommand)
+        : base;
+    return yield* imageScope(cwd, selectedBase, outputPath);
   }
   return yield* imageScope(cwd, command);
 });
@@ -354,7 +461,8 @@ if (isMain(import.meta.url)) {
     runImageScope(
       process.cwd(),
       process.argv.slice(2),
-      process.env.GITHUB_OUTPUT
+      process.env.GITHUB_OUTPUT,
+      process.env.CI_EVENT
     ).pipe(Effect.provide(NodeServices.layer))
   );
 }

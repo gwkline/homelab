@@ -123,10 +123,11 @@ export const writePassState = Effect.fnUntraced(
 );
 
 // GitHub allows this address 60 anonymous calls an hour and a full pass makes
-// two, so an unchanged HEAD is rechecked only as often as it can matter.
+// three, so an unchanged HEAD is rechecked only as often as it can matter.
 // Intervals sit just under a whole number of one-minute ticks.
 const settledSeconds = 590;
 const slowSeconds = 170;
+const lowQuotaSeconds = 230;
 const youngHeadSeconds = 600;
 const reservedCalls = 30;
 
@@ -155,12 +156,12 @@ export const skipPass = (
   const low =
     (previous.remaining ?? Number.POSITIVE_INFINITY) <= reservedCalls &&
     millis / 1000 < (previous.reset ?? 0);
-  let interval = low ? slowSeconds : 0;
+  let interval = low ? lowQuotaSeconds : 0;
   if (head === previous.head) {
     if (previous.status === "done") {
       interval = settledSeconds;
     } else if (since(previous.seen) >= youngHeadSeconds) {
-      interval = slowSeconds;
+      interval = low ? lowQuotaSeconds : slowSeconds;
     }
   }
   return since(previous.checked) < interval;

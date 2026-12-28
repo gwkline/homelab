@@ -49,6 +49,8 @@ import {
 
 const repo = "gwkline/homelab";
 const depth = 100;
+const releaseWorkflow = ".github/workflows/release.yaml";
+const releaseTitle = /^release (?<sha>[a-f0-9]{40})$/u;
 const ssa = ["--server-side", "--field-manager=alchemy", "--force-conflicts"];
 const eastern = DateTime.zoneMakeNamedUnsafe("America/New_York");
 const desktopWindowOpen = DateTime.now.pipe(
@@ -97,6 +99,7 @@ const WorkflowRuns = Schema.Struct({
   workflow_runs: Schema.Array(
     Schema.Struct({
       conclusion: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      display_title: Schema.optionalKey(Schema.String),
       event: Schema.optionalKey(Schema.String),
       head_sha: Schema.String,
       status: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -125,7 +128,7 @@ const http = HttpClient.HttpClient.pipe(
 );
 
 const readRuns = Effect.fnUntraced(function* readRuns(
-  workflow: "ci" | "e2e",
+  workflow: "ci" | "e2e" | "release",
   pass: PassState
 ) {
   const client = yield* http;
@@ -162,11 +165,16 @@ const readRuns = Effect.fnUntraced(function* readRuns(
       ({ event }) =>
         workflow !== "e2e" || event === "push" || event === "workflow_dispatch"
     )
-    .map(({ head_sha, status, conclusion }) => ({
-      conclusion: conclusion ?? "none",
-      sha: head_sha,
-      status: status ?? "none",
-    }));
+    .flatMap(({ head_sha, status, conclusion, display_title, event }) => {
+      const sha =
+        workflow === "release"
+          ? event === "workflow_run" &&
+            releaseTitle.exec(display_title ?? "")?.groups?.sha
+          : head_sha;
+      return sha
+        ? [{ conclusion: conclusion ?? "none", sha, status: status ?? "none" }]
+        : [];
+    });
 });
 
 const workflowState = (
@@ -724,6 +732,36 @@ const fullPass = (work: string, pass: PassState) =>
     );
     const ci = yield* readRuns("ci", pass);
     const e2e = yield* readRuns("e2e", pass);
+    const cutover = (yield* check(
+      yield* command(
+        "git",
+        [
+          "log",
+          "--first-parent",
+          "-1",
+          "--diff-filter=A",
+          "--format=%H",
+          "HEAD",
+          "--",
+          releaseWorkflow,
+        ],
+        { cwd }
+      )
+    )).trim();
+    const release = cutover ? yield* readRuns("release", pass) : [];
+    const published = new Set(
+      release
+        .filter(
+          ({ conclusion, status }) =>
+            status === "completed" && conclusion === "success"
+        )
+        .map(({ sha }) => sha)
+    );
+    const cutoverIndex = commits.indexOf(cutover);
+    const imageEligible = (sha: string, index: number) =>
+      !cutover ||
+      (cutoverIndex !== -1 && index > cutoverIndex) ||
+      published.has(sha);
     const green = new Set(
       ci
         .filter(({ conclusion }) => conclusion === "success")
@@ -745,13 +783,19 @@ const fullPass = (work: string, pass: PassState) =>
     yield* out(
       `main @ ${short(head)}: newest e2e run ${workflowState(head, e2e)}\n`
     );
+    if (cutover) {
+      yield* out(
+        `main @ ${short(head)}: newest release run ${workflowState(head, release)}\n`
+      );
+    }
     const index = commits.findIndex(
-      (sha) => green.has(sha) && newestE2ePassed.get(sha)
+      (sha, offset) =>
+        green.has(sha) && newestE2ePassed.get(sha) && imageEligible(sha, offset)
     );
     const sha = commits[index];
     if (sha === undefined) {
       return yield* fail(
-        `no commit in the last ${depth} on main has green ci and e2e; applying nothing`
+        `no commit in the last ${depth} on main has green ci and e2e with published images; applying nothing`
       );
     }
     yield* out(
@@ -790,7 +834,10 @@ const fullPass = (work: string, pass: PassState) =>
     );
     const candidates = commits
       .slice(index)
-      .filter((commit) => green.has(commit))
+      .filter(
+        (commit, offset) =>
+          green.has(commit) && imageEligible(commit, index + offset)
+      )
       .map((commit) => `sha-${short(commit)}`);
     const pending =
       regular.length === 0
