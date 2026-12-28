@@ -1,8 +1,15 @@
-// Executed inside the disposable server, which has only Node and the copied
-// `effect` package. Never include response bodies in CI logs.
-import { readFile, writeFile } from "node:fs/promises";
-
-import { Config, Console, Data, Effect, Redacted, Schema } from "effect";
+// Bundled for the disposable server. Never include response bodies in CI logs.
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import {
+  Config,
+  Console,
+  Data,
+  Effect,
+  FileSystem,
+  Redacted,
+  Schema,
+} from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type { HttpMethod, HttpClientResponse } from "effect/http";
 
@@ -169,10 +176,15 @@ const preview = (
   }).pipe(Effect.scoped);
 
 const readCardFile = (name: string, filename: string) =>
-  Effect.tryPromise({
-    catch: () => new SharingFailure({ message: "Cannot read a test card" }),
-    try: () => readFile(`/tmp/cards/${name}/${filename}`),
-  });
+  FileSystem.FileSystem.use((fs) =>
+    fs
+      .readFile(`/tmp/cards/${name}/${filename}`)
+      .pipe(
+        Effect.mapError(
+          () => new SharingFailure({ message: "Cannot read a test card" })
+        )
+      )
+  );
 
 const upload = Effect.fnUntraced(function* upload(
   token: string,
@@ -360,15 +372,24 @@ const ids = (person: Person): PersonIds => ({
 });
 
 const writeExpected = (text: string) =>
-  Effect.tryPromise({
-    catch: () => new SharingFailure({ message: "Cannot save expected IDs" }),
-    try: () => writeFile("/tmp/expected.json", text),
-  });
+  FileSystem.FileSystem.use((fs) =>
+    fs
+      .writeFileString("/tmp/expected.json", text)
+      .pipe(
+        Effect.mapError(
+          () => new SharingFailure({ message: "Cannot save expected IDs" })
+        )
+      )
+  );
 
-const readExpected = Effect.tryPromise({
-  catch: () => new SharingFailure({ message: "Missing pre-restore IDs" }),
-  try: () => readFile("/tmp/expected.json", "utf-8"),
-}).pipe(Effect.flatMap(Schema.decodeEffect(Expected)));
+const readExpected = FileSystem.FileSystem.use((fs) =>
+  fs.readFileString("/tmp/expected.json").pipe(
+    Effect.mapError(
+      () => new SharingFailure({ message: "Missing pre-restore IDs" })
+    ),
+    Effect.flatMap(Schema.decodeEffect(Expected))
+  )
+);
 
 const exerciseLibraries = Effect.fnUntraced(function* exerciseLibraries(
   admin: string
@@ -537,18 +558,22 @@ const program = Effect.gen(function* sharing() {
 
 // Only the failure's own message or tag is printed: decode and HTTP errors
 // can carry response bodies, which hold session tokens.
-const exitCode = await Effect.runPromise(
-  program.pipe(
-    Effect.as(0),
-    Effect.catch((error) =>
+program.pipe(
+  Effect.matchEffect({
+    onFailure: (error) =>
       Console.error(
         error._tag === "SharingFailure"
           ? error.message
           : `Sharing check failed: ${error._tag}`
-      ).pipe(Effect.as(1))
-    ),
-    Effect.provide(FetchHttpClient.layer),
-    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" })
-  )
+      ).pipe(Effect.as(1)),
+    onSuccess: () => Effect.succeed(0),
+  }),
+  Effect.flatMap((exitCode) =>
+    Effect.sync(() => {
+      process.exitCode = exitCode;
+    })
+  ),
+  Effect.provide([FetchHttpClient.layer, NodeFileSystem.layer]),
+  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+  NodeRuntime.runMain
 );
-process.exitCode = exitCode;
