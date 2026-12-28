@@ -1,10 +1,37 @@
-import { prepareReview, scoreReview } from "./ab-eval.ts";
-import { loadConfig, loadKnowledgeConfig } from "./config.ts";
+import {
+  prepareReview,
+  prepareSyntheticReview,
+  scoreReview,
+} from "./ab-eval.ts";
+import {
+  loadConfig,
+  loadKnowledgeConfig,
+  loadSyntheticConfig,
+} from "./config.ts";
 import { ingestCorpus, readCorpus } from "./ingest.ts";
 import { createKnowledgeClient } from "./knowledge-client.ts";
 import { createChatClient } from "./llm-client.ts";
 import { createRewriter } from "./rewrite.ts";
 import { createRewriteServer } from "./server.ts";
+
+// Review commands that need no Knowledge service or bearer.
+const offlineReviews = new Map([
+  [
+    "ab-score",
+    // @effect-diagnostics-next-line asyncFunction:off
+    async (keyPath: string, votesPath: string) =>
+      JSON.stringify(await scoreReview(keyPath, votesPath)),
+  ],
+  [
+    "ab-synthetic",
+    // @effect-diagnostics-next-line asyncFunction:off
+    async (pairsPath: string, keyPath: string) => {
+      const config = loadSyntheticConfig();
+      const count = await prepareSyntheticReview(pairsPath, keyPath, config);
+      return `Prepared ${count} blind pairs`;
+    },
+  ],
+]);
 
 // @effect-diagnostics-next-line asyncFunction:off
 const main = async ([
@@ -22,9 +49,9 @@ const main = async ([
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return;
   }
-  if (command === "ab-score" && first && second && !third) {
-    const result = await scoreReview(first, second);
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+  const offline = offlineReviews.get(command);
+  if (offline && first && second && !third) {
+    process.stdout.write(`${await offline(first, second)}\n`);
     return;
   }
   if (
@@ -68,7 +95,7 @@ const main = async ([
     return;
   }
   throw new Error(
-    "Usage: write-like-gavin [serve | ingest <corpus> | ab-prepare <cases.json> <pairs.json> <key.json> | ab-score <key.json> <votes.json>]"
+    "Usage: write-like-gavin [serve | ingest <corpus> | ab-prepare <cases.json> <pairs.json> <key.json> | ab-synthetic <pairs.json> <key.json> | ab-score <key.json> <votes.json>]"
   );
 };
 

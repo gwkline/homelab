@@ -114,5 +114,23 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env) => {
   };
 };
 
+// Both arms default to loopback: the synthetic A/B runs against local models
+// only, with no Knowledge service or bearer.
+export const loadSyntheticConfig = (env: NodeJS.ProcessEnv = process.env) => ({
+  chatBaseUrl: origin(
+    env["CHAT_MODEL_BASE_URL"] ?? "http://127.0.0.1:8080",
+    "CHAT_MODEL_BASE_URL"
+  ),
+  defaultTopK: number(env, "DEFAULT_TOP_K", 5, 50),
+  finetuneBaseUrl: origin(
+    env["FINETUNE_BASE_URL"] ?? "http://127.0.0.1:8931",
+    "FINETUNE_BASE_URL"
+  ),
+  model: env["CHAT_MODEL_NAME"]?.trim() || "qwen3:8b",
+  namespace: "synthetic-style",
+  timeoutMs: number(env, "REQUEST_TIMEOUT_MS", 120_000, 300_000),
+});
+
+export type SyntheticConfig = ReturnType<typeof loadSyntheticConfig>;
 export type KnowledgeConfig = ReturnType<typeof loadKnowledgeConfig>;
 export type AppConfig = ReturnType<typeof loadConfig>;

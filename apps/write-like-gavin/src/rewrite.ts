@@ -81,7 +81,7 @@ const messagesFor = (
 
 export const createRewriter =
   (
-    config: AppConfig,
+    config: Pick<AppConfig, "defaultTopK" | "model" | "namespace">,
     knowledge: Pick<ReturnType<typeof createKnowledgeClient>, "search">,
     chat: Pick<ReturnType<typeof createChatClient>, "complete">
   ) =>
