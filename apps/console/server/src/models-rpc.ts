@@ -109,10 +109,11 @@ const handlers = ModelsRpcs.toLayer(
   })
 );
 
-export const modelsRpcLayer = <E>(
+export const modelsRpcLayer = <E, R>(
   inference: Layer.Layer<
     ModelInference | ModelFeedbackOperator | TrainingSource,
-    E
+    E,
+    R
   >
 ) =>
   RpcServer.layerHttp({
