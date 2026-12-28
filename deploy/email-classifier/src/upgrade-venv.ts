@@ -311,8 +311,12 @@ const activate = Effect.fnUntraced(function* activate(
       610_000
     ).pipe(Effect.flatMap(expectSuccess));
   } else {
+    const kubeconfig = process.env.KUBECONFIG;
+    const kubectl = kubeconfig
+      ? `KUBECONFIG='${kubeconfig.replaceAll("'", "'\"'\"'")}' kubectl`
+      : "kubectl --kubeconfig ~/kubeconfig-homelab";
     yield* Console.log(
-      `Restart when ready: kubectl -n email-agent rollout restart ${deployment}`
+      `Restart when ready: ${kubectl} -n email-agent rollout restart ${deployment}`
     );
   }
 });

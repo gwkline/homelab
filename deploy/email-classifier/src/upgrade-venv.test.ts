@@ -357,9 +357,33 @@ describe("venv upgrade", () => {
           ],
         ]);
         expect(log).toHaveBeenLastCalledWith(
-          expect.stringContaining("kubectl -n email-agent rollout restart")
+          expect.stringContaining("rollout restart deployment/email-classifier")
         );
       })
+  );
+
+  it.effect.each([
+    {
+      expected: "kubectl --kubeconfig ~/kubeconfig-homelab",
+      kubeconfig: undefined,
+    },
+    {
+      expected: `KUBECONFIG='/tmp/my configs/owner'"'"'s config:/tmp/second' kubectl`,
+      kubeconfig: "/tmp/my configs/owner's config:/tmp/second",
+    },
+  ])("prints a deferred restart using $expected", ({ expected, kubeconfig }) =>
+    Effect.gen(function* printsKubeconfig() {
+      const { log, run } = setup(...succeeds(3));
+      vi.stubEnv("KUBECONFIG", kubeconfig);
+      try {
+        yield* run(rollback("venv-old"));
+        expect(log).toHaveBeenLastCalledWith(
+          `Restart when ready: ${expected} -n email-agent rollout restart deployment/email-classifier`
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    })
   );
 
   it.effect(
