@@ -666,6 +666,8 @@ const e2eInputs = [
       "deploy/components/labels",
       "deploy/eso",
       "deploy/cnpg",
+      "deploy/cert-manager",
+      "deploy/plugin-barman-cloud",
       "deploy/image-policy",
       "deploy/operator-policies",
       "deploy/policies",

@@ -42,6 +42,35 @@ export const manifests = {
       { "app.kubernetes.io/name": "cloudnative-pg" },
       9443
     ),
+    {
+      ...policy,
+      metadata: { name: "allow-barman-cloud", namespace: "cnpg-system" },
+      spec: {
+        ingress: [
+          {
+            from: [
+              {
+                podSelector: {
+                  matchLabels: { "app.kubernetes.io/name": "cloudnative-pg" },
+                },
+              },
+            ],
+            ports: [{ port: 9090, protocol: "TCP" }],
+          },
+        ],
+        podSelector: { matchLabels: { app: "barman-cloud" } },
+        policyTypes,
+      },
+    },
+    denyIngress("cert-manager"),
+    allowWebhook(
+      "cert-manager",
+      {
+        "app.kubernetes.io/instance": "cert-manager",
+        "app.kubernetes.io/name": "webhook",
+      },
+      10_250
+    ),
     denyIngress("cosign-system"),
     allowWebhook(
       "cosign-system",

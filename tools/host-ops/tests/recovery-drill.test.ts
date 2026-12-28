@@ -272,6 +272,19 @@ describe("recovery-drill", () => {
           );
 
           expect(outcome.exitCode).toBe(0);
+          const certManager = kubectlCalls.indexOf(
+            "apply --server-side -k deploy/cert-manager/base"
+          );
+          const barmanCloud = kubectlCalls.indexOf(
+            "apply --server-side -k deploy/plugin-barman-cloud/base"
+          );
+          expect(certManager).toBeGreaterThan(
+            kubectlCalls.indexOf("apply --server-side -k deploy/cnpg/base")
+          );
+          expect(barmanCloud).toBeGreaterThan(certManager);
+          expect(
+            kubectlCalls.indexOf("apply -k clusters/home")
+          ).toBeGreaterThan(barmanCloud);
           expect(
             kubectlCalls.indexOf("apply -k deploy/knowledge/base")
           ).toBeGreaterThan(kubectlCalls.indexOf("apply -k clusters/home"));

@@ -11,6 +11,8 @@ import { RESTIC_IMAGE } from "../nas-backup/manifests.ts";
 
 const namespace = "database";
 const clusterName = "pg-primary";
+const barmanPlugin = "barman-cloud.cloudnative-pg.io";
+const barmanObjectName = "pg-primary-backup";
 const backupName = "pg-backup";
 const restoreName = "pg-restore-drill";
 const offsiteB2 = "pg-offsite-b2";
@@ -233,19 +235,6 @@ const cluster = {
       podAntiAffinityType: "preferred",
       topologyKey: hostnameTopology,
     },
-    backup: {
-      barmanObjectStore: {
-        data: { compression: "gzip", jobs: 2 },
-        destinationPath: "s3://gwkline-homelab-pg-pitr/",
-        endpointURL: "https://s3.us-west-004.backblazeb2.com",
-        s3Credentials: {
-          accessKeyId: { key: "keyID", name: "pg-backup-b2" },
-          secretAccessKey: { key: "appKey", name: "pg-backup-b2" },
-        },
-        wal: { compression: "gzip", maxParallel: 2 },
-      },
-      retentionPolicy: "14d",
-    },
     bootstrap: { initdb: { dataChecksums: true } },
     enableSuperuserAccess: false,
     imageCatalogRef: {
@@ -266,6 +255,13 @@ const cluster = {
         },
       ],
     },
+    plugins: [
+      {
+        isWALArchiver: true,
+        name: barmanPlugin,
+        parameters: { barmanObjectName },
+      },
+    ],
     postgresql: {
       extensions: [
         { name: "pgvector" },
@@ -545,6 +541,36 @@ export const manifests = {
   "cluster.yaml": [cluster],
   "pitr.yaml": [
     {
+      apiVersion: "barmancloud.cnpg.io/v1",
+      kind: "ObjectStore",
+      metadata: { name: barmanObjectName, namespace },
+      spec: {
+        configuration: {
+          data: { compression: "gzip", encryption: "AES256", jobs: 2 },
+          destinationPath: "s3://gwkline-homelab-pg-pitr/",
+          endpointURL: "https://s3.us-west-004.backblazeb2.com",
+          s3Credentials: {
+            accessKeyId: { key: "keyID", name: "pg-backup-b2" },
+            secretAccessKey: { key: "appKey", name: "pg-backup-b2" },
+          },
+          wal: { compression: "gzip", encryption: "AES256", maxParallel: 2 },
+        },
+        instanceSidecarConfiguration: {
+          env: [
+            {
+              name: "AWS_REQUEST_CHECKSUM_CALCULATION",
+              value: "when_required",
+            },
+            {
+              name: "AWS_RESPONSE_CHECKSUM_VALIDATION",
+              value: "when_required",
+            },
+          ],
+        },
+        retentionPolicy: "14d",
+      },
+    },
+    {
       apiVersion: "postgresql.cnpg.io/v1",
       kind: "ScheduledBackup",
       metadata: { name: "pg-primary-barman-daily", namespace },
@@ -552,7 +578,8 @@ export const manifests = {
         backupOwnerReference: "cluster",
         cluster: { name: clusterName },
         immediate: true,
-        method: "barmanObjectStore",
+        method: "plugin",
+        pluginConfiguration: { name: barmanPlugin },
         schedule: "0 0 3 * * *",
         target: "prefer-standby",
       },
