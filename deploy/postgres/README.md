@@ -9,7 +9,14 @@ Database pods prefer different nodes; each pooler has two replicas with soft hos
 - CNPG operator ([deploy/cnpg](../cnpg/README.md)) and Kubernetes ImageVolume support (k8s 1.35+, containerd 2.1+).
 - 1Password item `knowledge-db` (vault `homelab`) with `username` (`knowledge_owner`) and a generated `password`. The ExternalSecret in `base/owner-secrets.yaml` syncs it into the owner-role Secret `pg-primary-knowledge-owner` (basic-auth); the operator generates everything else. `knowledge-db` is also what the knowledge services connect with, so the role and its clients share one source.
 
-  To rotate, edit the password in 1Password. Within the hour ESO updates the Secret and the operator updates the role password. Restart the knowledge Deployments so they reconnect with the new value.
+  To rotate, edit the password in 1Password and request both ExternalSecret syncs together instead of waiting for their daily refresh:
+
+  ```sh
+  KUBECONFIG=~/kubeconfig-homelab kubectl -n database annotate externalsecret pg-primary-knowledge-owner force-sync=$(date +%s) --overwrite
+  KUBECONFIG=~/kubeconfig-homelab kubectl -n agents annotate externalsecret knowledge-db force-sync=$(date +%s) --overwrite
+  ```
+
+  Confirm both Secrets have the new password and CNPG has updated the role before restarting the Knowledge Deployments. If a sync still reads the previous password from the SDK cache, wait for the 15-minute TTL to expire and request both syncs again.
 
 ## Apply
 
