@@ -332,7 +332,7 @@ const checkTypeScriptGates = Effect.fnUntraced(function* checkTypeScriptGates(
     log.push("  SKIP: anti-slop gate (VERIFY_TS_SLOP=false)");
   } else if (tsSlopRes === null) {
     log.push(
-      "  SKIP: anti-slop gate (run bun install; CI validation runs it too)"
+      "  SKIP: anti-slop gate (run bun install; the check job runs it too)"
     );
   } else {
     pushOutput(log, tsSlopRes.output);
