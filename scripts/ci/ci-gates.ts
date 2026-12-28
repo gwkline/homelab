@@ -521,12 +521,36 @@ const postgresStartName =
 const photosPrefetchName = "Prefetch pinned Photos images";
 const postgresWait = "node scripts/ci/knowledge-pg.ts";
 const postgresTest = "npm test -w apps/knowledge";
-const photosRuntime = "node deploy/photos/tests/runtime.ts";
 const postgresScope = changesScopeCondition("knowledge_postgres");
 const photosRuntimeScope = changesScopeCondition("photos_runtime");
 const consoleScope = changesScopeCondition("console");
 const consoleSetupName = "Install Chromium and build Console web assets";
-const galleryName = "Console Gallery keyboard and axe";
+const galleryName = "Console Gallery keyboard and axe / Photos runtime smoke";
+const galleryScope = `${consoleScope} || ${photosRuntimeScope}`;
+const galleryRun = [
+  "status=0",
+  'if [[ "$PHOTOS_RUNTIME_SCOPE" != false ]]; then',
+  '  timeout 12m node deploy/photos/tests/runtime.ts > "$RUNNER_TEMP/photos-runtime.log" 2>&1 &',
+  "  photos_pid=$!",
+  "fi",
+  'if [[ "$CONSOLE_SCOPE" != false ]]; then',
+  '  echo "::group::Console Gallery keyboard and axe"',
+  "  npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts || status=$?",
+  '  echo "::endgroup::"',
+  "fi",
+  `if [[ -n "\${photos_pid:-}" ]]; then`,
+  '  wait "$photos_pid" || status=$?',
+  '  echo "::group::Photos runtime smoke"',
+  '  cat "$RUNNER_TEMP/photos-runtime.log"',
+  '  echo "::endgroup::"',
+  "fi",
+  'exit "$status"',
+].join("\n");
+const galleryEnv = {
+  CONSOLE_SCOPE: `\${{ needs.changes.outputs.console }}`,
+  CONSOLE_WEB_BUILT: "1",
+  PHOTOS_RUNTIME_SCOPE: `\${{ needs.changes.outputs.photos_runtime }}`,
+};
 const consolePerfName = "Console budgets and production smoke";
 const chromiumInstall = "npx playwright install --only-shell chromium";
 const consoleSetupRun = [
@@ -599,17 +623,6 @@ const e2eRuntimeProblems = (steps: readonly Step[], install: number) => {
       "e2e must wait for scoped Postgres readiness before running Knowledge suites against it"
     );
   }
-  if (
-    !requiredE2eStep(
-      afterInstall.find((step) => step.run === photosRuntime),
-      photosRuntime,
-      photosRuntimeScope
-    )
-  ) {
-    problems.push(
-      "e2e must run the scoped Photos runtime smoke after dependency setup"
-    );
-  }
   return problems;
 };
 
@@ -633,21 +646,28 @@ const e2eSuiteProblems = (workflow: Workflow) => {
     );
   }
   const afterSetup = browserSteps.slice(checkIndex + 1);
+  const galleryIndex = afterSetup.findIndex(
+    (step) => step.name === galleryName
+  );
+  const gallery = afterSetup[galleryIndex];
   if (
-    !requiredE2eStep(
-      afterSetup.find((step) => step.name === galleryName),
-      "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts",
-      consoleScope
+    !requiredE2eStep(gallery, galleryRun, galleryScope) ||
+    !Object.entries(galleryEnv).every(
+      ([key, value]) => gallery?.env?.[key] === value
     ) ||
     check.some((step) => step.name === galleryName)
   ) {
     problems.push(
-      `${galleryName} must run after scoped Chromium installation in e2e, not check`
+      `${galleryName} must run as independently scoped parallel suites after scoped Chromium installation in e2e, not check`
     );
   }
+  const perfIndex = afterSetup.findIndex(
+    (step) => step.name === consolePerfName
+  );
   if (
+    perfIndex <= galleryIndex ||
     !requiredE2eStep(
-      afterSetup.find((step) => step.name === consolePerfName),
+      afterSetup[perfIndex],
       "npm run perf",
       consoleScope,
       "apps/console"
@@ -655,7 +675,7 @@ const e2eSuiteProblems = (workflow: Workflow) => {
     check.some((step) => step.name === consolePerfName)
   ) {
     problems.push(
-      "Console production gate must run after scoped Chromium installation in e2e, not check"
+      "Console production gate must run after Gallery and Photos join in e2e, not check"
     );
   }
   return [
@@ -1809,7 +1829,6 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
       [consolePerfName, "Console production gate must run"],
       [postgresWait, "e2e must wait for scoped Postgres readiness"],
       [postgresTest, "e2e must wait for scoped Postgres readiness"],
-      [photosRuntime, "e2e must run the scoped Photos runtime smoke"],
     ] as const
   ).map(([key, problem]): [Workflow, string] => {
     const copy = structuredClone(workflow);
@@ -1825,6 +1844,25 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
     latePrefetch,
     "e2e must run scoped Prefetch pinned Photos images",
   ]);
+  for (const key of Object.keys(galleryEnv)) {
+    const copy = structuredClone(workflow);
+    delete stepOf(copy, e2eJob, (step) => step.name === galleryName).env?.[key];
+    fixtures.push([copy, galleryName]);
+  }
+  const earlyPerf = structuredClone(workflow);
+  const earlyPerfSteps = stepsOf(earlyPerf, e2eJob);
+  const perfIndex = earlyPerfSteps.findIndex(
+    (step) => step.name === consolePerfName
+  );
+  const galleryIndex = earlyPerfSteps.findIndex(
+    (step) => step.name === galleryName
+  );
+  earlyPerfSteps.splice(
+    galleryIndex,
+    0,
+    ...earlyPerfSteps.splice(perfIndex, 1)
+  );
+  fixtures.push([earlyPerf, "Console production gate must run"]);
   const extraOutput = structuredClone(workflow);
   needed(jobOf(extraOutput, "changes").outputs, "changes outputs").workspaces =
     workspaceOutput;
@@ -1887,6 +1925,13 @@ const checkStepFixtures = (workflow: Workflow): [Workflow, string][] => {
 const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
   (
     [
+      [
+        e2eJob,
+        galleryName,
+        'wait "$photos_pid" || status=$?',
+        'wait "$photos_pid" || true',
+        galleryName,
+      ],
       [
         e2eJob,
         consoleSetupName,
