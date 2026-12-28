@@ -781,7 +781,7 @@ it.live.each([
   ],
   ["the Renovate config", { "renovate.json": "{}\n" }, []],
 ] as const)(
-  "changes, tests and validate agree on the scope of %s",
+  "changes, tests and check agree on the scope of %s",
   ([, change, expected]) =>
     Effect.gen(function* verify() {
       const temp = mkdtempSync(path.join(tmpdir(), "ci-workspaces-parity-"));
@@ -830,9 +830,9 @@ it.live.each([
       git(changes, "checkout", "-q");
       const checkouts = [
         changes,
-        // tests on a PR, and validate with full history.
+        // tests on a PR, and check with full history.
         clone("tests", "--depth=2"),
-        clone("validate"),
+        clone("check"),
       ];
       const scopes = checkouts.map((cwd) => {
         const output = `${cwd}.output`;

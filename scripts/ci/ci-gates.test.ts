@@ -26,7 +26,9 @@ it.live(
 
 it("an empty jobs map reports missing required gates", () => {
   const problems = workflowProblems({}, []);
-  expect(problems).toContain("missing required step: Lint (including Console)");
+  expect(problems).toContain(
+    "missing required step: Lint, format, typecheck, and verify"
+  );
   expect(problems).toContain("ci must depend on tests");
 });
 
