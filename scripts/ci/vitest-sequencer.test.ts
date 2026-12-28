@@ -88,3 +88,12 @@ it("starts the workspace-scope fixture second on shard 2", async () => {
   const sorted = ids(await second.sort(await second.shard(specs)));
   expect(sorted[1]).toBe(file);
 });
+
+it("starts the security invariants fixture second on shard 1", async () => {
+  const file = "tools/apps-iac/tests/security-invariants.test.ts";
+  const first = sequencer(1);
+  expect(ids(await sequencer(2).shard(specs))).not.toContain(file);
+  // oxlint-disable-next-line unicorn/no-array-sort -- Vitest API, not Array#sort
+  const sorted = ids(await first.sort(await first.shard(specs)));
+  expect(sorted[1]).toBe(file);
+});
