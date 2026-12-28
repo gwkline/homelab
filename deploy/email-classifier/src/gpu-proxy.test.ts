@@ -1,13 +1,15 @@
 // @effect-diagnostics asyncFunction:off
 import type { ClientRequest, IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:https";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 
-import { Layer } from "effect";
-import { HttpRouter, HttpServer } from "effect/http";
+import { ConfigProvider, Layer } from "effect";
+import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { gatewayConfig, gatewayRoutes } from "./gateway/app.ts";
+import { gatewayRoutes } from "./gateway/app.ts";
+import { GatewayConfigLive } from "./gateway/config.ts";
+import { GpuClassifierLive } from "./gateway/gpu.ts";
 
 const gpu = vi.hoisted(() =>
   vi.fn<
@@ -50,8 +52,24 @@ const disposals: (() => Promise<void>)[] = [];
 
 const openApp = (env: NodeJS.ProcessEnv = peer) => {
   const { handler, dispose } = HttpRouter.toWebHandler(
-    gatewayRoutes(gatewayConfig(env)).pipe(
-      Layer.provide(HttpServer.layerServices)
+    gatewayRoutes.pipe(
+      Layer.provide([
+        GatewayConfigLive.pipe(
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnvRecord(env, { preserveEmptyStrings: true })
+            )
+          )
+        ),
+        GpuClassifierLive,
+        FetchHttpClient.layer.pipe(
+          Layer.provide([
+            Layer.succeed(FetchHttpClient.Fetch, worker),
+            Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }),
+          ])
+        ),
+        HttpServer.layerServices,
+      ])
     ),
     { disableLogger: true }
   );
@@ -95,14 +113,12 @@ beforeEach(() => {
       )
     );
   log.mockReset();
-  vi.stubGlobal("fetch", worker);
   vi.spyOn(console, "warn").mockImplementation(log);
 });
 
 afterEach(async () => {
   await Promise.all(disposals.splice(0).map((dispose) => dispose()));
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 describe("Effect classifier gateway", () => {
@@ -245,6 +261,26 @@ describe("Effect classifier gateway", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it("treats empty environment settings as absent", async () => {
+    const res = await post(
+      openApp({ ...peer, GPU_CLASSIFIER_HOSTNAME: "", WORKER_URL: "" })
+    );
+    expect(await res.json()).toEqual(cpu);
+    expect(String(worker.mock.calls[0]?.[0])).toBe(
+      "http://127.0.0.1:8081/readyz"
+    );
+    expect(gpu).not.toHaveBeenCalled();
+  });
+
+  it("strips the worker URL's trailing slash and rejects redirects", async () => {
+    const res = await openApp({ WORKER_URL: "http://worker.test/" })("/readyz");
+    expect(res.status).toBe(200);
+    expect(worker).toHaveBeenCalledWith(
+      new URL("http://worker.test/readyz"),
+      expect.objectContaining({ redirect: "error" })
+    );
+  });
+
   it.each([
     [503, { detail: "model not loaded" }],
     [500, "Internal Server Error"],
@@ -355,6 +391,7 @@ describe("tailnet GPU failover", () => {
       }),
       200,
     ],
+    ["empty response", "", 200],
     ["malformed JSON", "unexpected content", 200],
     ["oversized response", JSON.stringify(good).padEnd(65_537), 200],
     ["HTTP 503", JSON.stringify(good), 503],
@@ -399,28 +436,61 @@ describe("tailnet GPU failover", () => {
     );
   });
 
-  it("aborts the GPU request and falls back after three seconds", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const started = Promise.withResolvers<AbortSignal | undefined>();
-      gpu.mockImplementation((options) => {
-        started.resolve(options.signal ?? undefined);
-        return { end: vi.fn(), once: vi.fn() } as unknown as ClientRequest;
-      });
-      const response = post(openApp());
-      const signal = await started.promise;
-      await vi.advanceTimersByTimeAsync(2999);
-      expect(signal?.aborted).toBe(false);
-      expect(worker).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(1);
-      const result = await response;
-      expect(await result.json()).toEqual(cpu);
-      expect(signal?.aborted).toBe(true);
-      expect(log).toHaveBeenCalledExactlyOnceWith(
-        "GPU classifier unavailable (TimeoutError); using CPU"
-      );
-    } finally {
-      vi.useRealTimers();
-    }
+  it("falls back when the GPU response stream fails", async () => {
+    const stream = Object.assign(new PassThrough(), { statusCode: 200 });
+    gpu.mockImplementation(
+      (_options, onResponse) =>
+        ({
+          end: () => {
+            onResponse(stream as unknown as IncomingMessage);
+            stream.destroy(new TypeError("private response error text"));
+          },
+          once: vi.fn(),
+        }) as unknown as ClientRequest
+    );
+    const res = await post(openApp());
+    expect(await res.json()).toEqual(cpu);
+    expect(stream.listenerCount("data")).toBe(0);
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "GPU classifier unavailable (TypeError); using CPU"
+    );
   });
+
+  it.each([false, true])(
+    "aborts the GPU request and falls back after three seconds (streaming: %s)",
+    async (streaming) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const started = Promise.withResolvers<AbortSignal | undefined>();
+        const stream = Object.assign(new PassThrough(), { statusCode: 200 });
+        gpu.mockImplementation((options, onResponse) => {
+          const end = () => {
+            if (streaming) {
+              onResponse(stream as unknown as IncomingMessage);
+            }
+            started.resolve(options.signal ?? undefined);
+          };
+          return { end, once: vi.fn() } as unknown as ClientRequest;
+        });
+        const response = post(openApp());
+        const signal = await started.promise;
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(signal?.aborted).toBe(false);
+        expect(worker).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        const result = await response;
+        expect(await result.json()).toEqual(cpu);
+        expect(signal?.aborted).toBe(true);
+        if (streaming) {
+          expect(stream.destroyed).toBe(true);
+          expect(stream.listenerCount("data")).toBe(0);
+        }
+        expect(log).toHaveBeenCalledExactlyOnceWith(
+          "GPU classifier unavailable (TimeoutError); using CPU"
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
 });

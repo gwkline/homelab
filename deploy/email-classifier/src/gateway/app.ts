@@ -8,13 +8,7 @@ import {
   SchemaIssue,
 } from "effect";
 import type { HttpServerRequest } from "effect/http";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-} from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import {
   HttpApi,
   HttpApiBuilder,
@@ -23,8 +17,8 @@ import {
   HttpApiSchema,
 } from "effect/http-api";
 
-import type { GpuPeer } from "./gpu.ts";
-import { predictGpu } from "./gpu.ts";
+import { GatewayConfig } from "./config.ts";
+import { GpuClassifier } from "./gpu.ts";
 
 const WorkerReady = Schema.Struct({
   model_version: Schema.String,
@@ -89,11 +83,6 @@ const Api = HttpApi.make("email-classifier").add(
     })
   )
 );
-
-interface GatewayConfig {
-  readonly peer?: GpuPeer;
-  readonly workerUrl: string;
-}
 
 const health = (): typeof Health.Type => ({ ok: true });
 const unready = (): typeof Unready.Type => ({ ok: false });
@@ -186,8 +175,7 @@ const decodeReady = HttpClientResponse.schemaBodyJson(WorkerReady);
 const decodePrediction = HttpClientResponse.schemaBodyJson(WorkerPrediction);
 
 const readReady = Effect.fnUntraced(
-  function* readReady(url: string) {
-    const client = yield* HttpClient.HttpClient;
+  function* readReady(client: HttpClient.HttpClient, url: string) {
     const res = yield* HttpClient.withScope(client).get(`${url}/readyz`);
     if (res.status !== 200) {
       return yield* Effect.fail(unready());
@@ -200,10 +188,10 @@ const readReady = Effect.fnUntraced(
 );
 
 const predictWorker = Effect.fnUntraced(function* predictWorker(
+  client: HttpClient.HttpClient,
   url: string,
   body: string
 ) {
-  const client = yield* HttpClient.HttpClient;
   const res = yield* HttpClient.withScope(client)
     .execute(
       HttpClientRequest.post(`${url}/predict`).pipe(
@@ -234,24 +222,28 @@ const round = (value: number, places: number): number => {
 };
 
 const predict = Effect.fnUntraced(function* predict(
-  config: GatewayConfig,
+  config: GatewayConfig["Service"],
+  classifier: (typeof GpuClassifier)["Service"],
+  client: HttpClient.HttpClient,
   request: HttpServerRequest.HttpServerRequest
 ) {
   const email = yield* readEmail(request);
-  const worker = yield* readReady(config.workerUrl).pipe(
+  const worker = yield* readReady(client, config.workerUrl).pipe(
     Effect.mapError(modelNotLoaded)
   );
   const body = yield* encodeEmail(email).pipe(Effect.mapError(internalError));
   if (worker.neural && config.peer) {
     const started = yield* Clock.currentTimeNanos;
-    const gpu = yield* predictGpu(config.peer, body, worker.model_version).pipe(
-      Effect.tapError((error) =>
-        Console.warn(
-          `GPU classifier unavailable (${error.errorName}); using CPU`
-        )
-      ),
-      Effect.option
-    );
+    const gpu = yield* classifier
+      .predict(config.peer, body, worker.model_version)
+      .pipe(
+        Effect.tapError((error) =>
+          Console.warn(
+            `GPU classifier unavailable (${error.errorName}); using CPU`
+          )
+        ),
+        Effect.option
+      );
     if (Option.isSome(gpu)) {
       const finished = yield* Clock.currentTimeNanos;
       const { label, probabilities, model_version } = gpu.value;
@@ -268,29 +260,20 @@ const predict = Effect.fnUntraced(function* predict(
       };
     }
   }
-  return yield* predictWorker(config.workerUrl, body);
+  return yield* predictWorker(client, config.workerUrl, body);
 });
 
-export const gatewayConfig = (env: NodeJS.ProcessEnv): GatewayConfig => ({
-  ...(env["GPU_CLASSIFIER_ADDRESS"] && env["GPU_CLASSIFIER_HOSTNAME"]
-    ? {
-        peer: {
-          address: env["GPU_CLASSIFIER_ADDRESS"],
-          hostname: env["GPU_CLASSIFIER_HOSTNAME"],
-        },
-      }
-    : {}),
-  workerUrl: (env["WORKER_URL"] || "http://127.0.0.1:8081").replace(/\/$/u, ""),
-});
-
-export const gatewayRoutes = (config: GatewayConfig) =>
-  HttpApiBuilder.layer(Api).pipe(
-    Layer.provide(
-      HttpApiBuilder.group(Api, "classifier", (handlers) =>
-        handlers
+export const gatewayRoutes = HttpApiBuilder.layer(Api).pipe(
+  Layer.provide(
+    HttpApiBuilder.group(Api, "classifier", (handlers) =>
+      Effect.gen(function* buildHandlers() {
+        const config = yield* GatewayConfig;
+        const classifier = yield* GpuClassifier;
+        const client = yield* HttpClient.HttpClient;
+        return handlers
           .handle("health", () => Effect.succeed(health()))
           .handle("ready", () =>
-            readReady(config.workerUrl).pipe(
+            readReady(client, config.workerUrl).pipe(
               Effect.map(({ model_version, neural }): typeof Ready.Type => ({
                 inference_device:
                   neural && config.peer
@@ -301,11 +284,10 @@ export const gatewayRoutes = (config: GatewayConfig) =>
               }))
             )
           )
-          .handleRaw("predict", ({ request }) => predict(config, request))
-      )
-    ),
-    HttpRouter.provideRequest(FetchHttpClient.layer),
-    Layer.provide(
-      Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" })
+          .handleRaw("predict", ({ request }) =>
+            predict(config, classifier, client, request)
+          );
+      })
     )
-  );
+  )
+);
