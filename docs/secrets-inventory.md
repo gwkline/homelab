@@ -9,13 +9,31 @@ Every runtime credential, where it comes from, and who consumes it. No secret va
 - Name 1Password items in lowercase kebab-case: `[work-]<service>[-<qualifier>]`. Use qualifiers such as `token`, `pat`, `oauth`, `db`, `bot`, `auth`, `admin`, `readonly`, `writer`, `b2` and `hermes`.
 - Use `token` for a single secret, `username` and `password` for a login pair, `client_id` and `client_secret` for OAuth clients (provider-prefixed when multiple), `key_id` and `secret_key` for storage keys, and `url` for a secret URL. Use `API_CREDENTIAL` for machine credentials, `LOGIN` for human logins, and `SERVER` for host auth blobs.
 - Set `remoteRef.key` to the exact 1Password `item/field` path; do not set `remoteRef.property`. Keep target Secret names and keys stable for consumers.
-- ExternalSecrets refresh every `24h`; the 1Password SDK caches successful reads for `15m` in the shared and Hermes desktop stores. For an immediate reconciliation after rotation, run `KUBECONFIG=~/kubeconfig-homelab kubectl -n <namespace> annotate externalsecret <name> force-sync=$(date +%s) --overwrite`. A cached read may still return the prior value; if so, wait for the cache TTL to expire and trigger another sync. Confirm synchronization before restarting env consumers with `kubectl rollout restart`. File-mounted consumers pick up rotations automatically.
+- Migrated ExternalSecrets refresh every `24h`; the 1Password SDK caches successful reads for `15m` in the shared and Hermes desktop stores. For immediate reconciliation after an approved rotation, run `KUBECONFIG=~/kubeconfig-homelab kubectl -n <namespace> annotate externalsecret <name> force-sync=$(date +%s) --overwrite`. A cached read may still return the prior value; if so, wait for the cache TTL to expire and trigger another sync. Confirm synchronization before restarting env consumers. File-mounted consumers pick up rotations automatically.
 - Secrets are created by ESO or by server-side apply, so none carries a `kubectl.kubernetes.io/last-applied-configuration` annotation (which would hold a copy of the data).
 - Any new secret reference gets a row here before its manifest lands. Never widen a token's scope as part of an unrelated change.
 
-## Planned Photos credentials
+## #1074 live coverage
 
-The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) are outside the home deployment and the Photos workload base. The active vault and store above exclude Photos. The planned `onepassword-photos` store accepts only the `photos` namespace and uses a separate, read-only service account for a dedicated `photos` vault. No credentials are provisioned. The additional bootstrap token requires separate owner provisioning before activation.
+The Git diff changes **21 pointers in 15 non-trial definitions**. Gavin's read-only audit matched **9 of those pointers across 7 deployed objects**. **20 of 29 live ExternalSecrets** have matching Git definitions with a `24h` interval. A matching object identity is not permission to apply: see the [object allowlist and drift guard](../deploy/eso/README.md#1074-credential-only-rollout).
+
+Leave the nine live exceptions in place. Absence from Git says nothing about use or ownership and does not authorize adoption or deletion.
+
+| Live exception | Blocker |
+| --- | --- |
+| `sandbox/factory-opencode-auth` | No matching definition. Confirm ownership and dependencies separately; do not reintroduce Factory. |
+| `agents/grafana-ntfy` | Work SSD warnings still reference the target; preserve the templated `url` key. Review the live contract and intended `ntfy-alerts` mapping with the owner before proposing a change. |
+| `work/work-cursor-api-key` | Both Work T3 variants reference the optional credential. Confirm the live target and final `token` key before reconciling to `work-cursor/token`; preserve the Work boundary. |
+| `database/pg-primary-b2` | Protected backup credential. Confirm the owner, namespaced store and live projected keys. Do not adopt it into `ClusterSecretStore/onepassword` or substitute the distinct `pg-backup-b2` item. |
+| `agents/hermes-console-api` | Intentionally omitted until the bearer is provisioned. Preserve the existing ExternalSecret, any materialized Secret and optional consumers in this rollout. |
+| `sandbox/knowledge-api-token` | No matching sandbox definition. Do not substitute the agents object; confirm ownership and consumers separately. |
+| Three live Photos ExternalSecrets | Separate store; excluded from this rollout. See [Photos credentials](#photos-credentials). |
+
+Separately, `agents/knowledge-db` is deferred: Git renders `pg-primary-pooler-rw` but live uses `pg-primary-rw`. Preserve the live template. An interval-only change against the live spec requires separate approval; the Git template can only be applied following the [pooler readiness and connectivity gate](../deploy/postgres/README.md#apply).
+
+## Photos credentials
+
+The [Photos credential manifests](../deploy/photos/credentials.yaml) are outside the home deployment and the Photos workload base. The live audit found three Photos ExternalSecrets on a separate store; the table below describes the checked-in bundle, not a count of deployed objects or proof that their references resolve. The `onepassword-photos` definition admits only the `photos` namespace and uses a separate read-only service account for the dedicated `photos` vault. Do not widen the shared `homelab` vault or `onepassword` store scope.
 
 | Secret (keys) | Namespace | Planned 1Password item | Consumer |
 | --- | --- | --- | --- |
@@ -42,7 +60,6 @@ The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credenti
 | `hermes-homelab-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-homelab-openai/OPENAI_API_KEY` | Intentionally new; homelab only, if direct OpenAI access is approved |
 | `hermes-homelab-github` | `hermes-desktop` | `token` | `hermes-homelab-github/token` | Intentionally new; homelab GitHub skills, only when needed; use minimum repo permissions |
 | `hermes-webapp` | `hermes-desktop` | `HERMES_DASHBOARD_SESSION_TOKEN` | `hermes-webapp/HERMES_DASHBOARD_SESSION_TOKEN` | Gateway Webapp sign-in; shared endpoint, not a profile provider key |
-| `hermes-discord` | `hermes-desktop` | `DISCORD_BOT_TOKEN` | `discord-bot-homelabby/token` | Homelabby bot only; the trial wires it to default, subject to owner approval |
 | `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_ID` | `photon-project/project_id` | homelab only, if confirmed as the Spectrum sidecar owner |
 | `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_SECRET` | `photon-project/token` | homelab only, if confirmed as the Spectrum sidecar owner |
 | `hermes-backup-nas` | `hermes-desktop` | `password` | `hermes-backup-nas/password` | Phase 3 backup and restore only; dedicated local restic repository |
@@ -51,7 +68,7 @@ The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credenti
 | `hermes-backup-offsite` | `hermes-desktop` | `repository` | `hermes-backup-offsite/repository` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
 | `hermes-backup-offsite` | `hermes-desktop` | `password` | `hermes-backup-offsite/password` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
 
-Omit ExternalSecrets for disabled or unprovisioned integrations from the applied selection. The optional `hermes-console-api/token` ExternalSecret is omitted from the manifest until provisioned; the private API bearer is not the Webapp token. The other Discord bot, `discord-bot-jarvis/token`, is not wired; if approved, use a separate Secret and profile, not `hermes-discord`. Keep credentials profile-scoped and never inject the complete bundle as gateway-wide environment variables. Both OpenRouter candidates reference `openrouter/token-hermes`; select only the approved profile unless the owner explicitly approves use of that same authority by both. Before activation, complete the [operator inventory and verification](hermes-desktop-secrets.md).
+Omit ExternalSecrets for disabled or unprovisioned integrations from the applied selection. The optional `hermes-console-api/token` ExternalSecret is omitted from the manifest until provisioned; the private API bearer is not the Webapp token. Neither `discord-bot-homelabby/token` nor `discord-bot-jarvis/token` is selected until the owner confirms bot-to-profile assignments. Keep credentials profile-scoped and never inject the complete bundle as gateway-wide environment variables. Both OpenRouter candidates reference `openrouter/token-hermes`; select only the approved profile unless the owner explicitly approves use of that same authority by both. Before activation, complete the [operator inventory and verification](hermes-desktop-secrets.md).
 
 **Intentionally excluded:** Do not migrate raw macOS Keychain items or Keychain-bound refresh tokens, macOS app/Apple account credentials, iMessage or BlueBubbles tokens and pairing state, or credentials used only by AppleScript, Shortcuts, or other macOS-only skills. Leave their dependent skills disabled server-side and record them individually during the operator inventory. Do not copy Claude/Codex CLI keychains, browser sessions, or whole auth stores as Secrets. Reauthorize an approved portable integration headlessly, or leave it disabled.
 
@@ -61,8 +78,8 @@ Omit ExternalSecrets for disabled or unprovisioned integrations from the applied
 | --- | --- | --- | --- | --- |
 | `github-token` (`token`) | agents, sandbox | `github-readonly` → `token` | hermes, t3code, knowledge-ingest, `tools/new-job/src/main.ts`, `tools/egress-smoke` | Fine-grained PAT. The scope still carries Contents, Issues and Pull requests write on the factory repos from the removed software factory; no remaining consumer writes, so the item is over-scoped and can be narrowed |
 | `github-app` (`app-id`, `installation-id`, `private-key`) | sandbox | `factory-github-app` → `app-id`, `installation-id`, `private-key` | none — **orphaned** since the factory collector was removed | **ExternalSecret removed until the vault item exists** (#490): the item was never created, the Secret never existed, and the red sync masked the ESO-overwrite trap. The only consumer was the removed factory collector, so this stays manifest-less unless the factory returns; bootstrap notes in [github-app.md](github-app.md) and #327. Short-lived installation tokens; a one-line key with `\n` escapes is expanded |
-| `hermes-openrouter` (`OPENROUTER_API_KEY`) | agents | `openrouter` → `token` | hermes | The factory worker's `factory-opencode-auth` Secret was removed with the factory |
-| `hermes-console-api` (`token`) | agents | `hermes-console-api` → `token` | hermes, console-actions | **ExternalSecret omitted until the vault item exists** (#1074, as with `github-app` #490). Preserve any existing Secret and follow the [Hermes runbook](../deploy/hermes/README.md#console-control-room) for removal of the old ExternalSecret or later enablement. |
+| `hermes-openrouter` (`OPENROUTER_API_KEY`) | agents | `openrouter` → `token` | hermes | The legacy `sandbox/factory-opencode-auth` is tracked separately under [live coverage](#1074-live-coverage). |
+| `hermes-console-api` (`token`) | agents | `hermes-console-api` → `token` | hermes, console-actions | **ExternalSecret omitted until the vault item exists** (#1074, as with `github-app` #490). Preserve live objects and any materialized Secret pending separate owner review. |
 | `t3code-desktop-opencode` (`api_key`) | agents | `opencode-go` → `token` | t3code-desktop | Preserve the target key `api_key`. |
 | `work-cursor-api-key` (`token`) | work | `work-cursor` → `token` | work-t3code, work-t3code-desktop | Optional consumer references only; no ExternalSecret declared. |
 | `work-github-token` (`token`, `repos`) | work | `work-github-writer` → `token`, `repos` | work-t3code | PAT limited to the selected work repos (read+write); `repos` = clone URLs, kept out of this public repo. Never synced elsewhere |

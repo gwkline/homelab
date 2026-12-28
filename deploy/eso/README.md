@@ -42,7 +42,7 @@ The shared store explicitly opts into `onepasswordSDK.cache` with `ttl: "15m"` (
 
 The shared provider-client caching fix [#5894](https://github.com/external-secrets/external-secrets/pull/5894) shipped in [ESO v2.1.0](https://github.com/external-secrets/external-secrets/releases/tag/v2.1.0), so it was already present in both 2.10.0 and the previous 2.14.0 bundle. Upgrading to 2.15.0 is not a new fix for that bug and does not replenish an exhausted 1Password quota.
 
-The 24-hour refresh interval reduces steady-state calls. The 15-minute successful-read cache can reduce duplicate reads in a reconciliation burst, but it cannot reuse values across daily refreshes, and failures (including 429, missing items and ambiguous fields) are not cached. See the [secrets inventory](../../docs/secrets-inventory.md#contract) for on-demand reconciliation after rotation. Do not infer an hourly/daily quota or reset time from ESO's error wording, and do not claim an upgrade alone cures 429s.
+For healthy migrated objects, `24h` schedules refreshes 24× less often than `1h`; that is not a traffic reduction guarantee, especially during provider errors. The 15-minute successful-read cache can reduce duplicate reads in a reconciliation burst, but it cannot reuse values across daily refreshes, and failures (including 429, missing items and ambiguous fields) are not cached. See the [secrets inventory](../../docs/secrets-inventory.md#contract) for on-demand reconciliation after rotation. Do not infer an hourly/daily quota or reset time from ESO's error wording, and do not claim an upgrade alone cures 429s.
 
 For recovery, the authorized operator must:
 
@@ -51,6 +51,35 @@ For recovery, the authorized operator must:
 3. Wait for the provider's authoritative reset, then verify the store and each failed ExternalSecret sync successfully and consumers use the intended values. Until synchronization succeeds, preserve existing ESO-owned target Secrets and running consumers.
 
 Do not rotate a valid service-account token to evade quota, create placeholder or bridge Secrets, or restart consumers with missing authority data. An authentication error needs a separate owner-led authority repair; a 429 is not proof that the token is revoked or that its access is correct.
+
+## #1074 credential-only rollout
+
+This is a handoff for a separately approved operator window from the merged revision, not permission to write to the cluster. The deployer selects neither ExternalSecrets nor stores. Do not apply whole bases or `clusters/home`, enable CronJobs (the NAS base alone rendered 19 enabled schedules absent from live), change backup seed or policy, activate the desktop trial, or alter the Hermes gateway. Do not prune or force-sync the fleet.
+
+The [exact source/object allowlist](../../scripts/ci/eso-rollout.ts) covers only the following existing objects. Existence and drift must be verified for each; skip objects not deployed and do not create them. The Git definitions and [inventory](../../docs/secrets-inventory.md#1074-live-coverage) record target names and keys. Preserve the effective output including templated keys, not just `spec.data` aliases.
+
+| Scope | Allowlisted objects |
+| --- | --- |
+| Cluster | `ClusterSecretStore/onepassword` |
+| agents | `console-auth`, `console-tool-auth`, `executor-backup-b2`, `executor-backup-restic`, `executor-oauth`, `executor-pat`, `github-token`, `hermes-openrouter`, `knowledge-api-token`, `knowledge-search-token`, `loki-backup-b2`, `loki-backup-restic`, `panel-auth`, `pvc-backup-b2`, `pvc-backup-restic`, `t3code-desktop-opencode`, `victoriametrics-backup-b2`, `victoriametrics-backup-restic`, `write-like-gavin-token` |
+| backup | `nas-backup-b2`, `nas-backup-restic` |
+| database | `pg-backup-b2`, `pg-offsite-b2`, `pg-offsite-restic`, `pg-primary-knowledge-owner` |
+| sandbox | `github-token` |
+| tailscale | `operator-oauth` |
+| work | `work-backup-b2`, `work-backup-restic`, `work-claude-oauth`, `work-depot-token`, `work-github-token` |
+
+1. **Recover provider access first.** The read-only audit saw sync errors on all 29 live objects. Separate 429s from missing or ambiguous fields and permission errors; use the recovery procedure above. Require the store to be Ready and provider recovery to be independently established before touching any object. A different store, vault, target, template or output key is a stop, not an adoption. In particular, leave `agents/knowledge-db` deferred and leave the nine [live exceptions](../../docs/secrets-inventory.md#1074-live-coverage) untouched.
+2. **Stage one canary.** For example, use `agents/hermes-openrouter` only with its owner and a known healthy consumer. Record the existing refresh timestamp, latest readiness condition and presence of the expected materialized key without reading it into logs. Save the live ExternalSecret in a private directory as the rollback reference. The guard selects the exact Git object and emits only a resource-version-tested JSON patch for `1h` → `24h`, reviewed pointer renames, or the shared cache. Any other spec drift blocks; `[]` means no change. Review the patch and server dry-run before seeking approval to submit it in the operator window. Never bypass resource-version conflicts or substitute a full-object apply.
+
+   ```sh
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get externalsecret hermes-openrouter -o json > "$rollout_dir/canary.before.json"
+   node scripts/ci/eso-rollout.ts agents/hermes-openrouter "$rollout_dir/canary.before.json" > "$rollout_dir/canary.patch.json"
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n agents patch externalsecret hermes-openrouter --type=json --dry-run=server --patch-file "$rollout_dir/canary.patch.json" -o name
+   ```
+
+3. **Require a fresh canary success.** Record the patch time and require `Ready=True` plus an advanced `status.refreshTime` after the change within the agreed window; a stale Ready condition or running pod does not count. Confirm `hermes-openrouter` still holds the nonempty `OPENROUTER_API_KEY` key and the consumer remains healthy without disclosing values. Do not force-sync unrelated objects. If the canary or a later object fails, stop before moving on.
+4. **Roll out the remaining reviewed objects individually.** For the store, snapshot with `KUBECONFIG=~/kubeconfig-homelab kubectl get clustersecretstore onepassword -o json` and use ID `ClusterSecretStore/onepassword` with the same helper. Require store Ready before continuing. For each ExternalSecret repeat the snapshot, guard and dry-run, and check fresh sync and key contract before proceeding. If the old pointer cannot resolve or the owner cannot establish the expected target contract, stop rather than converting all matching definitions into a live apply list.
+5. **Rollback by field.** For a failed change, stop the rollout and re-read the exact live object. Compare with the saved pre-change spec and the applied patch; if any unrelated drift appeared, stop for the owner. With separate approval, dry-run and submit a resource-version-tested inverse patch to restore only the previous refresh interval, reviewed pointer or cache (remove the cache only if it was previously absent). If an old reference no longer resolves, stop for the owner rather than restoring a known-bad pointer. Recheck store readiness, sync age, key presence and consumer health. Do not delete or restore target Secret data, force-sync the fleet, rotate credentials, or restart consumers as part of this rollout.
 
 ## Reproducible upgrade
 

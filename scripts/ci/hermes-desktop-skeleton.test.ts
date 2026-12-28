@@ -83,7 +83,7 @@ it("stops before bootstrap on an absent or substitute mount", () => {
     throw new Error("Missing desktop pod template");
   }
   const [{ args, env }] = template.spec.initContainers;
-  expect(env).toHaveLength(12);
+  expect(env).toHaveLength(11);
   for (const {
     valueFrom: { secretKeyRef },
   } of env) {
