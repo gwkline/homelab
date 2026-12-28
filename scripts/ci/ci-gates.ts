@@ -155,12 +155,10 @@ const runsQualityChecks = (step: Step | undefined) =>
   !Object.hasOwn(step, "if") &&
   !Object.hasOwn(step, "continue-on-error");
 
-const tsFixturesJob = "typescript-fixtures";
+const tsFixturesLane = "typescript-fixtures";
 const knowledgePostgresJob = "knowledge-postgres";
-const tsFixturesName = "TypeScript fixture tests";
-const tsFixtureRun = "node scripts/ci/lanes.ts typescript-fixtures";
+const tsFixtureRun = `node scripts/ci/lanes.ts ${tsFixturesLane}`;
 const affectedTsFixtures = "steps.scope.outputs.typescript_fixtures != 'false'";
-const scopedTsFixtures = `steps.scope.outputs.workspaces != 'all' && ${affectedTsFixtures}`;
 const sharedFixture = "apps/shared/tests/work-resource-guard.test.ts";
 const sharedFixtureRunner = "node_modules/.bin/vitest run --project shared";
 const migratedVitestFixtures = [[sharedFixtureRunner, sharedFixture]] as const;
@@ -189,7 +187,7 @@ const tsFixtureCommandProblems = (commands: readonly string[]) => {
     for (const fixture of fixtures) {
       if (!args.has(fixture)) {
         problems.push(
-          `${tsFixturesJob}: TypeScript fixtures must run ${fixture} with Vitest`
+          `${tsFixturesLane}: TypeScript fixtures must run ${fixture} with Vitest`
         );
       }
     }
@@ -198,7 +196,7 @@ const tsFixtureCommandProblems = (commands: readonly string[]) => {
   for (const suite of vitestFixtureSuites) {
     if (!words.has(suite)) {
       problems.push(
-        `${tsFixturesJob}: TypeScript fixtures must include ${suite}`
+        `${tsFixturesLane}: TypeScript fixtures must include ${suite}`
       );
     }
   }
@@ -209,32 +207,13 @@ const fixtureLaneCommands = (job: keyof typeof fixtureLanes) =>
   fixtureLanes[job].flatMap((lane) =>
     lane.commands.map((command) => command.join(" "))
   );
-const tsFixtureCommands = fixtureLaneCommands(tsFixturesJob);
+const tsFixtureCommands = fixtureLaneCommands(tsFixturesLane);
 const photosFixtureStep = "node scripts/ci/lanes.ts photos-fixtures";
 const photosFixtureScope = "steps.scope.outputs.photos != 'false'";
-const fixtureToolsScope = `${photosFixtureScope} || (${scopedTsFixtures})`;
+const fixtureToolsScope = `${photosFixtureScope} || ${affectedTsFixtures}`;
 const shellFixtureStep = "node scripts/ci/lanes.ts shell-fixtures";
 const shellFixtureScope = "steps.scope.outputs.shell_fixtures != 'false'";
 const skillsBuild = "npm --prefix tools/skills run build";
-
-const tsFixtureProblems = (step: Step | undefined) => {
-  const problems = tsFixtureCommandProblems(tsFixtureCommands);
-  if (step?.run !== tsFixtureRun) {
-    problems.push(`${tsFixturesName} must run the TypeScript fixture lanes`);
-  }
-  if (
-    step?.env?.CI_FIXTURE_SUITES !==
-    `\${{ needs.changes.outputs.fixture_suites }}`
-  ) {
-    problems.push(`${tsFixturesName} must run the suites selected by changes`);
-  }
-  if (step && Object.hasOwn(step, "continue-on-error")) {
-    problems.push(
-      `${tsFixturesJob}: TypeScript fixtures must not set continue-on-error`
-    );
-  }
-  return problems;
-};
 
 const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
 const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
@@ -253,19 +232,13 @@ const optionalScopes = {
   console: "console",
   [knowledgePostgresJob]: "knowledge_postgres",
   "photos-runtime-smoke": "photos_runtime",
-  [tsFixturesJob]: "typescript_fixtures",
   "unit-tests-shard-2": "unit_tests_shard_2",
 };
 const optionalJobs = Object.keys(optionalScopes);
-const changesScopeFlags = [...Object.values(optionalScopes), "fixture_suites"];
+const changesScopeFlags = Object.values(optionalScopes);
 const changesScopeCondition = (flag: string) =>
   `needs.changes.outputs.${flag} != 'false'`;
-const optionalScopeCondition = (name: string, flag: string) =>
-  name === tsFixturesJob
-    ? `${changesScopeCondition(flag)} && ${changesScopeCondition(optionalScopes["unit-tests-shard-2"])}`
-    : changesScopeCondition(flag);
 const coreJobs = ["check", "unit-tests", "validate"];
-const pinnedToolJobs = new Set(["validate", tsFixturesJob]);
 const validateScopeRun = [
   `${installPinnedTools} &`,
   "tools_pid=$!",
@@ -288,7 +261,7 @@ const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
     "npm --prefix tools/skills run typecheck",
     "npm --prefix tools/skills test",
   ],
-  [tsFixturesJob]: [
+  [tsFixturesLane]: [
     "npx effect-tsgo tsc -p deploy/work-t3code/src",
     "npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles",
     "npx vitest run --root deploy/work-t3code",
@@ -305,15 +278,14 @@ const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
   const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
   const laneInvocation = `node scripts/ci/lanes.ts ${jobName}`;
   if (
-    (jobName === tsFixturesJob ||
+    (jobName === tsFixturesLane ||
       jobName === "shell-fixtures" ||
       jobName === "photos-fixtures") &&
     commands.some((line) => {
       const command = line.trim();
       return (
         command === laneInvocation ||
-        (jobName === "photos-fixtures" &&
-          command === `${laneInvocation} || status=$?`)
+        command === `${laneInvocation} || status=$?`
       );
     })
   ) {
@@ -351,7 +323,7 @@ const installConditionMatches = (
   );
 };
 
-const installsPinnedTools = (step: Step, condition?: string) => {
+const installsPinnedTools = (step: Step, condition: string) => {
   const lines = new Set(
     String(step.run)
       .split("\n")
@@ -400,17 +372,12 @@ const verifyDependencies = (
     problems.push(`${job} must use one dependency install for its checks`);
   }
   if (
-    pinnedToolJobs.has(job) &&
+    job === "validate" &&
     installIndex !== -1 &&
     !steps
-      .slice(
-        installIndex + 1,
-        Math.max(0, checkIndex + (job === "validate" ? 1 : 0))
-      )
-      .some((step) =>
-        job === "validate"
-          ? step.id === "scope" && step.run?.trim() === validateScopeRun
-          : installsPinnedTools(step)
+      .slice(installIndex + 1, Math.max(0, checkIndex + 1))
+      .some(
+        (step) => step.id === "scope" && step.run?.trim() === validateScopeRun
       )
   ) {
     problems.push(
@@ -479,19 +446,10 @@ const fixtureDependencyProblems = (
       "Shell fixtures in validate must run after scoped skills-sync build"
     );
   }
-  const tsFixtures = workflow.jobs?.[tsFixturesJob]?.steps ?? [];
-  const tsValidation = verifyDependencies(
-    tsFixturesJob,
-    tsFixtures,
-    tsFixturesName,
-    (step) => step.name === tsFixturesName
-  );
   const smokeJob = "photos-runtime-smoke";
   const smokeCommand = "node deploy/photos/tests/runtime.ts";
   return [
     ...problems,
-    ...tsValidation.problems,
-    ...tsFixtureProblems(tsFixtures[tsValidation.checkIndex]),
     ...fixtureCommandProblems("shell-fixtures", validate),
     ...verifyDependencies(
       smokeJob,
@@ -674,18 +632,18 @@ const knowledgeEvalCommands = [
 const unitStepName = "Unit tests (including Console)";
 const unitStepProblem = `${unitStepName} must run scoped tests and fixtures, always run Knowledge evals, and fail on error`;
 const unitToolsProblem =
-  "unit-tests must install pinned tools before Photos and scoped TypeScript fixtures";
+  "unit-tests must install pinned tools before Photos and TypeScript fixtures";
 const scopedUnitRun = [
   "pids=()",
   ...knowledgeEvalCommands.map((command) => `${command} & pids+=("$!")`),
-  'if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
-  `  ${tsFixtureRun} & pids+=("$!")`,
-  "fi",
   "status=0",
   `${unitTestCommand} || status=$?`,
   "# Workspace tests and Photos fixtures can build into the same directory.",
   'if [[ "$CI_PHOTOS" != false ]]; then',
   `  ${photosFixtureStep} || status=$?`,
+  "fi",
+  'if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
+  `  ${tsFixtureRun} || status=$?`,
   "fi",
   `for pid in "\${pids[@]}"; do`,
   '  wait "$pid" || status=$?',
@@ -734,7 +692,12 @@ const scopedUnitProblems = (unitJob: Job | undefined) => {
   ) {
     problems.push(unitToolsProblem);
   }
-  return [...problems, ...fixtureCommandProblems("photos-fixtures", steps)];
+  return [
+    ...problems,
+    ...tsFixtureCommandProblems(tsFixtureCommands),
+    ...fixtureCommandProblems(tsFixturesLane, steps),
+    ...fixtureCommandProblems("photos-fixtures", steps),
+  ];
 };
 
 const unitGateProblems = (workflow: Workflow) => {
@@ -1054,7 +1017,7 @@ const optionalJobProblems = (workflow: Workflow) => {
   const problems = [];
   for (const [jobName, flag] of Object.entries(optionalScopes)) {
     const job = workflow.jobs?.[jobName];
-    const condition = optionalScopeCondition(jobName, flag);
+    const condition = changesScopeCondition(flag);
     if (!Array.isArray(job?.needs) || String(job.needs) !== "changes") {
       problems.push(`${jobName} must depend only on changes`);
     }
@@ -1250,25 +1213,6 @@ const missingNodeFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
   jobOf(copy, "validate").steps = stepsOf(copy, "validate").filter(
     (step) => !String(step.uses).startsWith("actions/setup-node@")
-  );
-  return copy;
-};
-
-const missingTypeScriptFixtures = (workflow: Workflow) => {
-  const copy = structuredClone(workflow);
-  jobOf(copy, tsFixturesJob).steps = stepsOf(copy, tsFixturesJob).filter(
-    (step) => step.name !== tsFixturesName
-  );
-  return copy;
-};
-
-const changedTypeScriptFixtures = (
-  workflow: Workflow,
-  change: (step: Step) => Step
-) => {
-  const copy = structuredClone(workflow);
-  jobOf(copy, tsFixturesJob).steps = stepsOf(copy, tsFixturesJob).map((step) =>
-    step.name === tsFixturesName ? change(step) : step
   );
   return copy;
 };
@@ -1769,6 +1713,13 @@ const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
         `${unitTestCommand} & pids+=("$!")`,
         unitStepProblem,
       ],
+      [
+        "unit-tests",
+        unitStepName,
+        `${tsFixtureRun} || status=$?`,
+        `${tsFixtureRun} & pids+=("$!")`,
+        unitStepProblem,
+      ],
     ] as const
   ).map(([job, name, before, after, message]) => {
     const copy = structuredClone(workflow);
@@ -1791,6 +1742,31 @@ const movedUnitStepFixtures = (workflow: Workflow): [Workflow, string][] =>
     step.run = String(step.run).replace(command, replacement);
     return [copy, unitStepProblem];
   });
+
+const typeScriptUnitFixtures = (workflow: Workflow): [Workflow, string][] => {
+  const changes: readonly ((step: Step) => void)[] = [
+    (step) => {
+      step.run = String(step.run).replace(tsFixtureRun, "true");
+    },
+    (step) => {
+      step.run = String(step.run).replace(
+        'if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
+        'if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then'
+      );
+    },
+    (step) => {
+      step["continue-on-error"] = true;
+    },
+    (step) => {
+      delete step.env?.CI_FIXTURE_SUITES;
+    },
+  ];
+  return changes.map((change) => {
+    const copy = structuredClone(workflow);
+    change(stepOf(copy, "unit-tests", (step) => step.name === unitStepName));
+    return [copy, unitStepProblem];
+  });
+};
 
 const checkWorkflowFixtures = (
   workflow: Workflow,
@@ -1826,32 +1802,7 @@ const checkWorkflowFixtures = (
     ],
     [lateInstallFixture(workflow), "install dependencies before verify.sh"],
     [missingNodeFixture(workflow), "set up pinned Node 24"],
-    [
-      missingTypeScriptFixtures(workflow),
-      `${tsFixturesJob} must install dependencies before ${tsFixturesName}`,
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({ ...step, if: false })),
-      "TypeScript fixture tests must use",
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({
-        ...step,
-        "continue-on-error": true,
-      })),
-      "TypeScript fixtures must not set continue-on-error",
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({
-        ...step,
-        run: "true",
-      })),
-      "TypeScript fixture tests must run the TypeScript fixture lanes",
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({ ...step, env: {} })),
-      "TypeScript fixture tests must run the suites selected by changes",
-    ],
+    ...typeScriptUnitFixtures(workflow),
     [
       missingKnowledgeSuccessRequirementFixture(workflow),
       "publish must require knowledge-postgres to succeed",
@@ -1876,20 +1827,6 @@ const checkWorkflowFixtures = (
     (step) => step.if === fixtureToolsScope
   ).if = false;
   fixtures.push([unpinnedScopedFixtures, unitToolsProblem]);
-  const serializedTsFixtures = structuredClone(workflow);
-  jobOf(serializedTsFixtures, tsFixturesJob).needs = ["unit-tests"];
-  fixtures.push([
-    serializedTsFixtures,
-    `${tsFixturesJob} must depend only on changes`,
-  ]);
-  const standaloneOnScoped = structuredClone(workflow);
-  jobOf(standaloneOnScoped, tsFixturesJob).if = changesScopeCondition(
-    optionalScopes[tsFixturesJob]
-  );
-  fixtures.push([
-    standaloneOnScoped,
-    `${tsFixturesJob} must use ${optionalScopeCondition(tsFixturesJob, optionalScopes[tsFixturesJob])}`,
-  ]);
   const uncheckedQualityFailure = structuredClone(workflow);
   const checkQuality = needed(
     checkQualityStep(uncheckedQualityFailure),
@@ -1904,7 +1841,7 @@ const checkWorkflowFixtures = (
     "check must run lint and format and fail on any error",
   ]);
   for (const [name, flag] of Object.entries(optionalScopes)) {
-    const condition = optionalScopeCondition(name, flag);
+    const condition = changesScopeCondition(flag);
     const unscoped = structuredClone(workflow);
     delete jobOf(unscoped, name).if;
     fixtures.push([unscoped, `${name} must use ${condition}`]);
@@ -2027,18 +1964,12 @@ const checkWorkflowFixtures = (
     jobOf(serialized, name).needs = ["check"];
     fixtures.push([serialized, `${name} must start independently`]);
   }
-  for (const flag of [
-    "unit_tests_shard_2",
-    "typescript_fixtures",
-    "fixture_suites",
-  ]) {
-    const missingScopeOutput = structuredClone(workflow);
-    delete jobOf(missingScopeOutput, "changes").outputs?.[flag];
-    fixtures.push([
-      missingScopeOutput,
-      `changes must export the ${flag} scope output`,
-    ]);
-  }
+  const missingScopeOutput = structuredClone(workflow);
+  delete jobOf(missingScopeOutput, "changes").outputs?.unit_tests_shard_2;
+  fixtures.push([
+    missingScopeOutput,
+    "changes must export the unit_tests_shard_2 scope output",
+  ]);
   const missingScopeManifest = structuredClone(workflow);
   const sparse = needed(
     checkoutStep(jobOf(missingScopeManifest, "changes"))?.with,
