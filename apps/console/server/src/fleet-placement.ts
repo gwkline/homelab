@@ -132,7 +132,9 @@ const assessWorkload = (
     return;
   }
   const { name } = first;
-  const count = replicas.filter(({ pod }) => pod.spec.nodeName === node).length;
+  const placements = replicas.flatMap(({ pod }) => pod.spec.nodeName ?? []);
+  const count = placements.filter((host) => host === node).length;
+  const onlyOnTarget = count > 0 && count === placements.length;
   if (count > 1) {
     sameHostReplicas.push({
       detail: "These copies share one machine and would stop together.",
@@ -141,13 +143,13 @@ const assessWorkload = (
     });
   }
   const pinned = affected.some(storageLost);
-  if (pinned || replicas.every(({ pod }) => pod.spec.nodeName === node)) {
+  if (pinned || onlyOnTarget) {
     singleHostOrPinnedOutages.push({
       kind: "workload",
       name,
       reason: pinned
         ? "An affected copy depends on storage tied to this machine."
-        : "All observed copies run on this machine. Expect an interruption even if replacements can start elsewhere.",
+        : "All observed copies assigned to machines are on this one. Expect an interruption even if replacements can start elsewhere.",
     });
   }
   if (replicas.some(canKeepRunning)) {
@@ -156,7 +158,7 @@ const assessWorkload = (
       name,
       reason: "A ready copy is already running on another reachable machine.",
     });
-  } else if (!replicas.every(({ pod }) => pod.spec.nodeName === node)) {
+  } else if (!onlyOnTarget) {
     unknowns.push({
       kind: "workload",
       name,

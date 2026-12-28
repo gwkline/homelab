@@ -69,3 +69,33 @@ it("warns of a service and route interruption when only the selected host has a 
     reason: expect.stringContaining("Expect an interruption"),
   });
 });
+
+it("warns of a workload interruption when another copy has not been scheduled", () => {
+  const projection = projectFleetSnapshot(
+    {
+      ...fixture,
+      pods: fixture.pods.map((pod) =>
+        pod.metadata.name === "mirror-two"
+          ? {
+              ...pod,
+              spec: { containers: pod.spec.containers },
+              status: { phase: "Pending" },
+            }
+          : pod
+      ),
+    },
+    undefined,
+    now
+  );
+  const impact = projection.hosts.find(
+    ({ id }) => id === "agent-1"
+  )?.offlineImpact;
+  expect(impact?.singleHostOrPinnedOutages).toContainEqual({
+    kind: "workload",
+    name: "mirror (demo)",
+    reason: expect.stringContaining("Expect an interruption"),
+  });
+  expect(impact?.confirmedSurvivors).not.toContainEqual(
+    expect.objectContaining({ kind: "workload", name: "mirror (demo)" })
+  );
+});
