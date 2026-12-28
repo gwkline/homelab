@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, expect, it } from "vitest";
@@ -49,11 +49,11 @@ const missing = "backup/nas-restore-drill";
 const failure = "database/pg-backup";
 
 it("reads relative evidence from the invoking directory when npm runs inside the workspace", () => {
-  const original = mkdtempSync(join(tmpdir(), "backup-preflight-"));
+  const original = mkdtempSync(path.join(tmpdir(), "backup-preflight-"));
   const workspace = fileURLToPath(new URL("../", import.meta.url));
   try {
     writeFileSync(
-      join(original, "evidence.json"),
+      path.join(original, "evidence.json"),
       JSON.stringify({ humanReceiptConfirmed: true })
     );
     const result = spawnSync(
