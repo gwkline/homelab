@@ -24,11 +24,8 @@ import { TestClock } from "effect/testing";
 import { deployProgram, DeployerReconciler } from "../src/deploy.ts";
 import { rollbackProgram } from "../src/rollback.ts";
 import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
-import {
-  fakeCommand,
-  fixtureHttp,
-  withFixtureReconciler,
-} from "./fake-command.ts";
+import { fakeCommand } from "./fake-command.ts";
+import { fixtureHttp, withFixtureReconciler } from "./parity-effects.ts";
 
 const deployCases = [
   ["deploy", 0, "fixture: patched deployment/app"],
@@ -81,7 +78,8 @@ const rollbackCases = [
 ] as const;
 
 const src = path.join(import.meta.dirname, "../src");
-const fixtures = path.join(import.meta.dirname, "fake-command.ts");
+const fakeCommandEntry = path.join(import.meta.dirname, "fake-command.ts");
+const fixtureEffects = path.join(import.meta.dirname, "parity-effects.ts");
 const execFileAsync = promisify(execFile);
 
 const setupCli = (tmp: string, kind: "deploy" | "rollback") => {
@@ -92,7 +90,7 @@ const setupCli = (tmp: string, kind: "deploy" | "rollback") => {
     `
     import { deployProgram, DeployerReconciler } from ${JSON.stringify(pathToFileURL(path.join(src, "deploy.ts")).href)};
     import { runMain } from ${JSON.stringify(pathToFileURL(path.join(src, "shared.ts")).href)};
-    import { withFixtureHttp, withFixtureReconciler } from ${JSON.stringify(pathToFileURL(fixtures).href)};
+    import { withFixtureHttp, withFixtureReconciler } from ${JSON.stringify(pathToFileURL(fixtureEffects).href)};
     runMain(import.meta.url, deployProgram(process.env.FIXTURE_WORK).pipe(
       withFixtureHttp(process.env.FIXTURE_CASE, process.env.FIXTURE_TRACE),
       withFixtureReconciler(DeployerReconciler, process.env.FIXTURE_CASE, process.env.FIXTURE_TRACE)
@@ -121,7 +119,7 @@ const setupCli = (tmp: string, kind: "deploy" | "rollback") => {
         FIXTURE_CASE: scenario,
         FIXTURE_TRACE: traceFile,
         FIXTURE_NODE: process.execPath,
-        FIXTURE_FAKE: fixtures,
+        FIXTURE_FAKE: fakeCommandEntry,
         FIXTURE_WORK: work,
         KUBECONFIG: "/dev/null",
         TMPDIR: tmp,

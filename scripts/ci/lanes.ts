@@ -13,6 +13,7 @@ type Command = readonly [program: string, ...args: string[]];
 interface Lane {
   readonly name: string;
   readonly commands: readonly Command[];
+  readonly extraArgs?: readonly string[];
 }
 
 class UnknownLaneSet extends Data.TaggedError("UnknownLaneSet")<{
@@ -142,6 +143,7 @@ export const typescriptLanes = (
               ] as const,
             ]
           : [],
+      extraArgs: ["--no-isolate"],
       name: "Vitest fixture projects",
     },
     {
@@ -283,7 +285,8 @@ const runCommand = Effect.fnUntraced(function* runCommand([
 
 const runLane = Effect.fnUntraced(function* runLane(lane: Lane) {
   const output: string[] = [];
-  for (const command of lane.commands) {
+  for (const base of lane.commands) {
+    const command: Command = [...base, ...(lane.extraArgs ?? [])];
     const result = yield* Effect.result(runCommand(command));
     if (result._tag === "Failure") {
       output.push(`Failed to run ${command.join(" ")}: ${result.failure}\n`);
