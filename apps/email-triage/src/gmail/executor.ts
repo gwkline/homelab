@@ -15,7 +15,16 @@
 // exact arguments, and the resume is accepted ONLY if the echo matches
 // the plan's write form EXACTLY (same threadIds, removed exactly
 // ["INBOX"]). A mismatch is declined (best-effort) and fails the run.
-import { Cause, Config, Effect, Exit, FileSystem, Layer, Option } from "effect";
+import {
+  Cause,
+  Config,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Ref,
+} from "effect";
 import { Headers, HttpClient, HttpClientRequest } from "effect/http";
 
 import type { GmailMessage } from "../domain.ts";
@@ -303,12 +312,10 @@ const echoSummary = (echoed: unknown): string =>
 
 // ------------------------------------------------------------ the layer
 
-// The mutable session handle: one transport instance per run, exactly
-// like the Python client it replaces.
 interface Session {
-  calls: number;
-  sessionId: string | null;
-  token: string;
+  readonly calls: number;
+  readonly sessionId: string | null;
+  readonly token: string;
 }
 
 const describeHttpError = (error: unknown): string => {
@@ -401,7 +408,11 @@ export const connectExecutor = Effect.gen(function* connect() {
   const fs = yield* FileSystem.FileSystem;
   const http = yield* HttpClient.HttpClient;
 
-  const session: Session = { calls: 0, sessionId: null, token: "" };
+  const session = yield* Ref.make<Session>({
+    calls: 0,
+    sessionId: null,
+    token: "",
+  });
 
   // Raw JSON-RPC exchange: returns the body text and content type and
   // records any Mcp-Session-Id the server hands back. Never decodes
@@ -414,17 +425,18 @@ export const connectExecutor = Effect.gen(function* connect() {
     TriageError
   > =>
     Effect.gen(function* call() {
+      const current = yield* Ref.get(session);
       const payload: JsonObject = { id: 1, jsonrpc: "2.0", method };
       if (params !== undefined) {
         payload.params = params;
       }
       const headers: Record<string, string> = {
         accept: "application/json, text/event-stream",
-        authorization: `Bearer ${session.token}`,
+        authorization: `Bearer ${current.token}`,
         "content-type": "application/json",
       };
-      if (session.sessionId !== null) {
-        headers["mcp-session-id"] = session.sessionId;
+      if (current.sessionId !== null) {
+        headers["mcp-session-id"] = current.sessionId;
       }
       const base = HttpClientRequest.make("POST")(url).pipe(
         HttpClientRequest.setHeaders(headers)
@@ -459,7 +471,7 @@ export const connectExecutor = Effect.gen(function* connect() {
   // echo it on later calls; then notifications/initialized (empty 202
   // body — never JSON-decoded).
   const handshake = Effect.fnUntraced(function* handshake() {
-    session.sessionId = null;
+    yield* Ref.update(session, (current) => ({ ...current, sessionId: null }));
     const init = yield* rpc("initialize", {
       capabilities: {},
       clientInfo: { name: "email-triage", version: "1.0" },
@@ -467,7 +479,10 @@ export const connectExecutor = Effect.gen(function* connect() {
     });
     parseRpcResult(init.raw, init.contentType);
     if (init.sessionId !== null) {
-      session.sessionId = init.sessionId;
+      yield* Ref.update(session, (current) => ({
+        ...current,
+        sessionId: init.sessionId,
+      }));
     }
     yield* rpc("notifications/initialized");
   });
@@ -479,8 +494,11 @@ export const connectExecutor = Effect.gen(function* connect() {
     args: JsonObject
   ): Effect.Effect<JsonObject, TriageError> =>
     Effect.gen(function* toolsCall() {
-      session.calls += 1;
-      if (session.calls % ROTATE_EVERY_CALLS === 0) {
+      const { calls } = yield* Ref.updateAndGet(session, (current) => ({
+        ...current,
+        calls: current.calls + 1,
+      }));
+      if (calls % ROTATE_EVERY_CALLS === 0) {
         yield* handshake();
       }
       const answer = yield* rpc("tools/call", { arguments: args, name });
@@ -536,7 +554,7 @@ export const connectExecutor = Effect.gen(function* connect() {
   }
   let lastFailure = "";
   for (const token of candidates) {
-    session.token = token;
+    yield* Ref.update(session, (current) => ({ ...current, token }));
     const connected = yield* Effect.exit(handshake());
     if (Exit.isSuccess(connected)) {
       break;

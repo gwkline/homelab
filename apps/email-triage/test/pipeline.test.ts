@@ -582,6 +582,52 @@ const buildExecutor = (
     return { requests: http.requests, transport };
   });
 
+it.live(
+  "the executor rotates on the twentieth call and clears a missing session ID",
+  () =>
+    Effect.gen(function* rotateSession() {
+      const home = mkdtempSync(path.join(tmpdir(), "email-triage-home-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => rmSync(home, { force: true, recursive: true }))
+      );
+      const { requests, transport } = yield* buildExecutor((index) => {
+        if (index === 0) {
+          return new Response(sseBody({}), {
+            headers: {
+              "content-type": "text/event-stream",
+              "mcp-session-id": "sess-1",
+            },
+          });
+        }
+        if (index === 21) {
+          return Response.json({ result: {} });
+        }
+        if (index === 1 || index === 22) {
+          return new Response("", { status: 202 });
+        }
+        return Response.json({
+          result: { content: [{ text: '[log] {"ids":[]}', type: "text" }] },
+        });
+      }, home);
+      for (let call = 0; call < 20; call += 1) {
+        expect(yield* transport.listIds("in:inbox", 10)).toEqual([]);
+      }
+      expect(
+        requests.map(({ bodyText, sessionId }) => [
+          (parseJson(bodyText) as { method: string }).method,
+          sessionId,
+        ])
+      ).toEqual([
+        ["initialize", null],
+        ["notifications/initialized", "sess-1"],
+        ...Array.from({ length: 19 }, () => ["tools/call", "sess-1"]),
+        ["initialize", null],
+        ["notifications/initialized", null],
+        ["tools/call", null],
+      ]);
+    })
+);
+
 it.live("the executor batchModify resumes only an exactly echoed write", () =>
   Effect.gen(function* acceptPath() {
     const home = mkdtempSync(path.join(tmpdir(), "email-triage-home-"));
