@@ -79,6 +79,32 @@ The next block destroys data on the selected drive. Run in the same shell after 
 
 The marker and writable state must never exist under the unmounted path. The marker detects accidental substitution at pod start; it does not authenticate a disk or monitor an active mount. Before using the real mount, rehearse correct, absent and substitute mounts on a disposable host with no real credentials. Verify the exact image runs as UID:GID `10000:10000` with its Docker entrypoint bypassed and only one `gateway run` process. After a reboot recheck the recorded UUID before trusting free-space readings.
 
+On the desktop, install this drop-in before the next reboot. With `nofail`, the default boot order can let kubelet bind the bare directory before the SSD mounts. `Wants=` starts the mount attempt when `k3s-agent.service` starts, and `After=` makes the agent wait for that attempt to finish. If the SSD is missing, the agent can still start after the attempt fails; the Hermes marker guard must keep its pod from starting on the root disk.
+
+```sh
+(
+  set -eu
+  test "$(hostname -s)" = gkline-desktop
+  systemctl cat k3s-agent.service >/dev/null
+  mount_unit=$(systemd-escape --path --suffix=mount /mnt/hermes-state)
+  drop_in=/etc/systemd/system/k3s-agent.service.d/50-hermes-state.conf
+  sudo test ! -e "$drop_in"
+  sudo test ! -L "$drop_in"
+  sudo install -d -m 0755 /etc/systemd/system/k3s-agent.service.d
+  printf '[Unit]\nWants=%s\nAfter=%s\n' "$mount_unit" "$mount_unit" |
+    sudo install -m 0644 /dev/stdin "$drop_in"
+  sudo systemctl daemon-reload
+  systemctl show k3s-agent.service --property=Wants,After
+)
+```
+
+Confirm the escaped mount unit appears in both properties. Do not restart the agent just to load the drop-in. In the approved reboot test, verify that the recorded UUID is mounted before the agent uses the claim. If the agent starts without the SSD and the disk is mounted later, verify the UUID and marker on the host first. Then, from the operator laptop, recreate the trial pod so it binds the verified mount rather than reusing its old volume mount:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop rollout restart deployment/hermes-desktop
+KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop rollout status deployment/hermes-desktop --timeout=240s
+```
+
 ## 3. Seed fresh profiles
 
 Run on the desktop. Enter the full approved Tailnet HTTPS origin for the Ingress's short hostname (`hermes-desktop`); confirm it with the tailnet operator before publishing the route. Do not use a public hostname or put the real origin in Git. These files are initial trial settings: do not overwrite migrated configs.
@@ -167,10 +193,13 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop delete deployment herm
 KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop get pods -l app=hermes-desktop
 ```
 
-Confirm no pods use the claim. On the desktop, unmount, use `sudoedit` to remove only the recorded UUID entry, and reload systemd. Keep the partition, marker and retained volume metadata for review:
+Confirm no pods use the claim. On the desktop, unmount, use `sudoedit` to remove only the recorded UUID entry, remove the trial's k3s agent drop-in, and reload systemd. Keep the partition, marker and retained volume metadata for review:
 
 ```sh
-sudo umount /mnt/hermes-state && sudoedit /etc/fstab && sudo systemctl daemon-reload
+sudo umount /mnt/hermes-state &&
+  sudoedit /etc/fstab &&
+  sudo rm -f /etc/systemd/system/k3s-agent.service.d/50-hermes-state.conf &&
+  sudo systemctl daemon-reload
 findmnt --mountpoint /mnt/hermes-state
 findmnt --fstab --mountpoint /mnt/hermes-state
 ```
