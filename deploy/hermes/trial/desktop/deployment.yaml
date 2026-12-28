@@ -1,0 +1,191 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hermes-desktop
+  namespace: hermes-desktop
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: hermes-desktop
+  template:
+    metadata:
+      labels:
+        app: hermes-desktop
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: gkline-desktop
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: prepare-state
+          image: nousresearch/hermes-agent@sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              if [ ! -f /volume/.hermes-state ] || [ -L /volume/.hermes-state ] ||
+                 [ "$(cat /volume/.hermes-state)" != hermes-desktop ]; then
+                echo 'Dedicated Hermes SSD marker is missing or invalid' >&2
+                exit 1
+              fi
+              if [ ! -f /volume/state/config.yaml ] || [ ! -f /volume/state/profiles/homelab/config.yaml ]; then
+                echo 'Prepare both profile configs on the verified SSD first' >&2
+                exit 1
+              fi
+              exec python /bootstrap/profile-env.py /profile-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: DEFAULT_OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-default-openrouter
+                  key: OPENROUTER_API_KEY
+                  optional: true
+            - name: DEFAULT_ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-default-anthropic
+                  key: ANTHROPIC_API_KEY
+                  optional: true
+            - name: DEFAULT_OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-default-openai
+                  key: OPENAI_API_KEY
+                  optional: true
+            - name: DEFAULT_GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-default-github
+                  key: token
+                  optional: true
+            - name: HOMELAB_OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-homelab-openrouter
+                  key: OPENROUTER_API_KEY
+                  optional: true
+            - name: HOMELAB_ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-homelab-anthropic
+                  key: ANTHROPIC_API_KEY
+                  optional: true
+            - name: HOMELAB_OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-homelab-openai
+                  key: OPENAI_API_KEY
+                  optional: true
+            - name: HOMELAB_GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-homelab-github
+                  key: token
+                  optional: true
+            - name: DEFAULT_DISCORD_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-discord
+                  key: DISCORD_BOT_TOKEN
+                  optional: true
+            - name: HOMELAB_PHOTON_PROJECT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-photon
+                  key: PHOTON_PROJECT_ID
+                  optional: true
+            - name: HOMELAB_PHOTON_PROJECT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-photon
+                  key: PHOTON_PROJECT_SECRET
+                  optional: true
+            - name: DEFAULT_API_SERVER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-console-api
+                  key: token
+                  optional: true
+          volumeMounts:
+            - { name: state, mountPath: /volume, readOnly: true }
+            - { name: profile-env, mountPath: /profile-env }
+            - { name: bootstrap, mountPath: /bootstrap, readOnly: true }
+      containers:
+        - name: gateway
+          image: nousresearch/hermes-agent@sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              : "${HERMES_DASHBOARD_SESSION_TOKEN:?Webapp session token is required}"
+              exec hermes --profile default gateway run
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - { name: HOME, value: /opt/data }
+            - { name: HERMES_HOME, value: /opt/data }
+            - { name: GATEWAY_MULTIPLEX_PROFILES, value: "true" }
+            - name: HERMES_DASHBOARD_SESSION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-webapp
+                  key: HERMES_DASHBOARD_SESSION_TOKEN
+          ports:
+            - { name: webapp, containerPort: 9120 }
+            - { name: api, containerPort: 8642 }
+          resources:
+            requests: { cpu: "2", memory: 4Gi }
+            limits: { cpu: "2", memory: 4Gi }
+          startupProbe:
+            httpGet: { path: /api/status, port: webapp }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /api/status, port: webapp }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - /bootstrap/check-ready.py
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: state, mountPath: /opt/data, subPath: state }
+            - {
+                name: profile-env,
+                mountPath: /opt/data/.env,
+                subPath: default,
+                readOnly: true,
+              }
+            - {
+                name: profile-env,
+                mountPath: /opt/data/profiles/homelab/.env,
+                subPath: homelab,
+                readOnly: true,
+              }
+            - { name: bootstrap, mountPath: /bootstrap, readOnly: true }
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: hermes-desktop-state
+        - name: profile-env
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: bootstrap
+          configMap:
+            name: hermes-desktop-bootstrap

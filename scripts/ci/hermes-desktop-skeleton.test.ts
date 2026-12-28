@@ -1,0 +1,389 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { beforeAll, expect, it } from "vitest";
+import { parseAllDocuments } from "yaml";
+
+import { deployerTargets } from "../../tools/apps-iac/src/deployer-boundary.ts";
+
+const root = path.join(import.meta.dirname, "../..");
+const trial = "deploy/hermes/trial/desktop";
+const namespace = "hermes-desktop";
+const name = "hermes-desktop";
+const state = "hermes-desktop-state";
+const node = { "kubernetes.io/hostname": "gkline-desktop" };
+const label = { app: name };
+const image =
+  "nousresearch/hermes-agent@sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312";
+
+interface Resource {
+  readonly kind: string;
+  readonly metadata: { readonly name: string; readonly namespace?: string };
+  readonly spec?: Record<string, unknown>;
+}
+
+const render = (directory: string) =>
+  parseAllDocuments(
+    execFileSync("kubectl", ["kustomize", directory], {
+      cwd: root,
+      encoding: "utf-8",
+      env: { ...process.env, KUBECONFIG: "/dev/null" },
+    })
+  ).map((document) => {
+    expect(document.errors).toStrictEqual([]);
+    return document.toJS() as Resource;
+  });
+
+let resources: readonly Resource[];
+
+beforeAll(() => {
+  resources = render(trial);
+});
+
+const resource = (kind: string, resourceName: string) => {
+  const match = resources.find(
+    (entry) => entry.kind === kind && entry.metadata.name === resourceName
+  );
+  if (!match) {
+    throw new Error(`Missing ${kind}/${resourceName} from the desktop trial`);
+  }
+  return match;
+};
+
+interface InitTemplate {
+  readonly spec: {
+    readonly initContainers: readonly [
+      {
+        readonly args: readonly [string];
+        readonly env: readonly {
+          readonly valueFrom: {
+            readonly secretKeyRef: {
+              readonly key: string;
+              readonly name: string;
+            };
+          };
+        }[];
+      },
+    ];
+  };
+}
+
+it("stops before bootstrap on an absent or substitute mount", () => {
+  const deployment = resource("Deployment", name);
+  const template = deployment.spec?.template as InitTemplate | undefined;
+  if (!template) {
+    throw new Error("Missing desktop pod template");
+  }
+  const [{ args, env }] = template.spec.initContainers;
+  expect(env).toHaveLength(12);
+  for (const {
+    valueFrom: { secretKeyRef },
+  } of env) {
+    expect(resource("ExternalSecret", secretKeyRef.name).spec).toMatchObject({
+      data: expect.arrayContaining([
+        expect.objectContaining({ secretKey: secretKeyRef.key }),
+      ]),
+    });
+  }
+  const dir = mkdtempSync(path.join(tmpdir(), "hermes-mount-"));
+  const guard = args[0]
+    .replaceAll("/volume", "./volume")
+    .replace(
+      "exec python /bootstrap/profile-env.py /profile-env",
+      "echo bootstrap"
+    );
+  const run = () =>
+    spawnSync("sh", ["-ec", guard], { cwd: dir, encoding: "utf-8" });
+  const marker = path.join(dir, "volume/.hermes-state");
+  const profiles = path.join(dir, "volume/state/profiles/homelab");
+  try {
+    mkdirSync(profiles, { recursive: true });
+    writeFileSync(path.join(dir, "volume/state/config.yaml"), "{}");
+    writeFileSync(path.join(profiles, "config.yaml"), "{}");
+    expect(run()).toMatchObject({ status: 1, stdout: "" });
+    writeFileSync(marker, "wrong-disk\n");
+    expect(run()).toMatchObject({ status: 1, stdout: "" });
+    writeFileSync(marker, "hermes-desktop\n");
+    expect(run()).toMatchObject({ status: 0, stdout: "bootstrap\n" });
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+it("prebinds retained filesystem storage to the restricted desktop namespace and node", () => {
+  expect(resource("Namespace", namespace)).toMatchObject({
+    metadata: {
+      labels: { "pod-security.kubernetes.io/enforce": "restricted" },
+    },
+  });
+  expect(resource("PersistentVolume", state).spec).toMatchObject({
+    claimRef: { name: state, namespace },
+    local: { path: "/mnt/hermes-state" },
+    nodeAffinity: {
+      required: {
+        nodeSelectorTerms: [
+          {
+            matchExpressions: [
+              {
+                key: "kubernetes.io/hostname",
+                operator: "In",
+                values: ["gkline-desktop"],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    persistentVolumeReclaimPolicy: "Retain",
+    storageClassName: "",
+  });
+  expect(resource("PersistentVolumeClaim", state)).toMatchObject({
+    metadata: { namespace },
+    spec: { storageClassName: "", volumeName: state },
+  });
+});
+
+it("renders one pinned gateway, guarded storage, probes and a required Webapp credential", () => {
+  const budget = { cpu: "2", memory: "4Gi" };
+  const config = resources.find((entry) => entry.kind === "ConfigMap");
+  expect(config?.metadata.name).toMatch(
+    /^hermes-desktop-bootstrap-[a-z0-9]+$/u
+  );
+  expect(resource("Deployment", name)).toMatchObject({
+    metadata: { namespace },
+    spec: {
+      replicas: 1,
+      selector: { matchLabels: label },
+      strategy: { type: "Recreate" },
+      template: {
+        metadata: { labels: label },
+        spec: {
+          automountServiceAccountToken: false,
+          containers: [
+            {
+              args: [
+                expect.stringContaining(
+                  "exec hermes --profile default gateway run"
+                ),
+              ],
+              env: expect.arrayContaining([
+                {
+                  name: "HERMES_DASHBOARD_SESSION_TOKEN",
+                  valueFrom: {
+                    secretKeyRef: {
+                      key: "HERMES_DASHBOARD_SESSION_TOKEN",
+                      name: "hermes-webapp",
+                    },
+                  },
+                },
+              ]),
+              image,
+              livenessProbe: {
+                httpGet: { path: "/api/status", port: "webapp" },
+              },
+              readinessProbe: {
+                exec: { command: ["python", "/bootstrap/check-ready.py"] },
+              },
+              resources: { limits: budget, requests: budget },
+              volumeMounts: expect.arrayContaining([
+                { mountPath: "/opt/data", name: "state", subPath: "state" },
+                {
+                  mountPath: "/opt/data/.env",
+                  name: "profile-env",
+                  readOnly: true,
+                  subPath: "default",
+                },
+                {
+                  mountPath: "/opt/data/profiles/homelab/.env",
+                  name: "profile-env",
+                  readOnly: true,
+                  subPath: "homelab",
+                },
+              ]),
+            },
+          ],
+          initContainers: [
+            {
+              args: [expect.stringContaining("cat /volume/.hermes-state")],
+              image,
+              volumeMounts: expect.arrayContaining([
+                { mountPath: "/volume", name: "state", readOnly: true },
+              ]),
+            },
+          ],
+          nodeSelector: node,
+          volumes: expect.arrayContaining([
+            { configMap: { name: config?.metadata.name }, name: "bootstrap" },
+            {
+              emptyDir: { medium: "Memory", sizeLimit: "1Mi" },
+              name: "profile-env",
+            },
+            { name: "state", persistentVolumeClaim: { claimName: state } },
+          ]),
+        },
+      },
+    },
+  });
+});
+
+it("keeps TLS, DNS and API access scoped without a broad ingress or egress rule", () => {
+  const web = "hermes-desktop-webapp";
+  for (const [service, port] of [
+    [web, 9120],
+    ["hermes-desktop-api", 8642],
+  ] as const) {
+    expect(resource("Service", service)).toMatchObject({
+      metadata: { namespace },
+      spec: { ports: [{ port }], selector: label, type: "ClusterIP" },
+    });
+  }
+  const ingress = resource("Ingress", name);
+  expect(ingress).toMatchObject({
+    metadata: {
+      annotations: {
+        "tailscale.com/proxy-group": "homelab-ingress",
+        "tailscale.com/tags": "tag:k8s-operator",
+      },
+      namespace,
+    },
+    spec: {
+      defaultBackend: { service: { name: web, port: { number: 9120 } } },
+      ingressClassName: "tailscale",
+      tls: [{ hosts: [name] }],
+    },
+  });
+  expect(JSON.stringify(ingress)).not.toMatch(
+    /\.ts\.net|tailscale\.com\/funnel/u
+  );
+  expect(resource("NetworkPolicy", "default-deny")).toMatchObject({
+    metadata: { namespace },
+  });
+  expect(resource("NetworkPolicy", "default-deny").spec).toStrictEqual({
+    podSelector: {},
+    policyTypes: ["Ingress", "Egress"],
+  });
+  const ns = (value: string) => ({
+    matchLabels: { "kubernetes.io/metadata.name": value },
+  });
+  expect(
+    resource("NetworkPolicy", "hermes-desktop-gateway").spec
+  ).toStrictEqual({
+    egress: [
+      {
+        ports: [
+          { port: 53, protocol: "UDP" },
+          { port: 53, protocol: "TCP" },
+        ],
+        to: [
+          {
+            namespaceSelector: ns("kube-system"),
+            podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+          },
+        ],
+      },
+      {
+        ports: [{ port: 443, protocol: "TCP" }],
+        to: [
+          {
+            ipBlock: {
+              cidr: "0.0.0.0/0",
+              except: [
+                "10.0.0.0/8",
+                "127.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "169.254.0.0/16",
+                "100.64.0.0/10",
+              ],
+            },
+          },
+        ],
+      },
+    ],
+    ingress: [
+      {
+        from: [
+          {
+            namespaceSelector: ns("tailscale"),
+            podSelector: {
+              matchLabels: {
+                "tailscale.com/parent-resource": "homelab-ingress",
+                "tailscale.com/parent-resource-type": "proxygroup",
+              },
+            },
+          },
+        ],
+        ports: [{ port: 9120, protocol: "TCP" }],
+      },
+      {
+        from: [
+          {
+            namespaceSelector: ns("agents"),
+            podSelector: { matchLabels: { app: "console-actions" } },
+          },
+        ],
+        ports: [{ port: 8642, protocol: "TCP" }],
+      },
+    ],
+    podSelector: { matchLabels: label },
+    policyTypes: ["Ingress", "Egress"],
+  });
+});
+
+it("does not include the desktop namespace or workload in the active home render or deployer targets", () => {
+  expect(Object.keys(deployerTargets)).not.toContain(trial);
+  expect(
+    render("clusters/home").filter(
+      ({ metadata }) =>
+        metadata.name === name || metadata.namespace === namespace
+    )
+  ).toStrictEqual([]);
+});
+
+it("writes only scoped fixture credentials and rejects malformed values without echoing them", () => {
+  const output = mkdtempSync(path.join(tmpdir(), "hermes-profile-env-"));
+  const run = (env: NodeJS.ProcessEnv) =>
+    spawnSync("python3", [path.join(root, trial, "profile-env.py"), output], {
+      encoding: "utf-8",
+      env: { PATH: process.env.PATH, ...env },
+    });
+  const read = (profile: string) =>
+    readFileSync(path.join(output, profile), "utf-8");
+  try {
+    const empty = run({});
+    expect(empty.status).toBe(0);
+    expect(read("default")).toBe("");
+    expect(read("homelab")).toBe("");
+
+    const scoped = run({
+      DEFAULT_GITHUB_TOKEN: "fixture-default",
+      HOMELAB_GITHUB_TOKEN: "fixture-homelab",
+      HOMELAB_PHOTON_PROJECT_ID: "fixture-photon",
+    });
+    expect(scoped.status).toBe(0);
+    expect(read("default")).toBe(
+      "GITHUB_TOKEN='fixture-default'\nGH_TOKEN='fixture-default'\n"
+    );
+    expect(read("homelab").trimEnd().split("\n").toSorted()).toStrictEqual([
+      "GH_TOKEN='fixture-homelab'",
+      "GITHUB_TOKEN='fixture-homelab'",
+      "PHOTON_PROJECT_ID='fixture-photon'",
+    ]);
+
+    const invalid = run({ DEFAULT_GITHUB_TOKEN: "not\nsingle-line" });
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr).toBe(
+      "Invalid value format for default/GITHUB_TOKEN\n"
+    );
+  } finally {
+    rmSync(output, { force: true, recursive: true });
+  }
+});
