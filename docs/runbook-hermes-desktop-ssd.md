@@ -193,13 +193,23 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop delete deployment herm
 KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop get pods -l app=hermes-desktop
 ```
 
-Confirm no pods use the claim. On the desktop, unmount, use `sudoedit` to remove only the recorded UUID entry, remove the trial's k3s agent drop-in, and reload systemd. Keep the partition, marker and retained volume metadata for review:
+Confirm no pods use the claim. On the desktop, unmount if still mounted. Whether or not it was mounted, use `sudoedit` to remove only the recorded UUID entry if present, remove the trial's k3s agent drop-in, and reload systemd. Keep the partition, marker and retained volume metadata for review:
 
 ```sh
-sudo umount /mnt/hermes-state &&
-  sudoedit /etc/fstab &&
-  sudo rm -f /etc/systemd/system/k3s-agent.service.d/50-hermes-state.conf &&
+(
+  set -eu
+  if mountpoint -q /mnt/hermes-state; then
+    sudo umount /mnt/hermes-state
+  fi
+  sudoedit /etc/fstab
+  sudo rm -f /etc/systemd/system/k3s-agent.service.d/50-hermes-state.conf
   sudo systemctl daemon-reload
+)
+```
+
+Check that neither the mount nor its fstab entry remains:
+
+```sh
 findmnt --mountpoint /mnt/hermes-state
 findmnt --fstab --mountpoint /mnt/hermes-state
 ```
