@@ -46,6 +46,8 @@ spec:
               value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
             - name: CONSOLE_AUTH_DIR
               value: /secrets-console-auth
+            - name: CONSOLE_FLEET_SNAPSHOT_PATH
+              value: /var/run/console-fleet/fleet-snapshot.json
             - name: CONSOLE_TRUST_TAILNET_LOGIN
               value: "true"
             - name: CONSOLE_TAILNET_NAME
@@ -123,6 +125,9 @@ spec:
             - name: console-auth
               mountPath: /secrets-console-auth
               readOnly: true
+            - name: fleet-snapshot
+              mountPath: /var/run/console-fleet
+              readOnly: true
           startupProbe:
             httpGet:
               path: /healthz
@@ -139,6 +144,10 @@ spec:
               port: http
             periodSeconds: 10
       volumes:
+        - name: fleet-snapshot
+          configMap:
+            name: console-fleet-snapshot
+            optional: true
         - name: console-auth
           projected:
             sources:
