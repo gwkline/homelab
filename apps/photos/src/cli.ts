@@ -11,18 +11,26 @@ export const isMain = (url: string, main?: boolean) =>
     fileURLToPath(url) === realpathSync(process.argv[1]));
 
 export const run = <Name extends string, I, C, E>(
-  command: Command.Command<Name, I, C, E, NodeServices.NodeServices>
+  command: Command.Command<Name, I, C, E, NodeServices.NodeServices>,
+  usage?: string
 ) =>
   NodeRuntime.runMain(
     Command.run(command, { version: "0.1.0" }).pipe(
       Effect.provideService(CliOutput.Presenter, {
-        present: (event) =>
-          event._tag === "InvalidInvocation" ||
-          (event._tag === "Help" && event.reason === "Implicit")
-            ? Console.error(
+        present: (event) => {
+          if (
+            event._tag === "InvalidInvocation" ||
+            (event._tag === "Help" && event.reason === "Implicit")
+          ) {
+            return Console.error(
+              usage ??
                 `usage: ${event.helpDoc.usage}\n${event.commandPath.join(" ")}: error: invalid arguments`
-              )
-            : CliOutput.defaultPresenter.present(event),
+            );
+          }
+          return usage !== undefined && event._tag === "Help"
+            ? Console.log(usage)
+            : CliOutput.defaultPresenter.present(event);
+        },
       }),
       Effect.provide([
         CliConfig.layer({ builtIns: [GlobalFlag.Help] }),
@@ -43,13 +51,13 @@ export const run = <Name extends string, I, C, E>(
     }
   );
 
+export const setExitCode = (exitCode: number) =>
+  Effect.sync(() => {
+    process.exitCode = exitCode;
+  });
+
 export const print = (output: string, exitCode: number) =>
-  Effect.andThen(
-    Console.log(output),
-    Effect.sync(() => {
-      process.exitCode = exitCode;
-    })
-  );
+  Effect.andThen(Console.log(output), setExitCode(exitCode));
 
 export const printStatus = (status: string, exitCode: number) =>
   print(`{"status": "${status}"}`, exitCode);
