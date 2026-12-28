@@ -7,6 +7,7 @@ import type {
   CronJobManifest,
   ManifestBundle,
 } from "../../scripts/ci/manifest-schema.ts";
+import { photosOverviewEvidenceAccess } from "../console/overview-evidence-manifests.ts";
 import { RESTIC_IMAGE } from "../nas-backup/manifests.ts";
 
 // renovate: datasource=docker depName=docker.io/valkey/valkey
@@ -314,6 +315,7 @@ export const manifests = {
         "networkpolicy.yaml",
         "workloads.yaml",
         "backup.yaml",
+        "overview-evidence-rbac.yaml",
       ],
     }),
   ],
@@ -513,6 +515,7 @@ export const manifests = {
       },
     },
   ],
+  "overview-evidence-rbac.yaml": photosOverviewEvidenceAccess,
   "services.yaml": [
     {
       apiVersion: "v1",
