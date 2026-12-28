@@ -1,5 +1,5 @@
 // @effect-diagnostics asyncFunction:off -- local review CLI files
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import nodePath from "node:path";
 
@@ -234,7 +234,11 @@ export const prepareSyntheticPairs = async (
     id: string;
     request: SyntheticCase["request"];
   }[] = [];
-  for (const { id, request } of SYNTHETIC_CASES) {
+  // Every run asks the same cases, so the IDs carry the run: votes on one run's
+  // pairs must not score against another run's key.
+  const run = randomUUID().slice(0, 8);
+  for (const { id: caseId, request } of SYNTHETIC_CASES) {
+    const id = `${caseId}-${run}`;
     const rewrite = createRewriter(
       config,
       syntheticKnowledge(config.namespace, request.channel),

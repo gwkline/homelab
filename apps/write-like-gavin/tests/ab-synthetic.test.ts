@@ -158,9 +158,12 @@ describe("synthetic fine-tune vs v1 RAG A/B", () => {
       SYNTHETIC_CASES.map(({ id, request }, index) => ({
         A: key[index]?.finetune === "A" ? "tuned draft" : "rag draft",
         B: key[index]?.finetune === "B" ? "tuned draft" : "rag draft",
-        id,
+        id: expect.stringMatching(new RegExp(`^${id}-[0-9a-f]{8}$`, "u")),
         request,
       }))
+    );
+    expect(pairs.map(({ id }: { id: string }) => id)).toEqual(
+      key.map(({ id }) => id)
     );
 
     const votes = key.map(({ finetune, id }, index) => {
@@ -183,7 +186,7 @@ describe("synthetic fine-tune vs v1 RAG A/B", () => {
     });
     await expect(prepareSyntheticPairs(config, () => 1)).resolves.toMatchObject(
       {
-        key: SYNTHETIC_CASES.map(({ id }) => ({ finetune: "B", id })),
+        key: SYNTHETIC_CASES.map(() => ({ finetune: "B" })),
       }
     );
     await expect(
@@ -192,6 +195,29 @@ describe("synthetic fine-tune vs v1 RAG A/B", () => {
     await expect(
       prepareSyntheticReview(pairsPath, pairsPath, config)
     ).rejects.toThrow("separate files");
+  });
+
+  test("refuses votes cast on another run's pairs", async () => {
+    const { config } = await setup();
+    const dir = await folder();
+    const keyPath = nodePath.join(dir, "key.json");
+    const votesPath = nodePath.join(dir, "votes.json");
+    await prepareSyntheticReview(
+      nodePath.join(dir, "pairs.json"),
+      keyPath,
+      config
+    );
+    const other = await prepareSyntheticPairs(config);
+    await writeFile(
+      votesPath,
+      JSON.stringify(
+        other.pairs.map(({ id }) => ({ id, lightPass: true, preferred: "A" }))
+      )
+    );
+
+    await expect(scoreReview(keyPath, votesPath)).rejects.toThrow(
+      "every blinded pair"
+    );
   });
 
   test.each(["finetune", "rag"] as const)(
