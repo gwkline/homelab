@@ -1718,6 +1718,52 @@ const scopedFixtureStepFixtures = (workflow: Workflow) => {
   return fixtures;
 };
 
+const optionalScopeFixtures = (workflow: Workflow) => {
+  const fixtures: [Workflow, string][] = [];
+  for (const [name, flag] of Object.entries(optionalScopes)) {
+    const { upstream, condition } = optionalScopeRoute(name, flag);
+    const unscoped = structuredClone(workflow);
+    delete jobOf(unscoped, name).if;
+    fixtures.push([unscoped, `${name} must use ${condition}`]);
+    const independent = structuredClone(workflow);
+    delete jobOf(independent, name).needs;
+    fixtures.push([independent, `${name} must depend only on ${upstream}`]);
+    for (const downstream of ["ci", "build"]) {
+      const missing = structuredClone(workflow);
+      jobOf(missing, downstream).needs = depsOf(missing, downstream).filter(
+        (dependency) => dependency !== name
+      );
+      fixtures.push([missing, `${downstream} must depend on ${name}`]);
+      for (const keptResult of [0, 1]) {
+        const rejectedResult = structuredClone(workflow);
+        if (downstream === "ci") {
+          const step = needed(
+            aggregateStep(rejectedResult.jobs ?? {}),
+            "ci aggregate"
+          );
+          const test = resultTest(name);
+          step.run = String(step.run).replace(
+            test,
+            needed(test.split(" || ")[keptResult], "aggregate result")
+          );
+        } else {
+          const gate = jobOf(rejectedResult, downstream);
+          const clause = resultClause(name);
+          gate.if = String(gate.if).replace(
+            clause,
+            needed(clause.slice(1, -1).split(" || ")[keptResult], "job result")
+          );
+        }
+        fixtures.push([
+          rejectedResult,
+          `${downstream} must require ${name} to succeed or be skipped`,
+        ]);
+      }
+    }
+  }
+  return fixtures;
+};
+
 const checkWorkflowFixtures = (
   workflow: Workflow,
   release: Workflow,
@@ -1840,47 +1886,7 @@ const checkWorkflowFixtures = (
     uncheckedQualityFailure,
     "check must run lint, format and both retrieval evals and fail on any error",
   ]);
-  for (const [name, flag] of Object.entries(optionalScopes)) {
-    const condition = optionalScopeCondition(name, flag);
-    const unscoped = structuredClone(workflow);
-    delete jobOf(unscoped, name).if;
-    fixtures.push([unscoped, `${name} must use ${condition}`]);
-    const independent = structuredClone(workflow);
-    delete jobOf(independent, name).needs;
-    fixtures.push([independent, `${name} must depend only on ${upstream}`]);
-    for (const downstream of ["ci", "build"]) {
-      const missing = structuredClone(workflow);
-      jobOf(missing, downstream).needs = depsOf(missing, downstream).filter(
-        (dependency) => dependency !== name
-      );
-      fixtures.push([missing, `${downstream} must depend on ${name}`]);
-      for (const keptResult of [0, 1]) {
-        const rejectedResult = structuredClone(workflow);
-        if (downstream === "ci") {
-          const step = needed(
-            aggregateStep(rejectedResult.jobs ?? {}),
-            "ci aggregate"
-          );
-          const test = resultTest(name);
-          step.run = String(step.run).replace(
-            test,
-            needed(test.split(" || ")[keptResult], "aggregate result")
-          );
-        } else {
-          const gate = jobOf(rejectedResult, downstream);
-          const clause = resultClause(name);
-          gate.if = String(gate.if).replace(
-            clause,
-            needed(clause.slice(1, -1).split(" || ")[keptResult], "job result")
-          );
-        }
-        fixtures.push([
-          rejectedResult,
-          `${downstream} must require ${name} to succeed or be skipped`,
-        ]);
-      }
-    }
-  }
+  fixtures.push(...optionalScopeFixtures(workflow));
   const fullSmokeInstall = structuredClone(workflow);
   stepOf(
     fullSmokeInstall,
