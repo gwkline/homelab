@@ -199,6 +199,9 @@ const fixtureLaneCommands = (job: keyof typeof fixtureLanes) =>
   );
 const tsFixtureCommands = fixtureLaneCommands(tsFixturesLane);
 const photosFixtureStep = "node scripts/ci/lanes.ts photos-fixtures";
+const rootTestsPassedEnv = 'CI_ROOT_TESTS_PASSED="$root_tests_passed"';
+const unitFixtureRun = (command: string) =>
+  `${rootTestsPassedEnv} ${command} || status=$?`;
 const photosFixtureScope = "steps.scope.outputs.photos != 'false'";
 const fixtureToolsScope = `${photosFixtureScope} || ${affectedTsFixtures}`;
 const shellFixtureStep = "node scripts/ci/lanes.ts shell-fixtures";
@@ -268,7 +271,8 @@ const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
       const command = line.trim();
       return (
         command === laneInvocation ||
-        command === `${laneInvocation} || status=$?`
+        command === `${laneInvocation} || status=$?` ||
+        command === unitFixtureRun(laneInvocation)
       );
     })
   ) {
@@ -749,17 +753,23 @@ const classifierInstallRun = [
 const installsClassifierDependencies = (step: Step) =>
   scopedFixtureStep(step, classifierScope) &&
   step.run?.trim() === classifierInstallRun;
+const rootTestSuccessCondition =
+  'if [[ "$CI_WORKSPACES" == all && "$status" == 0 ]]; then';
 const scopedUnitRun = [
   "pids=()",
   ...knowledgeEvalCommands.map((command) => `${command} & pids+=("$!")`),
   "status=0",
   `${unitTestCommand} || status=$?`,
+  "root_tests_passed=0",
+  rootTestSuccessCondition,
+  "  root_tests_passed=1",
+  "fi",
   "# Workspace tests and Photos fixtures can build into the same directory.",
   'if [[ "$CI_PHOTOS" != false ]]; then',
-  `  ${photosFixtureStep} || status=$?`,
+  `  ${unitFixtureRun(photosFixtureStep)}`,
   "fi",
   'if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
-  `  ${tsFixtureRun} || status=$?`,
+  `  ${unitFixtureRun(tsFixtureRun)}`,
   "fi",
   `for pid in "\${pids[@]}"; do`,
   '  wait "$pid" || status=$?',
@@ -1908,8 +1918,8 @@ const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
       [
         "tests",
         unitStepName,
-        `${tsFixtureRun} || status=$?`,
-        `${tsFixtureRun} & pids+=("$!")`,
+        unitFixtureRun(tsFixtureRun),
+        `${rootTestsPassedEnv} ${tsFixtureRun} & pids+=("$!")`,
         unitStepProblem,
       ],
     ] as const
@@ -1937,6 +1947,18 @@ const movedUnitStepFixtures = (workflow: Workflow): [Workflow, string][] =>
 
 const typeScriptUnitFixtures = (workflow: Workflow): [Workflow, string][] => {
   const changes: readonly ((step: Step) => void)[] = [
+    (step) => {
+      step.run = String(step.run).replace(
+        rootTestSuccessCondition,
+        'if [[ "$CI_WORKSPACES" == all ]]; then'
+      );
+    },
+    (step) => {
+      step.run = String(step.run).replace(
+        rootTestSuccessCondition,
+        'if [[ "$status" == 0 ]]; then'
+      );
+    },
     (step) => {
       step.run = String(step.run).replace(tsFixtureRun, "true");
     },

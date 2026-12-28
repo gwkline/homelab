@@ -49,6 +49,13 @@ const unifiedSuites = [
   "tools/workspace",
 ] as const satisfies readonly FixtureSuite[];
 
+export const rootTestFixtureProjects = new Set<FixtureSuite>([
+  "deploy/image-policy",
+  "tools/apps-iac",
+  "tools/new-job",
+  "tools/workspace",
+]);
+
 // The runner image already has most of these, and `apt-get update` alone can
 // take 30 seconds on a slow mirror.
 const installStorageTools: Command = [
@@ -76,11 +83,16 @@ const ensurePostgres: Command = [
 ];
 
 export const typescriptLanes = (
-  selected: ReadonlySet<FixtureSuite> = new Set(typescriptFixtureSuites)
+  selected: ReadonlySet<FixtureSuite> = new Set(typescriptFixtureSuites),
+  rootTestsPassed = false
 ): Lane[] => {
   const when = (suite: FixtureSuite, ...commands: Command[]) =>
     selected.has(suite) ? commands : [];
-  const projects = unifiedSuites.filter((suite) => selected.has(suite));
+  const projects = unifiedSuites.filter(
+    (suite) =>
+      selected.has(suite) &&
+      !(rootTestsPassed && rootTestFixtureProjects.has(suite))
+  );
   return [
     {
       commands: [
@@ -183,12 +195,14 @@ export const typescriptLanes = (
   ].filter((lane) => lane.commands.length > 0);
 };
 
+const photosWorkspaceLane: Lane = {
+  commands: [["npm", "test", "-w", "apps/photos"]],
+  name: "Photos TypeScript fixtures",
+};
+
 export const fixtureLanes = {
   "photos-fixtures": [
-    {
-      commands: [["npm", "test", "-w", "apps/photos"]],
-      name: "Photos TypeScript fixtures",
-    },
+    photosWorkspaceLane,
     {
       commands: [
         ensurePostgres,
@@ -322,27 +336,53 @@ export const runLanes = Effect.fnUntraced(function* runLanes(
   return exitCode;
 });
 
-export const runFixtureLanes = (set?: string, selection?: string) => {
-  if (set === "typescript-fixtures") {
-    return parseSuiteSelection(selection).pipe(
-      Effect.flatMap((selected) => runLanes(typescriptLanes(selected)))
-    );
-  }
-  return set === "shell-fixtures" || set === "photos-fixtures"
-    ? runLanes(fixtureLanes[set])
-    : Effect.fail(
+export const selectFixtureLanes = (
+  set?: string,
+  selection?: string,
+  rootTestsPassed = false
+) => {
+  switch (set) {
+    case "typescript-fixtures": {
+      return parseSuiteSelection(selection).pipe(
+        Effect.map((selected) => typescriptLanes(selected, rootTestsPassed))
+      );
+    }
+    case "photos-fixtures": {
+      return Effect.succeed(
+        fixtureLanes[set].filter(
+          (lane) => !rootTestsPassed || lane !== photosWorkspaceLane
+        )
+      );
+    }
+    case "shell-fixtures": {
+      return Effect.succeed(fixtureLanes[set]);
+    }
+    default: {
+      return Effect.fail(
         new UnknownLaneSet({
           message:
             "Expected typescript-fixtures, photos-fixtures or shell-fixtures",
         })
       );
+    }
+  }
 };
+
+export const runFixtureLanes = (
+  set?: string,
+  selection?: string,
+  rootTestsPassed = false
+) =>
+  selectFixtureLanes(set, selection, rootTestsPassed).pipe(
+    Effect.flatMap(runLanes)
+  );
 
 if (isMain(import.meta.url)) {
   NodeRuntime.runMain(
-    runFixtureLanes(process.argv[2], process.env.CI_FIXTURE_SUITES).pipe(
-      Effect.flatMap(setExitCode),
-      Effect.provide(NodeServices.layer)
-    )
+    runFixtureLanes(
+      process.argv[2],
+      process.env.CI_FIXTURE_SUITES,
+      process.env.CI_ROOT_TESTS_PASSED === "1"
+    ).pipe(Effect.flatMap(setExitCode), Effect.provide(NodeServices.layer))
   );
 }

@@ -276,12 +276,16 @@ jobs:
           npm run eval:style -w apps/knowledge & pids+=("$!")
           status=0
           node scripts/ci/ci-workspaces.ts test || status=$?
+          root_tests_passed=0
+          if [[ "$CI_WORKSPACES" == all && "$status" == 0 ]]; then
+            root_tests_passed=1
+          fi
           # Workspace tests and Photos fixtures can build into the same directory.
           if [[ "$CI_PHOTOS" != false ]]; then
-            node scripts/ci/lanes.ts photos-fixtures || status=$?
+            CI_ROOT_TESTS_PASSED="$root_tests_passed" node scripts/ci/lanes.ts photos-fixtures || status=$?
           fi
           if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
-            node scripts/ci/lanes.ts typescript-fixtures || status=$?
+            CI_ROOT_TESTS_PASSED="$root_tests_passed" node scripts/ci/lanes.ts typescript-fixtures || status=$?
           fi
           for pid in "${pids[@]}"; do
             wait "$pid" || status=$?
