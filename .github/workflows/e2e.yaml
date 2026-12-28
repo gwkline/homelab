@@ -217,8 +217,10 @@ jobs:
       - name: Apply the app stack from the Alchemy stacks
         run: npm run verify -w @homelab/apps-iac
 
+  # A status for pull requests only; the deployer uses the workflow conclusion
+  # on main, where a failed job already fails the run.
   e2e:
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     needs:
       - changes
       - manifest-smoke
