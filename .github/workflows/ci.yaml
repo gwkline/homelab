@@ -155,8 +155,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/classifier-test"
           "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
           echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
-      - name: Install pinned tools for Photos and scoped TypeScript fixtures
-        if: steps.scope.outputs.photos != 'false' || (steps.scope.outputs.workspaces != 'all' && steps.scope.outputs.typescript_fixtures != 'false')
+      - name: Install pinned tools for Photos and TypeScript fixtures
+        if: steps.scope.outputs.photos != 'false' || steps.scope.outputs.typescript_fixtures != 'false'
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -171,14 +171,14 @@ jobs:
           pids=()
           npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")
           npm run eval:style -w apps/knowledge & pids+=("$!")
-          if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
-            node scripts/ci/lanes.ts typescript-fixtures & pids+=("$!")
-          fi
           status=0
           node scripts/ci/ci-workspaces.ts test || status=$?
           # Workspace tests and Photos fixtures can build into the same directory.
           if [[ "$CI_PHOTOS" != false ]]; then
             node scripts/ci/lanes.ts photos-fixtures || status=$?
+          fi
+          if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
+            node scripts/ci/lanes.ts typescript-fixtures || status=$?
           fi
           for pid in "${pids[@]}"; do
             wait "$pid" || status=$?
@@ -295,31 +295,6 @@ jobs:
         if: steps.scope.outputs.shell_fixtures != 'false'
         run: node scripts/ci/lanes.ts shell-fixtures
 
-  typescript-fixtures:
-    needs: [changes]
-    if: needs.changes.outputs.typescript_fixtures != 'false' && needs.changes.outputs.unit_tests_shard_2 != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install pinned tools for render fixtures
-        run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: TypeScript fixture tests
-        env:
-          CI_FIXTURE_SUITES: ${{ needs.changes.outputs.fixture_suites }}
-        run: node scripts/ci/lanes.ts typescript-fixtures
-
   photos-runtime-smoke:
     needs: [changes]
     if: needs.changes.outputs.photos_runtime != 'false'
@@ -373,8 +348,6 @@ jobs:
       console: ${{ steps.scope.outputs.console }}
       unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
-      typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
-      fixture_suites: ${{ steps.scope.outputs.fixture_suites }}
       photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -479,11 +452,10 @@ jobs:
         unit-tests-shard-2,
         knowledge-postgres,
         validate,
-        typescript-fixtures,
         photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
@@ -597,11 +569,10 @@ jobs:
         unit-tests-shard-2,
         knowledge-postgres,
         validate,
-        typescript-fixtures,
         photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -651,7 +622,6 @@ jobs:
       - unit-tests-shard-2
       - knowledge-postgres
       - validate
-      - typescript-fixtures
       - photos-runtime-smoke
       - changes
       - renovate
@@ -669,7 +639,6 @@ jobs:
           test "${{ needs.unit-tests-shard-2.result }}" = success || test "${{ needs.unit-tests-shard-2.result }}" = skipped
           test "${{ needs.knowledge-postgres.result }}" = success || test "${{ needs.knowledge-postgres.result }}" = skipped
           test "${{ needs.validate.result }}" = success
-          test "${{ needs.typescript-fixtures.result }}" = success || test "${{ needs.typescript-fixtures.result }}" = skipped
           test "${{ needs.photos-runtime-smoke.result }}" = success || test "${{ needs.photos-runtime-smoke.result }}" = skipped
           test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
