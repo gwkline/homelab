@@ -52,7 +52,7 @@ Before applying the Bun cutover, wait for `ci` and `e2e` to be green on `main`, 
 
 To activate the Work gate, pin **both** CronJobs to the signed ops image built from green `main` with the gate (the existing pins do not pick up code changes), then follow the same suspend, drain and `kubectl apply -k deploy/deployer/base` procedure. An old binary on either CronJob would bypass the gate.
 
-For the release split, apply `kubectl apply -k deploy/image-policy/base` from main before merging, and suspend both deployer CronJobs and let existing Jobs finish. The old deployer must not run while CI no longer waits on publishing. Once the split commit's release is green, pin both CronJobs to its signed ops digest, then apply `kubectl apply -k deploy/deployer/base` and restore their prior suspension settings. Applying the existing base without updating its ops pins does not install the new gate.
+For the release split, run `KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/image-policy/base` from main before merging, and suspend both deployer CronJobs and let existing Jobs finish. The old deployer must not run while CI no longer waits on publishing. Once the split commit's release is green, pin both CronJobs to its signed ops digest, then run `KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/deployer/base` and restore their prior suspension settings. Applying the existing base without updating its ops pins does not install the new gate.
 
 ## Kill switch
 
