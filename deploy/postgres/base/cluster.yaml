@@ -35,24 +35,11 @@ spec:
     initdb:
       dataChecksums: true
 
-  backup:
-    barmanObjectStore:
-      data:
-        compression: gzip
-        jobs: 2
-      destinationPath: s3://gwkline-homelab-pg-pitr/
-      endpointURL: https://s3.us-west-004.backblazeb2.com
-      s3Credentials:
-        accessKeyId:
-          key: keyID
-          name: pg-backup-b2
-        secretAccessKey:
-          key: appKey
-          name: pg-backup-b2
-      wal:
-        compression: gzip
-        maxParallel: 2
-    retentionPolicy: 14d
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: pg-primary-backup
 
   # Not a limit: local-path ignores the size (ADR-005 D3).
   storage:

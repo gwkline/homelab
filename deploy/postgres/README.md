@@ -13,7 +13,7 @@ Database pods prefer different nodes; each pooler has two replicas with soft hos
 
 ## Apply
 
-**Do not apply the PITR-enabled Postgres base (including via `clusters/home`) on the current operand.** Complete the [PITR activation prerequisites](../../docs/runbook-postgres-pitr.md#before-enabling) first.
+**Install cert-manager and the Barman Cloud plugin before applying the PITR-enabled Postgres base (including via `clusters/home`).** Follow the [PITR activation steps](../../docs/runbook-postgres-pitr.md#before-enabling) for the staged rollout.
 
 Part of `clusters/home`. The deployer does not apply the Postgres base or Knowledge's ExternalSecret. From the merged revision, apply Postgres first and wait for the instances and poolers before switching Knowledge:
 
@@ -54,9 +54,7 @@ From the repo root with Node 24 and the repo dependencies installed (`bun instal
 
 ## Backups
 
-When enabled, the in-tree CNPG Barman Cloud configuration continuously archives WAL to Backblaze B2, takes a base backup immediately and then daily at 03:00 UTC, and keeps a 14-day recovery window. `prefer-standby` uses the primary when no standby is available.
-
-**Live PITR is not enabled on the pinned `minimal-trixie` operand.** It lacks the `barman-cloud-wal-archive`, `barman-cloud-backup` and `barman-cloud-restore` commands. An in-tree rollout needs an operand proven to include them, using the coordinated operand/extension upgrade above. A `postgresql-standard-trixie` candidate must be checked explicitly: the matching `18.7-202611122305-standard-trixie` tag also lacks them. Alternatively install `plugin-barman-cloud` with cert-manager and migrate these manifests to its `ObjectStore` and plugin backup method; installing the plugin alone does not activate this in-tree configuration. See the [PITR runbook](../../docs/runbook-postgres-pitr.md) to activate, verify and recover.
+The Barman Cloud sidecar supplies the backup tools missing from the pinned `minimal-trixie` operand; no operand image change is needed. When enabled, the plugin continuously archives WAL to Backblaze B2 and targets 14 days of retention. The schedule takes a base backup when first applied, then daily at 03:00 UTC. `prefer-standby` uses the primary when no standby is available. See the [PITR runbook](../../docs/runbook-postgres-pitr.md) to activate, verify and recover.
 
 `base/backup.yaml`: `CronJob/pg-backup` (02:30 UTC daily) dumps the `knowledge` database in custom format to the dedicated `pg-backup` PVC (5Gi budget). The job prunes dumps older than 14 days while keeping at least the newest 14, and prints `backup ok <file> sha256:<digest> <size>` on success. Credentials are the owner-role Secret; TLS is `verify-full` against `pg-primary-ca`. The dump image is the operand pin from `cluster-image-catalog.yaml` — bump the two together.
 
@@ -71,24 +69,6 @@ This runs one backup now, restores the newest dump into a new scratch database, 
 Run it after first deploy, after each operand bump, and whenever the backup path is touched. For deterministic row-count parity, quiet the ingest writer first with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=0`. Restore it afterward with `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale deploy knowledge-ingest --replicas=1`. A live ingest that lands rows between the dump and the count can produce a churn false-fail (seen live once; the paused run passed clean twice).
 
 The dump PVC is node-local and is not an off-node backup. Keep these logical dumps for convenient restores even after enabling off-node protection. Do not count the B2 copy as usable until both archival and a restore have been verified.
-
-### Plugin migration alternative
-
-On CNPG 1.30.2, the [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/) is the supported migration path from the deprecated in-tree `barmanObjectStore`. Enable it through a follow-up Git change:
-
-1. Install cert-manager, a compatible Barman Cloud plugin, and its `ObjectStore` CRD. Provision B2 and sync the `pg-backup-b2` credential described in the runbook.
-2. Add an `ObjectStore` in `database` named `pg-primary-backup`. Move the existing `barmanObjectStore` configuration to `spec.configuration`, and set the object's `spec.retentionPolicy: 14d`.
-3. Remove the in-tree backup block, add the following to the Cluster spec, and switch the daily `ScheduledBackup` to `spec.method: plugin` with `spec.pluginConfiguration.name: barman-cloud.cloudnative-pg.io`. Update the recovery manifest to use the plugin as well:
-
-   ```yaml
-   plugins:
-     - name: barman-cloud.cloudnative-pg.io
-       isWALArchiver: true
-       parameters:
-         barmanObjectName: pg-primary-backup
-   ```
-
-4. Verify the Barman sidecar can reach the object store via `allow-instance-egress`. If narrowing the rule, use published destination CIDRs; Kubernetes NetworkPolicy does not match DNS names. After enabling, check WAL uploads and a completed base backup, then restore to a separate Cluster before relying on it.
 
 ## Isolation
 

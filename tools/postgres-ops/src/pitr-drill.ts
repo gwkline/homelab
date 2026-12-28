@@ -108,11 +108,11 @@ export const buildRecoveryCluster = (name: string, input: unknown) => {
   }
   const {
     affinity,
-    backup,
     enableSuperuserAccess,
     imageCatalogRef,
     instances,
     managed,
+    plugins: [archive],
     postgresql,
     priorityClassName,
     resources,
@@ -133,8 +133,14 @@ export const buildRecoveryCluster = (name: string, input: unknown) => {
       enableSuperuserAccess,
       externalClusters: [
         {
-          barmanObjectStore: backup.barmanObjectStore,
           name: source.metadata.name,
+          plugin: {
+            name: archive.name,
+            parameters: {
+              ...archive.parameters,
+              serverName: source.metadata.name,
+            },
+          },
         },
       ],
       imageCatalogRef,

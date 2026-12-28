@@ -21,6 +21,8 @@ const HOMELAB_NS = ["agents", "sandbox", "work", "database"] as const;
 const EXTRA_BASES = [
   "deploy/eso/base",
   "deploy/cnpg/base",
+  "deploy/cert-manager/base",
+  "deploy/plugin-barman-cloud/base",
   "deploy/operator-policies/base",
   "deploy/knowledge/base",
   "deploy/chat-model/base",

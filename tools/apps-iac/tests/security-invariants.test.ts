@@ -100,6 +100,7 @@ const privateRanges = [
   "100.64.0.0/10",
 ];
 const webhookPorts = new Map<string, readonly number[]>([
+  ["cert-manager/allow-webhook", [10_250]],
   ["cnpg-system/allow-webhook", [9443]],
   ["cosign-system/allow-webhook", [8443]],
   ["external-secrets/allow-webhook", [10_250]],
@@ -134,6 +135,7 @@ const podTemplate = (object: KubeObject): Record<string, unknown> | null => {
 
 const node = (hostname: string, controlPlane = false) => ({
   "kubernetes.io/hostname": hostname,
+  "kubernetes.io/os": "linux",
   ...(controlPlane && { "node-role.kubernetes.io/control-plane": "true" }),
 });
 const single = [node("gkline-desktop", true)];
@@ -423,6 +425,7 @@ layer(Live, renderOptions)("Alchemy deploy invariants", (test) => {
               "agents",
               "default",
               "external-secrets",
+              "cert-manager",
               "cnpg-system",
               "cosign-system",
               "tailscale",

@@ -38,7 +38,12 @@ import { bases, renderBase, renderManifests } from "./render-manifests.ts";
 
 it("registers every non-vendored deploy base for drift checks", () => {
   const deployDir = path.join(import.meta.dirname, "../../deploy");
-  const vendored = new Set(["cnpg", "eso"]);
+  const vendored = new Set([
+    "cert-manager",
+    "cnpg",
+    "eso",
+    "plugin-barman-cloud",
+  ]);
   const managed = readdirSync(deployDir, { withFileTypes: true })
     .filter(
       (entry) =>
