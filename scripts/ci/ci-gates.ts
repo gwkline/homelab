@@ -516,13 +516,10 @@ const validationScopeProblems = (verify: Step | undefined) => {
   }
   if (
     verify?.env?.CI_WORKSPACES !== workspaceOutput ||
-    verify.env?.CI_PHOTOS !== `\${{ steps.scope.outputs.photos }}` ||
     verify.env?.CI_SHELL_FIXTURES !==
       `\${{ steps.scope.outputs.shell_fixtures }}`
   ) {
-    problems.push(
-      "validate must pass workspace, Photos, and shell fixture scopes"
-    );
+    problems.push("validate must pass workspace and shell fixture scopes");
   }
   return problems;
 };
@@ -549,6 +546,11 @@ const validateProblems = (workflow: Workflow) => {
     Object.hasOwn(verify ?? {}, "continue-on-error")
   ) {
     problems.push("validate must run all checks without conditions");
+  }
+  if (!photosFixtureGate(job?.steps ?? [])) {
+    problems.push(
+      "validate must run scoped Photos fixtures after parallel checks"
+    );
   }
   return [
     ...problems,
@@ -1720,10 +1722,8 @@ const validationFixtures = (workflow: Workflow): [Workflow, string][] =>
     [
       ['exit "$status"', "exit 0"],
       ["npm run lint", "true"],
-      [photosFixtureStep, "npm test -w apps/photos"],
       [shellFixtureStep, "true"],
       [skillsBuild, "true"],
-      ['"$CI_PHOTOS" != false', "false != false"],
       ['"$CI_SHELL_FIXTURES" != false', "false != false"],
     ] as const
   ).map(([from, to]) => {
@@ -1896,6 +1896,16 @@ const checkWorkflowFixtures = (
     ...verifyEnvFixtures(workflow),
     ...validationFixtures(workflow)
   );
+  const earlyPhotos = structuredClone(workflow);
+  const validationSteps = stepsOf(earlyPhotos, "validate");
+  const photosIndex = validationSteps.findIndex(
+    (step) => step.run === photosFixtureStep
+  );
+  validationSteps.unshift(...validationSteps.splice(photosIndex, 1));
+  fixtures.push([
+    earlyPhotos,
+    "validate must run scoped Photos fixtures after parallel checks",
+  ]);
   const missingScopedFixtures = structuredClone(workflow);
   const scopedUnit = stepOf(
     missingScopedFixtures,

@@ -334,7 +334,6 @@ jobs:
           restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
       - name: Validate repository
         env:
-          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
           CI_SHELL_FIXTURES: ${{ steps.scope.outputs.shell_fixtures }}
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
           VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
@@ -354,9 +353,6 @@ jobs:
                 node scripts/ci/ci-workspaces.ts typecheck
             ) & pids+=("$!")
           fi
-          if [[ "$CI_PHOTOS" != false ]]; then
-            node scripts/ci/lanes.ts photos-fixtures & pids+=("$!")
-          fi
           if [[ "$CI_SHELL_FIXTURES" != false ]]; then
             (npm --prefix tools/skills run build && node scripts/ci/lanes.ts shell-fixtures) & pids+=("$!")
           fi
@@ -365,6 +361,9 @@ jobs:
             wait "$pid" || status=$?
           done
           exit "$status"
+      - name: Photos fixtures
+        if: steps.scope.outputs.photos != 'false'
+        run: node scripts/ci/lanes.ts photos-fixtures
       - name: Save TypeScript build info
         if: github.ref == 'refs/heads/main' && steps.scope.outputs.workspaces != '[]' && steps.tsbuildinfo.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
