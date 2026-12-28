@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
@@ -7,9 +10,12 @@ import { Console, Effect } from "effect";
 
 import fixturesConfig from "./fixtures.vitest.config.ts";
 import {
+  fixtureLanes,
   parseSuiteSelection,
+  rootTestFixtureProjects,
   runFixtureLanes,
   runLanes,
+  selectFixtureLanes,
   typescriptFixtureSuites,
   typescriptLanes,
 } from "./lanes.ts";
@@ -132,6 +138,90 @@ it("every unified Vitest project is selectable", () => {
     projects
   );
 });
+
+it("full root test success removes only the duplicate Photos workspace lane", () =>
+  Effect.gen(function* photosCoverage() {
+    const all = fixtureLanes["photos-fixtures"];
+    const standalone = yield* selectFixtureLanes("photos-fixtures");
+    const afterRoot = yield* selectFixtureLanes("photos-fixtures", "", true);
+    assert.deepEqual(standalone, all);
+    assert.deepEqual(afterRoot, all.slice(1));
+  }).pipe(Effect.runPromise));
+
+it("full root test success keeps nonduplicate TypeScript projects and lanes", () => {
+  const full = typescriptLanes();
+  const afterRoot = typescriptLanes(undefined, true);
+  assert.deepEqual(
+    afterRoot.find((lane) => lane.name === "Vitest fixture projects")?.commands,
+    [
+      [
+        "node_modules/.bin/vitest",
+        "run",
+        "--config",
+        "scripts/ci/fixtures.vitest.config.ts",
+        "--project",
+        "deploy/policies",
+        "--project",
+        "deploy/tailscale",
+        "--project",
+        "tools/t3code",
+      ],
+    ]
+  );
+  const native = (lanes: typeof full) =>
+    lanes.filter((lane) => lane.name !== "Vitest fixture projects");
+  assert.deepEqual(native(afterRoot), native(full));
+  assert.deepEqual(typescriptLanes(new Set(rootTestFixtureProjects), true), []);
+});
+
+const repo = path.join(import.meta.dirname, "../..");
+const exec = promisify(execFile);
+const listTestFiles = (...args: string[]) =>
+  exec(
+    process.execPath,
+    [
+      path.join(repo, "node_modules/vitest/vitest.mjs"),
+      "list",
+      "--filesOnly",
+      ...args,
+    ],
+    { cwd: repo }
+  ).then(({ stdout }) =>
+    stdout
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.slice(line.indexOf("] ") + 2))
+  );
+
+it(
+  "root npm test covers every Photos and TypeScript fixture it replaces",
+  () =>
+    Promise.all([
+      readFile(path.join(repo, "package.json"), "utf-8"),
+      listTestFiles("--no-isolate"),
+      listTestFiles(
+        "--config",
+        "scripts/ci/fixtures.vitest.config.ts",
+        ...[...rootTestFixtureProjects].flatMap((project) => [
+          "--project",
+          project,
+        ])
+      ),
+    ]).then(([manifest, rootFiles, fixtureFiles]) => {
+      assert.match(
+        manifest,
+        /"test": "[^"]*npm test -w apps\/photos(?: |")[^\n]* && vitest run --no-isolate"/u
+      );
+      assert.ok(fixtureFiles.length > 0);
+      const rootInventory = new Set(rootFiles);
+      assert.deepEqual(
+        fixtureFiles.filter((file) => !rootInventory.has(file)),
+        []
+      );
+    }),
+  15_000
+);
 
 it("an empty or full suite selection runs everything", () =>
   Effect.forEach([undefined, "", "all"], (selection) =>
