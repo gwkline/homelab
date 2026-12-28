@@ -79,3 +79,12 @@ it("starts the expensive fixture on each shard ahead of unpinned files", async (
     "apps/shared/tests/work-resource-guard.test.ts"
   );
 });
+
+it("starts the workspace-scope fixture second on shard 2", async () => {
+  const file = "scripts/ci/ci-workspaces.test.ts";
+  const second = sequencer(2);
+  expect(ids(await sequencer(1).shard(specs))).not.toContain(file);
+  // oxlint-disable-next-line unicorn/no-array-sort -- Vitest API, not Array#sort
+  const sorted = ids(await second.sort(await second.shard(specs)));
+  expect(sorted[1]).toBe(file);
+});
