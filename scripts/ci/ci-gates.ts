@@ -417,6 +417,8 @@ const checkEnv = {
   CI_WORKSPACES: workspaceOutput,
   VERIFY_DEPLOYER: `\${{ steps.scope.outputs.deployer }}`,
   VERIFY_HISTORY_SCAN: "true",
+  VERIFY_KUSTOMIZE: `\${{ steps.scope.outputs.verify_kustomize }}`,
+  VERIFY_PERSONAL_SKILLS: `\${{ steps.scope.outputs.verify_personal_skills }}`,
   VERIFY_TS_SLOP: "false",
 };
 const checkRun = [

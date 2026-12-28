@@ -106,6 +106,55 @@ it.live(
     }).pipe(Effect.provide(NodeServices.layer))
 );
 
+it.live("verify scopes only the rendered and personal-skills contracts", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths, verifyScopeForPaths } =
+      yield* loadWorkspaceScope(repo);
+    const verifyScope = (paths: readonly string[] | null, rawPaths = paths) => {
+      const { kustomize, personalSkills } = verifyScopeForPaths(
+        rawPaths,
+        scopeForPaths(paths).workspaces
+      );
+      return [kustomize, personalSkills];
+    };
+    for (const input of [
+      "apps/knowledge/server/index.ts",
+      "packages/domain/src/index.ts",
+      "tools/personal-skills-extra/src/index.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([false, false]);
+    }
+    for (const input of [
+      "clusters/home/base/kustomization.yaml",
+      "deploy/components/labels/kustomization.yaml",
+      "deploy/tailscale/tests/exposure.test.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([true, false]);
+    }
+    for (const input of [
+      "examples/personal-skills-fixture/skills.yaml",
+      "tools/personal-skills/src/install.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([false, true]);
+    }
+    for (const input of [
+      ".github/workflows/ci.yaml",
+      "apps/knowledge/package.json",
+      "packages/process/src/live.ts",
+      "packages/unknown/src/index.ts",
+      "scripts/ci/verify-kustomize-scope.ts",
+      "scripts/verify.sh",
+      "tools/fetch-pinned/src/pins.ts",
+      "tsconfig.check.json",
+      "vitest.config.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([true, true]);
+    }
+    expect(verifyScope(null)).toEqual([true, true]);
+    expect(verifyScope(["apps/knowledge"], ["bun.lock"])).toEqual([true, true]);
+  }).pipe(Effect.provide(NodeServices.layer))
+);
+
 it.live("Photos scopes image policy changes only when home renders them", () =>
   Effect.gen(function* verify() {
     const { scopeForPaths } = yield* loadWorkspaceScope(repo);
@@ -449,6 +498,8 @@ it.live(
           "fixture_suites=all",
           "shell_fixtures=true",
           "deployer=true",
+          "verify_kustomize=true",
+          "verify_personal_skills=true",
           "",
         ].join("\n")
       );

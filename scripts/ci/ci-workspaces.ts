@@ -312,6 +312,15 @@ const within = (path: string, prefix: string) =>
 const touches = (paths: readonly string[], roots: readonly string[]) =>
   paths.some((path) => roots.some((root) => within(path, root)));
 
+const verifyConfigFile =
+  /(?:^|\/)(?:package\.json|bun\.lockb?|bunfig\.toml|\.npmrc|tsconfig[^/]*\.json|(?:vite|vitest)(?:\.[^/]+)?\.config\.[^/]+)$/u;
+const verifySharedInputs = [
+  ".github",
+  "scripts/ci",
+  "scripts/verify.sh",
+  "tools/fetch-pinned",
+];
+
 interface WorkspaceScope {
   readonly console: boolean;
   readonly deployer: boolean;
@@ -324,6 +333,11 @@ interface WorkspaceScope {
   readonly workspaces: readonly string[] | "all";
 }
 
+interface VerifyScope {
+  readonly kustomize: boolean;
+  readonly personalSkills: boolean;
+}
+
 export const loadWorkspaceScope = Effect.fnUntraced(
   function* loadWorkspaceScope(repo: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -331,8 +345,12 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       yield* fs.readFileString(nodePath.join(repo, "tsconfig.check.json"))
     );
     const workspaces = config.references.map(({ path }) => path);
+    const personalSkillsWorkspace = "tools/personal-skills";
     const { knownPackages, manifestDependencies, reverseDependents } =
-      yield* buildDependencyGraphs(repo, workspaces);
+      yield* buildDependencyGraphs(repo, [
+        ...workspaces,
+        personalSkillsWorkspace,
+      ]);
 
     const withPackageDeps = (roots: readonly string[]) => [
       ...new Set([
@@ -350,6 +368,29 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       "packages/fixtures",
       "packages/github",
     ];
+    const personalSkillsInputs = [
+      "examples/personal-skills-fixture",
+      ...collectTransitive([personalSkillsWorkspace], manifestDependencies),
+    ];
+    const kustomizeInputs = withPackageDeps([
+      "clusters",
+      "deploy",
+      "packages/process",
+    ]);
+    const verifyScopeForPaths = (
+      paths: readonly string[] | null,
+      selection: WorkspaceScope["workspaces"]
+    ): VerifyScope => {
+      const all =
+        paths === null ||
+        selection === "all" ||
+        touches(paths, verifySharedInputs) ||
+        paths.some((path) => verifyConfigFile.test(path));
+      return {
+        kustomize: all || touches(paths, kustomizeInputs),
+        personalSkills: all || touches(paths, personalSkillsInputs),
+      };
+    };
     const fixtureInputs = {
       deployer: withPackageDeps([
         "deploy/deployer",
@@ -506,7 +547,12 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       return uncovered || suites.length === 0 ? "all" : suites.join(",");
     };
 
-    return { scopeForPaths, selectFixtureSuites, workspaces };
+    return {
+      scopeForPaths,
+      selectFixtureSuites,
+      verifyScopeForPaths,
+      workspaces,
+    };
   }
 );
 
@@ -1007,7 +1053,8 @@ const formatScope = (
   base: string | null,
   scope: WorkspaceScope,
   selection: string,
-  fixtureSuites: string
+  fixtureSuites: string,
+  verifyScope: VerifyScope
 ) =>
   [
     `base=${base ?? ""}`,
@@ -1021,6 +1068,8 @@ const formatScope = (
     `fixture_suites=${fixtureSuites}`,
     `shell_fixtures=${scope.shellFixtures}`,
     `deployer=${scope.deployer}`,
+    `verify_kustomize=${verifyScope.kustomize}`,
+    `verify_personal_skills=${verifyScope.personalSkills}`,
   ].join("\n");
 
 const encodeSelection = Schema.encodeSync(selectionSchema);
@@ -1039,8 +1088,12 @@ export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
       checks.map((flag) => `${flag}=true`).join("\n")
     );
   }
-  const { scopeForPaths, selectFixtureSuites, workspaces } =
-    yield* loadWorkspaceScope(repo);
+  const {
+    scopeForPaths,
+    selectFixtureSuites,
+    verifyScopeForPaths,
+    workspaces,
+  } = yield* loadWorkspaceScope(repo);
   if (operation === "scope") {
     const base = yield* resolveBaseCommit(env, exec);
     const changed = yield* changedPaths(base, exec);
@@ -1064,7 +1117,8 @@ export const runWorkspaceGate = Effect.fnUntraced(function* runWorkspaceGate(
       base,
       scope,
       selection,
-      selectFixtureSuites(paths)
+      selectFixtureSuites(paths),
+      verifyScopeForPaths(changed, scope.workspaces)
     );
     yield* Console.log(output);
     yield* appendScopeOutput(env, output);
