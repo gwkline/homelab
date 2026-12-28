@@ -267,6 +267,26 @@ it("reports only newly affected schedules when vmalert posts each stale rule sep
   expect(sent[2]).toContain(`${missing}, ${failure}`);
 });
 
+it("notifies when a schedule fails again before the rest of its group clears", async () => {
+  const { post, sent } = await fixture();
+  expect((await post([alert(stale, missing), alert(stale, failure)])).ok).toBe(
+    true
+  );
+  expect((await post([alert(stale, missing, start)])).ok).toBe(true);
+  expect(sent).toHaveLength(1);
+  expect((await post([alert(stale, missing)])).ok).toBe(true);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toContain(missing);
+  expect(sent[1]).not.toContain(failure);
+  expect(
+    (await post([alert(stale, missing, start), alert(stale, failure, start)]))
+      .ok
+  ).toBe(true);
+  expect(sent[2]).toBe(
+    `Backup alert cleared: BackupScheduleStale (${missing}, ${failure}).`
+  );
+});
+
 it("retries a failing destination only twice and keeps readiness degraded until acceptance", async () => {
   const { health, post, sent, setBrokerStatus } = await fixture({
     status: 500,

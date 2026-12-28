@@ -108,6 +108,7 @@ export const createReceiver = ({
   const incidents = causes.map((cause) => ({
     active: new Map<string, number>(),
     cause,
+    cleared: new Set<string>(),
     delivered: new Set<string>(),
     failed: false,
     lastSent: 0,
@@ -135,6 +136,12 @@ export const createReceiver = ({
     publish: NonNullable<ReceiverOptions["send"]>
   ) => {
     const time = now();
+    const resolveKey = (incident: (typeof incidents)[number], key: string) => {
+      incident.active.delete(key);
+      if (incident.delivered.delete(key)) {
+        incident.cleared.add(key);
+      }
+    };
     const source = incidents.find(({ cause }) => cause === outage);
     const sourceWasDown = (source?.active.size ?? 0) > 0;
     for (const { key, ends } of alerts.filter(
@@ -143,7 +150,9 @@ export const createReceiver = ({
       if (ends > time) {
         source?.active.set(key, ends);
       } else {
-        source?.active.delete(key);
+        if (source) {
+          resolveKey(source, key);
+        }
       }
     }
     const sourceDown = [...(source?.active.values() ?? [])].some(
@@ -174,21 +183,23 @@ export const createReceiver = ({
       }
       if (ends > time) {
         incident?.active.set(key, ends);
-      } else {
-        incident?.active.delete(key);
+      } else if (incident) {
+        resolveKey(incident, key);
       }
     }
     if (recheckAt !== undefined && time >= recheckAt) {
       const staleIncident = incidents.find(({ cause }) => cause === stale);
-      for (const key of deferredStale) {
-        staleIncident?.active.delete(key);
+      if (staleIncident) {
+        for (const key of deferredStale) {
+          resolveKey(staleIncident, key);
+        }
       }
       deferredStale.clear();
       recheckAt = undefined;
     }
     await Promise.all(
       incidents.map(async (incident) => {
-        if (incident.active.size === 0 && incident.delivered.size === 0) {
+        if (incident.active.size === 0 && incident.cleared.size === 0) {
           incident.failed = false;
           return;
         }
@@ -201,7 +212,7 @@ export const createReceiver = ({
           .toSorted();
         // An expired lease is not evidence that a backup recovered.
         const recovered =
-          incident.active.size === 0 && incident.delivered.size > 0;
+          incident.active.size === 0 && incident.cleared.size > 0;
         const newKeys = keys.filter((key) => !incident.delivered.has(key));
         const reminderDue = time - incident.lastSent >= reminderMs;
         const toReport = reminderDue ? keys : newKeys;
@@ -214,15 +225,18 @@ export const createReceiver = ({
             ? description
             : `${description} ${toReport.join(", ")}.`;
         const message = recovered
-          ? `Backup alert cleared: ${incident.cause} (${[...incident.delivered].join(", ")}).`
+          ? `Backup alert cleared: ${incident.cause} (${[...incident.cleared].toSorted().join(", ")}).`
           : activeMessage;
         incident.failed = !(await publish(message).catch(() => false));
         if (!incident.failed) {
           acceptedAt = new Date(now()).toISOString();
           incident.lastSent = time;
-          incident.delivered = recovered
-            ? new Set()
-            : new Set([...incident.delivered, ...toReport]);
+          if (recovered) {
+            incident.cleared.clear();
+          }
+          for (const key of toReport) {
+            incident.delivered.add(key);
+          }
         }
       })
     );
