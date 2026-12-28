@@ -4,7 +4,12 @@ import {
   observabilityBackup,
   observabilityFailover,
 } from "../../scripts/ci/observability-backup.ts";
-import { backupSchedules, photosBackupSchedules } from "./backup-schedules.ts";
+import {
+  backupEvaluationMinutes,
+  backupSchedules,
+  photosBackupSchedules,
+  staleScheduleForMinutes,
+} from "./backup-schedules.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -51,14 +56,14 @@ const scheduleStale = (
   return `      - alert: BackupScheduleStale
         expr: >-
           ${expr}
-        for: 15m
+        for: ${staleScheduleForMinutes}m
         annotations:
           summary: "${namespace}/${cronjob} is ${optIn ? "overdue" : "missing or overdue"}"`;
 };
 
 const backupRules = `groups:
   - name: backup-resilience
-    interval: 1m
+    interval: ${backupEvaluationMinutes}m
     rules:
       - alert: BackupMetricsSourceDown
         expr: min(up{job="kube-state-metrics"}) != 1 or absent(up{job="kube-state-metrics"})

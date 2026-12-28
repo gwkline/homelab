@@ -7,9 +7,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
-import { backupSchedules } from "../../../deploy/victoriametrics/backup-schedules.ts";
+import {
+  backupEvaluationMinutes,
+  backupSchedules,
+  staleScheduleForMinutes,
+} from "../../../deploy/victoriametrics/backup-schedules.ts";
 import { preflight } from "../src/preflight.ts";
 import { createReceiver } from "../src/receiver.ts";
 import { createSender, destination } from "../src/transport.ts";
@@ -183,10 +187,17 @@ it("groups a source outage without sending a fleet of missing-schedule alerts", 
 });
 
 it("does not clear a known missing schedule when its metrics disappear", async () => {
-  const { post, sent } = await fixture();
+  const { advance, post, sent } = await fixture();
   expect((await post([alert(stale, missing)])).ok).toBe(true);
   expect((await post([alert("BackupMetricsSourceDown", "")])).ok).toBe(true);
   expect((await post([alert(stale, missing, start)])).ok).toBe(true);
+  expect((await post([alert("BackupMetricsSourceDown", "", start)])).ok).toBe(
+    true
+  );
+  expect((await post([alert(stale, missing, start)])).ok).toBe(true);
+  advance(staleScheduleForMinutes * 60_000);
+  expect((await post([alert(stale, missing)])).ok).toBe(true);
+  advance(2 * backupEvaluationMinutes * 60_000);
   expect((await post([alert("BackupMetricsSourceDown", "", start)])).ok).toBe(
     true
   );
@@ -194,10 +205,35 @@ it("does not clear a known missing schedule when its metrics disappear", async (
     "Backup schedules missing or overdue. Check CronJob presence and last successful run: backup/nas-restore-drill.",
     "Backup schedule metrics unavailable. Check kube-state-metrics and its scrape.",
     "Backup alert cleared: BackupMetricsSourceDown (kube-state-metrics).",
+    "Backup schedules missing or overdue. Check CronJob presence and last successful run: backup/nas-restore-drill.",
   ]);
   expect((await post([alert(stale, missing, start)])).ok).toBe(true);
-  expect(sent[3]).toBe(
+  expect(sent[4]).toBe(
     "Backup alert cleared: BackupScheduleStale (backup/nas-restore-drill)."
+  );
+});
+
+it("clears a deferred resolution after metrics return even if vmalert never resends it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => vi.useRealTimers());
+  const { advance, post, sent } = await fixture();
+  expect((await post([alert(stale, missing)])).ok).toBe(true);
+  expect((await post([alert("BackupMetricsSourceDown", "")])).ok).toBe(true);
+  expect((await post([alert(stale, missing, start)])).ok).toBe(true);
+  expect((await post([alert("BackupMetricsSourceDown", "", start)])).ok).toBe(
+    true
+  );
+  const waitMs =
+    (staleScheduleForMinutes + 2 * backupEvaluationMinutes) * 60_000;
+  advance(waitMs - 1);
+  await vi.advanceTimersByTimeAsync(waitMs - 1);
+  expect(sent).toHaveLength(3);
+  advance(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() =>
+    expect(sent.slice(3)).toEqual([
+      "Backup alert cleared: BackupScheduleStale (backup/nas-restore-drill).",
+    ])
   );
 });
 

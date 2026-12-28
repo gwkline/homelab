@@ -1,5 +1,8 @@
 import { pvcBackupClaims, workVmDrillName } from "../nas-backup/schedules.ts";
 
+export const backupEvaluationMinutes = 1;
+export const staleScheduleForMinutes = 15;
+
 export const backupSchedules = [
   ["database", "pg-backup", 36 * 3600],
   ["database", "pg-restore-drill", 36 * 3600],

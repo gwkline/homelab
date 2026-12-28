@@ -3,8 +3,10 @@ import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
+  backupEvaluationMinutes,
   backupSchedules,
   photosBackupSchedules,
+  staleScheduleForMinutes,
 } from "../../../deploy/victoriametrics/backup-schedules.ts";
 
 const outage = "BackupMetricsSourceDown";
@@ -12,6 +14,9 @@ const stale = "BackupScheduleStale";
 const failed = "LatestBackupJobFailed";
 const causes = [outage, stale, failed] as const;
 type Cause = (typeof causes)[number];
+
+const staleRecheckMs =
+  (staleScheduleForMinutes + 2 * backupEvaluationMinutes) * 60_000;
 
 const knownSchedules = new Set(
   [...backupSchedules, ...photosBackupSchedules].map(
@@ -107,6 +112,9 @@ export const createReceiver = ({
     failed: false,
     lastSent: 0,
   }));
+  const deferredStale = new Set<string>();
+  let recheckAt: number | undefined;
+  let recheckTimer: ReturnType<typeof setTimeout> | undefined;
   let acceptedAt: string | null = null;
   let busy = false;
   const unhealthy = () =>
@@ -128,6 +136,7 @@ export const createReceiver = ({
   ) => {
     const time = now();
     const source = incidents.find(({ cause }) => cause === outage);
+    const sourceWasDown = (source?.active.size ?? 0) > 0;
     for (const { key, ends } of alerts.filter(
       ({ cause }) => cause === outage
     )) {
@@ -140,16 +149,42 @@ export const createReceiver = ({
     const sourceDown = [...(source?.active.values() ?? [])].some(
       (ends) => ends > time
     );
+    if (sourceWasDown && source?.active.size === 0) {
+      // Stale rules must pass their firing delay again after the source recovers.
+      recheckAt = time + staleRecheckMs;
+    } else if (sourceDown) {
+      recheckAt = undefined;
+    }
     for (const { cause, key, ends } of alerts) {
-      if (cause === outage || (cause === stale && sourceDown && ends <= time)) {
+      if (cause === outage) {
         continue;
       }
       const incident = incidents.find((candidate) => candidate.cause === cause);
+      if (cause === stale) {
+        if (
+          ends <= time &&
+          (sourceDown || (recheckAt !== undefined && deferredStale.has(key)))
+        ) {
+          if (incident?.active.has(key)) {
+            deferredStale.add(key);
+          }
+          continue;
+        }
+        deferredStale.delete(key);
+      }
       if (ends > time) {
         incident?.active.set(key, ends);
       } else {
         incident?.active.delete(key);
       }
+    }
+    if (recheckAt !== undefined && time >= recheckAt) {
+      const staleIncident = incidents.find(({ cause }) => cause === stale);
+      for (const key of deferredStale) {
+        staleIncident?.active.delete(key);
+      }
+      deferredStale.clear();
+      recheckAt = undefined;
     }
     await Promise.all(
       incidents.map(async (incident) => {
@@ -193,6 +228,27 @@ export const createReceiver = ({
     );
   };
 
+  const runReconcile = async (
+    alerts: readonly Alert[],
+    publish: NonNullable<ReceiverOptions["send"]>
+  ) => {
+    busy = true;
+    clearTimeout(recheckTimer);
+    try {
+      await reconcile(alerts, publish);
+    } finally {
+      busy = false;
+      if (deferredStale.size > 0 && recheckAt !== undefined) {
+        recheckTimer = setTimeout(
+          () => {
+            void runReconcile([], publish);
+          },
+          Math.max(0, recheckAt - now())
+        ).unref();
+      }
+    }
+  };
+
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     if (request.method === "GET" && request.url === "/healthz") {
       const degraded = unhealthy();
@@ -222,12 +278,7 @@ export const createReceiver = ({
       json(response, unhealthy() ? 503 : 200, {});
       return;
     }
-    busy = true;
-    try {
-      await reconcile(alerts, send);
-    } finally {
-      busy = false;
-    }
+    await runReconcile(alerts, send);
     json(response, unhealthy() ? 503 : 200, {});
   };
   const serve = async (request: IncomingMessage, response: ServerResponse) => {
@@ -237,7 +288,13 @@ export const createReceiver = ({
       json(response, 500, {});
     }
   };
-  return createServer({ requestTimeout: 10_000 }, (request, response) => {
-    void serve(request, response);
+  const server = createServer(
+    { requestTimeout: 10_000 },
+    (request, response) => {
+      void serve(request, response);
+    }
+  );
+  return server.once("close", () => {
+    clearTimeout(recheckTimer);
   });
 };
