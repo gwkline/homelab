@@ -119,6 +119,18 @@ class SenderProfilesTest(unittest.TestCase):
                 self.assertEqual(rows["older@example.test"]["median_response_latency_s"], 9.0)
                 self.assertIsNone(rows["never@example.test"]["median_response_latency_s"])
 
+    def test_skipped_incoming_rows_do_not_take_reply_credit(self):
+        for label in ("DRAFT", "TRASH", "SPAM"):
+            with self.subTest(label=label):
+                write_rows(self.mine / "threads_raw.jsonl", [
+                    thread(message("incoming"), message("skipped", BASE + 1000, [label]),
+                           message("reply", BASE + 2500, ["SENT"])),
+                ])
+                row, = self.run_report()["senders"]
+                self.assertEqual(row["total_messages"], 1)
+                self.assertEqual(row["respond_count"], 1)
+                self.assertEqual(row["median_response_latency_s"], 2.5)
+
     def test_tail_resolution_and_excluded_rows(self):
         write_rows(self.mine / "threads_raw.jsonl", [
             thread(message("incoming"), tails=["reply", "archive", "not-yet-fetched"]),

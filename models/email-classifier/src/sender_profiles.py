@@ -41,10 +41,11 @@ def reply_latencies(messages):
     for date, group in groupby(ordered, key=lambda index: messages[index]["d"]):
         first_incoming = None
         for index in group:
-            if "SENT" in (messages[index].get("L") or []):
+            labels = messages[index].get("L") or []
+            if "SENT" in labels:
                 if latest_incoming is not None:
                     latencies.setdefault(latest_incoming, date - messages[latest_incoming]["d"])
-            elif first_incoming is None:
+            elif first_incoming is None and not any(label in labels for label in SKIP_LABELS):
                 first_incoming = index
         if first_incoming is not None:
             latest_incoming = first_incoming
