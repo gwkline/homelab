@@ -184,6 +184,8 @@ def render_markdown(report):
 
 
 def parse_cutoff(value):
+    if value.endswith(("Z", "z")):
+        value = value[:-1] + "+00:00"
     try:
         cutoff = datetime.fromisoformat(value)
     except ValueError:

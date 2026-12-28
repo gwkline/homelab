@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from sender_profiles import main
+from sender_profiles import main, parse_cutoff
 
 
 def timestamp(value):
@@ -36,17 +36,26 @@ def write_rows(path, rows):
 
 class SenderProfilesTest(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.home = Path(folder)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
         self.mine = self.home / "mine"
         self.mine.mkdir()
-        self.enterContext(patch.dict(os.environ, {"EMAIL_CLASSIFIER_HOME": folder}))
+        env = patch.dict(os.environ, {"EMAIL_CLASSIFIER_HOME": folder.name})
+        env.start()
+        self.addCleanup(env.stop)
         self.json_path = self.home / "data" / "sender_profiles.json"
         self.md_path = self.home / "eval" / "sender-profiles.md"
 
     def run_report(self, *args):
         self.assertEqual(main(list(args)), 0)
         return json.loads(self.json_path.read_text(encoding="utf-8"))
+
+    def test_parse_cutoff_accepts_z_suffixes(self):
+        expected = datetime(2025, 12, 31, 13, 14, 15, 123000, tzinfo=timezone.utc)
+        for suffix in ("Z", "z"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(parse_cutoff("2025-12-31T13:14:15.123" + suffix), expected)
 
     def test_explicit_cutoff_and_default_window_include_both_edges(self):
         cutoff = timestamp("2025-12-31")
