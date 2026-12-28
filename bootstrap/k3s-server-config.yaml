@@ -18,6 +18,14 @@ etcd-snapshot-schedule-cron: "0 */6 * * *"
 etcd-snapshot-retention: 8
 etcd-snapshot-compress: true
 
+# Enable with etcd-s3: true and credentials in the host-only 0600
+# /etc/rancher/k3s/config.yaml.d/20-etcd-s3.yaml drop-in.
+etcd-s3-endpoint: "s3.us-west-004.backblazeb2.com"
+etcd-s3-region: "us-west-004"
+etcd-s3-bucket: "gwkline-homelab-pg-pitr"
+etcd-s3-folder: "etcd-snapshots"
+etcd-s3-retention: 28
+
 kube-apiserver-arg:
   - audit-policy-file=/etc/rancher/k3s/audit-policy.yaml
   - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log

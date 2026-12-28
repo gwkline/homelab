@@ -80,6 +80,12 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `work-docker-client` (`ca.pem`, `cert.pem`, `key.pem`, `ports.json`) | work | Generated work-only Docker service CA; private files to server-side apply | Guest-root Docker/API and authenticated fixed guest-service ports only. Read-only desktop work mount; no agent-1 or personal consumer. CA signing key stays in a root-only host authority directory outside guest/pod. This generated service authority is manually managed, not an ESO placeholder |
 | `executor-auth` (`api-key`, `encryption-key`) | agents | `npm exec -- executor-auth-secret` (one-time, idempotent-guarded; plain `kubectl create`, no last-applied annotation) | Headless key material supplied at boot, never saved by the app: EXECUTOR_ENCRYPTION_KEY encrypts stored OAuth credentials on the /app/data PVC — never rotate in place, a new key makes stored credentials undecryptable. MCP consumer auth is separate (browser OAuth or a dashboard-minted personal access token). If migrated to 1Password, item values must match exactly (ESO's first sync would overwrite the Secret) |
 
+## Host-only k3s snapshot credentials
+
+| File | Source | Consumer |
+| --- | --- | --- |
+| `/etc/rancher/k3s/config.yaml.d/20-etcd-s3.yaml` (root-owned, `0600`) | `pg-backup-b2` → `keyID` as `etcd-s3-access-key` and `appKey` as `etcd-s3-secret-key`; also set `etcd-s3: true` | k3s server etcd snapshot upload; provision and rotate [on each control-plane node](runbook-server-cluster.md#off-site-etcd-snapshots), outside Git and Kubernetes |
+
 ## Host-only Work VM backup files
 
 Provision these files separately on the designated backup host, root-owned with mode `0600`. Do not put them in Git, Kubernetes, or the disk backup. See [Work VM backup setup](../deploy/work-docker-vm/README.md#offsite-disk-backup-and-restore).

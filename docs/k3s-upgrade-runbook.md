@@ -98,11 +98,10 @@ Roll back when a node will not become Ready, or the post-flight fails and cannot
 2. On every node: `sudo install -m 0755 /usr/local/bin/k3s.previous /usr/local/bin/k3s`. Restore `/etc/rancher/k3s` from the archive if the upgrade changed it. Do not start k3s yet.
 3. Restore the datastore.
 
-   Embedded etcd, on the first server:
+   Embedded etcd, on the first server. Set `snapshot_path` to the full path of the pre-upgrade local snapshot:
 
    ```sh
-   sudo k3s server --cluster-reset \
-     --cluster-reset-restore-path=/var/lib/rancher/k3s/server/db/snapshots/<pre-upgrade-snapshot>
+   sudo k3s server --cluster-reset --etcd-s3=false --cluster-reset-restore-path="$snapshot_path"
    sudo systemctl start k3s
    ```
 
