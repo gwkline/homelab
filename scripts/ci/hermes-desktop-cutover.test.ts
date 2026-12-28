@@ -146,9 +146,9 @@ it("attempts offsite backup even when the NAS marker or restic command fails", (
         cwd: fixture,
         encoding: "utf-8",
         env: {
-          PATH: process.env.PATH,
           NAS_STATUS: nasStatus,
           OFFSITE_STATUS: offsiteStatus,
+          PATH: process.env.PATH,
         },
       }
     );
@@ -157,8 +157,8 @@ it("attempts offsite backup even when the NAS marker or restic command fails", (
     mkdirSync(path.join(fixture, "snapshot/state"), { recursive: true });
     expect(run("0", "0")).toMatchObject({
       status: 1,
-      stdout: "offsite\n",
       stderr: expect.stringContaining("NAS=1 offsite=0"),
+      stdout: "offsite\n",
     });
     mkdirSync(path.join(fixture, "nas"));
     writeFileSync(
@@ -167,13 +167,13 @@ it("attempts offsite backup even when the NAS marker or restic command fails", (
     );
     expect(run("3", "0")).toMatchObject({
       status: 1,
-      stdout: "NAS\noffsite\n",
       stderr: expect.stringContaining("NAS=3 offsite=0"),
+      stdout: "NAS\noffsite\n",
     });
     expect(run("0", "2")).toMatchObject({
       status: 1,
-      stdout: "NAS\noffsite\n",
       stderr: expect.stringContaining("NAS=0 offsite=2"),
+      stdout: "NAS\noffsite\n",
     });
     expect(run("0", "0")).toMatchObject({
       status: 0,
