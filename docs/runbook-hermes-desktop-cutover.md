@@ -1,0 +1,92 @@
+# Hermes desktop migration and cutover
+
+Gavin approves one coordinated maintenance window; Homelabby operates the hosts and cluster. Merging the staged trial does not activate it. Follow the [SSD runbook](runbook-hermes-desktop-ssd.md) to verify the desktop SSD and trial and the [credentials checklist](hermes-desktop-secrets.md) to resolve approved 1Password items without displaying values. Do not blanket-apply the trial. Use no Console UI, no public route, and no iMessage/BlueBubbles bridge.
+
+## 1. Freeze and copy both profiles
+
+1. On the laptop, find the actual root Hermes home for default and confirm the homelab profile location. Inventory both profiles' sessions, memory, skills, scripts, cron IDs and schedules, model/adapter settings, and additional SQLite databases. Set the names and owners of the existing gateways, pod/claim and laptop launch service in the maintenance record. Keep the current claim untouched; if a deployer-managed gateway uses the same data, clients or tokens, coordinate its quiescence and prevent automatic restart with the deployer operator. Do not rely on an unreviewed replica edit.
+2. Save each job's prior enabled state and last/next execution. Pause every migrated laptop job and any corresponding host scheduler, and drain in-flight handlers. Wait for active chats and writes to finish. Stop the laptop gateway and disable its existing auto-start temporarily; stop the staged desktop gateway before touching its claim. Confirm both profiles have no remaining writer and any trial backup Jobs are drained. Keep the old gateway configuration and laptop data intact.
+3. Before copying, run the check below against the root home and all additional discovered SQLite files. Perform the same check on the incoming copy and the final SSD after the copy, before starting either gateway. Use a SQLite client that supports the installed DB version; a missing file, busy database or any result other than `ok` is a stop condition.
+
+```sh
+(
+  set -eu
+  printf 'Root Hermes home to verify: '
+  IFS= read -r home_to_check
+  while IFS=' ' read -r rel; do
+    db="$home_to_check/$rel"
+    test -f "$db"
+    test "$(sqlite3 -readonly -batch -bail "$db" 'PRAGMA integrity_check;')" = ok
+  done <<'EOF'
+state.db
+profiles/homelab/state.db
+EOF
+)
+```
+
+From the laptop, rsync the roughly 2 GB payload to an empty operator-only incoming directory on the desktop over approved SSH. Use the observed root Hermes home and the operator's reviewed SSH destination (example: `desktop-operator:/private/hermes-incoming/`). Preview with `--dry-run`, review paths and capacity, then repeat without it. Do not use `--delete`. Keep SQLite database files and any WAL/rollback journals together in this quiet copy; the shared-memory file is regenerable.
+
+```sh
+(
+  set -eu
+  printf 'Laptop root Hermes home: '
+  IFS= read -r laptop_home
+  printf 'Reviewed SSH destination for the private incoming directory: '
+  IFS= read -r incoming
+  test -f "$laptop_home/state.db"
+  test -n "$incoming"
+  rsync -a --dry-run --safe-links --chmod=go-rwx \
+    --exclude='.env*' --exclude='auth.json*' --exclude='home/' \
+    --exclude='photon/' --exclude='.DS_Store' --exclude='*-shm' \
+    --exclude='.venv/' --exclude='runtime/' --exclude='node_modules/' \
+    --exclude='cache/' --exclude='caches/' --exclude='snapshots/' --exclude='logs/' \
+    "$laptop_home/" "$incoming"
+)
+```
+
+Review custom configs, jobs, skill files and scripts before transfer; remove embedded values or laptop-only references using the approved operator process. Do not copy the Keychain, CLI auth stores or OAuth refresh stores. Materialize any required skill symlinks as reviewed regular files so they are included in backups. On the desktop, verify the SSD UUID and marker, and save the fresh Phase 2 configs privately. With the candidate stopped, copy from the checked incoming directory into `/mnt/hermes-state/state/` using `sudo rsync -a --chown=10000:10000 --safe-links`, without deleting destination paths. Exclude the two profile `config.yaml` paths from this second transfer; merge their reviewed settings into the Phase 2 configs explicitly, preserving the Webapp listener and private HTTPS origin. Verify both copied cron stores are still paused before starting the gateway. Never overwrite an already-imported volume without reconciling its newer state.
+
+## 2. Verify the desktop and repoint clients
+
+Start the candidate by the [staged activation procedure](runbook-hermes-desktop-ssd.md#4-admit-then-activate-only-the-reviewed-subset), excluding Ingress until checks pass. Reissue any required headless OAuth grants through approved operator flows. Confirm one gateway serves both profiles, then check both:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop rollout status deployment/hermes-desktop --timeout=240s
+KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop exec deployment/hermes-desktop -- hermes --profile default doctor
+KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop exec deployment/hermes-desktop -- hermes --profile homelab doctor
+```
+
+- In both profiles, reopen a known migrated session, recover a known memory, find the reviewed skills and run a harmless fixture skill. Check that the jobs are visible but paused. Resolve discrepancies before exposing the service.
+- Enable Webapp session-token auth using `hermes-webapp/HERMES_DASHBOARD_SESSION_TOKEN` via ESO. Set `webapp.public_url` to the approved private `https://<hermes-tailnet-hostname>` origin. Confirm signed-out clients cannot read sessions, then publish the reviewed Tailscale Ingress and point Hermes Desktop in **remote backend** mode at that origin. Verify auth and session resume from the intended clients. If interactive browser sign-in is required, keep exposure closed until an approved compatible provider is tested.
+- Repoint **Photon** using the [Phase 0 connection discovery](hermes-desktop-plan.md#webapp-sign-in-and-phone-path). If the gateway owns the sidecar, start it from the approved receiving profile with the 1Password-resolved ID/secret; keep the inbound/control listener on loopback. Otherwise repoint the existing approved remote-capable endpoint or use the separately reviewed authenticated relay. Verify one disposable inbound message and reply reach the expected profile before releasing the old bridge. If the pinned image cannot run the sidecar, stop the cutover.
+- Enable the native Discord adapter only after the old adapter stops. Resolve the token from `hermes-discord/DISCORD_BOT_TOKEN`; start with one bot on Gavin's chosen profile (default in the staged mapping). A second profile needs its own bot and Secret reference. In an approved channel, verify a disposable inbound message and reply on the intended profile, with no duplicate delivery.
+
+## 3. Adopt crons without duplicate runs
+
+Use the staged `hermes-desktop-cron-policy` ConfigMap as an operator checklist; it is not a runtime policy engine. Compare each imported job's ID, owner, timezone, next due time, delivery target and last successful slot with the laptop inventory. Reuse the migrated job, not a new copy. Leave anything with missing input, an unknown prior run, or an unproven owner paused.
+
+- Use `--no-agent` with a reviewed deterministic script for checks that do not need a model. Keep prompts to the task and one short result; omit chat history, broad tools, and extra context. Disable catch-up across the handover (use `--grace-minutes 0` where supported) and re-arm only a future slot; never use `--run-now` to clear a missed slot.
+- For cheap model-assisted routines, the staged policy names `http://chat-model.agents.svc.cluster.local:8080/v1` and `qwen3:8b`. In the approved window, review the two narrowly scoped NetworkPolicies in `cron-policy.yaml` and apply only the reviewed policy alongside the checklist. Verify DNS, model ID and the route from the trial before enabling any job. Pin jobs to the local custom endpoint; verify no fallback to a cloud provider by testing an unavailable endpoint. Bound input, output and retries in the job/adapter; use a deterministic wrapper when the native job cannot enforce a required limit.
+- Paid spend defaults to **$0/day and $0/month**; no cloud fallback. If Gavin later approves paid work, require an enforceable provider-side quota on a dedicated credential or leave the job paused. A ConfigMap value or prompt is not a billing control. Revalidate after changes to routing, provider or schedule.
+- After confirming the laptop is still paused and drained, resume the server jobs one at a time. Record the ownership switch and verify one expected execution and one delivery at the next due time. Never resume laptop and server copies together.
+
+## 4. Seed both backups and rehearse a restore
+
+1. Verify the NAS filesystem and its independently recorded UUID at `/srv/nas`; stop if the mount is absent/wrong. Create the dedicated root-owned `/srv/nas/hermes-desktop` directory only on that filesystem. Install a root-owned, mode `0444` `.hermes-backup-nas` containing exactly `hermes-desktop-backup` and a newline. Create only the `repository/` child writable by UID:GID `10000:10000` (mode `0700`). Check the directory/marker do not exist under the unmounted NAS path. The retained NAS local PV uses this directory, not a dynamic StorageClass or `DirectoryOrCreate`. Confirm 50 GiB of NAS headroom and space on the node's ephemeral filesystem for the 8 GiB snapshot volume plus cache; alert before sizing limits are reached.
+2. After ESO resolves the approved backup references, initialize **separate** restic repositories once: the NAS child above and the dedicated B2 path supplied by `hermes-backup-offsite/repository`. Inject each password and the scoped B2 credentials through the protected operator process, not arguments, logs or Git. Confirm repository identities are different; do not create repositories on a transient backup failure. Review the backup PV, PVC, policy, generated snapshot ConfigMap and suspended CronJob together; server-dry-run the selection before the approved apply. Select by kind and name, not all trial resources.
+3. Seed a manual Job from the suspended CronJob. The init container takes read-only online SQLite backups including committed WAL changes, integrity-checks each DB and atomically publishes the staged directory only on success. Restic sends that same staging tree to NAS and offsite independently. SQLite consistency is per database, not a global application transaction across files; take the cutover baseline while quiet if a single point across both profiles is required. Symlinks, transient files and credential files are excluded. If an idle WAL-mode DB cannot be opened read-only without its WAL/SHM files, investigate rather than forcing SQLite's immutable mode against live state.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop create job hermes-desktop-backup-seed --from=cronjob/hermes-desktop-backup
+KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop wait --for=condition=Complete job/hermes-desktop-backup-seed --timeout=3h
+```
+
+4. On an isolated recovery host, select the seed's exact snapshot ID independently in each repository using `restic snapshots --host hermes-desktop --tag hermes-state`. Restore each to a different fresh scratch directory with `restic restore "$snapshot_id" --verify --target "$restore_dir"`. Compare both restored profile trees against the seed's expected data and run the section 1 SQLite checks under the restored `snapshot/state` directory. Open the restored trees using the same digest-pinned image without outbound networking, real credentials, or a gateway: run `hermes --profile default doctor` and `hermes --profile homelab doctor` with `HERMES_HOME` pointing at that scratch state. Check sessions, memory and skills against a known fixture; distinguish expected offline auth/connectivity warnings from database or profile errors. Record recovery time, snapshot IDs and results without contents. Never restore onto the live claim.
+5. After both restores pass, review and unsuspend the nightly schedule (02:15 UTC) and watch the first scheduled Job. Monitor both repositories' freshness, not just CronJob creation; a failed transfer should alert. Set approved separate retention and maintenance for both repos (e.g., 14 daily and eight weekly points, with operator-owned check/prune). Suspend and drain backup Jobs before imports or rollback.
+6. Extend the [Work SSD headroom pattern](../deploy/work-ssd-headroom/README.md) to `/mnt/hermes-state`. Inventory existing alarms first and adopt the existing Hermes check if present; never duplicate a schedule or reuse the Work job's deduplication state or destination. Check the recorded UUID before measuring free bytes/inodes and report missing/wrong mount as unhealthy. Set warning and critical thresholds from measured growth and staging needs; verify transition/reminder deduplication and recovery with fixture samples. Keep the existing Work workhorse and its scope unchanged.
+
+## 5. Close the window or roll back
+
+Cutover is complete only when both profiles, tailnet auth, Desktop, Photon and Discord round trips, job ownership, both backups, restore rehearsal, and a reboot test with the correct mount all pass. Recheck no duplicate gateway/adapter or laptop schedule is active. Preserve the quiesced laptop copy **read-only for two weeks**; keep the old PVC and the rollback launch settings intact. To resume later, make a writable copy rather than editing that baseline.
+
+If any gate fails or the owner orders rollback: stop traffic and revoke the trial route per the SSD runbook, pause and drain server crons and backup Jobs, disconnect the trial adapters/bridge, then stop the trial gateway and confirm no server writer remains. Preserve a SQLite-consistent final cluster snapshot and note every session and cron slot since cutover; reconcile required deltas offline into a fresh writable laptop copy, never blindly overwrite the read-only fallback. Repoint Desktop and Photon to the recorded laptop endpoints, restore the approved laptop credentials privately, and restart only the original gateway/adapter supervisor. Run both doctors and verify client and adapter round trips before resuming only previously enabled laptop jobs at future slots. Keep server crons paused; record ownership and the first laptop execution, and retain the SSD, NAS and offsite recovery points for review.

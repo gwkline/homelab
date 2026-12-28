@@ -1,0 +1,204 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: hermes-desktop-backup-nas
+spec:
+  capacity:
+    storage: 50Gi
+  volumeMode: Filesystem
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: hermes-desktop
+    name: hermes-desktop-backup-nas
+  local:
+    path: /srv/nas/hermes-desktop
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [gkline-desktop]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hermes-desktop-backup-nas
+  namespace: hermes-desktop
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: hermes-desktop-backup-nas
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hermes-desktop-backup
+  namespace: hermes-desktop
+spec:
+  schedule: "15 2 * * *"
+  timeZone: Etc/UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 10800
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: hermes-desktop-backup
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: gkline-desktop
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10000
+            runAsGroup: 10000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: sqlite-snapshot
+              image: nousresearch/hermes-agent@sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312
+              command: [python, /backup/sqlite-backup.py]
+              args: [--source, /source, --output, /snapshot/state]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 4Gi }
+                limits: { cpu: "1", memory: 512Mi, ephemeral-storage: 10Gi }
+              volumeMounts:
+                - { name: state, mountPath: /source, readOnly: true }
+                - { name: snapshot, mountPath: /snapshot }
+                - { name: helper, mountPath: /backup, readOnly: true }
+          containers:
+            - name: restic
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              command: ["/bin/sh", "-ec"]
+              args:
+                - |
+                  if [ ! -f /nas/.hermes-backup-nas ] || [ -L /nas/.hermes-backup-nas ] ||
+                     [ "$(cat /nas/.hermes-backup-nas)" != hermes-desktop-backup ]; then
+                    echo 'Dedicated Hermes backup NAS marker is missing or invalid' >&2
+                    exit 1
+                  fi
+                  test -d /snapshot/state
+                  restic -r /nas/repository --password-file /secrets/nas/password \
+                    backup --quiet --host hermes-desktop --tag hermes-state /snapshot/state
+                  restic --password-file /secrets/offsite/password \
+                    backup --quiet --host hermes-desktop --tag hermes-state --limit-upload 4000 /snapshot/state
+              env:
+                - { name: RESTIC_CACHE_DIR, value: /tmp/cache }
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      name: hermes-backup-offsite
+                      key: repository
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: hermes-backup-offsite
+                      key: keyID
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: hermes-backup-offsite
+                      key: appKey
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 4Gi }
+                limits: { cpu: "2", memory: 1Gi, ephemeral-storage: 10Gi }
+              volumeMounts:
+                - { name: snapshot, mountPath: /snapshot, readOnly: true }
+                - { name: nas, mountPath: /nas }
+                - { name: scratch, mountPath: /tmp }
+                - {
+                    name: nas-password,
+                    mountPath: /secrets/nas,
+                    readOnly: true,
+                  }
+                - {
+                    name: offsite-password,
+                    mountPath: /secrets/offsite,
+                    readOnly: true,
+                  }
+          volumes:
+            - name: state
+              persistentVolumeClaim:
+                claimName: hermes-desktop-state
+                readOnly: true
+            - name: nas
+              persistentVolumeClaim:
+                claimName: hermes-desktop-backup-nas
+            - name: helper
+              configMap:
+                name: hermes-desktop-snapshot
+            - name: snapshot
+              emptyDir:
+                sizeLimit: 8Gi
+            - name: scratch
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: nas-password
+              secret:
+                secretName: hermes-backup-nas
+                items:
+                  - { key: password, path: password }
+            - name: offsite-password
+              secret:
+                secretName: hermes-backup-offsite
+                items:
+                  - { key: password, path: password }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-desktop-backup
+  namespace: hermes-desktop
+spec:
+  podSelector:
+    matchLabels:
+      app: hermes-desktop-backup
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              [
+                10.0.0.0/8,
+                127.0.0.0/8,
+                172.16.0.0/12,
+                192.168.0.0/16,
+                169.254.0.0/16,
+                100.64.0.0/10,
+              ]
+      ports:
+        - { protocol: TCP, port: 443 }

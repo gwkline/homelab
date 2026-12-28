@@ -1,0 +1,67 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hermes-desktop-cron-policy
+  namespace: hermes-desktop
+data:
+  policy.yaml: |
+    # Operator adoption checklist; not read by the gateway at runtime.
+    defaults:
+      startPaused: true
+      disableCatchUp: true
+      requiredPrompt: "Use only the supplied input. Emit one short result or no output. Do not fetch extra context."
+      preferredMode: NO-AGENT
+      maxPromptChars: 1000
+      maxOutputTokens: 256
+      paidSpendCapsUSD:
+        daily: 0
+        monthly: 0
+      onBudgetOrRoutingFailure: pause
+      fallbackToPaidProvider: false
+      laptopDuplicate: pause-and-drain-before-resuming-server
+    cheapModel:
+      provider: custom
+      model: "qwen3:8b"
+      baseURL: http://chat-model.agents.svc.cluster.local:8080/v1
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-desktop-to-chat-model
+  namespace: hermes-desktop
+spec:
+  podSelector:
+    matchLabels:
+      app: hermes-desktop
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agents
+          podSelector:
+            matchLabels:
+              app: chat-model
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-hermes-desktop-to-chat-model
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: chat-model
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: hermes-desktop
+          podSelector:
+            matchLabels:
+              app: hermes-desktop
+      ports:
+        - { protocol: TCP, port: 8080 }
