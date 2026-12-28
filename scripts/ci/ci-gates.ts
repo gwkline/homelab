@@ -312,7 +312,8 @@ const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
       const command = line.trim();
       return (
         command === laneInvocation ||
-        (jobName === "photos-fixtures" && command === `${laneInvocation} &`)
+        (jobName === "photos-fixtures" &&
+          command === `${laneInvocation} || status=$?`)
       );
     })
   ) {
@@ -680,12 +681,12 @@ const scopedUnitRun = [
   'if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
   `  ${tsFixtureRun} & pids+=("$!")`,
   "fi",
-  'if [[ "$CI_PHOTOS" != false ]]; then',
-  `  ${photosFixtureStep} &`,
-  '  pids+=("$!")',
-  "fi",
   "status=0",
   `${unitTestCommand} || status=$?`,
+  "# Workspace tests and Photos fixtures can build into the same directory.",
+  'if [[ "$CI_PHOTOS" != false ]]; then',
+  `  ${photosFixtureStep} || status=$?`,
+  "fi",
   `for pid in "\${pids[@]}"; do`,
   '  wait "$pid" || status=$?',
   "done",
@@ -1759,6 +1760,13 @@ const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
         unitStepName,
         'wait "$pid" || status=$?',
         'wait "$pid" || true',
+        unitStepProblem,
+      ],
+      [
+        "unit-tests",
+        unitStepName,
+        `${unitTestCommand} || status=$?`,
+        `${unitTestCommand} & pids+=("$!")`,
         unitStepProblem,
       ],
     ] as const

@@ -174,12 +174,12 @@ jobs:
           if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
             node scripts/ci/lanes.ts typescript-fixtures & pids+=("$!")
           fi
-          if [[ "$CI_PHOTOS" != false ]]; then
-            node scripts/ci/lanes.ts photos-fixtures &
-            pids+=("$!")
-          fi
           status=0
           node scripts/ci/ci-workspaces.ts test || status=$?
+          # Workspace tests and Photos fixtures can build into the same directory.
+          if [[ "$CI_PHOTOS" != false ]]; then
+            node scripts/ci/lanes.ts photos-fixtures || status=$?
+          fi
           for pid in "${pids[@]}"; do
             wait "$pid" || status=$?
           done
