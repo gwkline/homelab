@@ -10,7 +10,7 @@ from pathlib import Path
 
 EXCLUDED = {
     ".git", ".venv", "auth.json", "cache", "caches", "home", "logs",
-    "lost+found", "node_modules", "photon", "runtime", "snapshots",
+    "lost+found", "mcp-tokens", "node_modules", "photon", "runtime", "snapshots",
 }
 DATABASE_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
 SIDECARS = ("-journal", "-shm", "-wal")

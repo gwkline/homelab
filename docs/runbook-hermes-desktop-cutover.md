@@ -36,7 +36,7 @@ From the laptop, rsync the roughly 2 GB payload to an empty operator-only incomi
   test -f "$laptop_home/state.db"
   test -n "$incoming"
   rsync -a --dry-run --safe-links --chmod=go-rwx \
-    --exclude='.env*' --exclude='auth.json*' --exclude='home/' \
+    --exclude='.env*' --exclude='auth.json*' --exclude='home/' --exclude='mcp-tokens/' \
     --exclude='photon/' --exclude='.DS_Store' --exclude='*-shm' \
     --exclude='.venv/' --exclude='runtime/' --exclude='node_modules/' \
     --exclude='cache/' --exclude='caches/' --exclude='snapshots/' --exclude='logs/' \
@@ -44,11 +44,11 @@ From the laptop, rsync the roughly 2 GB payload to an empty operator-only incomi
 )
 ```
 
-Review custom configs, jobs, skill files and scripts before transfer; remove embedded values or laptop-only references using the approved operator process. Do not copy the Keychain, CLI auth stores or OAuth refresh stores. Materialize any required skill symlinks as reviewed regular files so they are included in backups. On the desktop, verify the SSD UUID and marker, and save the fresh Phase 2 configs privately. With the candidate stopped, copy from the checked incoming directory into `/mnt/hermes-state/state/` using `sudo rsync -a --chown=10000:10000 --safe-links`, without deleting destination paths. Exclude the two profile `config.yaml` paths from this second transfer; merge their reviewed settings into the Phase 2 configs explicitly, preserving the Webapp listener and private HTTPS origin. Verify both copied cron stores are still paused before starting the gateway. Never overwrite an already-imported volume without reconciling its newer state.
+Review custom configs, jobs, skill files and scripts before transfer; remove embedded values or laptop-only references using the approved operator process. Do not copy the Keychain, CLI auth stores or OAuth refresh stores. The unanchored `mcp-tokens/` exclusion skips directories with that name at any depth, including the root and all profiles. Verify the incoming tree contains no such directory; if one is present, block cutover until the copy is corrected. Materialize any required skill symlinks as reviewed regular files so they are included in backups. On the desktop, verify the SSD UUID and marker, and save the fresh Phase 2 configs privately. With the candidate stopped, copy from the checked incoming directory into `/mnt/hermes-state/state/` using `sudo rsync -a --chown=10000:10000 --safe-links --exclude='mcp-tokens/'`, without deleting destination paths. Exclude the two profile `config.yaml` paths from this second transfer; merge their reviewed settings into the Phase 2 configs explicitly, preserving the Webapp listener and private HTTPS origin. Verify both copied cron stores are still paused before starting the gateway. Never overwrite an already-imported volume without reconciling its newer state.
 
 ## 2. Verify the desktop and repoint clients
 
-Start the candidate by the [staged activation procedure](runbook-hermes-desktop-ssd.md#4-admit-then-activate-only-the-reviewed-subset), excluding Ingress until checks pass. Reissue any required headless OAuth grants through approved operator flows. Confirm one gateway serves both profiles, then check both:
+Start the candidate by the [staged activation procedure](runbook-hermes-desktop-ssd.md#4-admit-then-activate-only-the-reviewed-subset), excluding Ingress until checks pass. On the cutover desktop, require fresh OAuth consent or separate approved, protected provisioning for each profile that needs MCP tokens before enabling those integrations. Never seed them from a migration copy or backup. Reissue any other required headless OAuth grants through approved operator flows. Confirm one gateway serves both profiles, then check both:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop rollout status deployment/hermes-desktop --timeout=240s

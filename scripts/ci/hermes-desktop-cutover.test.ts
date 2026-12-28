@@ -1,5 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -81,6 +87,10 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         assert db.with_suffix(".db-wal").stat().st_size > 0
     (state / ".env").write_text("FIXTURE_ONLY=excluded\n")
     (state / "skills.md").write_text("fixture skill")
+    for directory in (state, state / "profiles/default", homelab, homelab / "nested/config"):
+        tokens = directory / "mcp-tokens"
+        tokens.mkdir(parents=True)
+        (tokens / "fixture.json").write_text('{"fixture": "synthetic only"}')
 
     damaged = state / "damaged.sqlite"
     damaged.write_bytes(b"SQLite format 3\0" + bytes(64))
@@ -92,6 +102,7 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode == 0, result
     assert not (target / ".env").exists()
+    assert not list(target.rglob("mcp-tokens"))
     assert (target / "skills.md").read_text() == "fixture skill"
     assert not list(target.rglob("*-wal")) and not list(target.rglob("*-shm"))
     for index, relative in enumerate(("state.db", "profiles/homelab/state.db")):
@@ -110,6 +121,18 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
   expect(result.stdout).toContain(
     "Both profile snapshots passed integrity_check and preserved committed WAL rows"
   );
+});
+
+it("excludes MCP token directories at every depth on both migration copies", () => {
+  const runbook = readFileSync(
+    path.join(root, "docs/runbook-hermes-desktop-cutover.md"),
+    "utf-8"
+  ).replaceAll("\\\n", " ");
+  const commands = [...runbook.matchAll(/\brsync -a [^\n`]+/gu)];
+  expect(commands).toHaveLength(2);
+  for (const [command] of commands) {
+    expect(command).toContain("--exclude='mcp-tokens/'");
+  }
 });
 
 it("attempts offsite backup even when the NAS marker or restic command fails", () => {
