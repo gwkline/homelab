@@ -14,7 +14,7 @@ import { GpuClassifier } from "./gateway/gpu.ts";
 
 it("routes neural predictions through the injected worker and GPU services", async () => {
   const workerUrl = "http://worker.test";
-  const peer = { address: "100.100.100.100", hostname: "gpu.example.ts.net" };
+  const peer = { address: "100.100.100.100", hostname: "gpu.example.invalid" };
   const version = "injected-version";
   const email = { from: "test@example.com", snippet: "", subject: "" };
   const probabilities = { archive: 1, "mark-read": 0, respond: 0 };
