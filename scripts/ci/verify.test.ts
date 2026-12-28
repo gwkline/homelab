@@ -26,7 +26,7 @@ it("parseGitOwner extracts owner from HTTPS and SSH remote URLs", () => {
   expect(parseGitOwner("git@github.com:gwkline/homelab.git")).toBe("gwkline");
 });
 
-it("checkKustomizeLayout validates bases, components, and Console trials", () => {
+it("checkKustomizeLayout validates bases, components, and approved trials", () => {
   const files = new Map<string, string>([
     [
       "deploy/console/base/kustomization.yaml",
@@ -36,6 +36,8 @@ it("checkKustomizeLayout validates bases, components, and Console trials", () =>
     ["deploy/components/labels/kustomization.yaml", "kind: Component\n"],
     ["deploy/console/trial/kustomization.yaml", "resources: []\n"],
     ["deploy/console/trial/photos/kustomization.yaml", "resources: []\n"],
+    ["deploy/hermes/trial/desktop/kustomization.yaml", "resources: []\n"],
+    ["deploy/hermes/trial/other/kustomization.yaml", "resources: []\n"],
     ["deploy/other/overlay/kustomization.yaml", "resources: []\n"],
   ]);
 
@@ -45,7 +47,8 @@ it("checkKustomizeLayout validates bases, components, and Console trials", () =>
   );
   expect(problems).toStrictEqual([
     "deploy/broken/base/kustomization.yaml does not include deploy/components/labels",
-    "kustomization outside deploy/<component>/base or Console trial: deploy/other/overlay/kustomization.yaml",
+    "kustomization outside deploy/<component>/base or an approved trial: deploy/hermes/trial/other/kustomization.yaml",
+    "kustomization outside deploy/<component>/base or an approved trial: deploy/other/overlay/kustomization.yaml",
   ]);
 });
 
