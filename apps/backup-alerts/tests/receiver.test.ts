@@ -195,9 +195,9 @@ it("does not clear a known missing schedule when its metrics disappear", async (
     true
   );
   expect((await post([alert(stale, missing, start)])).ok).toBe(true);
-  advance(staleScheduleForMinutes * 60_000);
+  advance((staleScheduleForMinutes + 2 * backupEvaluationMinutes) * 60_000 - 1);
   expect((await post([alert(stale, missing)])).ok).toBe(true);
-  advance(2 * backupEvaluationMinutes * 60_000);
+  advance(1);
   expect((await post([alert("BackupMetricsSourceDown", "", start)])).ok).toBe(
     true
   );
