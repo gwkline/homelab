@@ -24,7 +24,12 @@ env:
   BUILDKIT_IMAGE: moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
 
 jobs:
-  check:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       images: ${{ steps.diff.outputs.images }}
       renovate: ${{ steps.diff.outputs.renovate || steps.renovate.outputs.renovate }}
@@ -32,27 +37,44 @@ jobs:
       unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
       photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
+          sparse-checkout-cone-mode: false
+          # packages/github is here for scope resolution.
+          sparse-checkout: |
+            /apps/*/Dockerfile
+            /apps/*/Dockerfile.dockerignore
+            /images/*/Dockerfile
+            /images/*/Dockerfile.dockerignore
+            /.github/bun-cli/package*.json
+            /scripts/ci/image-scope.ts
+            /scripts/ci/install-bun.sh
+            /scripts/ci/ci-workspaces.ts
+            /scripts/ci/gate-cli.ts
+            /package.json
+            /bun.lock
+            /bunfig.toml
+            /tsconfig.check.json
+            /apps/*/package.json
+            /deploy/*/package.json
+            /models/*/package.json
+            /packages/*/package.json
+            /scripts/ci/package.json
+            /tools/*/package.json
+            /tools/host-ops/src/*-main.ts
+            /packages/github/vitest.config.ts
+      # Bun runs both scope scripts, so this job skips the Node setup.
       - run: ./scripts/ci/install-bun.sh
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Select affected workspaces
+      - name: Select affected checks
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci/ci-workspaces.ts scope
+        run: bun scripts/ci/ci-workspaces.ts scope
       - id: diff
         if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
         env:
@@ -107,8 +129,8 @@ jobs:
           key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
 
   console:
-    needs: [check]
-    if: needs.check.outputs.console != 'false'
+    needs: [changes]
+    if: needs.changes.outputs.console != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -203,8 +225,8 @@ jobs:
           exit "$status"
 
   unit-tests-shard-2:
-    needs: [check]
-    if: needs.check.outputs.unit_tests_shard_2 != 'false'
+    needs: [changes]
+    if: needs.changes.outputs.unit_tests_shard_2 != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -232,8 +254,8 @@ jobs:
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
   knowledge-postgres:
-    needs: [check]
-    if: needs.check.outputs.knowledge_postgres != 'false'
+    needs: [changes]
+    if: needs.changes.outputs.knowledge_postgres != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -269,7 +291,7 @@ jobs:
 
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -298,19 +320,57 @@ jobs:
           wait "$tools_pid" || status=$?
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           exit "$status"
-      - run: ./scripts/verify.sh
+      - name: Restore TypeScript build info
+        id: tsbuildinfo
+        if: steps.scope.outputs.workspaces != '[]'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
+      - name: Validate repository
         env:
+          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
+          CI_SHELL_FIXTURES: ${{ steps.scope.outputs.shell_fixtures }}
+          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
           VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
-          # Secret scan of the first-parent mainline, beside the other checks.
           VERIFY_HISTORY_SCAN: "true"
-          # `check` runs it in `npm run lint` on every run.
           VERIFY_TS_SLOP: "false"
-      - name: Build skills-sync
-        if: steps.scope.outputs.shell_fixtures != 'false'
-        run: npm --prefix tools/skills run build
-      - name: Skills-sync checks and shell fixture tests
-        if: steps.scope.outputs.shell_fixtures != 'false'
-        run: node scripts/ci/lanes.ts shell-fixtures
+        run: |
+          pids=()
+          ./scripts/verify.sh & pids+=("$!")
+          node scripts/ci/ci-gates.ts & pids+=("$!")
+          npm run lint & pids+=("$!")
+          npx oxfmt --check . & pids+=("$!")
+          npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")
+          npm run eval:style -w apps/knowledge & pids+=("$!")
+          if [[ "$CI_WORKSPACES" != '[]' ]]; then
+            (
+              find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} + &&
+                node scripts/ci/ci-workspaces.ts typecheck
+            ) & pids+=("$!")
+          fi
+          if [[ "$CI_PHOTOS" != false ]]; then
+            node scripts/ci/lanes.ts photos-fixtures & pids+=("$!")
+          fi
+          if [[ "$CI_SHELL_FIXTURES" != false ]]; then
+            (npm --prefix tools/skills run build && node scripts/ci/lanes.ts shell-fixtures) & pids+=("$!")
+          fi
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
+      - name: Save TypeScript build info
+        if: github.ref == 'refs/heads/main' && steps.scope.outputs.workspaces != '[]' && steps.tsbuildinfo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/**/tsconfig.tsbuildinfo
+            packages/*/tsconfig.tsbuildinfo
+          key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
 
   typescript-fixtures:
     needs: [changes]
@@ -338,8 +398,8 @@ jobs:
         run: node scripts/ci/lanes.ts typescript-fixtures
 
   photos-runtime-smoke:
-    needs: [check]
-    if: needs.check.outputs.photos_runtime != 'false'
+    needs: [changes]
+    if: needs.changes.outputs.photos_runtime != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -376,8 +436,8 @@ jobs:
   # renovate.json changed: validate it, then list every dependency the
   # managers extract and the update each would get.
   renovate:
-    needs: [check]
-    if: needs.check.outputs.renovate == 'true'
+    needs: [changes]
+    if: needs.changes.outputs.renovate == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -426,7 +486,7 @@ jobs:
   build:
     needs:
       [
-        check,
+        changes,
         console,
         unit-tests,
         unit-tests-shard-2,
@@ -436,11 +496,11 @@ jobs:
         photos-runtime-smoke,
       ]
     if: >-
-      always() && !cancelled() && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.check.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+      always() && !cancelled() && needs.changes.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: build ${{ matrix.image.name }}
     strategy:
       matrix:
-        image: ${{ fromJSON(needs.check.outputs.images) }}
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -465,7 +525,7 @@ jobs:
   ci:
     if: always() && github.event_name == 'pull_request'
     needs:
-      - check
+      - changes
       - console
       - unit-tests
       - unit-tests-shard-2
@@ -480,7 +540,7 @@ jobs:
     steps:
       - name: Require Console and repository checks
         run: |
-          test "${{ needs.check.result }}" = success
+          test "${{ needs.changes.result }}" = success
           test "${{ needs.console.result }}" = success || test "${{ needs.console.result }}" = skipped
           test "${{ needs.unit-tests.result }}" = success
           test "${{ needs.unit-tests-shard-2.result }}" = success || test "${{ needs.unit-tests-shard-2.result }}" = skipped

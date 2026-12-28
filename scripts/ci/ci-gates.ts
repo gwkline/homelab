@@ -219,7 +219,6 @@ const photosFixtureStep = "node scripts/ci/lanes.ts photos-fixtures";
 const photosFixtureScope = "steps.scope.outputs.photos != 'false'";
 const fixtureToolsScope = `${photosFixtureScope} || (${scopedTsFixtures})`;
 const shellFixtureStep = "node scripts/ci/lanes.ts shell-fixtures";
-const shellFixtureScope = "steps.scope.outputs.shell_fixtures != 'false'";
 const skillsBuild = "npm --prefix tools/skills run build";
 
 const tsFixtureProblems = (step: Step | undefined) => {
@@ -262,17 +261,17 @@ const optionalScopes = {
   "unit-tests-shard-2": "unit_tests_shard_2",
 };
 const optionalJobs = Object.keys(optionalScopes);
-const checkScopeFlags = Object.entries(optionalScopes)
+const changesScopeFlags = Object.entries(optionalScopes)
   .filter(([name]) => name !== tsFixturesJob)
   .map(([, flag]) => flag);
 const optionalScopeRoute = (name: string, flag: string) =>
   name === tsFixturesJob
     ? { condition: fullTsFixturesJobScope, upstream: "unit-tests" }
     : {
-        condition: `needs.check.outputs.${flag} != 'false'`,
-        upstream: "check",
+        condition: `needs.changes.outputs.${flag} != 'false'`,
+        upstream: "changes",
       };
-const coreJobs = ["check", "unit-tests", "validate"];
+const coreJobs = ["changes", "unit-tests", "validate"];
 const pinnedToolJobs = new Set(["validate", tsFixturesJob]);
 const validateScopeRun = [
   `${installPinnedTools} &`,
@@ -497,7 +496,6 @@ const fixtureDependencyProblems = (
   const smokeJob = "photos-runtime-smoke";
   const smokeCommand = "node deploy/photos/tests/runtime.ts";
   return [
-    ...problems,
     ...tsValidation.problems,
     ...tsFixtureProblems(tsFixtures[tsValidation.checkIndex]),
     ...fixtureCommandProblems("shell-fixtures", validate),
@@ -510,40 +508,55 @@ const fixtureDependencyProblems = (
   ];
 };
 
-const slopSkipProblems = (workflow: Workflow, verify: Step | undefined) =>
-  verify?.env?.VERIFY_TS_SLOP === "false" &&
-  !runsQualityChecks(checkQualityStep(workflow))
-    ? ["validate may skip anti-slop only while check lints always"]
-    : [];
-
-const validateProblems = (workflow: Workflow) => {
-  const job = workflow.jobs?.validate;
-  const steps = job?.steps ?? [];
-  const { checkIndex, problems } = verifyDependencies(
-    "validate",
-    steps,
-    "verify.sh"
-  );
-  const verify = steps[checkIndex];
+const validationScopeProblems = (verify: Step | undefined) => {
+  const problems = [];
   if (verify?.env?.VERIFY_DEPLOYER !== `\${{ steps.scope.outputs.deployer }}`) {
     problems.push("validate must pass the deployer scope to verify.sh");
   }
   if (verify?.env?.VERIFY_HISTORY_SCAN !== "true") {
     problems.push("validate must run the git history secret scan in verify.sh");
   }
-  problems.push(...slopSkipProblems(workflow, verify));
+  if (
+    verify?.env?.CI_WORKSPACES !== workspaceOutput ||
+    verify.env?.CI_PHOTOS !== `\${{ steps.scope.outputs.photos }}` ||
+    verify.env?.CI_SHELL_FIXTURES !==
+      `\${{ steps.scope.outputs.shell_fixtures }}`
+  ) {
+    problems.push(
+      "validate must pass workspace, Photos, and shell fixture scopes"
+    );
+  }
+  return problems;
+};
+
+const validateProblems = (workflow: Workflow) => {
+  const job = workflow.jobs?.validate;
+  const { problems } = verifyDependencies(
+    "validate",
+    job?.steps ?? [],
+    "verify.sh",
+    (step) => step.name === validationName
+  );
+  const verify = validationStep(workflow);
+  if (!verify) {
+    problems.push(`missing required step: ${validationName}`);
+  } else if (verify.run?.trim() !== validationRun) {
+    problems.push(
+      "validate must run lint, format, retrieval evals, typecheck, verify.sh and scoped fixtures and fail on any error"
+    );
+  }
   if (
     job?.["continue-on-error"] ||
-    steps.some(
-      (step) =>
-        step.run !== skillsBuild &&
-        step.run !== shellFixtureStep &&
-        (Object.hasOwn(step, "if") || step["continue-on-error"])
-    )
+    Object.hasOwn(verify ?? {}, "if") ||
+    Object.hasOwn(verify ?? {}, "continue-on-error")
   ) {
     problems.push("validate must run all checks without conditions");
   }
-  return [...problems, ...fixtureDependencyProblems(workflow, steps)];
+  return [
+    ...problems,
+    ...validationScopeProblems(verify),
+    ...fixtureDependencyProblems(workflow),
+  ];
 };
 
 const consoleSetupName = "Install Chromium and build Console web assets";
@@ -572,14 +585,11 @@ const requiredConsoleStep = (
 
 const galleryGateProblems = (workflow: Workflow) => {
   const browserSteps = workflow.jobs?.console?.steps ?? [];
-  const check = workflow.jobs?.check?.steps ?? [];
-  const { checkIndex, problems } = verifyDependencies(
-    "console",
-    browserSteps,
-    consoleSetupName,
-    (step) => step.name === consoleSetupName
-  );
-  const setup = browserSteps[checkIndex];
+  const check = workflow.jobs?.validate?.steps ?? [];
+  const chromium = "npx playwright install --only-shell chromium";
+  if (browserSteps.filter((step) => step.run === chromium).length !== 1) {
+    problems.push("console must install headless Chromium once");
+  }
   if (
     !requiredConsoleStep(setup, consoleSetupRun) ||
     browserSteps.filter((step) => step.run?.includes(chromiumInstall))
@@ -797,7 +807,7 @@ const independentJobProblems = (jobs: Jobs) => {
 };
 const imageGateMatches = (clauses: readonly string[]) => {
   const imageClauses = [
-    "needs.check.outputs.images != '[]'",
+    "needs.changes.outputs.images != '[]'",
     "(github.event_name == 'pull_request' || github.ref != 'refs/heads/main')",
   ];
   const expectedClauses = [
@@ -975,7 +985,7 @@ const scopeSelectionProblems = (workflow: Workflow) => {
       problems.push(`${jobName} must request actions: read for main scoping`);
     }
     const steps = job?.steps ?? [];
-    const runtime = "node";
+    const runtime = jobName === "changes" ? "bun" : "node";
     const selection = verifyDependencies(
       jobName,
       steps,
@@ -1004,10 +1014,14 @@ const scopeSelectionProblems = (workflow: Workflow) => {
   return problems;
 };
 
-const checkScopeProblems = (check: Job | undefined) => {
+const sparseScopePresent = (job: Job | undefined) =>
+  job?.steps?.length === 6 &&
+  Boolean(checkoutStep(job)?.with?.["sparse-checkout"]);
+
+const changesScopeProblems = (check: Job | undefined) => {
   const problems = [];
   if (checkoutStep(check)?.with?.["fetch-depth"] !== 0) {
-    problems.push("check must fetch history for the scope comparison");
+    problems.push("changes must fetch history for the scope comparison");
   }
   const imageScope = check?.steps?.find((step) => step.id === "diff");
   if (
@@ -1017,11 +1031,16 @@ const checkScopeProblems = (check: Job | undefined) => {
     imageScope.if !==
       "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
   ) {
-    problems.push("check must run PR image scope against the selected base");
+    problems.push("changes must run PR image scope against the selected base");
   }
-  for (const flag of checkScopeFlags) {
+  if (!sparseScopePresent(check)) {
+    problems.push(
+      "changes must contain only the sparse checkout and scope steps"
+    );
+  }
+  for (const flag of changesScopeFlags) {
     if (check?.outputs?.[flag] !== `\${{ steps.scope.outputs.${flag} }}`) {
-      problems.push(`check must export the ${flag} scope output`);
+      problems.push(`changes must export the ${flag} scope output`);
     }
   }
   return problems;
@@ -1048,7 +1067,7 @@ const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
       step.id === "scope" ||
       String(step.run).includes("scripts/ci/ci-workspaces.ts scope")
     ) {
-      problems.push(`${jobName} must reuse scope from check`);
+      problems.push(`${jobName} must reuse scope from changes`);
     }
     if (Object.hasOwn(step, "continue-on-error")) {
       problems.push(`${jobName} steps must not set continue-on-error`);
@@ -1082,11 +1101,11 @@ const optionalJobProblems = (workflow: Workflow) => {
 const scopedJobProblems = (workflow: Workflow) => {
   const problems = [
     ...scopeSelectionProblems(workflow),
-    ...checkScopeProblems(workflow.jobs?.check),
+    ...changesScopeProblems(workflow.jobs?.changes),
     ...optionalJobProblems(workflow),
   ];
   for (const jobName of [
-    "check",
+    "validate",
     "unit-tests",
     "console",
     "unit-tests-shard-2",
@@ -1102,7 +1121,7 @@ const scopedJobProblems = (workflow: Workflow) => {
       problems.push(`${jobName} must set up Node 24 and install dependencies`);
     }
   }
-  const saveTs = workflow.jobs?.check?.steps?.find(
+  const saveTs = workflow.jobs?.validate?.steps?.find(
     (step) => step.name === "Save TypeScript build info"
   );
   if (!String(saveTs?.if).includes("steps.scope.outputs.workspaces != '[]'")) {
@@ -1144,7 +1163,7 @@ export const packageManagerProblems = (
     : [".github/bun-cli/package.json must pin the packageManager version"];
 };
 
-// CI's `validate` leaves the anti-slop gate to `check`, which runs this script.
+// CI's validation job runs the anti-slop gate through lint.
 export const lintScriptProblems = (lint: string) =>
   // `||` or `;` anywhere in the chain can swallow its failure.
   !/\|\||;/u.test(lint) &&
@@ -1180,7 +1199,7 @@ const homeRenderProblems = (
 
 export const workflowProblems = (workflow: Workflow): string[] => {
   const problems = [];
-  if (["changes", "stage", "publish"].some((name) => workflow.jobs?.[name])) {
+  if (["check", "stage", "publish"].some((name) => workflow.jobs?.[name])) {
     problems.push("ci must not allocate a runner for image release");
   }
   const quality = checkQualityStep(workflow);
@@ -1683,25 +1702,31 @@ const verifyEnvFixtures = (workflow: Workflow) =>
     const verify = stepOf(
       copy,
       "validate",
-      (step) => step.run === "./scripts/verify.sh"
+      (step) => step.name === validationName
     );
     delete verify.env?.[name];
     return [copy, expected];
   });
 
-const unlintedSlopFixtures = (workflow: Workflow) =>
-  (["if", "continue-on-error"] as const).map((field): [Workflow, string] => {
+const validationFixtures = (workflow: Workflow): [Workflow, string][] =>
+  (
+    [
+      ['exit "$status"', "exit 0"],
+      ["npm run lint", "true"],
+      [photosFixtureStep, "npm test -w apps/photos"],
+      [shellFixtureStep, "true"],
+      [skillsBuild, "true"],
+      ['"$CI_PHOTOS" != false', "false != false"],
+      ['"$CI_SHELL_FIXTURES" != false', "false != false"],
+    ] as const
+  ).map(([from, to]) => {
     const copy = structuredClone(workflow);
-    stepOf(copy, "check", (step) => step.name === "Lint (including Console)")[
-      field
-    ] = true;
-    const verify = stepOf(
+    const step = needed(validationStep(copy), validationName);
+    step.run = String(step.run).replace(from, to);
+    return [
       copy,
-      "validate",
-      (step) => step.run === "./scripts/verify.sh"
-    );
-    verify.env = { ...verify.env, VERIFY_TS_SLOP: "false" };
-    return [copy, "validate may skip anti-slop only while check lints always"];
+      "validate must run lint, format, retrieval evals, typecheck, verify.sh and scoped fixtures and fail on any error",
+    ];
   });
 
 const scopedFixtureStepFixtures = (workflow: Workflow) => {
@@ -1862,8 +1887,8 @@ const checkWorkflowFixtures = (
     [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
     ...parallelStepFixtures(workflow),
     ...verifyEnvFixtures(workflow),
-    ...unlintedSlopFixtures(workflow),
-  ];
+    ...validationFixtures(workflow)
+  );
   const missingScopedFixtures = structuredClone(workflow);
   const scopedUnit = stepOf(
     missingScopedFixtures,
@@ -1974,7 +1999,7 @@ const checkWorkflowFixtures = (
     const verify = stepOf(
       copy,
       "validate",
-      (step) => step.run === "./scripts/verify.sh"
+      (step) => step.name === validationName
     );
     verify[field] = field === "if" ? "false" : true;
     fixtures.push([copy, "validate must run all checks without conditions"]);
@@ -1986,25 +2011,25 @@ const checkWorkflowFixtures = (
     );
     fixtures.push([missing, `ci must depend on ${name}`]);
     const serialized = structuredClone(workflow);
-    jobOf(serialized, name).needs = ["check"];
+    jobOf(serialized, name).needs = ["console"];
     fixtures.push([serialized, `${name} must start independently`]);
   }
   const missingScopeOutput = structuredClone(workflow);
-  const { outputs } = jobOf(missingScopeOutput, "check");
+  const { outputs } = jobOf(missingScopeOutput, "changes");
   delete outputs?.unit_tests_shard_2;
   fixtures.push([
     missingScopeOutput,
-    "check must export the unit_tests_shard_2 scope output",
+    "changes must export the unit_tests_shard_2 scope output",
   ]);
   const missingScopeManifest = structuredClone(workflow);
   const sparse = needed(
-    checkoutStep(jobOf(missingScopeManifest, "check"))?.with,
+    checkoutStep(jobOf(missingScopeManifest, "changes"))?.with,
     "checkout"
   );
   sparse["fetch-depth"] = 1;
   fixtures.push([
     missingScopeManifest,
-    "check must fetch history for the scope comparison",
+    "changes must fetch history for the scope comparison",
   ]);
   const stagePush = (copy: Workflow) =>
     needed(
