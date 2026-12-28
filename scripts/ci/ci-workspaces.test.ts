@@ -28,7 +28,7 @@ const repo = path.join(import.meta.dirname, "../..");
 const forbidden = () => Effect.die("unexpected subprocess");
 
 it.live(
-  "workspace scope selects transitive consumers and treats both gate paths as shared",
+  "workspace scope selects transitive consumers and treats the selector paths as shared",
   () =>
     Effect.gen(function* verify() {
       const { scopeForPaths } = yield* loadWorkspaceScope(repo);
@@ -52,8 +52,14 @@ it.live(
         typescriptFixtures: true,
         workspaces: ["apps/console", "packages/fixtures"],
       });
+      // Their own tests cover these; `check` also runs the gates every time.
       for (const input of [
         "scripts/ci/ci-gates.ts",
+        "scripts/ci/vitest-sequencer.ts",
+      ]) {
+        expect(scopeForPaths([input]).workspaces).toStrictEqual(["scripts/ci"]);
+      }
+      for (const input of [
         "scripts/ci/ci-workspaces.ts",
         "scripts/ci/gate-cli.ts",
       ]) {
