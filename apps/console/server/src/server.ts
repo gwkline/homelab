@@ -55,6 +55,8 @@ import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { toolRoutes } from "./tools-route.ts";
 // oxfmt-ignore
 import { personalRoutes } from "./personal/personal-route.ts";
+import { personalTasksRoutes } from "./personal/tasks-route.ts";
+import { personalTrackerRoutes } from "./personal/tracker-route.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
 // Serve built assets and route misses through the client index.
@@ -206,6 +208,8 @@ const consoleLayer = (
     ),
     toolRoutes.pipe(Layer.provide(inference)),
     personalRoutes(),
+    personalTasksRoutes(),
+    personalTrackerRoutes(),
     personalReminderInboxRoutes,
     modelsRpcLayer(inference)
   );
