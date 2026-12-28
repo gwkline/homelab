@@ -28,8 +28,9 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 
 The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credentials.yaml) is excluded from the home deployment and deployer targets. Its `ClusterSecretStore/onepassword-hermes-desktop` admits only the dedicated `hermes-desktop` namespace. The shared `onepassword` store stays unchanged and cannot serve this namespace. The new store uses a read-only 1Password service account scoped only to the `hermes-desktop` vault, bootstrapped out of band in `external-secrets/onepassword-hermes-desktop-service-account` (key `token`). These are planned references, not evidence that items, a store, or Secrets exist.
 
-| Secret | Namespace | Secret key | 1Password item/field | Consumer / when to activate |
+| Secret | Namespace | Secret key | 1Password source | Consumer / when to activate |
 | --- | --- | --- | --- | --- |
+| `onepassword-hermes-desktop-service-account` | `external-secrets` | `token` | Out-of-band read-only service-account token for the `hermes-desktop` vault; not an item/field | ESO controller only; provision before activating `ClusterSecretStore/onepassword-hermes-desktop` |
 | `hermes-default-openrouter` | `hermes-desktop` | `OPENROUTER_API_KEY` | `hermes-default-openrouter/OPENROUTER_API_KEY` | default only, if OpenRouter is enabled |
 | `hermes-default-anthropic` | `hermes-desktop` | `ANTHROPIC_API_KEY` | `hermes-default-anthropic/ANTHROPIC_API_KEY` | default only, if direct Anthropic API access is enabled |
 | `hermes-default-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-default-openai/OPENAI_API_KEY` | default only, if direct OpenAI API access is enabled |

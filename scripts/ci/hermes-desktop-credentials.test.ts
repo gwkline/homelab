@@ -11,6 +11,11 @@ const trial = "deploy/hermes/trial/desktop";
 const namespace = "hermes-desktop";
 const storeName = "onepassword-hermes-desktop";
 const apiVersion = "external-secrets.io/v1";
+const bootstrapSecretRef = {
+  key: "token",
+  name: "onepassword-hermes-desktop-service-account",
+  namespace: "external-secrets",
+};
 
 const read = (file: string) => readFileSync(path.join(root, file), "utf-8");
 
@@ -29,6 +34,8 @@ const inventory = () => {
     throw new Error("Missing planned Hermes desktop credentials inventory");
   }
   const rows = section.split("\n").filter((line) => line.startsWith("| `"));
+  const bootstrapRow = `| \`${bootstrapSecretRef.name}\` | \`${bootstrapSecretRef.namespace}\` | \`${bootstrapSecretRef.key}\` |`;
+  expect(rows.filter((row) => row.startsWith(bootstrapRow))).toHaveLength(1);
   const entries = new Map<
     string,
     {
@@ -37,6 +44,9 @@ const inventory = () => {
     }[]
   >();
   for (const row of rows) {
+    if (row.startsWith(bootstrapRow)) {
+      continue;
+    }
     const match =
       /^\| `(?<name>[a-z0-9-]+)` \| `hermes-desktop` \| `(?<secretKey>[A-Za-z0-9_]+)` \| `(?<pointer>[a-z0-9-]+\/[A-Za-z0-9_]+)` \|/u.exec(
         row
@@ -66,11 +76,7 @@ it("allows only the isolated vault and inventory-backed references, not literal 
         provider: {
           onepasswordSDK: {
             auth: {
-              serviceAccountSecretRef: {
-                key: "token",
-                name: "onepassword-hermes-desktop-service-account",
-                namespace: "external-secrets",
-              },
+              serviceAccountSecretRef: bootstrapSecretRef,
             },
             vault: namespace,
           },
