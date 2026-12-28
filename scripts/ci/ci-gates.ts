@@ -45,6 +45,7 @@ const jobSchema = Schema.Struct({
 });
 const jobsSchema = Schema.Record(Schema.String, jobSchema);
 const workflowSchema = Schema.Struct({
+  concurrency: mutableOptional(Schema.Unknown),
   jobs: Schema.optional(jobsSchema),
   on: Schema.optional(Schema.Unknown),
   "run-name": Schema.optional(Schema.String),
@@ -835,6 +836,10 @@ const publishReleaseProblems = (publish: Job | undefined) => {
 
 const releaseEventCondition =
   "github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success' && contains(fromJSON('[\"push\",\"workflow_dispatch\",\"schedule\"]'), github.event.workflow_run.event)";
+const releaseConcurrency = {
+  group: `\${{ ${releaseEventCondition} && 'release-main' || format('release-ignored-{0}', github.run_id) }}`,
+  queue: "max",
+};
 const releaseTriggerProblems = (workflow: Workflow) => {
   const problems = [];
   if (
@@ -852,6 +857,11 @@ const releaseTriggerProblems = (workflow: Workflow) => {
   }
   if (workflow.jobs?.changes?.if !== releaseEventCondition) {
     problems.push("release scope must run only after successful main CI");
+  }
+  if (!isDeepStrictEqual(workflow.concurrency, releaseConcurrency)) {
+    problems.push(
+      "release must queue eligible main CI without interference from ignored runs"
+    );
   }
   return problems;
 };
@@ -1954,6 +1964,14 @@ const checkWorkflowFixtures = (
     [
       (copy) => (jobOf(copy, "changes").if = "always()"),
       "release scope must run only after successful main CI",
+    ],
+    [
+      (copy) => (copy.concurrency = { group: releaseConcurrency.group }),
+      "release must queue eligible main CI",
+    ],
+    [
+      (copy) => (copy.concurrency = { group: "release-main", queue: "max" }),
+      "release must queue eligible main CI",
     ],
   ];
   for (const [change, expected] of stageChanges) {
