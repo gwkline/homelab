@@ -270,7 +270,9 @@ k3s writes compressed snapshots every six hours and keeps eight scheduled snapsh
 
 ### Rehearse a B2 restore in a VM
 
-Use a disposable VM isolated from the live cluster and production services, allowing B2 access for the download. With k3s stopped, use the same k3s version, copy only the `etcd-s3-*` settings from `05-server.yaml` into the VM's k3s config, and provision the same root-only `20-etcd-s3.yaml` drop-in. Provide the original k3s server token via a root-only token file referenced in k3s config. Do not carry over live join or network settings. Set `snapshot_name` to the exact B2 filename from the snapshot list (not the `s3://` URL or prefix):
+Use a disposable VM isolated from the live cluster and production services, allowing B2 access for the download. With k3s stopped, use the same k3s version, copy the `etcd-s3-*` settings and `secrets-encryption: true` from `05-server.yaml` into the VM's k3s config, and provision the same root-only `20-etcd-s3.yaml` drop-in. Do not carry over live join or network settings.
+
+Place the original k3s server token at `/var/lib/rancher/k3s/server/token` (root-owned, mode `0600`), or set `token` in a root-only `0600` k3s config drop-in. Set `snapshot_name` to the exact B2 filename from the snapshot list (not the `s3://` URL or prefix):
 
 ```sh
 snapshot_name='replace-with-the-B2-snapshot-filename'
