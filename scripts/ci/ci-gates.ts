@@ -1005,7 +1005,7 @@ const imageJobProblems = (image: Job | undefined) => {
 
 const imageCacheRef = `type=registry,ref=\${{ env.IMAGE }}:buildcache`;
 const imageDockerfile = `\${{ matrix.image.dir }}/Dockerfile`;
-const digestOutput = `type=image,name=\${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true`;
+const digestOutput = `type=image,name=\${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,compression=gzip,compression-level=1`;
 
 const imageBuildProblems = (steps: readonly Step[]) => {
   const builds = actionSteps(steps, "docker/build-push-action");
