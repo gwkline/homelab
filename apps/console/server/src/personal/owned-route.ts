@@ -55,7 +55,10 @@ const settings = Config.all({
 type Request = HttpServerRequest.HttpServerRequest;
 
 const hasStoreDirectory = (file: string) =>
-  Effect.tryPromise(() => stat(path.dirname(file))).pipe(
+  Effect.tryPromise({
+    catch: () => "unavailable" as const,
+    try: () => stat(path.dirname(file)),
+  }).pipe(
     Effect.match({
       onFailure: () => false,
       onSuccess: (parent) => parent.isDirectory(),
