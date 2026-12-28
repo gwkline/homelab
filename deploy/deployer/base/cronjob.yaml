@@ -29,7 +29,7 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: deployer
-              image: ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7
+              image: ghcr.io/gwkline/homelab/ops@sha256:ec03429c6e77fd9ee1233f85e28438d9c0bedf8bd0bdf554e716a850265e89ea
               command: ["/usr/local/lib/deployer/deploy"]
               resources:
                 requests: { cpu: 50m, memory: 64Mi }
