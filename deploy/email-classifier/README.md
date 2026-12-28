@@ -33,6 +33,39 @@ kubectl --kubeconfig "$KC" delete pod -n email-agent email-classifier-populate
 
 The CLI waits for the pod, builds the CPU-only venv on the PVC, streams the archive through kubectl, and verifies that joblib can load the model. The deployment's wait loop notices the model within ~10s and starts serving.
 
+## Side-by-side venv upgrade (rollback-safe)
+
+Merging this tooling does not upgrade the live worker. Run this separately from the checkout on the operator machine. Ensure the existing `email-classifier-populate` ConfigMap has the patched requirements, the state volume has room for both venvs, and the node can accommodate a second worker during the canary. Run one upgrade at a time.
+
+Use an existing, trusted held-out prediction file from the private evaluation data. Each JSONL row needs `from`, `subject`, `snippet` and the expected `label`; an optional `probabilities` object holds expected probabilities for all labels. Keep the file out of git and CI. The canary loads the same artifacts offline, bypasses the GPU gateway, and prints only aggregate results. Label changes fail the comparison, as does probability drift above 0.01 by default. Use `--require-neural` when neural serving is expected so a classical fallback cannot pass.
+
+```sh
+KC="$HOME/kubeconfig-homelab"
+CLI=deploy/email-classifier/src/upgrade-venv-main.ts
+GOLDEN="$HOME/path/to/private/golden-predictions.jsonl"
+VENV=venv-transformers-525
+BACKUP=venv-before-transformers-525
+
+kubectl --kubeconfig "$KC" apply -f deploy/email-classifier/populate/upgrade-venv.yaml
+KUBECONFIG="$KC" node "$CLI" build --venv "$VENV"
+KUBECONFIG="$KC" node "$CLI" compare --venv "$VENV" --golden "$GOLDEN" --require-neural
+```
+
+Stop on any build or comparison failure. A failed build can leave a partial directory; use an unused name when retrying. After a passing report, schedule the switch and restart. Record the printed previous venv: on the first switch it is the backup name, and on subsequent switches it is the prior symlink target. Do not delete it.
+
+```sh
+KUBECONFIG="$KC" node "$CLI" promote --venv "$VENV" --backup-name "$BACKUP" --restart
+
+# Only if reverting: set PREVIOUS to the previous venv directory name printed by promote.
+PREVIOUS="$BACKUP"
+KUBECONFIG="$KC" node "$CLI" rollback --venv "$PREVIOUS" --restart
+
+# After verifying the rollout or rollback:
+kubectl --kubeconfig "$KC" delete pod -n email-agent email-classifier-venv-upgrade
+```
+
+With `--restart`, the CLI waits for rollout status; verify the running worker's version and readiness afterward. Without `--restart`, the link changes immediately, but the CLI does not restart the worker. Verify the GPU host runtime separately when it is back online, and check the Dependabot alert rescan separately. A green source check or canary does not mean production is patched.
+
 ## Tests
 
 Run `npx vitest run deploy/email-classifier` with a Python venv on `PATH` and `pip install -r deploy/email-classifier/requirements-test.txt` applied to that venv. The gateway tests stub the worker and GPU peer; the worker contract test exercises FastAPI with fake models.
