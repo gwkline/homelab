@@ -37,6 +37,7 @@ export const slowFiles = [
   { file: "tools/t3code/tests/docker-port-client.test.ts", shard: 1 },
   { file: "deploy/email-classifier/src/gpu-proxy.test.ts", shard: 2 },
   { file: "deploy/email-classifier/src/worker.test.ts", shard: 2 },
+  { file: "deploy/email-classifier/src/upgrade-venv.test.ts", shard: 2 },
 ];
 
 // Vitest orders uncached files by project name, which starts whichever slow

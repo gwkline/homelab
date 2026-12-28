@@ -10,6 +10,7 @@ import { SlowFirstSequencer, slowFiles } from "./vitest-sequencer.ts";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const classifierTests = [
   "deploy/email-classifier/src/gpu-proxy.test.ts",
+  "deploy/email-classifier/src/upgrade-venv.test.ts",
   "deploy/email-classifier/src/worker.test.ts",
 ];
 const binarySmokeTests = [
