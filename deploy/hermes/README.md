@@ -4,6 +4,8 @@ The hermes agent gateway: a single-replica StatefulSet in `agents` whose entrypo
 
 On a fresh PVC the pod idles until `hermes setup --portal` has run ([docs/rebuild-runbook.md](../../docs/rebuild-runbook.md) 3.10).
 
+The [desktop deployment plan](../../docs/hermes-desktop-plan.md) covers prerequisites for the proposed two-profile deployment on dedicated storage.
+
 ## Prerequisites
 
 - `github-token` in `agents` (1Password `github-readonly`, via `deploy/github-tokens`).
