@@ -135,9 +135,15 @@ const operationalRules = `groups:
           summary: "{{ $labels.node }} root filesystem is at least 90% used or has less than 18 GB available"
       - alert: NodeRootFilesystemMetricsDown
         expr: >-
-          (${exporterUp} == 0)
-          or absent(${exporterUp})
-          or ((${exporterUp} == 1) unless on (node) (${rootAvailable} and ${rootSize}))
+          max by (node) (
+            (${exporterUp} == 0)
+            or absent(${exporterUp})
+            or ((${exporterUp} == 1) unless on (node) (${rootAvailable} and ${rootSize}))
+            or (
+              (kube_node_info{job="kube-state-metrics"} and on () (up{job="kube-state-metrics"} == 1))
+              unless on (node) (${exporterUp} == 1)
+            )
+          )
         for: 15m
         annotations:
           summary: "VictoriaMetrics cannot read the node root filesystem metrics{{ if $labels.node }} for {{ $labels.node }}{{ end }}"
