@@ -77,6 +77,27 @@ it.live(
       expect(
         scopeForPaths(["scripts/ci/knowledge-pg.ts"]).knowledgePostgres
       ).toBe(true);
+      for (const input of [
+        "apps/knowledge/tests/postgres/Dockerfile",
+        "packages/domain/src/index.ts",
+        "packages/pg/src/index.ts",
+        "packages/process/src/index.ts",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml",
+        ".npmrc",
+        ".github/workflows/ci.yaml",
+        "scripts/ci/install-bun.sh",
+        "scripts/ci/knowledge-pg.ts",
+      ]) {
+        const scope = scopeForPaths([input]);
+        expect(scope.knowledgePostgres, input).toBe(true);
+        expect(
+          scope.workspaces === "all" ||
+            scope.workspaces.includes("apps/knowledge"),
+          input
+        ).toBe(true);
+      }
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       expect(unknown.workspaces).toBe("all");
       for (const base of [
