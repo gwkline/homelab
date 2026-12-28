@@ -20,9 +20,13 @@ const serviceReason = (survives: boolean, onlyOnTarget: boolean) => {
     return "A ready backend is already running on another reachable machine.";
   }
   return onlyOnTarget
-    ? "All observed backends are on this machine. Expect an interruption."
+    ? "All observed ready backends are on this machine. Expect an interruption."
     : "No surviving backend could be verified from the service and placement observations.";
 };
+
+const serving = (endpoint: Endpoint) =>
+  endpoint.conditions?.ready === true &&
+  endpoint.conditions.terminating !== true;
 
 export const assessService = <T extends PlacedPod>(
   endpoints: readonly Endpoint[],
@@ -55,18 +59,14 @@ export const assessService = <T extends PlacedPod>(
   ) {
     return;
   }
-  const survives = endpoints.some((endpoint) => {
+  const readyEndpoints = endpoints.filter(serving);
+  const survives = readyEndpoints.some((endpoint) => {
     const entry = target(endpoint);
-    return (
-      endpoint.conditions?.ready === true &&
-      endpoint.conditions.terminating !== true &&
-      entry !== undefined &&
-      canKeepRunning(entry)
-    );
+    return entry !== undefined && canKeepRunning(entry);
   });
   const onlyOnTarget =
-    endpoints.length > 0 &&
-    endpoints.every(
+    readyEndpoints.length > 0 &&
+    readyEndpoints.every(
       (endpoint) =>
         (endpoint.nodeName ?? target(endpoint)?.pod.spec.nodeName) === node
     );

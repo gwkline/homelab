@@ -38,3 +38,34 @@ it("keeps route dependencies without claiming backend readiness after compound l
     reason: "This route depends on mirror (demo).",
   });
 });
+
+it("warns of a service and route interruption when only the selected host has a ready backend", () => {
+  const projection = projectFleetSnapshot(
+    {
+      ...routedFleet,
+      endpointSlices: routedFleet.endpointSlices.map((slice) => ({
+        ...slice,
+        endpoints: slice.endpoints.map((endpoint) =>
+          endpoint.nodeName === "agent-2"
+            ? { ...endpoint, conditions: { ready: false } }
+            : endpoint
+        ),
+      })),
+    },
+    undefined,
+    now
+  );
+  const impact = projection.hosts.find(
+    ({ id }) => id === "agent-1"
+  )?.offlineImpact;
+  expect(impact?.singleHostOrPinnedOutages).toContainEqual({
+    kind: "service",
+    name: "mirror (demo)",
+    reason: expect.stringContaining("Expect an interruption"),
+  });
+  expect(impact?.dependentRoutes).toContainEqual({
+    kind: "route",
+    name: "mirror-route (demo)",
+    reason: expect.stringContaining("Expect an interruption"),
+  });
+});
