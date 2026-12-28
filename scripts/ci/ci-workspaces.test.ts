@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -592,4 +592,220 @@ it.live("every narrow fixture suite input starts the TypeScript job", () =>
     );
     expect(selectFixtureSuites(["scripts/ci/vitest-sequencer.ts"])).toBe("all");
   }).pipe(Effect.provide(NodeServices.layer))
+);
+
+const lockfile = (workspaces: Record<string, object>, packages: object) =>
+  `${JSON.stringify({ lockfileVersion: 2, packages, workspaces }, null, 2).replace(/\}\n\}$/u, "},\n}")}\n`;
+const link = (name: string) => [`@homelab/${name}@workspace:packages/${name}`];
+const yaml = ["yaml@2.9.1"];
+const tsconfig = (names: string[], extra = {}) =>
+  JSON.stringify({
+    ...extra,
+    files: [],
+    references: names.map((name) => ({ path: `packages/${name}` })),
+  });
+const vitestConfig = (names: string[], isolate = false) =>
+  [
+    "export default {",
+    `  isolate: ${isolate},`,
+    "  projects: [",
+    ...names.map((name) => `    "packages/${name}",`),
+    "  ],",
+    "};",
+    "",
+  ].join("\n");
+const manifest = (name: string, dependencies = {}) =>
+  JSON.stringify({ dependencies, name: `@homelab/${name}` });
+
+const baseFiles = {
+  "bun.lock": lockfile(
+    {
+      "": {},
+      "packages/a": { name: "@homelab/a" },
+      "packages/b": {
+        dependencies: { yaml: "2.9.1" },
+        name: "@homelab/b",
+      },
+    },
+    { "@homelab/a": link("a"), "@homelab/b": link("b"), yaml }
+  ),
+  "packages/a/package.json": manifest("a"),
+  "packages/b/package.json": manifest("b", { yaml: "2.9.1" }),
+  "tsconfig.check.json": tsconfig(["a", "b"]),
+  "vitest.config.ts": vitestConfig(["a", "b"]),
+};
+const addedDependency = {
+  "bun.lock": lockfile(
+    {
+      "": {},
+      "packages/a": {
+        dependencies: { yaml: "2.9.1" },
+        name: "@homelab/a",
+      },
+      "packages/b": {
+        dependencies: { yaml: "2.9.1" },
+        name: "@homelab/b",
+      },
+    },
+    { "@homelab/a": link("a"), "@homelab/b": link("b"), yaml }
+  ),
+  "packages/a/package.json": manifest("a", { yaml: "2.9.1" }),
+};
+const newPackage = {
+  "bun.lock": lockfile(
+    {
+      "": {},
+      "packages/a": { name: "@homelab/a" },
+      "packages/b": {
+        dependencies: { yaml: "2.9.1" },
+        name: "@homelab/b",
+      },
+      "packages/c": { name: "@homelab/c" },
+    },
+    {
+      "@homelab/a": link("a"),
+      "@homelab/b": link("b"),
+      "@homelab/c": link("c"),
+      yaml,
+    }
+  ),
+  "packages/c/package.json": manifest("c"),
+  "tsconfig.check.json": tsconfig(["a", "b", "c"]),
+  "vitest.config.ts": vitestConfig(["a", "b", "c"]),
+};
+
+// The `changes` sparse checkout, as the workflow declares it.
+const changesSparseCheckout = () => {
+  const workflow = readFileSync(
+    path.join(repo, ".github/workflows/ci.yaml"),
+    "utf-8"
+  );
+  const block = workflow.match(/sparse-checkout: \|\n(?<paths>(?: {12}.*\n)+)/u)
+    ?.groups?.paths;
+  assert.ok(block, "changes sparse checkout not found");
+  return block
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+};
+
+it.live.each([
+  ["a workspace dependency", addedDependency, ["packages/a"]],
+  ["a new package", newPackage, ["packages/c"]],
+  [
+    "a new package without tests",
+    { ...newPackage, "vitest.config.ts": baseFiles["vitest.config.ts"] },
+    ["packages/c"],
+  ],
+  [
+    "a changed resolution",
+    {
+      ...addedDependency,
+      "bun.lock": addedDependency["bun.lock"].replace(
+        "yaml@2.9.1",
+        "yaml@2.9.2"
+      ),
+    },
+    "all",
+  ],
+  [
+    "a new package and another tsconfig edit",
+    {
+      ...newPackage,
+      "tsconfig.check.json": tsconfig(["a", "b", "c"], { strict: false }),
+    },
+    "all",
+  ],
+  [
+    "a new package and another Vitest edit",
+    { ...newPackage, "vitest.config.ts": vitestConfig(["a", "b", "c"], true) },
+    "all",
+  ],
+  [
+    "a project added without a new package",
+    {
+      ...addedDependency,
+      "vitest.config.ts": vitestConfig(["a", "b", "a"]),
+    },
+    "all",
+  ],
+] as const)(
+  "changes, unit-tests and validate agree on the scope of %s",
+  ([, change, expected]) =>
+    Effect.gen(function* verify() {
+      const temp = mkdtempSync(path.join(tmpdir(), "ci-workspaces-parity-"));
+      onTestFinished(() => rmSync(temp, { force: true, recursive: true }));
+      const origin = path.join(temp, "origin");
+      mkdirSync(origin);
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", args, {
+          cwd,
+          encoding: "utf-8",
+          env: {
+            ...process.env,
+            GIT_AUTHOR_EMAIL: "ci@example.com",
+            GIT_AUTHOR_NAME: "ci",
+            GIT_COMMITTER_EMAIL: "ci@example.com",
+            GIT_COMMITTER_NAME: "ci",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+          },
+        }).trim();
+      const commit = (files: Record<string, string>) => {
+        for (const [file, text] of Object.entries(files)) {
+          mkdirSync(path.dirname(path.join(origin, file)), { recursive: true });
+          writeFileSync(path.join(origin, file), text);
+        }
+        git(origin, "add", ...Object.keys(files));
+        git(origin, "commit", "-qm", "change");
+        return git(origin, "rev-parse", "HEAD");
+      };
+      git(origin, "init", "-q");
+      git(origin, "config", "uploadpack.allowFilter", "true");
+      const base = commit(baseFiles);
+      commit(change);
+      const clone = (name: string, ...args: string[]) => {
+        const dir = path.join(temp, name);
+        git(temp, "clone", "-q", ...args, `file://${origin}`, dir);
+        return dir;
+      };
+      const changes = clone("changes", "--filter=blob:none", "--no-checkout");
+      git(
+        changes,
+        "sparse-checkout",
+        "set",
+        "--no-cone",
+        ...changesSparseCheckout()
+      );
+      git(changes, "checkout", "-q");
+      const checkouts = [
+        changes,
+        // unit-tests on a PR, and validate with full history.
+        clone("unit-tests", "--depth=2"),
+        clone("validate"),
+      ];
+      const scopes = checkouts.map((cwd) => {
+        const output = `${cwd}.output`;
+        writeFileSync(output, "");
+        return runWorkspaceGate(cwd, "scope", {
+          cwd,
+          env: {
+            GITHUB_EVENT_NAME: "pull_request",
+            GITHUB_OUTPUT: output,
+            PR_BASE: base,
+          },
+        }).pipe(Effect.map(() => readFileSync(output, "utf-8")));
+      });
+      const outputs = yield* Effect.all(scopes);
+      expect(outputs[1]).toBe(outputs[0]);
+      expect(outputs[2]).toBe(outputs[0]);
+      const selection = outputs[0]?.match(/^workspaces=(?<value>.*)$/mu)?.groups
+        ?.value;
+      expect(selection).toBe(
+        expected === "all" ? "all" : `["${expected.join('","')}"]`
+      );
+      expect(outputs[0]).toContain(
+        `unit_tests_shard_2=${expected === "all"}\n`
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  { timeout: 30_000 }
 );

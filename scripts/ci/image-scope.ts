@@ -17,7 +17,7 @@ type Manifest = Record<string, unknown> & {
   scripts?: Record<string, string>;
   workspaces?: unknown;
 };
-type Lock = Record<string, unknown> & {
+export type Lock = Record<string, unknown> & {
   lockfileVersion?: number;
   packages?: Record<string, unknown>;
   workspaces?: Record<string, { name?: string } | undefined>;
@@ -136,7 +136,7 @@ const withoutLinks = (lock: Lock, paths: string[]) => {
 
 // Only workspace records and their links can be attributed to one image. Other
 // resolutions live in `packages` and stay shared inputs, as does the root record.
-const changedLockWorkspaces = (before: Lock, after: Lock) => {
+export const changedLockWorkspaces = (before: Lock, after: Lock) => {
   const {
     workspaces: oldWorkspaces,
     packages: _oldPackages,
