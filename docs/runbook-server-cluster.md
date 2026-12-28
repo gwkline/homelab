@@ -167,7 +167,7 @@ After any join, never restore the old SQLite copy, replay `--cluster-init`, or r
 2. Schedule downtime. Stop `k3s`; take a consistent, protected off-host copy of `/var/lib/rancher/k3s/server` (including SQLite, the token and encryption state), `/etc/rancher/k3s`, and the k3s systemd unit and environment. Back up workload volumes separately. Verify the copy before restarting. If conversion fails before any servers join, stop k3s and restore the complete pre-migration data and configuration, including the old unit without `--cluster-init`. Restoring it later would discard post-backup changes.
 3. On the existing server run `K3S_API_VIP=<api-vip> ./bootstrap/bootstrap.sh server`. The installer's `--cluster-init` restarts k3s and converts existing SQLite data to embedded etcd in place. Verify the API and existing objects before proceeding, and create an on-demand snapshot with `sudo k3s etcd-snapshot save --name pre-ha-join`.
 4. Run the [preflight](#gate-the-one-to-three-transition), then join servers 2 and 3 one at a time in the same attended window using the first server's LAN IP, set up Keepalived on all three, then join the worker through the VIP. If the worker is already enrolled, re-run its bootstrap against the VIP without deleting its node or data. Test failover before switching operator kubeconfigs.
-5. Apply [CoreDNS HA](#apply-coredns-ha) and run [HA verification](#verify-ha). The scheduled compressed etcd snapshots are written locally four times a day, retaining eight scheduled snapshots per server. Keep verified off-host copies with the corresponding server token; snapshots do not protect local PVC data.
+5. Apply [CoreDNS HA](#apply-coredns-ha) and run [HA verification](#verify-ha). Enable [off-site etcd snapshots](#off-site-etcd-snapshots) separately; snapshots do not protect local PVC data.
 
 ### Apply CoreDNS HA
 
@@ -246,6 +246,39 @@ Rotate the key later with the last three commands. The key is in `/var/lib/ranch
 
 API audit events go to `/var/lib/rancher/k3s/server/logs/audit.log`, rotated at 100 MB, keeping 10 files or 30 days. `bootstrap/audit-policy.yaml` logs metadata for every request and full bodies for RBAC writes. It never logs Secret or ConfigMap bodies.
 
+## Off-site etcd snapshots
+
+k3s writes compressed snapshots every six hours and keeps eight scheduled snapshots per server locally. B2 upload is opt-in. It shares the [private PostgreSQL PITR bucket](runbook-postgres-pitr.md#before-enabling) under the `etcd-snapshots/` prefix, with retention of 28 scheduled snapshots across the cluster, not per server. Keep a protected off-host copy of the corresponding k3s server token; a snapshot alone cannot restore onto a new host.
+
+1. Confirm embedded etcd and secrets encryption are enabled. Provision the bucket-scoped `pg-backup-b2` key in 1Password if not already present; it needs to list, read, write and delete objects.
+2. On each control-plane node, one at a time, install the updated non-secret drop-in from the repository root:
+
+   ```sh
+   sudo install -o root -g root -m 0600 bootstrap/k3s-server-config.yaml /etc/rancher/k3s/config.yaml.d/05-server.yaml
+   ```
+
+   Create `/etc/rancher/k3s/config.yaml.d/20-etcd-s3.yaml` as root-owned and run `sudo chmod 0600 /etc/rancher/k3s/config.yaml.d/20-etcd-s3.yaml` before entering values in a protected editor. Set `etcd-s3: true`, `etcd-s3-access-key` to `keyID`, and `etcd-s3-secret-key` to `appKey`. Keep the file off agents and out of Git, and do not put keys in shell commands.
+
+3. Run `sudo systemctl restart k3s` and wait for the node to be Ready and [etcd healthy](#verify-ha) before moving to the next server. On each server, verify a manual upload:
+
+   ```sh
+   sudo k3s etcd-snapshot save --name manual-b2-check
+   sudo k3s etcd-snapshot ls
+   ```
+
+   Look for the `s3://` entry for the manual snapshot, not just the local entry. After the next six-hour schedule, verify a scheduled snapshot from each server appears in the same prefix.
+
+### Rehearse a B2 restore in a VM
+
+Use a disposable VM isolated from the live cluster and production services, allowing B2 access for the download. With k3s stopped, use the same k3s version, copy only the `etcd-s3-*` settings from `05-server.yaml` into the VM's k3s config, and provision the same root-only `20-etcd-s3.yaml` drop-in. Provide the original k3s server token via a root-only token file referenced in k3s config. Do not carry over live join or network settings. Set `snapshot_name` to the exact B2 filename from the snapshot list (not the `s3://` URL or prefix):
+
+```sh
+snapshot_name='replace-with-the-B2-snapshot-filename'
+sudo k3s server --cluster-reset --etcd-s3 --cluster-reset-restore-path="$snapshot_name"
+```
+
+Wait for the reset to succeed. Remove the VM's credential drop-in before starting k3s normally without reset flags, so the drill cannot upload to or prune the production prefix. Verify API readiness and representative restored objects without exposing Secret values. Record the snapshot time, elapsed time and result in the [drill log](rebuild-runbook.md#5-drill-log), then destroy the VM.
+
 ## When a node dies
 
 - **Agent node:** reinstall Ubuntu (step 2), then `./bootstrap/bootstrap.sh agent <api-vip>` with the same token.
@@ -263,7 +296,7 @@ sudo k3s server --cluster-reset
 sudo systemctl start k3s
 ```
 
-This reconstitutes membership around the surviving datastore. If that data is unusable, use `sudo k3s server --cluster-reset --cluster-reset-restore-path=<snapshot-path>` instead, with the matching server token in k3s configuration (or a protected token file) before invoking restore; recovery loses writes after the snapshot. Wait for the reset command to exit successfully before starting the unit normally, without reset flags. Confirm readiness and one healthy etcd member, then move aside the stale `/var/lib/rancher/k3s/server/db` on each fenced peer while stopped and join them one at a time. See the [k3s snapshot restore procedure](https://docs.k3s.io/cli/etcd-snapshot#restoring-snapshots) before making changes.
+This reconstitutes membership around the surviving datastore. If that data is unusable, use `sudo k3s server --cluster-reset --etcd-s3=false --cluster-reset-restore-path="$snapshot_path"` instead, setting `snapshot_path` to the absolute path of the local snapshot and providing the matching server token in k3s configuration (or via a protected token file) before invoking restore. Recovery loses writes after the snapshot. Wait for the reset command to exit successfully before starting the unit normally, without reset flags. Confirm readiness and one healthy etcd member, then move aside the stale `/var/lib/rancher/k3s/server/db` on each fenced peer while stopped and join them one at a time. See the [k3s snapshot restore procedure](https://docs.k3s.io/cli/etcd-snapshot#restoring-snapshots) before making changes.
 
 ### Measure failover on an existing cluster
 
