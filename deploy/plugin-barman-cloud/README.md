@@ -2,9 +2,10 @@
 
 The base vendors [plugin-barman-cloud v0.16.0](https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml), formatted with `oxfmt` and without the generated Secret that held only the public sidecar image reference. Kustomize pins the operator and injected sidecar images by digest. The upstream Issuer and two Certificates provide mTLS for the CNPG operator's plugin connection.
 
-Install after [CloudNativePG](../cnpg/README.md) and [cert-manager](../cert-manager/README.md) are ready. From the repo root with the named homelab kubeconfig (or the intended rebuild cluster's kubeconfig):
+Install after [CloudNativePG](../cnpg/README.md) and [cert-manager](../cert-manager/README.md) are ready. Run from the repo root. For a rebuild, replace the kubeconfig path with the intended rebuild cluster's kubeconfig.
 
 ```sh
+export KUBECONFIG="$HOME/kubeconfig-homelab"
 kubectl apply -k deploy/operator-policies/base
 kubectl apply --server-side -k deploy/plugin-barman-cloud/base
 kubectl wait --for=condition=Established crd/objectstores.barmancloud.cnpg.io --timeout=180s
