@@ -1886,17 +1886,19 @@ const checkWorkflowFixtures = (
     uncheckedQualityFailure,
     "check must run lint, format and both retrieval evals and fail on any error",
   ]);
-  fixtures.push(...optionalScopeFixtures(workflow));
   const fullSmokeInstall = structuredClone(workflow);
   stepOf(
     fullSmokeInstall,
     "photos-runtime-smoke",
     (step) => step.run === installFor("photos-runtime-smoke")
   ).run = frozenInstall;
-  fixtures.push([
-    fullSmokeInstall,
-    "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
-  ]);
+  fixtures.push(
+    [
+      fullSmokeInstall,
+      "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
+    ],
+    ...optionalScopeFixtures(workflow)
+  );
   const missingPhotosRunner = structuredClone(workflow);
   stepOf(
     missingPhotosRunner,
