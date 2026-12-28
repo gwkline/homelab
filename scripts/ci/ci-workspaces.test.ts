@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 import { onTestFinished } from "vitest";
 
 import {
@@ -245,13 +245,15 @@ it.live("E2E scope retries changes since the last successful main push", () =>
       "HEAD",
     ]);
     assert.equal(calls.slice(2).length, allE2e.length);
-    assert.deepEqual(calls[4]?.slice(-6), [
+    assert.deepEqual(calls[4]?.slice(-8), [
       "tools/apps-iac",
       "deploy/*/base/**",
       "clusters/home",
       "package.json",
       "bun.lock",
       "bunfig.toml",
+      ":(exclude,glob)**/*.md",
+      ":(exclude,glob)deploy/*/tests/**",
     ]);
     for (const diff of calls.slice(2)) {
       assert.deepEqual(diff.slice(0, 7), [
@@ -336,6 +338,59 @@ it.live(
         assert.equal(failed.failure, lookupFailure);
       }
     })
+);
+
+class ExecFailed extends Data.TaggedError("ExecFailed")<{
+  readonly cause: unknown;
+}> {}
+
+it.live("E2E scope ignores Markdown and deploy tests", (t) =>
+  Effect.gen(function* verify() {
+    const cwd = mkdtempSync(path.join(tmpdir(), "ci-e2e-inputs-test-"));
+    t.onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, encoding: "utf-8" }).trim();
+    const commit = (...files: string[]) => {
+      for (const file of files) {
+        mkdirSync(path.join(cwd, path.dirname(file)), { recursive: true });
+        writeFileSync(path.join(cwd, file), `${file}\n`, { flag: "a" });
+      }
+      git("add", "-A");
+      git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "-qm",
+        "change"
+      );
+      return git("rev-parse", "HEAD");
+    };
+    const select = (base: string) =>
+      selectE2eChecks(
+        { GITHUB_EVENT_NAME: "pull_request", PR_BASE: base },
+        (command, args) =>
+          Effect.try({
+            catch: (cause) => new ExecFailed({ cause }),
+            try: () => execFileSync(command, args, { cwd, encoding: "utf-8" }),
+          })
+      );
+    git("init", "-q");
+    const start = commit("seed");
+    const ignored = commit(
+      "deploy/hermes/README.md",
+      "deploy/hermes/base/notes.md",
+      "deploy/hermes/tests/render.test.ts",
+      "deploy/deployer/tests/golden/deploy.json",
+      "clusters/home/README.md",
+      "apps/console/README.md",
+      "tools/apps-iac/README.md"
+    );
+    assert.deepEqual(yield* select(start), []);
+    commit("deploy/hermes/base/app.yaml", "deploy/hermes/README.md");
+    assert.deepEqual(yield* select(ignored), ["manifest_smoke", "apps_iac"]);
+  })
 );
 
 it.live(
