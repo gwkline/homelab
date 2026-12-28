@@ -464,9 +464,15 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       within(path, "packages") &&
       !knownPackages.some((pkg) => within(path, pkg));
 
-    const selectWorkspaces = (paths: readonly string[]) => {
+    const selectWorkspaces = (
+      paths: readonly string[],
+      knowledgePostgres: boolean
+    ) => {
       const directlyChanged = new Set<string>();
       const selected = new Set<string>();
+      if (knowledgePostgres) {
+        selected.add("apps/knowledge");
+      }
       for (const path of paths) {
         for (const node of [...workspaces, ...knownPackages]) {
           if (within(path, node)) {
@@ -518,7 +524,7 @@ export const loadWorkspaceScope = Effect.fnUntraced(
       }
       return {
         ...scope,
-        workspaces: selectWorkspaces(paths),
+        workspaces: selectWorkspaces(paths, scope.knowledgePostgres),
       };
     };
 

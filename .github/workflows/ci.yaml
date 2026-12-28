@@ -220,31 +220,18 @@ jobs:
         if: needs.changes.outputs.console != 'false'
         working-directory: apps/console
         run: npm run perf
-      - name: Knowledge suites against Postgres / Photos runtime smoke
-        if: needs.changes.outputs.knowledge_postgres != 'false' || needs.changes.outputs.photos_runtime != 'false'
+      - name: Wait for Postgres readiness
+        if: needs.changes.outputs.knowledge_postgres != 'false'
+        run: node scripts/ci/knowledge-pg.ts
+      - name: Run Knowledge suites against Postgres
+        if: needs.changes.outputs.knowledge_postgres != 'false'
         env:
-          KNOWLEDGE_POSTGRES_SCOPE: ${{ needs.changes.outputs.knowledge_postgres }}
-          PHOTOS_RUNTIME_SCOPE: ${{ needs.changes.outputs.photos_runtime }}
-        run: |
-          status=0
-          if [[ "$PHOTOS_RUNTIME_SCOPE" != false ]]; then
-            timeout 12m node deploy/photos/tests/runtime.ts > "$RUNNER_TEMP/photos-runtime.log" 2>&1 &
-            photos_pid=$!
-          fi
-          if [[ "$KNOWLEDGE_POSTGRES_SCOPE" != false ]]; then
-            echo "::group::Knowledge suites against Postgres"
-            node scripts/ci/knowledge-pg.ts &&
-              DATABASE_URL=postgresql://postgres:knowledge@localhost:5432/knowledge npm test -w apps/knowledge ||
-              status=$?
-            echo "::endgroup::"
-          fi
-          if [[ -n "${photos_pid:-}" ]]; then
-            wait "$photos_pid" || status=$?
-            echo "::group::Photos runtime smoke"
-            cat "$RUNNER_TEMP/photos-runtime.log"
-            echo "::endgroup::"
-          fi
-          exit "$status"
+          DATABASE_URL: postgresql://postgres:knowledge@localhost:5432/knowledge
+        run: npm run test:pg -w apps/knowledge
+      - name: Exercise Photos sharing in disposable containers
+        if: needs.changes.outputs.photos_runtime != 'false'
+        timeout-minutes: 12
+        run: node deploy/photos/tests/runtime.ts
 
   tests:
     runs-on: ubuntu-latest
