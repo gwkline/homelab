@@ -4,8 +4,8 @@ Every runtime credential, where it comes from, and who consumes it. No secret va
 
 ## Contract
 
-- One 1Password vault, **`homelab`**. The ESO service account can read only that vault; its token is the one hand-entered secret.
-- One store: `ClusterSecretStore` `onepassword` (1Password SDK provider, `deploy/github-tokens/base/secretstore.yaml`). It authenticates with Secret `external-secrets/onepassword-service-account` (key `token`); no other namespace holds that token. Its `spec.conditions` admits ExternalSecrets only from `agents`, `backup`, `database`, `sandbox`, `tailscale` and `work`.
+- The shared 1Password vault is **`homelab`**. Its ESO service account can read only that vault; its token is hand-entered. The isolated candidates below do not use that account.
+- The shared `ClusterSecretStore` is `onepassword` (1Password SDK provider, `deploy/github-tokens/base/secretstore.yaml`). It authenticates with Secret `external-secrets/onepassword-service-account` (key `token`); no other namespace holds that token. Its `spec.conditions` admits ExternalSecrets only from `agents`, `backup`, `database`, `sandbox`, `tailscale` and `work`.
 - 1Password item/field names equal the ExternalSecret `remoteRef.key` verbatim; Secret names are referenced literally by manifests. Never rename one side alone.
 - ExternalSecrets refresh hourly. File-mounted consumers pick up rotations automatically; env consumers need `kubectl rollout restart`.
 - Secrets are created by ESO or by server-side apply, so none carries a `kubectl.kubernetes.io/last-applied-configuration` annotation (which would hold a copy of the data).
@@ -23,6 +23,35 @@ The [inactive Photos credential manifests](../deploy/photos/credentials.yaml) ar
 | `photos-cache` (`users.acl`) | photos | `photos-cache` | Valkey ACL file with the default user's password hash corresponding to the server credential |
 | `photos-backup-b2` (`keyID`, `appKey`, `repository`) | photos | `photos-backup-b2` | Photos backup and restore drill; key scoped to the dedicated B2 bucket |
 | `photos-backup-restic` (`password`) | photos | `photos-backup-restic` | Photos backup and restore drill repository password |
+
+## Planned Hermes desktop credentials
+
+The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credentials.yaml) is excluded from the home deployment and deployer targets. Its `ClusterSecretStore/onepassword-hermes-desktop` admits only the dedicated `hermes-desktop` namespace. The shared `onepassword` store stays unchanged and cannot serve this namespace. The new store uses a read-only 1Password service account scoped only to the `hermes-desktop` vault, bootstrapped out of band in `external-secrets/onepassword-hermes-desktop-service-account` (key `token`). These are planned references, not evidence that items, a store, or Secrets exist.
+
+| Secret | Namespace | Secret key | 1Password item/field | Consumer / when to activate |
+| --- | --- | --- | --- | --- |
+| `hermes-default-openrouter` | `hermes-desktop` | `OPENROUTER_API_KEY` | `hermes-default-openrouter/OPENROUTER_API_KEY` | default only, if OpenRouter is enabled |
+| `hermes-default-anthropic` | `hermes-desktop` | `ANTHROPIC_API_KEY` | `hermes-default-anthropic/ANTHROPIC_API_KEY` | default only, if direct Anthropic API access is enabled |
+| `hermes-default-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-default-openai/OPENAI_API_KEY` | default only, if direct OpenAI API access is enabled |
+| `hermes-default-github` | `hermes-desktop` | `token` | `hermes-default-github/token` | default GitHub skills, only when needed; use minimum repo permissions |
+| `hermes-homelab-openrouter` | `hermes-desktop` | `OPENROUTER_API_KEY` | `hermes-homelab-openrouter/OPENROUTER_API_KEY` | homelab only, if OpenRouter is enabled |
+| `hermes-homelab-anthropic` | `hermes-desktop` | `ANTHROPIC_API_KEY` | `hermes-homelab-anthropic/ANTHROPIC_API_KEY` | homelab only, if direct Anthropic API access is enabled |
+| `hermes-homelab-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-homelab-openai/OPENAI_API_KEY` | homelab only, if direct OpenAI API access is enabled |
+| `hermes-homelab-github` | `hermes-desktop` | `token` | `hermes-homelab-github/token` | homelab GitHub skills, only when needed; use minimum repo permissions |
+| `hermes-webapp` | `hermes-desktop` | `HERMES_DASHBOARD_SESSION_TOKEN` | `hermes-webapp/HERMES_DASHBOARD_SESSION_TOKEN` | Gateway Webapp sign-in; shared endpoint, not a profile provider key |
+| `hermes-discord` | `hermes-desktop` | `DISCORD_BOT_TOKEN` | `hermes-discord/DISCORD_BOT_TOKEN` | One owner-selected profile only; a second bot needs a separate item, Secret, and token |
+| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_ID` | `hermes-photon/PHOTON_PROJECT_ID` | Only the profile owning the Spectrum sidecar, if confirmed by discovery |
+| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_SECRET` | `hermes-photon/PHOTON_PROJECT_SECRET` | Only the profile owning the Spectrum sidecar, if confirmed by discovery |
+| `hermes-console-api` | `hermes-desktop` | `token` | `hermes-console-api/token` | Optional private API bearer (`API_SERVER_KEY`); not the Webapp token |
+| `hermes-backup-nas` | `hermes-desktop` | `password` | `hermes-backup-nas/password` | Phase 3 backup and restore only; dedicated local restic repository |
+| `hermes-backup-offsite` | `hermes-desktop` | `keyID` | `hermes-backup-offsite/keyID` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
+| `hermes-backup-offsite` | `hermes-desktop` | `appKey` | `hermes-backup-offsite/appKey` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
+| `hermes-backup-offsite` | `hermes-desktop` | `repository` | `hermes-backup-offsite/repository` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
+| `hermes-backup-offsite` | `hermes-desktop` | `password` | `hermes-backup-offsite/password` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
+
+Do not activate an ExternalSecret for a disabled integration. Keep provider and GitHub credentials profile-scoped; never inject the complete bundle as gateway-wide environment variables. Before activation, complete the [operator inventory and verification](hermes-desktop-secrets.md).
+
+**Intentionally excluded:** Do not migrate raw macOS Keychain items or Keychain-bound refresh tokens, macOS app/Apple account credentials, iMessage or BlueBubbles tokens and pairing state, or credentials used only by AppleScript, Shortcuts, or other macOS-only skills. Leave their dependent skills disabled server-side and record them individually during the operator inventory. Do not copy Claude/Codex CLI keychains, browser sessions, or whole auth stores as Secrets. Reauthorize an approved portable integration headlessly, or leave it disabled.
 
 ## Synced from 1Password (ExternalSecret)
 

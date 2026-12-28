@@ -43,5 +43,7 @@ Budget root capacity for the pinned image and runtime/log overhead, state capaci
 
 ## Handoffs
 
+**Namespace:** Stage the candidate in its dedicated `hermes-desktop` namespace with a [namespace-restricted 1Password store](secrets-inventory.md#planned-hermes-desktop-credentials). The existing `agents/hermes` deployment and shared store remain unchanged until a reviewed cutover.
+
 - **Before the Phase 2 trial:** Gavin and Homelabby verify the NICs, phone path, disks and capacity, approve the disk and maintenance plan, and inventory both profiles' credential references and laptop-only exclusions. Gavin creates/approves vault items; together they verify Secret resolution without displaying values. Homelabby prepares the mount, reviews server-side dry-run output, and adopts existing resources where applicable rather than starting a duplicate gateway. Keep the current deployment and PVC intact until adoption is approved.
 - **Before the Phase 3 cutover:** Gavin approves the coordinated window and completes Webapp auth, headless OAuth consent and Discord setup. Homelabby migrates both profiles, repoints Photon and clients, moves crons without double-firing, enables backup and headroom monitoring, and proves reboot and restore in the window. Keep the laptop copy read-only for two weeks. Repo fixtures can cover the deployment, migration, and recovery tooling, not certify those live outcomes.
