@@ -178,6 +178,7 @@ It fails on any of these:
 - a `kubectl diff` error, or drift;
 - a node under pressure or off the pinned k3s version (`--phase nodes` runs only the node checks);
 - a live API endpoint not covered by a server address in the rendered NetworkPolicies;
+- NAS schedule or running Job deadline drift, or missing, stale, failed or unreadable independent restore evidence (see [NAS backup recovery](runbook-nas-backup-recovery.md));
 - a Deployment or StatefulSet not ready (except the two cases below);
 - policy-controller unavailable;
 - a secret store or ExternalSecret not Ready (the optional `knowledge-search-token` only warns);
@@ -232,7 +233,7 @@ Then `node tools/host-ops/src/rebuild-check-main.ts --phase manual` (the hermes 
 node tools/host-ops/src/recovery-drill-main.ts --from "$DRILL_START"   # prompts for the 1Password token unless OP_SERVICE_ACCOUNT_TOKEN is set
 ```
 
-Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → cert-manager and Barman Cloud → core set and knowledge → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → `rebuild-check` (`--phase cluster`), then prints per-stage times and total RTO. Any failed stage fails the drill. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
+Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → cert-manager and Barman Cloud → core set and knowledge → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → the core cluster smoke checks, then prints per-stage times and total RTO. Any failed stage fails the drill. NAS offsite schedules are not installed by the core rebuild; check them separately using the [NAS backup recovery runbook](runbook-nas-backup-recovery.md) before claiming NAS recovery. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
 
 ## 5. Drill log
 

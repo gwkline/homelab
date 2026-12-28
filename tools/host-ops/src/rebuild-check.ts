@@ -7,6 +7,7 @@ import { FileSystem } from "effect/FileSystem";
 import type { CliOutcome, HostOpsError } from "./errors.ts";
 import { hostOpsError } from "./errors.ts";
 import { HttpProbe } from "./http-probe.ts";
+import { evaluateNasBackupDrift } from "./nas-backup-drift.ts";
 import {
   extractHeadlampNodeIps,
   extractManifestDrift,
@@ -225,12 +226,16 @@ const checkManifestConformance = (rec: CheckRecorder, repoRoot: string) =>
     }
   });
 
-const checkOrphans = (rec: CheckRecorder, repoRoot: string) =>
+const checkOrphans = (
+  rec: CheckRecorder,
+  repoRoot: string,
+  nasRender: string | undefined
+) =>
   Effect.gen(function* checkOrphansProgram() {
     rec.line("== live objects not in the render ==");
     const fs = yield* FileSystem;
     const bases = ["clusters/home", ...EXTRA_BASES];
-    const renderParts: string[] = [];
+    const renderParts = nasRender === undefined ? [] : [nasRender];
     let incomplete = false;
 
     for (const base of bases) {
@@ -315,6 +320,33 @@ const checkOrphans = (rec: CheckRecorder, repoRoot: string) =>
     } else {
       rec.ok("no orphans");
     }
+  });
+
+const checkNasBackupDrift = (rec: CheckRecorder, repoRoot: string) =>
+  Effect.gen(function* checkNasBackupDriftProgram() {
+    rec.line("== NAS backup deadlines and restore evidence ==");
+    const rendered = yield* runKubectl(
+      ["kustomize", "deploy/nas-backup/base"],
+      repoRoot
+    );
+    const cronJobs = yield* runKubectl(
+      ["-n", "backup", "get", "cronjobs", "-o", "json"],
+      repoRoot
+    );
+    const jobs = yield* runKubectl(
+      ["-n", "backup", "get", "jobs", "-o", "json"],
+      repoRoot
+    );
+    const nowMs = yield* Clock.currentTimeMillis;
+    for (const finding of evaluateNasBackupDrift({
+      cronJobsJson: cronJobs.exitCode === 0 ? cronJobs.stdout : undefined,
+      jobsJson: jobs.exitCode === 0 ? jobs.stdout : undefined,
+      nowMs,
+      renderedYaml: rendered.exitCode === 0 ? rendered.stdout : undefined,
+    })) {
+      rec[finding.level](finding.message);
+    }
+    return rendered.exitCode === 0 ? rendered.stdout : undefined;
   });
 
 interface UnreadyWorkload {
@@ -717,7 +749,8 @@ const checkManual = (rec: CheckRecorder, repoRoot: string) =>
 
 export const runRebuildCheck = (
   phase: RebuildPhase,
-  repoRoot: string
+  repoRoot: string,
+  scope: "full" | "core" = "full"
 ): Effect.Effect<CliOutcome, HostOpsError, Process | HttpProbe | FileSystem> =>
   Effect.gen(function* runRebuildCheckProgram() {
     const kubeconfig = yield* Config.String("KUBECONFIG").pipe(
@@ -744,7 +777,16 @@ export const runRebuildCheck = (
       yield* checkNodes(rec, repoRoot);
       yield* checkNodeIp(rec, repoRoot);
       yield* checkManifestConformance(rec, repoRoot);
-      yield* checkOrphans(rec, repoRoot);
+      const nasRender =
+        scope === "full"
+          ? yield* checkNasBackupDrift(rec, repoRoot)
+          : undefined;
+      if (scope === "core") {
+        rec.warn(
+          "NAS backup and restore evidence not observed in core rebuild; see docs/runbook-nas-backup-recovery.md"
+        );
+      }
+      yield* checkOrphans(rec, repoRoot, nasRender);
       yield* checkWorkloadsAndOperators(rec, repoRoot);
       yield* checkTailscaleExposure(rec, repoRoot);
     }

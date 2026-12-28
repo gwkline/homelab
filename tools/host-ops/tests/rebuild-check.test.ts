@@ -4,7 +4,7 @@ import { NodeFileSystem } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import type { CommandResult, CommandSpec } from "@homelab/process/command";
 import { Process } from "@homelab/process/process";
-import { Effect, Layer } from "effect";
+import { Clock, Effect, Layer } from "effect";
 
 import { HttpProbe } from "../src/http-probe.ts";
 import {
@@ -17,6 +17,10 @@ import {
 } from "../src/rebuild-check-parse.ts";
 import { runRebuildCheck } from "../src/rebuild-check.ts";
 import { K3S_VERSION } from "../src/versions.ts";
+import {
+  healthyNasSchedules,
+  renderedNasSchedules,
+} from "./nas-backup-fixture.ts";
 
 describe("rebuild-check parsers", () => {
   it.effect("parses --phase flag", () =>
@@ -102,14 +106,54 @@ describe("rebuild-check parsers", () => {
   });
 });
 
+const nasKubectlResult = (
+  joined: string,
+  nowIso: string,
+  jobsReadable: boolean
+): CommandResult | null => {
+  switch (joined) {
+    case "kustomize deploy/nas-backup/base": {
+      return {
+        command: "kubectl",
+        exitCode: 0,
+        stderr: "",
+        stdout: renderedNasSchedules,
+      };
+    }
+    case "-n backup get cronjobs -o json": {
+      return {
+        command: "kubectl",
+        exitCode: 0,
+        stderr: "",
+        stdout: JSON.stringify({ items: healthyNasSchedules(nowIso) }),
+      };
+    }
+    case "-n backup get jobs -o json": {
+      return {
+        command: "kubectl",
+        exitCode: jobsReadable ? 0 : 1,
+        stderr: jobsReadable ? "" : "fixture private error",
+        stdout: jobsReadable ? '{"items":[]}' : "",
+      };
+    }
+    default: {
+      return joined.startsWith("kustomize")
+        ? { command: "kubectl", exitCode: 0, stderr: "", stdout: "" }
+        : null;
+    }
+  }
+};
+
 const checkCluster = (
   phase: "all" | "cluster" | "manual",
   workloads = "Deployment/agents/console 1 1|\n",
   hostnames = "node1",
-  externalSecrets = "ExternalSecret/agents/github-token True\n"
+  externalSecrets = "ExternalSecret/agents/github-token True\n",
+  nasJobsReadable = true
 ) =>
   Effect.gen(function* checkClusterProgram() {
     const nowIso = new Date().toISOString();
+    const nasNowIso = new Date(yield* Clock.currentTimeMillis).toISOString();
     const kubectlFake = Layer.succeed(Process)(
       Process.of({
         run: (spec: CommandSpec): Effect.Effect<CommandResult> => {
@@ -163,13 +207,9 @@ const checkCluster = (
               stdout: "",
             });
           }
-          if (joined.startsWith("kustomize")) {
-            return Effect.succeed({
-              command: "kubectl",
-              exitCode: 0,
-              stderr: "",
-              stdout: "",
-            });
+          const nas = nasKubectlResult(joined, nasNowIso, nasJobsReadable);
+          if (nas) {
+            return Effect.succeed(nas);
           }
           if (joined.startsWith("api-resources")) {
             return Effect.succeed({
@@ -287,7 +327,29 @@ describe("runRebuildCheck", () => {
 
       expect(outcome.exitCode).toBe(0);
       expect(outcome.stdout.at(-1)).toBe("ALL CHECKS PASS (all)");
+      expect(outcome.stdout.join("\n")).toContain(
+        "ok: backup/nas-restore-drill independent restore evidence: last successful drill"
+      );
     })
+  );
+
+  it.effect(
+    "reports unknown restore evidence if the Job read failed, without reporting kubectl stderr",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* checkCluster(
+          "cluster",
+          undefined,
+          undefined,
+          undefined,
+          false
+        );
+        const output = [...outcome.stdout, ...outcome.stderr].join("\n");
+        expect(outcome.exitCode).toBe(1);
+        expect(output).toContain("unknown (could not read live Jobs)");
+        expect(output).toContain("independent restore evidence: unknown");
+        expect(output).not.toContain("fixture private error");
+      })
   );
 
   const awaiting = [

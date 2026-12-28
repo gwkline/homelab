@@ -1,0 +1,123 @@
+# NAS backup deadline and restore recovery
+
+Gavin or Homelabby owns the live checks and any approved changes below. Run from the repository root, with the intended cluster context verified. From a laptop run `export KUBECONFIG="$HOME/kubeconfig-homelab"` in the operator shell first.
+
+**Do not run `kubectl apply -k deploy/nas-backup/base`. It renders 21 CronJobs, 19 of whose enabled schedules were absent from live at the audit, including unrelated PVC schedules. Do not enable those schedules as part of NAS recovery.**
+
+## Check the running seed and the saved snapshot separately
+
+```sh
+node tools/host-ops/src/rebuild-check-main.ts --phase cluster
+
+kubectl -n backup get jobs -o json |
+  jq '.items[] | select(.spec.template.metadata.labels.app == "nas-backup") | {
+    name: .metadata.name,
+    deadlineSeconds: .spec.activeDeadlineSeconds,
+    active: (.status.active // 0),
+    conditions: [.status.conditions[]? | select(.status == "True")
+      | {type, reason, lastTransitionTime}]
+  }'
+kubectl -n backup get pods -l app=nas-backup -o json |
+  jq '.items[] | {
+    job: .metadata.labels["batch.kubernetes.io/job-name"],
+    phase: .status.phase,
+    termination: [.status.containerStatuses[]? | .state.terminated
+      | select(. != null) | {reason, exitCode}]
+  }'
+```
+
+Inspect the seed Job and its Pods privately. A terminal `Failed=True` with `DeadlineExceeded` means the deadline ended the Job, not necessarily that no snapshot was saved. A failed Pod or retry count alone is not a terminal Job condition. Conversely, a green Job does not prove that you can restore the snapshot. Compare the run's time window to the NAS snapshot timestamps using `restic snapshots` from the trusted operator session configured for the existing repository. Check whether a snapshot was saved by the run, rather than merely finding an older one. No parent snapshot does not prove that the repository is empty; uploaded packs may already be reusable.
+
+## Confirm B2 access before changing schedules
+
+After [#1074](https://github.com/gwkline/homelab/issues/1074), inspect the `nas-backup-b2` and `nas-backup-restic` ExternalSecret Ready conditions and refresh times. The approved references are `backblaze-b2/key_id`, `backblaze-b2/secret_key`, and `restic-nas/password`; the existing consumer keys are still `keyID`, `appKey`, and `password`. Check status, not values:
+
+```sh
+kubectl -n backup get externalsecret nas-backup-b2 nas-backup-restic -o json |
+  jq '.items[] | {
+    name: .metadata.name,
+    refreshTime: .status.refreshTime,
+    conditions: [.status.conditions[]? | {type, status, reason}]
+  }'
+```
+
+In the B2 console, confirm the account and intended bucket are available, the scoped application key is authorized, and account caps or billing are not blocking writes. In the trusted session, confirm repository authentication and readability with `restic snapshots`. Treat an authentication, throttling or repository error as a blocker, not a reason to reinitialize the repository, rotate credentials or force an ExternalSecret refresh.
+
+## Reconcile only approved drift
+
+Patch only the backup Job template deadline; it does not change the deadline on the already-running Job. Do not stop that Job to make the report green. `21600s` is correct for the verify Job and for the backup's separate `startingDeadlineSeconds` (how late a schedule may start). Leave the verify CronJob, upload limit, and credentials untouched.
+
+```sh
+deadline_patch='{"spec":{"jobTemplate":{"spec":{"activeDeadlineSeconds":86400}}}}'
+kubectl -n backup patch cronjob nas-backup --type=merge \
+  -p "$deadline_patch" --dry-run=server -o json |
+  jq '{name: .metadata.name, deadlineSeconds: .spec.jobTemplate.spec.activeDeadlineSeconds}'
+# After reviewing the dry run and obtaining approval:
+kubectl -n backup patch cronjob nas-backup --type=merge -p "$deadline_patch"
+```
+
+For the drill, extract exactly one rendered object using the repo's Node dependencies. Inspect the saved manifest privately and confirm the existing B2 and repository credentials and backup egress policy are in place before enabling it. A diff exit status of 1 means differences were found; a render, selection or diff error is a blocker.
+
+```sh
+drill_manifest="$(mktemp)" &&
+  kubectl kustomize deploy/nas-backup/base |
+  node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { parseAllDocuments } from "yaml";
+    const docs = parseAllDocuments(readFileSync(0, "utf8"));
+    const matches = docs.filter((doc) =>
+      doc.get("kind") === "CronJob" &&
+      doc.getIn(["metadata", "namespace"]) === "backup" &&
+      doc.getIn(["metadata", "name"]) === "nas-restore-drill");
+    if (docs.some((doc) => doc.errors.length) || matches.length !== 1) {
+      throw new Error("Expected exactly one backup/nas-restore-drill CronJob");
+    }
+    process.stdout.write(String(matches[0]));
+  ' > "$drill_manifest" &&
+  kubectl -n backup diff -f "$drill_manifest"
+```
+
+After reviewing the diff and obtaining approval:
+
+```sh
+kubectl -n backup apply -f "$drill_manifest"
+```
+
+## Retry and verify
+
+Wait for the old Job to reach a terminal condition and for its Pods to exit. Check the Jobs above and coordinate with anyone using the repository outside the cluster. `concurrencyPolicy: Forbid` prevents scheduled overlap within one CronJob only; it will not serialize different CronJobs, manual Jobs, or other restic clients. Choose a quiet window away from the next backup, the verify/prune schedule, and the drill. If restic reports a lock, identify the holder and wait or escalate; never blindly run `unlock` or `prune`.
+
+Only if there is no acceptable saved snapshot and the operator has approved a retry, create one Job from the corrected template. Do not create another while it is running. Wait for and confirm the terminal status and saved snapshot before proceeding.
+
+```sh
+kubectl -n backup create job "nas-backup-retry-$(date -u +%Y%m%d%H%M%S)" \
+  --from=cronjob/nas-backup
+```
+
+After confirming a saved snapshot, use the independent [#906](https://github.com/gwkline/homelab/pull/906) sample drill. In a quiet window either observe the next scheduled run or, with approval, create one Job from the drill template:
+
+```sh
+kubectl -n backup create job "nas-restore-after-seed-$(date -u +%Y%m%d%H%M%S)" \
+  --from=cronjob/nas-restore-drill
+```
+
+The drill uses B2, not the local NAS mount. It restores one nonempty sample up to 8 MiB to isolated ephemeral scratch space with `restic restore --verify`; it verifies the file and rejects an empty or missing sample. Check `Complete=True` and the verification outcome privately. Do not paste raw logs or `restic snapshots` output: they can disclose paths, contents, or snapshot IDs. Report only the workload, UTC time, duration and sanitized outcome; never include paths, contents, IDs or credentials. An isolated sample shows sample recoverability, not a complete restore or full recovery time.
+
+## Read back after the change
+
+- Check the three named CronJobs: unsuspended, backup deadline `86400s`, verify `21600s`, drill `3600s`. Verify the upload cap was unchanged and no unrelated schedules were created or enabled.
+- Check running children separately. An old `21600s` backup child remains a drift finding until it exits; the next backup Job must inherit `86400s`.
+- Confirm actual successful completions and the saved snapshot separately. If not observed, record unknown. A manual run is evidence only when verified; check whether the CronJob controller also recorded its success.
+- Confirm `nas-restore-drill` reports a successful completion within 14 days (the schedule runs weekly on Thursdays) and has no later failed child Job. Record the sanitized verification result and rerun the drift check. Don't report restored until there is independent evidence.
+
+Example drift output (synthetic, NAS section excerpt):
+
+```text
+== NAS backup deadlines and restore evidence ==
+  FAIL: backup/nas-backup template: suspend=false, activeDeadlineSeconds=21600s (rendered suspend=false, 86400s)
+  WARN: backup/nas-backup seed budget risk (template, no observed success): 4000 KiB/s × 21600s = ~82.4 GiB; rendered template: 4000 KiB/s × 86400s = ~329.6 GiB. Raw upload cap ceiling without deduplication or compression; previously uploaded packs may be reusable. Directory size is not upload bytes. Risk, not proof of failure.
+  FAIL: backup/nas-backup active child Job activeDeadlineSeconds=21600s (rendered 86400s); editing the CronJob template does not change a running child
+  WARN: backup/nas-backup last completion: unknown (no observed successful Job)
+  ok: backup/nas-backup-verify template: suspend=false, activeDeadlineSeconds=21600s (rendered suspend=false, 21600s)
+  FAIL: backup/nas-restore-drill: live CronJob missing; independent restore evidence missing
+```

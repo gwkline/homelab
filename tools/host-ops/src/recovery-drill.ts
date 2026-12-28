@@ -613,7 +613,11 @@ export const runRecoveryDrill = (
     yield* runStage(
       "smoke",
       Effect.gen(function* smokeStage() {
-        const smokeOutcome = yield* runRebuildCheck("cluster", repoRoot);
+        const smokeOutcome = yield* runRebuildCheck(
+          "cluster",
+          repoRoot,
+          "core"
+        );
         stdout.push(...smokeOutcome.stdout);
         stderr.push(...smokeOutcome.stderr);
         if (smokeOutcome.exitCode !== 0) {
