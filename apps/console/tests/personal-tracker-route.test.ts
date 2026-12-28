@@ -229,6 +229,18 @@ it.effect(
 );
 
 it.effect(
+  "reports an unavailable tracker store when the snapshot parent is missing",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* temporaryDirectory;
+      const file = path.join(directory, "missing", "desk.json");
+      const { request } = yield* open(fileSettings(file));
+      yield* expectProblem(yield* request(tracker), 503, "unavailable");
+      yield* expectProblem(yield* request(decisions), 503, "unavailable");
+    })
+);
+
+it.effect(
   "uses a dedicated tracker path override and redacts corrupt snapshots",
   () =>
     Effect.gen(function* () {

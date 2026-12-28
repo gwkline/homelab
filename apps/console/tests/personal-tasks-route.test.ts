@@ -256,6 +256,21 @@ it.effect(
 );
 
 it.effect(
+  "reports an unavailable task store when the snapshot parent is missing or not a directory",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* temporaryDirectory;
+      const parent = path.join(directory, "not-a-directory");
+      const { request } = yield* open(
+        fileSettings(path.join(parent, "desk.json"))
+      );
+      yield* expectProblem(yield* request(tasks), 503, "unavailable");
+      writeFileSync(parent, sentinel);
+      yield* expectProblem(yield* request(tasks), 503, "unavailable");
+    })
+);
+
+it.effect(
   "uses a dedicated task path override and redacts corrupt snapshots",
   () =>
     Effect.gen(function* () {

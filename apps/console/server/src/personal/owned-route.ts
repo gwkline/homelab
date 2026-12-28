@@ -1,3 +1,6 @@
+import { stat } from "node:fs/promises";
+import path from "node:path";
+
 import { ByteSize, Config, Effect, Option, Schema } from "effect";
 import {
   HttpMiddleware,
@@ -50,6 +53,15 @@ const settings = Config.all({
 });
 
 type Request = HttpServerRequest.HttpServerRequest;
+
+const hasStoreDirectory = (file: string) =>
+  Effect.tryPromise(() => stat(path.dirname(file))).pipe(
+    Effect.match({
+      onFailure: () => false,
+      onSuccess: (parent) => parent.isDirectory(),
+    })
+  );
+
 export const withPersonalStore = <Store, R>(
   feature: "tasks" | "tracker",
   makeStore: (
@@ -66,18 +78,21 @@ export const withPersonalStore = <Store, R>(
     const options = Option.getOrUndefined(configured);
     const base = options?.path.trim() ? `${options.path}.${feature}.json` : "";
     const overridePath = Option.getOrElse(override, () => "");
-    const file = overridePath.trim() ? overridePath : base;
+    const file =
+      options?.mode === "file"
+        ? overridePath.trim()
+          ? overridePath
+          : base
+        : null;
     const runtime =
       options?.enabled &&
       Option.isSome(override) &&
       options.owner.trim() !== "" &&
-      (options.mode === "memory" || file !== "")
+      file !== ""
         ? {
+            file,
             owner: options.owner,
-            store: yield* makeStore(
-              options.owner,
-              options.mode === "file" ? file : null
-            ),
+            store: yield* makeStore(options.owner, file),
           }
         : null;
 
@@ -104,6 +119,12 @@ export const withPersonalStore = <Store, R>(
             ))
           ) {
             return problem(403);
+          }
+          if (
+            runtime.file !== null &&
+            !(yield* hasStoreDirectory(runtime.file))
+          ) {
+            return problem(503);
           }
           return yield* handle(runtime.store, runtime.owner, request).pipe(
             Effect.match({
