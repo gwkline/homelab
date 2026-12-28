@@ -1,3 +1,4 @@
+// Keep this shim Node-only (no Effect imports) so fake-command subprocesses start quickly in CI.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 
 class FixtureExitError extends Error {
