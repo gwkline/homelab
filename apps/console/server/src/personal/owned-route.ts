@@ -78,12 +78,8 @@ export const withPersonalStore = <Store, R>(
     const options = Option.getOrUndefined(configured);
     const base = options?.path.trim() ? `${options.path}.${feature}.json` : "";
     const overridePath = Option.getOrElse(override, () => "");
-    const file =
-      options?.mode === "file"
-        ? overridePath.trim()
-          ? overridePath
-          : base
-        : null;
+    const filePath = overridePath.trim() ? overridePath : base;
+    const file = options?.mode === "file" ? filePath : null;
     const runtime =
       options?.enabled &&
       Option.isSome(override) &&
