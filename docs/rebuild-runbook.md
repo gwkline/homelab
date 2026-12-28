@@ -169,8 +169,10 @@ kubectl apply -k deploy/operator-policies/base
 ### 3.8 Verify
 
 ```sh
-node tools/host-ops/src/rebuild-check-main.ts --phase cluster
+node tools/host-ops/src/rebuild-check-main.ts --phase cluster --scope core
 ```
+
+Use `--scope core` on a fresh manual rebuild before the NAS schedules are installed. This checks core readiness, not offsite recoverability. Once the NAS schedules are installed and restore evidence is available, rerun with `--scope full` (the default).
 
 It fails on any of these:
 
@@ -178,7 +180,7 @@ It fails on any of these:
 - a `kubectl diff` error, or drift;
 - a node under pressure or off the pinned k3s version (`--phase nodes` runs only the node checks);
 - a live API endpoint not covered by a server address in the rendered NetworkPolicies;
-- NAS schedule or running Job deadline drift, or missing, stale, failed or unreadable independent restore evidence (see [NAS backup recovery](runbook-nas-backup-recovery.md));
+- in full scope, NAS schedule or running Job deadline drift, or missing, stale, failed or unreadable independent restore evidence (see [NAS backup recovery](runbook-nas-backup-recovery.md));
 - a Deployment or StatefulSet not ready (except the two cases below);
 - policy-controller unavailable;
 - a secret store or ExternalSecret not Ready (the optional `knowledge-search-token` only warns);
@@ -188,7 +190,7 @@ It fails on any of these:
 
 Workloads pinned to a node that has not joined (the `gkline-desktop` ones) and `email-classifier`, which waits for its model, only warn here and fail the manual phase, which also fails any pinned workload that is still not ready after its node joins.
 
-It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `node tools/host-ops/src/rebuild-check-main.ts` (all phases) adds the checks that need the manual steps.
+It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `node tools/host-ops/src/rebuild-check-main.ts --scope core` adds the checks that need the manual steps. Omit `--scope core` once you also want to require NAS evidence.
 
 ### 3.9 Knowledge
 

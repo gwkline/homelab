@@ -15,7 +15,7 @@ import {
   filterOrphanKinds,
   parseUnownedLiveKeys,
 } from "./rebuild-check-parse.ts";
-import type { RebuildPhase } from "./rebuild-check-parse.ts";
+import type { RebuildPhase, RebuildScope } from "./rebuild-check-parse.ts";
 import { K3S_VERSION } from "./versions.ts";
 
 const HOMELAB_NS = ["agents", "sandbox", "work", "database"] as const;
@@ -750,7 +750,7 @@ const checkManual = (rec: CheckRecorder, repoRoot: string) =>
 export const runRebuildCheck = (
   phase: RebuildPhase,
   repoRoot: string,
-  scope: "full" | "core" = "full"
+  scope: RebuildScope = "full"
 ): Effect.Effect<CliOutcome, HostOpsError, Process | HttpProbe | FileSystem> =>
   Effect.gen(function* runRebuildCheckProgram() {
     const kubeconfig = yield* Config.String("KUBECONFIG").pipe(

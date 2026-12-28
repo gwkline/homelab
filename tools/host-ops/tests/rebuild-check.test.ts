@@ -25,12 +25,59 @@ import {
 describe("rebuild-check parsers", () => {
   it.effect("parses --phase flag", () =>
     Effect.gen(function* () {
-      expect(yield* parseRebuildArgs([])).toBe("all");
-      expect(yield* parseRebuildArgs(["--phase", "cluster"])).toBe("cluster");
-      expect(yield* parseRebuildArgs(["--phase", "manual"])).toBe("manual");
-      expect(yield* parseRebuildArgs(["--phase", "nodes"])).toBe("nodes");
+      expect(yield* parseRebuildArgs([])).toEqual({
+        phase: "all",
+        scope: "full",
+      });
+      expect(yield* parseRebuildArgs(["--phase", "cluster"])).toEqual({
+        phase: "cluster",
+        scope: "full",
+      });
+      expect(yield* parseRebuildArgs(["--phase", "manual"])).toEqual({
+        phase: "manual",
+        scope: "full",
+      });
+      expect(yield* parseRebuildArgs(["--phase", "nodes"])).toEqual({
+        phase: "nodes",
+        scope: "full",
+      });
       const bad = yield* Effect.exit(parseRebuildArgs(["--phase", "bogus"]));
       expect(bad._tag).toBe("Failure");
+    })
+  );
+
+  it.effect("accepts scope alone or alongside phase in either order", () =>
+    Effect.gen(function* () {
+      expect(yield* parseRebuildArgs(["--scope", "core"])).toEqual({
+        phase: "all",
+        scope: "core",
+      });
+      expect(
+        yield* parseRebuildArgs(["--phase", "cluster", "--scope", "core"])
+      ).toEqual({
+        phase: "cluster",
+        scope: "core",
+      });
+      expect(
+        yield* parseRebuildArgs(["--scope", "full", "--phase", "all"])
+      ).toEqual({
+        phase: "all",
+        scope: "full",
+      });
+    })
+  );
+
+  it.effect("rejects invalid, missing and repeated scope values", () =>
+    Effect.gen(function* () {
+      for (const args of [
+        ["--scope", "bogus"],
+        ["--scope"],
+        ["--scope", "full", "--scope", "core"],
+      ]) {
+        const error = yield* Effect.flip(parseRebuildArgs(args));
+        expect(error.kind).toBe("usage");
+        expect(error.message).toContain("[--scope full|core]");
+      }
     })
   );
 
