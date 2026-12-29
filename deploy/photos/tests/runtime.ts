@@ -26,9 +26,6 @@ const PERMANENT_PULL_ERROR =
   /\b(?:manifest unknown|not found|unauthorized|denied|authentication required)\b/iu;
 const TRANSIENT_PULL_ERROR =
   /\b(?:retry-after|429|toomanyrequests|rate limit|error from registry|timeout|timed out|eof|connection reset|temporary failure|502|503|504)\b/iu;
-const PULL_RETRY_BASE_MS = Number(
-  process.env.PHOTOS_PULL_RETRY_BASE_MS ?? 1000
-);
 
 interface RunOptions {
   readonly command?: string;
@@ -54,10 +51,78 @@ const pidIsRunning = (pid: number) => {
   }
 };
 
-const program = Effect.gen(function* verifyRuntime() {
+const executeCommand = (
+  args: readonly string[],
+  options: RunOptions,
+  env: Readonly<Record<string, string>>
+) =>
+  Effect.scoped(
+    Effect.gen(function* execProgram() {
+      const fs = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner;
+      const {
+        command = "docker",
+        stderr = "inherit",
+        stdin,
+        stdout = "inherit",
+      } = options;
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(command, [...args], {
+          env,
+          extendEnv: true,
+          stderr: stderr === "capture" ? "pipe" : stderr,
+          stdin:
+            typeof stdin === "string"
+              ? Stream.encodeText(Stream.make(stdin))
+              : ((stdin as Stream.Stream<Uint8Array> | undefined) ?? "ignore"),
+          stdout:
+            typeof stdout === "string" && stdout !== "capture"
+              ? stdout
+              : "pipe",
+        })
+      );
+      const readOutput = () => {
+        if (stdout === "capture") {
+          return handle.stdout.pipe(Stream.decodeText, Stream.mkString);
+        }
+        if (typeof stdout === "string") {
+          return Effect.succeed("");
+        }
+        return Stream.run(handle.stdout, fs.sink(stdout.file)).pipe(
+          Effect.as("")
+        );
+      };
+      const [output, error, code] = yield* Effect.all(
+        [
+          readOutput(),
+          stderr === "capture"
+            ? handle.stderr.pipe(Stream.decodeText, Stream.mkString)
+            : Effect.succeed(""),
+          handle.exitCode,
+        ],
+        { concurrency: "unbounded" }
+      );
+      return { code, error: error.trim(), output: output.trim() };
+    })
+  );
+
+export type RuntimeCommand = typeof executeCommand;
+
+interface RuntimeOptions {
+  readonly execute?: RuntimeCommand;
+  readonly prefetchDirectory?: string;
+  readonly pullRetryBaseMs?: number;
+  readonly writeOutput?: (output: string) => void;
+}
+
+export const verifyRuntime = Effect.fnUntraced(function* verifyRuntime({
+  execute = executeCommand,
+  prefetchDirectory = process.env.PHOTOS_PREFETCH_DIR,
+  pullRetryBaseMs = Number(process.env.PHOTOS_PULL_RETRY_BASE_MS ?? 1000),
+  writeOutput = (output) => process.stdout.write(output),
+}: RuntimeOptions = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner;
   const started = performance.now();
   const timings = new Map<string, number>();
   const timed = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
@@ -78,61 +143,13 @@ const program = Effect.gen(function* verifyRuntime() {
         timings,
         ([name, ms]) => `${name}=${(ms / 1000).toFixed(2)}s`
       );
-      process.stdout.write(`Photos runtime timings: ${phases.join(", ")}\n`);
+      writeOutput(`Photos runtime timings: ${phases.join(", ")}\n`);
     })
   );
   // Generated credentials reach docker through the environment, never argv.
   const env: Record<string, string> = {};
-
   const exec = (args: readonly string[], options: RunOptions = {}) =>
-    Effect.scoped(
-      Effect.gen(function* execProgram() {
-        const {
-          command = "docker",
-          stderr = "inherit",
-          stdin,
-          stdout = "inherit",
-        } = options;
-        const handle = yield* spawner.spawn(
-          ChildProcess.make(command, [...args], {
-            env,
-            extendEnv: true,
-            stderr: stderr === "capture" ? "pipe" : stderr,
-            stdin:
-              typeof stdin === "string"
-                ? Stream.encodeText(Stream.make(stdin))
-                : ((stdin as Stream.Stream<Uint8Array> | undefined) ??
-                  "ignore"),
-            stdout:
-              typeof stdout === "string" && stdout !== "capture"
-                ? stdout
-                : "pipe",
-          })
-        );
-        const readOutput = () => {
-          if (stdout === "capture") {
-            return handle.stdout.pipe(Stream.decodeText, Stream.mkString);
-          }
-          if (typeof stdout === "string") {
-            return Effect.succeed("");
-          }
-          return Stream.run(handle.stdout, fs.sink(stdout.file)).pipe(
-            Effect.as("")
-          );
-        };
-        const [output, error, code] = yield* Effect.all(
-          [
-            readOutput(),
-            stderr === "capture"
-              ? handle.stderr.pipe(Stream.decodeText, Stream.mkString)
-              : Effect.succeed(""),
-            handle.exitCode,
-          ],
-          { concurrency: "unbounded" }
-        );
-        return { code, error: error.trim(), output: output.trim() };
-      })
-    );
+    execute(args, options, env);
   const run = (args: readonly string[], options?: RunOptions) =>
     exec(args, options).pipe(
       Effect.filterOrFail(
@@ -189,11 +206,10 @@ const program = Effect.gen(function* verifyRuntime() {
   const waitForPrefetch = Effect.fnUntraced(function* waitForPrefetchProgram(
     reference: string
   ) {
-    const directory = process.env.PHOTOS_PREFETCH_DIR;
-    if (directory === undefined) {
+    if (prefetchDirectory === undefined) {
       return;
     }
-    const pidFile = path.join(directory, reference.slice(-64));
+    const pidFile = path.join(prefetchDirectory, reference.slice(-64));
     const pid = Number(
       yield* fs.readFileString(pidFile).pipe(Effect.orElseSucceed(() => ""))
     );
@@ -236,7 +252,7 @@ const program = Effect.gen(function* verifyRuntime() {
           message: `docker pull ${reference} exited with code ${code}${detail ? `: ${detail}` : ""}`,
         });
       }
-      yield* Effect.sleep(PULL_RETRY_BASE_MS * 2 ** attempt);
+      yield* Effect.sleep(pullRetryBaseMs * 2 ** attempt);
     }
   });
   const immichPull = yield* Effect.forkScoped(
@@ -623,14 +639,16 @@ const program = Effect.gen(function* verifyRuntime() {
   yield* exercise(restored, "restored");
   yield* policy(restoredDb, "check-links");
   yield* Effect.sync(() => {
-    process.stdout.write(
+    writeOutput(
       "Fresh Photos stack verified from database and media archives\n"
     );
   });
 });
 
-program.pipe(
-  Effect.scoped,
-  Effect.provide(NodeServices.layer),
-  NodeRuntime.runMain
-);
+if (import.meta.main) {
+  verifyRuntime().pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    NodeRuntime.runMain
+  );
+}
