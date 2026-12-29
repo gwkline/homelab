@@ -482,7 +482,11 @@ const PodSpec = Struct({
           name: String,
         }),
         Struct({
-          configMap: Struct({ defaultMode: optional(Int), name: String }),
+          configMap: Struct({
+            defaultMode: optional(Int),
+            name: String,
+            optional: optional(Boolean),
+          }),
           name: String,
         }),
         Struct({
