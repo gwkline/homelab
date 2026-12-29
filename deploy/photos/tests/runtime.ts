@@ -6,6 +6,8 @@ import { Data, Effect, Fiber, FileSystem, Path, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
+import { isMain } from "../../../apps/photos/src/cli.ts";
+
 class RuntimeFailure extends Data.TaggedError("RuntimeFailure")<{
   readonly message: string;
 }> {}
@@ -645,7 +647,7 @@ export const verifyRuntime = Effect.fnUntraced(function* verifyRuntime({
   });
 });
 
-if (import.meta.main) {
+if (isMain(import.meta.url, import.meta.main)) {
   verifyRuntime().pipe(
     Effect.scoped,
     Effect.provide(NodeServices.layer),
