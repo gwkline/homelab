@@ -46,6 +46,8 @@ spec:
               value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
             - name: CONSOLE_AUTH_DIR
               value: /secrets-console-auth
+            - name: CONSOLE_FLEET_SNAPSHOT_PATH
+              value: /var/run/console-fleet/fleet-snapshot.json
             - name: CONSOLE_OVERVIEW_EVIDENCE_PATH
               value: /overview-evidence/overview-evidence.json
             - name: CONSOLE_TRUST_TAILNET_LOGIN
@@ -125,6 +127,9 @@ spec:
             - name: console-auth
               mountPath: /secrets-console-auth
               readOnly: true
+            - name: fleet-snapshot
+              mountPath: /var/run/console-fleet
+              readOnly: true
             - name: overview-evidence
               mountPath: /overview-evidence
               readOnly: true
@@ -144,6 +149,10 @@ spec:
               port: http
             periodSeconds: 10
       volumes:
+        - name: fleet-snapshot
+          configMap:
+            name: console-fleet-snapshot
+            optional: true
         - name: overview-evidence
           configMap:
             name: console-overview-evidence
