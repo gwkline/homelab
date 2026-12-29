@@ -6,6 +6,7 @@ import type { ClassifyOutput, GmailMessage } from "./domain.ts";
 import { GmailTransport } from "./gmail/transport.ts";
 import type { GmailTransportService, MessagePage } from "./gmail/transport.ts";
 import { DEFAULT_CAP, NEURAL_PREFIX, plan } from "./guard.ts";
+import { logSummaryCoverage } from "./log.ts";
 import { acquireLease, releaseLease, workerStore } from "./state.ts";
 import type { Health, WorkerState } from "./state.ts";
 
@@ -24,6 +25,14 @@ const isoNow = Clock.currentTimeMillis.pipe(
 );
 const auth = (error: unknown) =>
   error instanceof TriageError && error.auth === true;
+const scope = (error: unknown) =>
+  error instanceof TriageError && error.scope === true;
+const failureOutcome = (error: unknown): Health["outcome"] => {
+  if (auth(error)) {
+    return "auth";
+  }
+  return scope(error) ? "scope" : "error";
+};
 const badRequest = (error: unknown) =>
   error instanceof TriageError && error.status === 400;
 
@@ -37,7 +46,7 @@ const read = <A>(attempt: Effect.Effect<A, TriageError>) => {
   return bounded.pipe(
     Effect.catchTag("TriageError", (error) =>
       Effect.gen(function* retryRead() {
-        if (auth(error) || badRequest(error)) {
+        if (auth(error) || scope(error) || badRequest(error)) {
           return yield* Effect.fail(error);
         }
         yield* Effect.sleep("500 millis");
@@ -207,16 +216,21 @@ const workPage = (
       page.ids.includes("") ||
       (page.next !== null && (page.next === "" || page.next === cursor))
     ) {
+      yield* logSummaryCoverage(page, 0, 0);
       return "degraded" as const;
     }
     const next = { ...state, binding, [key]: page.next };
     const { ids, remember } = selection(state, mode, page);
+    const previouslyScored = page.ids.length - ids.length;
     const coverage = page.incomplete ? ("degraded" as const) : ("ok" as const);
     if (ids.length === 0) {
+      yield* logSummaryCoverage(page, previouslyScored, 0);
       yield* store.save(next);
       return coverage;
     }
-    const messages = yield* read(transport.metadata(ids));
+    const messages = yield* read(transport.metadata(ids)).pipe(
+      Effect.tapError(() => logSummaryCoverage(page, previouslyScored, 0))
+    );
     const messageById = new Map(
       messages.map((message) => [message.id, message])
     );
@@ -225,6 +239,7 @@ const workPage = (
       messageById.size !== ids.length ||
       !ids.every((id) => messageById.has(id))
     ) {
+      yield* logSummaryCoverage(page, previouslyScored, 0);
       return yield* saveDegraded(page, store, next);
     }
     const scores = yield* classifier.classify(messages).pipe(
@@ -233,8 +248,10 @@ const workPage = (
     );
     const predictions = scores === null ? null : fullBatch(messages, scores);
     if (!predictions || scores === null) {
+      yield* logSummaryCoverage(page, previouslyScored, 0);
       return yield* saveDegraded(page, store, next);
     }
+    yield* logSummaryCoverage(page, previouslyScored, predictions.length);
     const guarded = plan(
       { ...scores, predictions },
       clamp(options.cap, DEFAULT_CAP)
@@ -316,9 +333,7 @@ export const runTriage = (options: TriageOptions) =>
         });
         const result = yield* work(options, store).pipe(
           Effect.timeout("10 minutes"),
-          Effect.catch((error) =>
-            Effect.succeed(auth(error) ? ("auth" as const) : ("error" as const))
-          ),
+          Effect.catch((error) => Effect.succeed(failureOutcome(error))),
           Effect.exit
         );
         const outcome: Health["outcome"] = Exit.isSuccess(result)

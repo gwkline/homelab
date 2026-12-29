@@ -242,6 +242,7 @@ const encodeFixture = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const scopedExecutor = (
   options: {
     readonly context?: Response;
+    readonly executionError?: Record<string, unknown>;
     readonly env?: Record<string, string>;
     readonly inventory?: Response;
     readonly search?: (code: string) => unknown;
@@ -277,7 +278,9 @@ const scopedExecutor = (
               content: [
                 {
                   text: encodeFixture({
-                    execution: { logs, ok: true },
+                    execution: options.executionError
+                      ? { error: options.executionError, ok: false }
+                      : { logs, ok: true },
                     status: "completed",
                   }),
                 },
@@ -367,6 +370,23 @@ it.live(
           {
             inventory: Response.json({
               ...executorInventory,
+              accounts: [
+                ...executorInventory.accounts,
+                { id: "private-other", method: "oauth" },
+              ],
+              links: [
+                ...executorInventory.links,
+                { account: "private-other", app: "private-app" },
+              ],
+            }),
+          },
+          "scope",
+          2,
+        ],
+        [
+          {
+            inventory: Response.json({
+              ...executorInventory,
               accounts: [{ ...executorInventory.accounts[0], health: {} }],
             }),
           },
@@ -408,6 +428,7 @@ it.live(
 );
 
 const thread = (messageId: string, second: number) => ({
+  account: executorEnv.TRIAGE_PERSONAL_ACCOUNT,
   date: new Date(second * 1000).toISOString(),
   from: "private-from",
   labels: ["INBOX"],
@@ -419,14 +440,81 @@ const thread = (messageId: string, second: number) => ({
 });
 
 it.live(
+  "rejects a missing or wrong response account before classification",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      for (const account of [
+        undefined,
+        "private-account",
+        "other@example.test",
+      ]) {
+        const { gmail, queries } = scopedExecutor({
+          search: () => ({
+            threads: [
+              thread("verified", 2000),
+              { ...thread("unverified", 1900), account },
+            ],
+          }),
+        });
+        const output = () => {
+          expect.unreachable("must not score an unverified mailbox");
+        };
+        expect(yield* invoke(folder, gmail, "dry-run", output)).toBe(1);
+        expect(queries).toHaveLength(1);
+        expect(parse(folder, "health.json")).toMatchObject({
+          outcome: "scope",
+        });
+      }
+    })
+);
+
+it.live("treats explicit MCP execute authorization failures as terminal", () =>
+  Effect.gen(function* () {
+    const folder = yield* dir;
+    for (const [executionError, outcome, attempts] of [
+      [
+        {
+          code: "CONNECTION_NOT_AUTHORIZED",
+          message: "private-provider-error",
+        },
+        "auth",
+        1,
+      ],
+      [{ message: "private-provider-error", status: 401 }, "auth", 1],
+      [
+        { kind: "AccountNotConnected", message: "private-provider-error" },
+        "auth",
+        1,
+      ],
+      [
+        { message: "private-provider-error: 401 was not a structured status" },
+        "error",
+        2,
+      ],
+    ] as const) {
+      const { gmail, queries } = scopedExecutor({ executionError });
+      expect(yield* invoke(folder, gmail, "dry-run")).toBe(1);
+      expect(queries).toHaveLength(attempts);
+      expect(parse(folder, "health.json")).toMatchObject({ outcome });
+    }
+    expect((yield* TestConsole.logLines).join("\n")).not.toContain(
+      "private-provider-error"
+    );
+  }).pipe(Effect.provide(TestConsole.layer))
+);
+
+it.live(
   "scores account-scoped summaries, overlaps timestamp boundaries and durably dedupes",
   () =>
     Effect.gen(function* () {
       const folder = yield* dir;
-      const newest = thread("recent", 2000);
+      const newest = { ...thread("recent", 2000), messageCount: 2 };
       const other = thread("other", 1900);
       const older = thread("older", 1800);
       const frontier = thread("frontier", 1700);
+      const arrival = thread("arrival", 2100);
+      let top = 0;
       const search = (code: string) => {
         if (code.includes("before:1901")) {
           return { threads: [other, older] };
@@ -437,7 +525,8 @@ it.live(
         if (code.includes("before:1701")) {
           return { threads: [frontier] };
         }
-        return { threads: [newest, other] };
+        top += 1;
+        return { threads: top === 1 ? [newest, other] : [arrival, newest] };
       };
       const scored: string[][] = [];
       const output = (messages: readonly GmailMessage[]) => {
@@ -445,18 +534,16 @@ it.live(
         expect(messages[0]?.labelIds).toEqual(["INBOX", "UNREAD"]);
         return batch(...messages.map(({ id }) => score(id)));
       };
-      for (const [index, outcome, boundary] of [
-        [0, "degraded", null],
-        [1, "degraded", 1901],
-        [2, "degraded", 1801],
-        [3, "ok", 1701],
-        [4, "degraded", null],
+      for (const [scoringCalls, boundary] of [
+        [1, null],
+        [2, 1901],
+        [3, 1801],
+        [3, 1701],
+        [4, null],
       ] as const) {
         const { calls, gmail, queries } = scopedExecutor({ search });
-        expect(yield* invoke(folder, gmail, "dry-run", output, 2)).toBe(
-          outcome === "ok" ? 0 : 1
-        );
-        expect(parse(folder, "health.json")).toMatchObject({ outcome });
+        expect(yield* invoke(folder, gmail, "dry-run", output, 2)).toBe(0);
+        expect(parse(folder, "health.json")).toMatchObject({ outcome: "ok" });
         expect(calls.slice(0, 2).map(({ url }) => url)).toEqual([
           "https://executor.example.test/api/context",
           "https://executor.example.test/api/organizations/org%2Fprivate/inventory",
@@ -478,10 +565,46 @@ it.live(
         if (boundary !== null) {
           expect(queries[0]).toContain(`before:${boundary}`);
         }
-        expect(scored).toHaveLength(Math.min(index + 1, 3));
+        expect(scored).toHaveLength(scoringCalls);
       }
-      expect(scored).toEqual([["recent", "other"], ["older"], ["frontier"]]);
-      const logs = (yield* TestConsole.logLines).join("\n");
+      expect(scored).toEqual([
+        ["recent", "other"],
+        ["older"],
+        ["frontier"],
+        ["arrival"],
+      ]);
+      const lines = yield* TestConsole.logLines;
+      const coverage = lines.filter(
+        (line) =>
+          typeof line === "string" && line.includes("triage_summary_coverage")
+      );
+      expect(coverage).toEqual(
+        [
+          [true, 1, 0, 2, 2],
+          [true, 0, 1, 2, 1],
+          [true, 0, 1, 2, 1],
+          [false, 0, 1, 1, 0],
+          [true, 1, 1, 2, 1],
+        ].map(
+          ([
+            backlogRemaining,
+            multiMessage,
+            previouslyScored,
+            returned,
+            scoredCount,
+          ]) =>
+            encodeFixture({
+              backlogRemaining,
+              event: "triage_summary_coverage",
+              multiMessage,
+              previouslyScored,
+              returned,
+              scored: scoredCount,
+              skipped: 0,
+            })
+        )
+      );
+      const logs = lines.join("\n");
       expect(logs).not.toMatch(
         /private-|personal@example\.test|org\/private|fixture-executor-pat|recent|frontier/u
       );
@@ -489,7 +612,7 @@ it.live(
 );
 
 it.live(
-  "keeps coverage degraded for unscored summaries and rejects malformed search responses",
+  "counts ineligible summaries without scoring and rejects malformed search responses",
   () =>
     Effect.gen(function* () {
       const folder = yield* dir;
@@ -505,11 +628,22 @@ it.live(
         throw new Error("must not score these summaries");
       };
       expect(yield* invoke(folder, partial.gmail, "dry-run", unexpected)).toBe(
-        1
+        0
       );
       expect(parse(folder, "health.json")).toMatchObject({
-        outcome: "degraded",
+        outcome: "ok",
       });
+      expect(yield* TestConsole.logLines).toContain(
+        encodeFixture({
+          backlogRemaining: false,
+          event: "triage_summary_coverage",
+          multiMessage: 1,
+          previouslyScored: 0,
+          returned: 2,
+          scored: 0,
+          skipped: 2,
+        })
+      );
       for (const value of [
         {},
         { threads: [null] },
@@ -521,6 +655,54 @@ it.live(
           outcome: "error",
         });
       }
+    }).pipe(Effect.provide(TestConsole.layer))
+);
+
+it.live(
+  "rejects partial scores and flags non-progressing or saturated searches",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const page = { threads: [thread("first", 2000), thread("second", 2000)] };
+      const first = scopedExecutor({ search: () => page });
+      expect(
+        yield* invoke(
+          folder,
+          first.gmail,
+          "dry-run",
+          () => batch(score("first")),
+          2
+        )
+      ).toBe(1);
+      expect(parse(folder, "health.json")).toMatchObject({
+        outcome: "degraded",
+      });
+      expect(yield* invoke(folder, first.gmail, "dry-run", undefined, 2)).toBe(
+        0
+      );
+      expect(first.queries[1]).not.toContain("before:");
+      const saturated = scopedExecutor({ search: () => page });
+      expect(
+        yield* invoke(folder, saturated.gmail, "dry-run", undefined, 2)
+      ).toBe(1);
+      expect(saturated.queries[0]).toContain("before:2001");
+      expect(parse(folder, "health.json")).toMatchObject({
+        outcome: "degraded",
+      });
+      const stuck = scopedExecutor({ search: () => page });
+      expect(yield* invoke(folder, stuck.gmail, "dry-run", undefined, 2)).toBe(
+        1
+      );
+      expect(stuck.queries[0]).toContain("before:2000");
+      expect(parse(folder, "health.json")).toMatchObject({ outcome: "error" });
+      const tail = scopedExecutor();
+      expect(yield* invoke(folder, tail.gmail, "dry-run", undefined, 2)).toBe(
+        1
+      );
+      expect(parse(folder, "health.json")).toMatchObject({
+        outcome: "degraded",
+      });
+      expect(parse(folder, "worker.json")).toMatchObject({ dryCursor: null });
     })
 );
 

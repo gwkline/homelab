@@ -37,6 +37,11 @@ export interface GmailTransportService {
 }
 
 export interface MessagePage {
+  readonly coverage?: {
+    readonly multiMessage: number;
+    readonly returned: number;
+    readonly skipped: number;
+  };
   readonly dedupe?: true;
   readonly ids: readonly string[];
   readonly incomplete?: boolean;

@@ -207,6 +207,7 @@ export class TriageError extends Data.TaggedError("TriageError")<{
   readonly declined?: boolean;
   readonly kind: "gmail" | "pipeline";
   readonly message: string;
+  readonly scope?: boolean;
   readonly status?: number;
 }> {}
 
@@ -215,6 +216,7 @@ export const gmailFailure = (
   options?: {
     readonly auth?: boolean;
     readonly declined?: boolean;
+    readonly scope?: boolean;
     readonly status?: number;
   }
 ): TriageError =>
@@ -223,6 +225,7 @@ export const gmailFailure = (
     message,
     ...(options?.auth === true ? { auth: true } : {}),
     ...(options?.declined === true ? { declined: true } : {}),
+    ...(options?.scope === true ? { scope: true } : {}),
     ...(options?.status === undefined ? {} : { status: options.status }),
   });
 

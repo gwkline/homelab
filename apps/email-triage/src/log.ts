@@ -1,6 +1,26 @@
 import { Console, Context, Effect, Layer } from "effect";
 
 import type { LogRow, LogSinkService } from "./domain.ts";
+import type { MessagePage } from "./gmail/transport.ts";
+
+export const logSummaryCoverage = (
+  page: MessagePage,
+  previouslyScored: number,
+  scored: number
+) =>
+  page.coverage
+    ? Console.log(
+        JSON.stringify({
+          backlogRemaining: page.next !== null,
+          event: "triage_summary_coverage",
+          multiMessage: page.coverage.multiMessage,
+          previouslyScored,
+          returned: page.coverage.returned,
+          scored,
+          skipped: page.coverage.skipped,
+        })
+      )
+    : Effect.void;
 
 export class LogSink extends Context.Service<LogSink, LogSinkService>()(
   "homelab/email-triage/LogSink"

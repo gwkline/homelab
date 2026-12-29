@@ -128,7 +128,7 @@ export const parseRpcResult = (
       }
       try {
         const obj: unknown = JSON.parse(data);
-        if (isRecord(obj) && "result" in obj) {
+        if (isRecord(obj) && ("result" in obj || "error" in obj)) {
           last = obj;
         }
       } catch {
@@ -218,11 +218,66 @@ const parseObject = (text: string): JsonObject | null => {
 // The logged objects of a tools/call result. v2's execute answers one JSON
 // envelope in content[0].text, {status, execution: {ok, logs, error}}, with
 // one logs entry per console.log call; other text is the console output.
+const authCodes = new Set([
+  "accountnotconnected",
+  "authenticationrequired",
+  "connectionnotauthorized",
+  "forbidden",
+  "invalidgrant",
+  "unauthenticated",
+  "unauthorized",
+]);
+
+const authCode = (value: unknown) =>
+  typeof value === "string" &&
+  authCodes.has(value.replaceAll("_", "").toLowerCase());
+
+const executionFailure = (error: unknown) => {
+  const { code, kind, status } = isRecord(error) ? error : {};
+  return gmailFailure("executor execution failed", {
+    auth:
+      status === 401 ||
+      status === 403 ||
+      code === 401 ||
+      code === 403 ||
+      authCode(code) ||
+      authCode(kind),
+  });
+};
+
+const executionLogs = (
+  outcome: JsonObject,
+  isError: boolean,
+  standaloneExport: boolean
+): Effect.Effect<readonly JsonObject[], TriageError> =>
+  Effect.gen(function* readExecution() {
+    const { execution } = outcome;
+    if (!isRecord(execution)) {
+      if (standaloneExport) {
+        return yield* failure(`executor: execution ${String(outcome.status)}`);
+      }
+      return yield* executionFailure(outcome.error);
+    }
+    if (execution.ok !== true || isError) {
+      if (standaloneExport && isRecord(execution.error)) {
+        return yield* failure(
+          `executor: execution failed: ${String(execution.error.message).slice(0, 160)}`
+        );
+      }
+      return yield* executionFailure(execution.error);
+    }
+    const entries = Array.isArray(execution.logs) ? execution.logs : [];
+    return entries.map((entry) => parseObject(String(entry))).filter(isRecord);
+  });
+
 const logsFromResult = (
   result: JsonObject,
-  code: string
+  exportCode?: string
 ): Effect.Effect<readonly JsonObject[], TriageError> =>
   Effect.gen(function* extractResultLogs() {
+    if ("error" in result) {
+      return yield* executionFailure(result.error);
+    }
     const envelope = isRecord(result.result) ? result.result : {};
     const content = Array.isArray(envelope.content) ? envelope.content : [];
     const first =
@@ -231,31 +286,30 @@ const logsFromResult = (
       first !== null && typeof first.text === "string" ? first.text : "";
     if (text === "") {
       return yield* failure(
-        `executor: empty result for call: ${code.slice(0, 80)}`
+        exportCode === undefined
+          ? "executor: empty result"
+          : `executor: empty result for call: ${exportCode.slice(0, 80)}`
       );
     }
     const outcome = parseObject(text);
     let logs: readonly JsonObject[];
     if (typeof outcome?.status === "string") {
-      const { execution } = outcome;
-      if (!isRecord(execution)) {
-        return yield* failure(`executor: execution ${outcome.status}`);
-      }
-      if (execution.ok !== true) {
-        const error = isRecord(execution.error) ? execution.error : {};
-        return yield* failure(
-          `executor: execution failed: ${String(error.message).slice(0, 160)}`
-        );
-      }
-      const entries = Array.isArray(execution.logs) ? execution.logs : [];
-      logs = entries
-        .map((entry) => parseObject(String(entry)))
-        .filter(isRecord);
+      logs = yield* executionLogs(
+        outcome,
+        envelope.isError === true,
+        exportCode !== undefined
+      );
+    } else if (envelope.isError === true) {
+      return yield* executionFailure(outcome?.error ?? outcome);
     } else {
       logs = extractLogs(text);
     }
     if (logs.length === 0) {
-      return yield* failure(`executor: no [log] output: ${text.slice(-300)}`);
+      return yield* failure(
+        exportCode === undefined
+          ? "executor: no result output"
+          : `executor: no [log] output: ${text.slice(-300)}`
+      );
     }
     return logs;
   });
@@ -263,7 +317,8 @@ const logsFromResult = (
 const executorSession = Effect.fnUntraced(function* executorSession(
   http: HttpClient.HttpClient,
   url: string,
-  token: string
+  token: string,
+  standaloneExport = false
 ) {
   const session = yield* Ref.make<Session>({
     calls: 0,
@@ -373,16 +428,19 @@ const executorSession = Effect.fnUntraced(function* executorSession(
     code: string
   ): Effect.Effect<readonly JsonObject[], TriageError> =>
     callRaw("execute", { code }).pipe(
-      Effect.flatMap((result) => logsFromResult(result, code)),
+      Effect.flatMap((result) =>
+        logsFromResult(result, standaloneExport ? code : undefined)
+      ),
       Effect.flatMap((logs) => {
         for (const obj of logs) {
-          if (
-            "error" in obj &&
-            !("batch" in obj) &&
-            !("ids" in obj) &&
-            !("ok" in obj)
-          ) {
-            return Effect.fail(failure(String(obj.error).slice(0, 160)));
+          if ("error" in obj) {
+            if (standaloneExport) {
+              if ("batch" in obj || "ids" in obj || "ok" in obj) {
+                continue;
+              }
+              return Effect.fail(failure(String(obj.error).slice(0, 160)));
+            }
+            return Effect.fail(executionFailure(obj.error));
           }
         }
         return Effect.succeed(logs);
@@ -428,7 +486,9 @@ export const connectExecutor = Effect.gen(function* connect() {
   }
   let lastFailure = "";
   for (const token of candidates) {
-    const connected = yield* Effect.exit(executorSession(http, url, token));
+    const connected = yield* Effect.exit(
+      executorSession(http, url, token, true)
+    );
     if (Exit.isSuccess(connected)) {
       return connected.value;
     }
@@ -534,11 +594,7 @@ const hasMailLink = (
   const gmailLinks = links.filter(
     (link) => isRecord(link) && link.app === gmail.id
   );
-  const linked = gmailLinks.filter((link) => link.account === id);
-  if (
-    gmailLinks.some((link) => !nonempty(link.account)) ||
-    linked.length !== 1
-  ) {
+  if (gmailLinks.length !== 1 || gmailLinks[0]?.account !== id) {
     return false;
   }
   const matching = accounts.filter(
@@ -557,8 +613,17 @@ const hasMailLink = (
 
 const searchCode = (account: string, query: string, max: number) =>
   `const filters = ${JSON.stringify({ account, max, query })};
-const r = await tools.gmail.search(filters);
-console.log(JSON.stringify({ threads: r.threads }));`;
+try {
+  const r = await tools.gmail.search(filters);
+  const threads = Array.isArray(r.threads) ? r.threads.map((t) => t && ({
+    account: t.account, date: t.date, from: t.from, labels: t.labels,
+    messageCount: t.messageCount, messageId: t.messageId, snippet: t.snippet,
+    subject: t.subject, unread: t.unread,
+  })) : null;
+  console.log(JSON.stringify({ threads }));
+} catch (error) {
+  console.log(JSON.stringify({ error: { code: error?.code, kind: error?.kind, status: error?.status } }));
+}`;
 
 const summary = (raw: unknown) => {
   if (!isRecord(raw)) {
@@ -591,7 +656,10 @@ const summary = (raw: unknown) => {
   ) {
     return null;
   }
-  const eligible = unread && labels.includes("INBOX") && nonempty(from);
+  const eligible = unread && labels.includes("INBOX");
+  if (eligible && !nonempty(from)) {
+    return null;
+  }
   const message: GmailMessage | null = eligible
     ? {
         from,
@@ -604,7 +672,7 @@ const summary = (raw: unknown) => {
   return {
     id: messageId,
     message,
-    partial: !eligible || messageCount > 1,
+    multiMessage: messageCount > 1,
     time,
   };
 };
@@ -613,16 +681,21 @@ const pageFromSearch = (
   logs: readonly JsonObject[],
   cap: number,
   before: number | null,
-  gap: boolean
+  gap: boolean,
+  email: string
 ) => {
   const threads = logs[0]?.threads;
   if (logs.length !== 1 || !Array.isArray(threads) || threads.length > cap) {
     return null;
   }
+  if (threads.some((thread) => isRecord(thread) && thread.account !== email)) {
+    return "scope" as const;
+  }
   const seen = new Set<string>();
   const messages = new Map<string, GmailMessage>();
   let oldest: number | null = null;
   let partial = gap;
+  let multiMessage = 0;
   for (const thread of threads) {
     const row = summary(thread);
     if (
@@ -635,7 +708,7 @@ const pageFromSearch = (
     }
     seen.add(row.id);
     oldest = row.time;
-    partial ||= row.partial;
+    multiMessage += Number(row.multiMessage);
     if (row.message !== null) {
       messages.set(row.id, row.message);
     }
@@ -653,9 +726,14 @@ const pageFromSearch = (
     next = `${boundary}:${partial ? "partial" : "scan"}`;
   }
   const page: MessagePage = {
+    coverage: {
+      multiMessage,
+      returned: threads.length,
+      skipped: threads.length - messages.size,
+    },
     dedupe: true,
     ids: [...messages.keys()],
-    incomplete: partial || next !== null,
+    incomplete: partial,
     next,
   };
   return { messages, page };
@@ -766,21 +844,24 @@ export const ExecutorGmail = Layer.effect(
           before === null
             ? "is:unread in:inbox"
             : `is:unread in:inbox before:${before}`;
-        const logs = yield* connected
-          .runCode(searchCode(account, query, limit))
-          .pipe(
-            Effect.mapError((error) =>
-              gmailFailure("executor Gmail search failed", {
-                auth: error.auth === true,
-              })
-            )
-          );
+        const logs = yield* connected.runCode(
+          searchCode(account, query, limit)
+        );
         const result = pageFromSearch(
           logs,
           limit,
           before,
-          match?.groups?.status === "partial"
+          match?.groups?.status === "partial",
+          email
         );
+        if (result === "scope") {
+          return yield* gmailFailure(
+            "executor Gmail response scope unverified",
+            {
+              scope: true,
+            }
+          );
+        }
         if (!result) {
           return yield* failure("executor Gmail invalid search response");
         }
