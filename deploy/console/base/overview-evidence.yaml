@@ -274,7 +274,7 @@ spec:
           protocol: TCP
       to:
         - ipBlock:
-            cidr: 192.168.0.0/16
+            cidr: 127.0.0.6/32
   podSelector:
     matchLabels:
       app: console-overview-evidence

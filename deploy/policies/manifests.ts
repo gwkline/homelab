@@ -586,6 +586,9 @@ export const manifests = {
               values: [
                 "cloudbeaver",
                 "console-actions",
+                "console-fleet-snapshot-publisher",
+                "console-overview-evidence",
+                "console-overview-evidence-publisher",
                 "executor",
                 "executor-backup",
                 "grafana",

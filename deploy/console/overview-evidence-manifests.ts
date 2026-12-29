@@ -186,7 +186,7 @@ export const overviewEvidenceManifests = [
         },
         {
           ports: [{ port: 10_250, protocol: "TCP" }],
-          to: [{ ipBlock: { cidr: "192.168.0.0/16" } }],
+          to: [{ ipBlock: { cidr: "127.0.0.6/32" } }],
         },
       ],
       podSelector: { matchLabels: labels },

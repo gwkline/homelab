@@ -36,6 +36,40 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
+## Overview evidence publisher activation
+
+Stage only the Overview publisher resources and the one shared policy that excludes it from broad egress. Do not apply a whole base or the home overlay for this rollout. The deployer handles the Console Deployment.
+
+Gavin supplies the approved signed Console image reference ending in `@sha256:<digest>` and agrees the reserved agent-1 LAN address with the node's IPv4 `InternalIP`. Read the address with the pinned kubeconfig (if multiple addresses are returned, select the approved LAN IPv4 address; do not guess):
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get node agent-1 \
+  -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'
+```
+
+Set `AGENT_1_IP` to that address without a prefix and `CONSOLE_IMAGE` to the signed digest reference. Render offline, stage into a private temporary directory, and stop if staging fails. The helper replaces only the reserved kubelet placeholder with one `/32` and rejects unresolved API peers, placeholder digests and tagged images.
+
+```sh
+set -o pipefail
+stage_dir=$(mktemp -d)
+KUBECONFIG=~/kubeconfig-homelab kubectl kustomize clusters/home |
+  AGENT_1_IP="${AGENT_1_IP:?Set the approved agent-1 InternalIP}" \
+    node deploy/console/stage-overview-evidence.ts "${CONSOLE_IMAGE:?Set the signed Console image digest reference}" \
+    > "$stage_dir/overview-evidence.yaml"
+```
+
+Read back the live objects and review the server-side diff before applying. If the shared policy has additional live exclusions (for example, from backup alert delivery), stop and reconcile the staged policy with the current repo source before proceeding; do not remove existing exclusions.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get --ignore-not-found -o name -f "$stage_dir/overview-evidence.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl diff --server-side -f "$stage_dir/overview-evidence.yaml"
+# Only after reviewing the diff (exit 1 means there are differences):
+KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f "$stage_dir/overview-evidence.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl get -n agents cronjob/console-overview-evidence
+```
+
+Verify the snapshot timestamp advances per the [Overview evidence runbook](../../docs/console/overview-evidence.md). If rollout fails, suspend the publisher rather than reopening its broad egress. Optional NAS and Photos RBAC is installed separately only where those workloads are already active.
+
 ## Corrected examples
 
 Before rolling out from the PVC-backed version, export its existing `/model-feedback/console-feedback.jsonl` from a pod that still mounts it into the private training home. Keep the old claim until the export is verified; the new Console pods do not mount it.
