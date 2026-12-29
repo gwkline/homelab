@@ -1,5 +1,7 @@
 import type { AskModelOption } from "@homelab/api/ask";
 import { AskInput, AskResult, maxAskText } from "@homelab/api/ask";
+import { Conversation, maxAgentText, Profile } from "@homelab/api/hermes-agent";
+import type { Profiles } from "@homelab/api/hermes-agent";
 import { Icon } from "@homelab/design/Icon";
 import { Select } from "@homelab/design/Select";
 import { Effect, Schema } from "effect";
@@ -7,7 +9,13 @@ import { Component, Mount, UiSchema } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 export const messages = UiSchema.TaggedEnum({
-  DraftChanged: { value: Schema.String },
+  AgentFinished: {
+    profile: Profile,
+    requestId: Schema.String,
+    result: Schema.Union([Conversation, Schema.Finite]),
+  },
+  AgentSend: { profile: Profile, retry: Schema.Boolean },
+  DraftChanged: { profile: Schema.optional(Profile), value: Schema.String },
   Finished: { result: AskResult },
   ModelPicked: { value: Schema.String },
   Submit: {
@@ -22,22 +30,33 @@ export const messages = UiSchema.TaggedEnum({
 export const modelKey = ({ id, source }: AskModelOption) =>
   `${source}:${encodeURIComponent(id)}`;
 
-const picker = (
+export const ChatPicker = (
   h: Html.H<typeof messages.Type>,
   models: readonly AskModelOption[],
-  selected: AskModelOption | undefined
+  selected: string | undefined,
+  agents: typeof Profiles.Type,
+  online: boolean
 ) =>
-  selected &&
+  (models.length > 0 || agents.length > 0) &&
   Select(h, {
-    key: models.map(modelKey).join("|"),
+    key: `${selected}|${models.map(modelKey).join("|")}|${agents.map((agent) => agent.profile).join("|")}`,
     onEmit: { Picked: messages.ModelPicked },
     props: {
-      defaultValue: modelKey(selected),
-      items: models.map((option) => ({
-        label: option.label,
-        value: modelKey(option),
-      })),
-      label: "Chat model",
+      defaultValue: selected,
+      items: [
+        ...(models.length === 0
+          ? [{ label: "Local chat", value: "local" }]
+          : []),
+        ...models.map((option) => ({
+          label: agents.length ? `Local chat · ${option.label}` : option.label,
+          value: modelKey(option),
+        })),
+        ...agents.map(({ available, profile }) => ({
+          label: `Hermes · ${profile} · ${online && available ? "Available" : "Offline"}`,
+          value: profile,
+        })),
+      ],
+      label: agents.length ? "Chat with" : "Chat model",
     },
   });
 
@@ -63,20 +82,24 @@ const watchWrap = Mount.make("WatchComposerWrap", {}, (probe: HTMLElement) =>
   ).pipe(Effect.as(Component.noop))
 );
 
-interface ComposerOptions {
-  readonly disabled: boolean;
-  readonly draft: string;
-  readonly expanded: boolean;
-  readonly models: readonly AskModelOption[];
-  readonly selected: AskModelOption | undefined;
-  readonly submit: ReturnType<typeof messages.Submit>;
-}
+const draftMessage = (value: string, profile?: Profile) =>
+  messages.DraftChanged({ profile, value });
 
 export const AskComposer = (
   h: Html.H<typeof messages.Type>,
-  { disabled, draft, expanded, models, selected, submit }: ComposerOptions
+  options: {
+    readonly disabled: boolean;
+    readonly draft: string;
+    readonly expanded: boolean;
+    readonly picker: ReturnType<typeof ChatPicker>;
+    readonly profile?: Profile;
+    readonly submit: ReturnType<
+      typeof messages.Submit | typeof messages.AgentSend
+    >;
+  }
 ) => {
-  const unchanged = messages.DraftChanged({ value: draft });
+  const { disabled, draft, expanded, picker, profile, submit } = options;
+  const unchanged = draftMessage(draft, profile);
   const send = disabled ? unchanged : submit;
   const expandLabel = expanded
     ? "Use automatic composer size"
@@ -91,12 +114,12 @@ export const AskComposer = (
         .class("ask-draft")
         .attrs({
           "aria-label": "Your question",
-          maxlength: String(maxAskText),
+          maxlength: String(profile ? maxAgentText : maxAskText),
           placeholder: "Message…",
           rows: "1",
         })
         .value(draft)
-        .on("input", ({ value }) => messages.DraftChanged({ value }))
+        .on("input", ({ value }) => draftMessage(value, profile))
         .on(
           "keydown",
           ({ key, shift, composing, repeat }) => {
@@ -112,7 +135,7 @@ export const AskComposer = (
         .class("ask-wrap-probe")
         .onMount(watchWrap({}))
         .children(`${draft}\u200B`),
-      h.div.class("ask-model").children(picker(h, models, selected)),
+      h.div.class("ask-model").children(picker),
       h.div.class("ask-actions").children(
         h.button
           .class(

@@ -29,6 +29,7 @@ import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
 import { healthRoutes } from "./health-routes.ts";
+import { hermesAgentRoutes } from "./hermes-agent-route.ts";
 import { KnowledgeCorpus } from "./knowledge/knowledge-corpus.ts";
 import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
 import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
@@ -177,7 +178,7 @@ const consoleLayer = (
   actionRoutes: Layer.Layer<
     never,
     Config.ConfigError,
-    HttpRouter.HttpRouter | FileSystem.FileSystem
+    Layer.Services<ReturnType<typeof hermesAgentRoutes>> | FileSystem.FileSystem
   >,
   inference: typeof modelsLive,
   immich: typeof ImmichLive,
@@ -221,9 +222,7 @@ const consoleLayer = (
     Layer.provide(NodeFileSystem.layer)
   );
 
-// The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
-// closes the scope); the HTTP layer's finalizer then waits out its
-// grace period, sends WebSocket close frames, and ends connections.
+// On SIGTERM NodeRuntime closes the scope; the HTTP finalizer drains connections.
 export const consoleServer = (
   kubernetes: Layer.Layer<
     Kubernetes,
@@ -257,7 +256,8 @@ export const consoleServer = (
     HttpRouter.HttpRouter | FileSystem.FileSystem
   > = actionProxy,
   inference = modelsLive,
-  immich = ImmichLive
+  immich = ImmichLive,
+  agentRoutes = hermesAgentRoutes()
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -280,7 +280,7 @@ export const consoleServer = (
             logSearch,
             askModel,
             corpus,
-            actionRoutes,
+            Layer.merge(actionRoutes, agentRoutes),
             inference,
             immich,
             evidence

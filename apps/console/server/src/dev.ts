@@ -25,6 +25,8 @@ import { actionFixtureRoute } from "./action-fixture.ts";
 import { AskModelFixture } from "./ask/model.ts";
 import { pinnedClock } from "./dev-clock.ts";
 import { devFixtureConfig, devFleetDefaults } from "./dev-config.ts";
+import { makeAgentFixture } from "./hermes-agent-fixture.ts";
+import { hermesAgentRoutes } from "./hermes-agent-route.ts";
 import { KnowledgeCorpusFixture } from "./knowledge/knowledge-corpus-fixture.ts";
 import { KnowledgeSearchFixture } from "./knowledge/knowledge-search-fixture.ts";
 import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
@@ -80,7 +82,8 @@ const server = Layer.unwrap(
         modelsFixture(config.modelsOffline, audit),
         config.trainingEnabled ? TrainingSourceLive : Layer.empty
       ),
-      fixtureImmich()
+      fixtureImmich(),
+      hermesAgentRoutes(makeAgentFixture())
     ).pipe(Layer.provide(devFleetDefaults()));
     if (Option.isNone(config.shotsNow)) {
       return fixture;
