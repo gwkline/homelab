@@ -1,3 +1,4 @@
+import { DateTime, Option } from "effect";
 import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -17,6 +18,13 @@ const readTask = (id: string) =>
   TasksRequest.make({ operation: { id, kind: "detail" } });
 const canWrite = ({ busy, problem, tasks }: Model) =>
   !busy && tasks !== null && problem !== "conflict" && problem !== "failed";
+
+const validDeadline = (deadline: string) =>
+  !/^\d{4}-\d{2}-\d{2}$/u.test(deadline) ||
+  Option.exists(
+    DateTime.make(deadline),
+    (date) => DateTime.formatIsoDateUtc(date) === deadline
+  );
 
 const PersonalTasks = Html.component({
   message: Message,
@@ -47,7 +55,8 @@ const PersonalTasks = Html.component({
       }
       const { draft } = $.model;
       const title = field(draft, "title");
-      if (!title) {
+      const deadline = field(draft, "deadline");
+      if (!title || !validDeadline(deadline)) {
         return $.evolve({ problem: "invalid" });
       }
       const draftKey = $.model.draftKey ?? crypto.randomUUID();
@@ -58,7 +67,7 @@ const PersonalTasks = Html.component({
             kind: "write",
             mutation: taskMutations.create(
               title,
-              field(draft, "deadline"),
+              deadline,
               field(draft, "summary"),
               draftKey
             ),
