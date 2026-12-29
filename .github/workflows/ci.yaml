@@ -38,15 +38,24 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
-      - name: Fetch main commit history
-        if: github.ref == 'refs/heads/main'
-        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
           node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install dependencies and fetch main history
+        run: |
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          exit "$status"
       - name: Select affected workspaces
         id: scope
         env:
@@ -299,14 +308,23 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.ref == 'refs/heads/main' && 1 || 0) }}
-      - name: Fetch main commit history
-        if: github.ref == 'refs/heads/main'
-        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install dependencies and fetch main history
+        run: |
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          exit "$status"
       - name: Select affected workspaces
         id: scope
         env:
@@ -406,12 +424,21 @@ jobs:
             /tools/*/package.json
             /tools/host-ops/src/*-main.ts
             /packages/github/vitest.config.ts
-      - name: Fetch main commit history
-        if: github.ref == 'refs/heads/main'
-        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
       # Bun runs both scope scripts, so this job skips the Node setup.
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install dependencies and fetch main history
+        run: |
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          exit "$status"
       - name: Select affected checks
         id: scope
         env:

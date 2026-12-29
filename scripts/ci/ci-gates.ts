@@ -217,6 +217,22 @@ const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const installBun = "./scripts/ci/install-bun.sh";
 const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
 const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
+const mainHistoryCondition = "github.ref == 'refs/heads/main'";
+const mainHistoryFetch = 'git fetch --no-tags --unshallow origin "$GITHUB_SHA"';
+const installDepsWithMainHistory = [
+  'history_pid=""',
+  `if [[ "\${GITHUB_REF:-}" == refs/heads/main ]]; then`,
+  `  ${mainHistoryFetch} &`,
+  "  history_pid=$!",
+  "fi",
+  "status=0",
+  `${installBun} &&`,
+  `  PATH="$RUNNER_TEMP/bun:$PATH" ${frozenInstall} || status=$?`,
+  'if [[ -n "$history_pid" ]]; then',
+  '  wait "$history_pid" || status=$?',
+  "fi",
+  'exit "$status"',
+].join("\n");
 const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
 const renovateInstall =
   'npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund';
@@ -295,13 +311,21 @@ const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
 
 const installConditionMatches = (steps: readonly Step[], index: number) => {
   const step = steps[index];
+  if (
+    step === undefined ||
+    Object.hasOwn(step, "continue-on-error") ||
+    Object.hasOwn(step, "if")
+  ) {
+    return false;
+  }
+  if (step.run?.trim() === installDepsWithMainHistory) {
+    return true;
+  }
   const bun = steps
     .slice(0, Math.max(0, index))
     .find((candidate) => candidate.run === installBun);
   return (
-    step?.run === frozenInstall &&
-    !Object.hasOwn(step, "continue-on-error") &&
-    !Object.hasOwn(step, "if") &&
+    step.run === frozenInstall &&
     bun !== undefined &&
     !Object.hasOwn(bun, "if") &&
     !Object.hasOwn(bun, "continue-on-error")
@@ -1173,8 +1197,6 @@ const imageProblems = ({ jobs = {} }: Workflow) => {
   ];
 };
 
-const mainHistoryCondition = "github.ref == 'refs/heads/main'";
-const mainHistoryFetch = 'git fetch --no-tags --unshallow origin "$GITHUB_SHA"';
 const historyProblems = {
   changes: "changes must fetch history for the scope comparison",
   check: checkHistoryProblem,
@@ -1185,7 +1207,16 @@ const historyCheckoutMatches = (
   job: Job | undefined,
   jobName: keyof typeof historyProblems
 ) => {
-  const [checkout, fetch] = job?.steps ?? [];
+  const steps = job?.steps ?? [];
+  const [checkout] = steps;
+  const scopeIndex = steps.findIndex((step) => step.id === "scope");
+  const fetchIndex = steps.findIndex(
+    (step) =>
+      (step.if === mainHistoryCondition && step.run === mainHistoryFetch) ||
+      (!Object.hasOwn(step, "if") &&
+        step.run?.trim() === installDepsWithMainHistory)
+  );
+  const fetch = fetchIndex === -1 ? undefined : steps[fetchIndex];
   const mainDepth = `${mainHistoryCondition} && 1 || 0`;
   const depth =
     jobName === "tests"
@@ -1199,9 +1230,9 @@ const historyCheckoutMatches = (
     checkout.with?.ref === undefined &&
     checkout.if === undefined &&
     checkout["continue-on-error"] === undefined &&
-    fetch?.if === mainHistoryCondition &&
-    fetch.run === mainHistoryFetch &&
-    fetch["continue-on-error"] === undefined
+    fetch !== undefined &&
+    fetch["continue-on-error"] === undefined &&
+    (scopeIndex === -1 || fetchIndex < scopeIndex)
   );
 };
 
@@ -1487,7 +1518,11 @@ const lateInstallFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
   const steps = stepsOf(copy, "check");
   const [install] = steps.splice(
-    steps.findIndex((step) => step.run === frozenInstall),
+    steps.findIndex(
+      (step) =>
+        step.run === frozenInstall ||
+        step.run?.trim() === installDepsWithMainHistory
+    ),
     1
   );
   steps.splice(
@@ -2327,17 +2362,26 @@ const checkWorkflowFixtures = (
   );
   const install = (steps: Step[]) =>
     needed(
-      steps.find((step) => step.run === frozenInstall),
+      steps.find(
+        (step) =>
+          step.run === frozenInstall ||
+          step.run?.trim() === installDepsWithMainHistory
+      ),
       "fixture install"
     );
-  const bun = (steps: Step[]) =>
-    steps.findIndex((step) => step.run === installBun);
   const installChanges: readonly ((steps: Step[]) => unknown)[] = [
     (steps) => (install(steps).if = "false"),
     (steps) => (install(steps).run = "bun install"),
-    (steps) => steps.splice(bun(steps), 1),
-    (steps) => steps.push(...steps.splice(bun(steps), 1)),
-    (steps) => (steps[bun(steps)] = { run: "npm install --global bun" }),
+    (steps) =>
+      (install(steps).run = String(install(steps).run).replace(
+        `${installBun} &&\n`,
+        ""
+      )),
+    (steps) =>
+      (install(steps).run = String(install(steps).run).replace(
+        installBun,
+        "npm install --global bun"
+      )),
   ];
   for (const change of installChanges) {
     const copy = structuredClone(workflow);
@@ -2370,10 +2414,12 @@ const checkWorkflowFixtures = (
   for (const name of ["changes", "check", "tests"] as const) {
     const withoutHistoryFetch = structuredClone(workflow);
     const steps = stepsOf(withoutHistoryFetch, name);
-    steps.splice(
-      steps.findIndex((step) => step.run === mainHistoryFetch),
-      1
+    const idx = steps.findIndex(
+      (step) =>
+        step.run === mainHistoryFetch ||
+        step.run?.trim() === installDepsWithMainHistory
     );
+    steps.splice(idx, 1);
     fixtures.push([withoutHistoryFetch, historyProblems[name]]);
   }
   const missingScopeManifest = structuredClone(workflow);
