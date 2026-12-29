@@ -579,8 +579,8 @@ const e2eTrainingSteps = [
     ].join("\n"),
   },
   {
+    action: /^actions\/upload-artifact@[0-9a-f]{40}$/u,
     name: "Upload synthetic Training screenshots",
-    uses: "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     with: {
       "if-no-files-found": "error",
       name: "console-training-screenshots",
@@ -643,10 +643,16 @@ const e2ePrefetchProblems = (steps: readonly Step[]) => {
 };
 
 const e2eTrainingProblems = (steps: readonly Step[]): readonly string[] =>
-  e2eTrainingSteps.flatMap((expected, index) => {
+  e2eTrainingSteps.flatMap((training, index) => {
     const step = steps[index];
-    const actual = step?.run ? { ...step, run: step.run.trim() } : step;
-    return isDeepStrictEqual(actual, { ...expected, if: consoleScope })
+    const { uses, run, ...actual } = step ?? {};
+    const { action, ...expected } = { action: undefined, ...training };
+    const actionMatches = action ? action.test(uses ?? "") : uses === undefined;
+    return actionMatches &&
+      isDeepStrictEqual(
+        run === undefined ? actual : { ...actual, run: run.trim() },
+        { ...expected, if: consoleScope }
+      )
       ? []
       : [
           `${expected.name} must run in order after Console perf with its Training configuration`,
@@ -1901,6 +1907,17 @@ const checkFixtureStep = (workflow: Workflow) =>
   stepOf(workflow, "check", (step) => step.name === checkStepName);
 
 const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
+  const uploaderName = e2eTrainingSteps[4].name;
+  const uploader = (copy: Workflow) =>
+    stepOf(copy, e2eJob, (step) => step.name === uploaderName);
+  const rotatedUpload = structuredClone(workflow);
+  const rotateSha = (sha: string) =>
+    (sha.startsWith("a") ? "b" : "a").repeat(40);
+  const rotatedUploader = uploader(rotatedUpload);
+  Object.assign(rotatedUploader, {
+    uses: rotatedUploader.uses?.replace(/[0-9a-f]{40}$/u, rotateSha),
+  });
+  deepStrictEqual(e2eSuiteProblems(rotatedUpload), []);
   const fixtures = (
     [
       [postgresStartName, "e2e must run scoped Start Postgres"],
@@ -1917,6 +1934,15 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
       .if;
     return [copy, problem];
   });
+  for (const uses of [
+    undefined,
+    "actions/upload-artifact@v4",
+    `actions/download-artifact@${"a".repeat(40)}`,
+  ]) {
+    const copy = structuredClone(workflow);
+    Object.assign(uploader(copy), { uses });
+    fixtures.push([copy, uploaderName]);
+  }
   const latePrefetch = structuredClone(workflow);
   const steps = stepsOf(latePrefetch, e2eJob);
   const index = steps.findIndex((step) => step.name === photosPrefetchName);
