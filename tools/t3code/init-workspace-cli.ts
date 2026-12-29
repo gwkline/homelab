@@ -21,6 +21,7 @@ import {
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
+import { AgentStateIOLive } from "./agent-state-io.ts";
 import type { InitSettings } from "./init-workspace.ts";
 import {
   decodeInitEnvironment,
@@ -38,9 +39,10 @@ const guard = "/usr/local/bin/work-resource-guard";
 const shimDirectory = "/tmp/work-resource-guard";
 const signalNumbers: Readonly<Record<string, number | undefined>> =
   constants.signals;
-const services = Layer.merge(
+const services = Layer.mergeAll(
   ProcessLive.pipe(Layer.provide(NodeServices.layer)),
-  NodeServices.layer
+  NodeServices.layer,
+  AgentStateIOLive
 );
 
 class GuardStartupError extends Data.TaggedError("GuardStartupError")<{

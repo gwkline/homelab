@@ -13,10 +13,67 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { it as test, onTestFinished } from "@effect/vitest";
+import { Effect, Layer } from "effect";
 
+import { HistoryLedger, readHistory, recordHistory } from "../src/history.ts";
+import { ReportUnavailable } from "../src/report-command.ts";
 import { invokeFixtureCli } from "./fixtures.ts";
 
 const empty = { recent: [], last_pass: null };
+
+test.effect("validates attempts and stored rows outside the ledger layer", () =>
+  Effect.gen(function* checkHistory() {
+    const database = "/unused.db";
+    const written: unknown[] = [];
+    let rows: readonly unknown[] = [];
+    let available = true;
+    const ledger = Layer.succeed(HistoryLedger, {
+      append: (ledgerPath, attempt) =>
+        Effect.sync(() => {
+          written.push([ledgerPath, attempt]);
+        }),
+      initialize: () => Effect.die("unexpected initialization"),
+      read: (ledgerPath) =>
+        Effect.suspend(() => {
+          assert.equal(ledgerPath, database);
+          return available
+            ? Effect.succeed({
+                local: { backup: rows, drill: [] },
+                offsite: { backup: [], drill: [] },
+              })
+            : Effect.fail(new ReportUnavailable());
+        }),
+    });
+    const attempt = {
+      confirmed: false,
+      destination: "local",
+      finished: 10n,
+      kind: "backup",
+      passed: true,
+      point: 5n,
+      started: null,
+    } as const;
+    const record = (now: number) =>
+      recordHistory(database, attempt, now).pipe(Effect.provide(ledger));
+    assert.ok((yield* Effect.flip(record(9))) instanceof ReportUnavailable);
+    assert.deepEqual(written, []);
+    assert.deepEqual(yield* record(10), { status: "recorded" });
+    assert.deepEqual(written, [[database, attempt]]);
+
+    const read = readHistory(database, 10).pipe(Effect.provide(ledger));
+    assert.deepEqual((yield* read).local.backup, empty);
+    rows = [{ finished: 10n, passed: 1n, point: 5n, started: null }];
+    const event = { finished: 10, passed: true, point: 5 };
+    assert.deepEqual((yield* read).local.backup, {
+      last_pass: event,
+      recent: [event],
+    });
+    rows = [{ finished: 10n, passed: 1n, point: "private" }];
+    assert.ok((yield* Effect.flip(read)) instanceof ReportUnavailable);
+    available = false;
+    assert.ok((yield* Effect.flip(read)) instanceof ReportUnavailable);
+  })
+);
 
 const fixture = () => {
   const directory = mkdtempSync(path.join(tmpdir(), "photos-history-"));
@@ -135,6 +192,8 @@ test("rejects invalid dates and distinguishes usage errors", () => {
     [],
     ["backup", "local", "--finished", "10"],
     ["backup", "local", "--finished", "10", "--passed", "--failed"],
+    ["backup", "local", "--finished", "10", "--failed=true"],
+    ["backup", "local", "--finished", "10", "--failed", "true"],
     ["backup", "local", "--finished", "private", "--failed"],
   ]) {
     const invalid = invoke(...args);
@@ -144,6 +203,17 @@ test("rejects invalid dates and distinguishes usage errors", () => {
     assert.doesNotMatch(invalid.stderr, /private/u);
   }
   assert.equal(invoke("--help").status, 0);
+  command(
+    0,
+    "backup",
+    "local",
+    "--finished",
+    "unused",
+    "--finished",
+    10,
+    "--failed",
+    "--failed"
+  );
 });
 
 test("reads and writes the old Python SQLite schema without conversion", () => {

@@ -16,9 +16,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { it, onTestFinished } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 
-import { publishReport } from "../src/publish.ts";
+import { HistoryLedger, HistoryLedgerLive } from "../src/history.ts";
+import { publishReport, ReportFiles, ReportFilesLive } from "../src/publish.ts";
+import { ReportUnavailable } from "../src/report-command.ts";
 import { invokeFixtureCli } from "./fixtures.ts";
 
 const sample = {
@@ -30,6 +32,61 @@ const sample = {
 const encode = (value: unknown) => JSON.stringify(value);
 const decode = (value: string) => JSON.parse(value);
 
+it.effect(
+  "validates and encodes before asking the filesystem to replace a report",
+  () =>
+    Effect.gen(function* checkPublishedPayload() {
+      const source = "/private";
+      const directory = "/export";
+      const replaced: unknown[] = [];
+      const bytes = new TextEncoder();
+      let payload = bytes.encode(encode({ ...sample, label: "private" }));
+      let readable = true;
+      const files = Layer.succeed(ReportFiles, {
+        exportGroup: (from, to) =>
+          Effect.sync(() => {
+            assert.equal(from, source);
+            assert.equal(to, directory);
+            return 123;
+          }),
+        readDisk: (from) =>
+          Effect.suspend(() => {
+            assert.equal(from, source);
+            return readable
+              ? Effect.succeed(payload)
+              : Effect.fail(new ReportUnavailable());
+          }),
+        replace: (target, name, group, encoded) =>
+          Effect.sync(() => {
+            replaced.push([target, name, group, encoded]);
+          }),
+      });
+      const ledger = Layer.succeed(HistoryLedger, {
+        append: () => Effect.die("unexpected append"),
+        initialize: () => Effect.die("unexpected initialization"),
+        read: () => Effect.die("unexpected history read"),
+      });
+      const publish = publishReport("disk", source, directory, 100).pipe(
+        Effect.provide([files, ledger])
+      );
+      yield* publish;
+      assert.deepEqual(replaced, [
+        [directory, "disk.json", 123, encode(sample)],
+      ]);
+      for (const invalid of [
+        "",
+        encode({ ...sample, findings: [] }),
+        encode({ ...sample, observed_at: 101 }),
+      ]) {
+        payload = bytes.encode(invalid);
+        assert.ok((yield* Effect.flip(publish)) instanceof ReportUnavailable);
+      }
+      readable = false;
+      assert.ok((yield* Effect.flip(publish)) instanceof ReportUnavailable);
+      assert.equal(replaced.length, 1);
+    })
+);
+
 const fixture = () => {
   const root = mkdtempSync(path.join(tmpdir(), "photos-publish-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
@@ -39,9 +96,13 @@ const fixture = () => {
   writeFileSync(source, "", { mode: 0o600 });
   const writeSource = (data: unknown) => writeFileSync(source, encode(data));
   const publishDisk = (now: number, from?: string, to?: string) =>
-    publishReport("disk", from ?? source, to ?? output, now);
+    publishReport("disk", from ?? source, to ?? output, now).pipe(
+      Effect.provide([HistoryLedgerLive, ReportFilesLive])
+    );
   const publishRecovery = (now: number) =>
-    publishReport("recovery", source, output, now);
+    publishReport("recovery", source, output, now).pipe(
+      Effect.provide([HistoryLedgerLive, ReportFilesLive])
+    );
   const invoke = (kind: string) =>
     invokeFixtureCli("publish", kind, source, output);
   return {
@@ -197,4 +258,25 @@ it("publish CLI is quiet on success and distinguishes usage errors", () => {
   assert.match(invalid.stderr, /^usage:/u);
   assert.doesNotMatch(invalid.stderr, /private/u);
   assert.equal(invoke("--help").status, 0);
+  const help = invokeFixtureCli("publish", "-hh", "--help", "ignored");
+  assert.equal(help.status, 0);
+  assert.equal(
+    help.stdout,
+    "usage: publish.ts {disk,recovery} SOURCE DIRECTORY\n"
+  );
+  assert.equal(help.stderr, "");
+  for (const args of [
+    ["--help", "--private"],
+    ["--help=false"],
+    ["--", "--help"],
+    ["disk", "-10", "private"],
+  ]) {
+    const result = invokeFixtureCli("publish", ...args);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.equal(
+      result.stderr,
+      "usage: publish.ts {disk,recovery} SOURCE DIRECTORY\nerror: invalid arguments\n"
+    );
+  }
 });

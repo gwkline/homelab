@@ -25,19 +25,22 @@ export { assertPersonalScope } from "./scope.ts";
 export type { PersonalScope } from "./scope.ts";
 export { PersonalTrackerStore } from "./store.ts";
 export type { TrackerStoreOptions } from "./store.ts";
+export {
+  EvidenceRef,
+  ItemDatePatch,
+  ItemDetails,
+  PriceObservation,
+  TrackerItem,
+} from "./types.ts";
 export type {
   AddItem,
   DecisionCard,
   DecisionWarning,
-  EvidenceRef,
-  ItemDatePatch,
   ItemStatus,
   Money,
-  PriceObservation,
   ProposedReminder,
   RefundVerificationState,
   ReminderReason,
   TrackerDecisionView,
-  TrackerItem,
   TrackerKind,
 } from "./types.ts";

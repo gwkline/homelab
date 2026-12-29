@@ -45,7 +45,7 @@ export const manifests = {
                 namespace: "external-secrets",
               },
             },
-            cache: { maxSize: 128, ttl: "5m" },
+            cache: { maxSize: 128, ttl: "15m" },
             vault: "homelab",
           },
         },

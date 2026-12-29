@@ -16,10 +16,16 @@ import sqlite, { DatabaseSync } from "node:sqlite";
 
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Layer } from "effect";
 import type { FileSystem } from "effect";
 import { afterEach, assert, vi } from "vitest";
 
+import {
+  AgentStateIO,
+  AgentStateIOLive,
+  AgentStateNativeError,
+} from "../agent-state-io.ts";
+import type { AgentStateOperations } from "../agent-state-io.ts";
 import { agentStateRestore, agentStateSave } from "../agent-state.ts";
 
 const roots: string[] = [];
@@ -56,8 +62,9 @@ const sqlValue = (file: string, statement: string, column: string) => {
 };
 
 const withFileSystem = <A, E>(
-  effect: Effect.Effect<A, E, FileSystem.FileSystem>
-): Effect.Effect<A, E> => Effect.provide(effect, NodeFileSystem.layer);
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | AgentStateOperations>
+): Effect.Effect<A, E> =>
+  Effect.provide(effect, [NodeFileSystem.layer, AgentStateIOLive]);
 
 it.live(
   "first boot leaves an empty volume untouched and a competing save waits for the lock",
@@ -360,6 +367,52 @@ const makeDatabase = () => {
     update,
   };
 };
+
+it.effect("keeps the previous snapshot when an injected backup fails", () =>
+  withFileSystem(
+    Effect.gen(function* preservesSnapshot() {
+      const { save, saved, source, update } = makeDatabase();
+      yield* save;
+      update("new version");
+      const native = yield* AgentStateIO;
+      const failingBackup = Layer.succeed(AgentStateIO, {
+        ...native,
+        backup: () =>
+          Effect.fail(new AgentStateNativeError({ code: undefined })),
+      });
+      const failure = yield* save.pipe(
+        Effect.provide(failingBackup),
+        Effect.flip
+      );
+      assert.include(failure, {
+        kind: "sqlite",
+        message: "cannot back up the database",
+        path: source,
+      });
+      assert.equal(marker(saved), "original");
+      yield* save;
+      assert.equal(marker(saved), "new version");
+    })
+  )
+);
+
+it.effect("refreshes the snapshot when injected metadata is unavailable", () =>
+  withFileSystem(
+    Effect.gen(function* bypassesTheCache() {
+      const { save, saved } = makeDatabase();
+      yield* save;
+      const inode = statSync(saved).ino;
+      const native = yield* AgentStateIO;
+      const failingStat = Layer.succeed(AgentStateIO, {
+        ...native,
+        stat: () => Effect.fail(new AgentStateNativeError({ code: "EACCES" })),
+      });
+      yield* save.pipe(Effect.provide(failingStat));
+      assert.notEqual(statSync(saved).ino, inode);
+      assert.equal(marker(saved), "original");
+    })
+  )
+);
 
 it.live(
   "idle SQLite cache expires after 24h and cannot hide changes or damage",

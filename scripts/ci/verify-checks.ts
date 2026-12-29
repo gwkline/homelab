@@ -102,6 +102,7 @@ export const checkKustomizeLayout = (
       continue;
     }
     if (
+      file === "deploy/hermes/trial/desktop/kustomization.yaml" ||
       /^deploy\/console\/trial(?:\/(?:egress-opt-in|photos))?\/kustomization\.yaml$/u.test(
         file
       )
@@ -109,7 +110,7 @@ export const checkKustomizeLayout = (
       continue;
     }
     problems.push(
-      `kustomization outside deploy/<component>/base or Console trial: ${file}`
+      `kustomization outside deploy/<component>/base or an approved trial: ${file}`
     );
   }
   return problems;

@@ -26,8 +26,10 @@ it.live(
 
 it("an empty jobs map reports missing required gates", () => {
   const problems = workflowProblems({}, []);
-  expect(problems).toContain("missing required step: Lint (including Console)");
-  expect(problems).toContain("ci must depend on unit-tests");
+  expect(problems).toContain(
+    "missing required step: Lint, format, typecheck, and verify"
+  );
+  expect(problems).toContain("ci must depend on tests");
 });
 
 it("the package manager must be an exactly pinned Bun that CI installs", () => {
@@ -120,17 +122,17 @@ it.live(
   () =>
     parseWorkflow(
       "ci.yaml",
-      "jobs: { stage: { needs: changes }, ci: { needs: unit-tests-shard-2 }, build: { needs: [changes, stage] } }"
+      "jobs: { image: { needs: changes }, ci: { needs: tests-extra }, publish: { needs: [changes, image] } }"
     ).pipe(
       Effect.tap((workflow) =>
         Effect.sync(() => {
-          expect(workflow.jobs?.stage?.needs).toBe("changes");
-          expect(workflow.jobs?.build?.needs).toStrictEqual([
+          expect(workflow.jobs?.image?.needs).toBe("changes");
+          expect(workflow.jobs?.publish?.needs).toStrictEqual([
             "changes",
-            "stage",
+            "image",
           ]);
           expect(workflowProblems(workflow, [])).toContain(
-            "ci must depend on unit-tests"
+            "ci must depend on tests"
           );
         })
       ),

@@ -9,6 +9,7 @@ import { VictoriaMetricsLive } from "@homelab/victoriametrics/live";
 import { Config, Effect, Layer, Logger } from "effect";
 
 import { actionExecutor } from "./action-server.ts";
+import { runOverviewEvidencePublisher } from "./overview-evidence-publisher.ts";
 import { OverviewEvidenceLive } from "./overview-evidence-rpc.ts";
 import { consoleServer } from "./server.ts";
 
@@ -19,24 +20,32 @@ import { consoleServer } from "./server.ts";
 // the launch fiber, the scope closes, and the HTTP layer ends its
 // connections gracefully.
 NodeRuntime.runMain(
-  Layer.launch(
-    Layer.provide(
-      Layer.unwrap(
-        Effect.map(
-          Config.Boolean("CONSOLE_ACTION_EXECUTOR_ONLY").pipe(
-            Config.withDefault(false)
-          ),
-          (executor) =>
-            executor
-              ? actionExecutor
-              : consoleServer(
-                  KubernetesLive,
-                  VictoriaMetricsLive,
-                  OverviewEvidenceLive
-                )
-        )
-      ),
-      Layer.mergeAll(Logger.layer([Logger.consoleJson]), TelemetryLive)
-    )
-  )
+  Effect.gen(function* () {
+    const publish = yield* Config.Boolean("CONSOLE_OVERVIEW_PUBLISH_ONLY").pipe(
+      Config.withDefault(false)
+    );
+    if (publish) {
+      return yield* runOverviewEvidencePublisher;
+    }
+    return yield* Layer.launch(
+      Layer.provide(
+        Layer.unwrap(
+          Effect.map(
+            Config.Boolean("CONSOLE_ACTION_EXECUTOR_ONLY").pipe(
+              Config.withDefault(false)
+            ),
+            (executor) =>
+              executor
+                ? actionExecutor
+                : consoleServer(
+                    KubernetesLive,
+                    VictoriaMetricsLive,
+                    OverviewEvidenceLive
+                  )
+          )
+        ),
+        Layer.mergeAll(Logger.layer([Logger.consoleJson]), TelemetryLive)
+      )
+    );
+  })
 );

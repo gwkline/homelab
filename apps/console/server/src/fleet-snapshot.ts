@@ -47,7 +47,7 @@ export const readFleetSnapshot = Effect.gen(function* () {
   if (Result.isFailure(configured)) {
     return unreadable;
   }
-  if (Option.isNone(configured.success)) {
+  if (Option.isNone(configured.success) || configured.success.value === "") {
     return {
       checkedAt,
       message: null,

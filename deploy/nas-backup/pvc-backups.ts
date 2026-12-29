@@ -203,14 +203,15 @@ export const pvcBackupDocuments = (
               namespace === "work" ? "work-backup-b2" : "backblaze-b2",
               namespace === "work"
                 ? ["keyID", "appKey", "repository"]
-                : ["keyID", "appKey"]
+                : [
+                    ["keyID", "key_id"],
+                    ["appKey", "secret_key"],
+                  ]
             ),
             externalSecret(
               passwordSecret(namespace),
               namespace,
-              namespace === "work"
-                ? "work-backup-restic"
-                : "restic-nas-password",
+              namespace === "work" ? "work-backup-restic" : "restic-nas",
               ["password"]
             ),
           ]),

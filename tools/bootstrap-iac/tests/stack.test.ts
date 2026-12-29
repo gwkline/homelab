@@ -23,7 +23,8 @@ const stackObjects = Effect.gen(function* stackObjects() {
   );
   const bases = yield* Effect.forEach(
     Object.values(sources.kustomizations),
-    kustomize
+    kustomize,
+    { concurrency: 2 }
   );
   return [...files, ...bases].flat();
 });

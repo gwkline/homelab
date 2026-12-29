@@ -8,8 +8,9 @@ import type { TestSpecification } from "vitest/node";
 // dependencies in a full run.
 export const slowFiles = [
   { file: "apps/shared/tests/work-resource-guard.test.ts", shard: 2 },
+  { file: "scripts/ci/ci-workspaces.test.ts", shard: 2 },
   { file: "tools/apps-iac/tests/stack.test.ts", shard: 1 },
-  { file: "tools/apps-iac/tests/security-invariants.test.ts", shard: 2 },
+  { file: "tools/apps-iac/tests/security-invariants.test.ts", shard: 1 },
   { file: "models/gavin-voice/tests/eval-diff.test.ts", shard: 1 },
   { file: "tools/bootstrap-iac/tests/stack.test.ts", shard: 2 },
   { file: "tools/apps-iac/tests/chaos-durability.test.ts", shard: 2 },

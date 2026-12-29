@@ -47,6 +47,7 @@ import {
   overviewEvidenceRpc,
 } from "./overview-evidence-rpc.ts";
 import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
+import { personalRecordRoutes } from "./personal/record-routes.ts";
 import { personalReminderInboxRoutes } from "./personal/reminder-inbox-route.ts";
 import { personalTravelRoutes } from "./personal/travel-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
@@ -173,7 +174,11 @@ const consoleLayer = (
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
   askModel: typeof AskModelLive,
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
-  actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
+  actionRoutes: Layer.Layer<
+    never,
+    Config.ConfigError,
+    HttpRouter.HttpRouter | FileSystem.FileSystem
+  >,
   inference: typeof modelsLive,
   immich: typeof ImmichLive,
   evidence: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>
@@ -202,12 +207,18 @@ const consoleLayer = (
     logSearchRpcLayer(logSearch),
     askRoutes(
       askModel,
-      Layer.mergeAll(fold, knowledgeSearch, logSearch, inference)
+      Layer.mergeAll(fold, knowledgeSearch, logSearch, inference).pipe(
+        Layer.provide(NodeFileSystem.layer)
+      )
     ),
     toolRoutes.pipe(Layer.provide(inference)),
     personalRoutes(),
+    personalRecordRoutes,
     personalReminderInboxRoutes,
     modelsRpcLayer(inference)
+  ).pipe(
+    HttpRouter.provideRequest(NodeFileSystem.layer),
+    Layer.provide(NodeFileSystem.layer)
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -243,7 +254,7 @@ export const consoleServer = (
   actionRoutes: Layer.Layer<
     never,
     Config.ConfigError,
-    HttpRouter.HttpRouter
+    HttpRouter.HttpRouter | FileSystem.FileSystem
   > = actionProxy,
   inference = modelsLive,
   immich = ImmichLive

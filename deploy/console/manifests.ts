@@ -4,6 +4,7 @@ import {
   consoleIngressProxyLabels,
   coreIngressAnnotations,
 } from "../tailscale/manifests.ts";
+import { overviewEvidenceManifests } from "./overview-evidence-manifests.ts";
 
 const haScheduling = (app: "console" | "console-actions") =>
   ({
@@ -1375,6 +1376,10 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     value: "/secrets-console-auth",
                   },
                   {
+                    name: "CONSOLE_OVERVIEW_EVIDENCE_PATH",
+                    value: "/overview-evidence/overview-evidence.json",
+                  },
+                  {
                     name: "CONSOLE_TRUST_TAILNET_LOGIN",
                     value: "true",
                   },
@@ -1536,6 +1541,11 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     name: "console-auth",
                     readOnly: true,
                   },
+                  {
+                    mountPath: "/overview-evidence",
+                    name: "overview-evidence",
+                    readOnly: true,
+                  },
                 ],
               },
             ],
@@ -1551,6 +1561,13 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
             serviceAccountName: "console",
             ...haScheduling("console"),
             volumes: [
+              {
+                configMap: {
+                  name: "console-overview-evidence",
+                  optional: true,
+                },
+                name: "overview-evidence",
+              },
               {
                 name: "console-auth",
                 projected: {
@@ -1605,7 +1622,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
             secretKey: "users",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",
@@ -1638,7 +1655,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
             secretKey: "tokens",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",
@@ -1670,6 +1687,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         "actions.yaml",
         "action-rbac.yaml",
         "action-admission.yaml",
+        "overview-evidence.yaml",
       ],
     }),
   ],
@@ -1979,6 +1997,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       },
     },
   ],
+  "overview-evidence.yaml": overviewEvidenceManifests,
   "pdb.yaml": [disruptionBudget("console")],
   "rbac.yaml": [
     {

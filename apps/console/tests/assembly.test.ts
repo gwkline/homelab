@@ -246,7 +246,7 @@ describe("the assembled console server", () => {
           });
           assert.equal(capacity.status, 403);
           assert.equal(capacity.headers["cache-control"], "private, no-store");
-          assert.equal(capacity.body, "");
+          assert.equal(capacity.body, '{"state":"denied"}');
           const ready = yield* get("/readyz");
           assert.equal(ready.status, 200);
         })

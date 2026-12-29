@@ -55,7 +55,7 @@ One table, updated at each merge batch. "Closed" counts what is on the branch an
 | DM (26) | all 26 | — | — |
 | CL (33) | all 33 | — | — |
 | PN (10) | PN-01, 06, 07, 08, 09 — 5 | — | PN-02..05, 10 behind the SV feeds (GATE) |
-| KN (29) | all 29 | — | KN-24/25/26 closed by verification, not dispatch: the eval harness (eval/**) already runs the new stack's real fusion and pgvector channels and is exactly what the CI gate runs (thresholdPassed on the head); the live-Postgres suite is the green knowledge-postgres CI job; the two-bundle Dockerfile is the one the image-fix commits already proved |
+| KN (29) | all 29 | — | KN-24/25/26 closed by verification, not dispatch: the eval harness (eval/**) already runs the new stack's real fusion and pgvector channels and is exactly what the CI gate runs (thresholdPassed on the head); the live-Postgres suite was green in CI (now scoped within the `e2e` job); the two-bundle Dockerfile is the one the image-fix commits already proved |
 | FA (24) | FA-04, 06, 07, 09, 10, 19, 20, 22 — 8 | — | FA-01 onward is lead tier; chains behind the cutover decisions |
 | OP (20) | OP-01, 02, 05…13, 16, 18, 19 — 14 | — | OP-03/14/15/17 are lead tier; OP-04 behind OP-03; OP-20 behind OP-15 |
 | QA (16) | QA-14 | — | QA-01..13, 15, 16 behind the PG pages (GATE) and SP-23/24 |

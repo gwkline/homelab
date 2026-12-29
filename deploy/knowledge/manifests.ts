@@ -610,7 +610,7 @@ export const manifests = {
             secretKey: "password",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",
@@ -646,7 +646,7 @@ export const manifests = {
             secretKey: "token",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",
@@ -679,7 +679,7 @@ export const manifests = {
             secretKey: "token",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: {
           kind: "ClusterSecretStore",
           name: "onepassword",
