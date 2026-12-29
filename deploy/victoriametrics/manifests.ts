@@ -1,3 +1,5 @@
+import { stringify } from "yaml";
+
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 import {
@@ -10,6 +12,7 @@ import {
   photosBackupSchedules,
   staleScheduleForMinutes,
 } from "./backup-schedules.ts";
+import { emailTriageAlerts } from "./email-triage-alerts.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -100,7 +103,10 @@ export const manifests = {
   "backup-alerts.yaml": [
     {
       apiVersion: "v1",
-      data: { "backup.yaml": backupRules },
+      data: {
+        "backup.yaml": backupRules,
+        "email-triage.yaml": stringify({ groups: [emailTriageAlerts] }),
+      },
       kind: "ConfigMap",
       metadata: { name: "backup-alert-rules", namespace: "agents" },
     },
@@ -119,7 +125,7 @@ export const manifests = {
             containers: [
               {
                 args: [
-                  "-rule=/rules/backup.yaml",
+                  "-rule=/rules/*.yaml",
                   "-configCheckInterval=1m",
                   `-datasource.url=${metricsUrl}`,
                   `-remoteRead.url=${metricsUrl}`,
@@ -558,6 +564,10 @@ scrape_configs:
     static_configs:
       - targets: ["kube-state-metrics.agents.svc:8080"]
 
+  - job_name: email-triage-health
+    static_configs:
+      - targets: ["email-triage-health.agents.svc:9100"]
+
   # ESO's controller: ExternalSecret Ready conditions for alerting.
   - job_name: external-secrets
     static_configs:
@@ -632,6 +642,7 @@ scrape_configs:
                   "-storageDataPath=/var/lib/victoria-metrics",
                   "-retentionPeriod=30d",
                   "-promscrape.config=/etc/vm/promscrape.yml",
+                  "-promscrape.configCheckInterval=1m",
                   "-storage.minFreeDiskSpaceBytes=15GB",
                   "-snapshotsMaxAge=48h",
                 ],

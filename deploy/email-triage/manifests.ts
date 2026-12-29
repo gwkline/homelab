@@ -1,7 +1,17 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { monitorManifests } from "./monitor-manifests.ts";
+
+export const triageStatePath = "/var/lib/triage";
+export const triageClaim = "email-triage-state";
+const triageStorageClass = "email-triage-private";
+export const triageImageRepository = "ghcr.io/gwkline/homelab/email-triage";
+const legacyImageDigest =
+  "18031dd17bdd5a9873b641ce582ee9634e73f9c3442df267f78d9bc9380bfc02";
+export const legacyTriageImage = `${triageImageRepository}@sha256:${legacyImageDigest}`;
 
 export const manifests = {
+  ...monitorManifests(triageClaim, triageStatePath),
   "cronjob.yaml": [
     {
       apiVersion: "batch/v1",
@@ -17,6 +27,7 @@ export const manifests = {
         jobTemplate: {
           spec: {
             activeDeadlineSeconds: 1200,
+            backoffLimit: 0,
             template: {
               metadata: { labels: { app: "email-triage" } },
               spec: {
@@ -43,16 +54,14 @@ export const manifests = {
                       {
                         name: "CLASSIFIER_URL",
                         value:
-                          "http://email-classifier.email-agent.svc.cluster.local",
+                          "http://email-classifier.email-agent.svc.cluster.local/predict",
                       },
                       { name: "LOG_SINK", value: "stdout" },
-                      { name: "RUNS_DIR", value: "/tmp/email-triage-runs" },
+                      { name: "RUNS_DIR", value: `${triageStatePath}/runs` },
                       { name: "TRIAGE_MODE", value: "dry-run" },
+                      { name: "TRIAGE_STATE_DIR", value: triageStatePath },
                     ],
-                    // Digest-pin the signed publish (sigstore policy rejects
-                    // unsigned staging digests; bare :latest never moves).
-                    image:
-                      "ghcr.io/gwkline/homelab/email-triage:latest@sha256:18031dd17bdd5a9873b641ce582ee9634e73f9c3442df267f78d9bc9380bfc02",
+                    image: legacyTriageImage,
                     imagePullPolicy: "Always",
                     name: "triage",
                     resources: {
@@ -66,17 +75,31 @@ export const manifests = {
                       runAsNonRoot: true,
                       runAsUser: 1000,
                     },
-                    volumeMounts: [{ mountPath: "/tmp", name: "tmp" }],
+                    volumeMounts: [
+                      { mountPath: "/tmp", name: "tmp" },
+                      { mountPath: triageStatePath, name: "state" },
+                    ],
                   },
                 ],
                 restartPolicy: "Never",
-                securityContext: { seccompProfile: { type: "RuntimeDefault" } },
-                volumes: [{ emptyDir: { sizeLimit: "128Mi" }, name: "tmp" }],
+                securityContext: {
+                  fsGroup: 1000,
+                  fsGroupChangePolicy: "OnRootMismatch",
+                  seccompProfile: { type: "RuntimeDefault" },
+                },
+                volumes: [
+                  { emptyDir: { sizeLimit: "128Mi" }, name: "tmp" },
+                  {
+                    name: "state",
+                    persistentVolumeClaim: { claimName: triageClaim },
+                  },
+                ],
               },
             },
           },
         },
         schedule: "15 * * * *",
+        startingDeadlineSeconds: 900,
         successfulJobsHistoryLimit: 3,
         suspend: true,
       },
@@ -91,7 +114,13 @@ export const manifests = {
         },
       ],
       namespace: "agents",
-      resources: ["cronjob.yaml", "netpol.yaml"],
+      resources: [
+        "cronjob.yaml",
+        "netpol.yaml",
+        "storageclass.yaml",
+        "pvc.yaml",
+        "health.yaml",
+      ],
     }),
   ],
   "netpol.yaml": [
@@ -134,6 +163,36 @@ export const manifests = {
         podSelector: { matchLabels: { app: "email-triage" } },
         policyTypes: ["Egress"],
       },
+    },
+  ],
+  "pvc.yaml": [
+    {
+      apiVersion: "v1",
+      kind: "PersistentVolumeClaim",
+      metadata: { name: triageClaim, namespace: "agents" },
+      spec: {
+        accessModes: ["ReadWriteMany"],
+        resources: { requests: { storage: "1Gi" } },
+        storageClassName: triageStorageClass,
+      },
+    },
+  ],
+  "storageclass.yaml": [
+    {
+      allowVolumeExpansion: true,
+      apiVersion: "storage.k8s.io/v1",
+      kind: "StorageClass",
+      metadata: { name: triageStorageClass },
+      parameters: {
+        diskSelector: "homelab-approved",
+        fsType: "ext4",
+        numberOfReplicas: "2",
+        replicaDiskSoftAntiAffinity: "disabled",
+        replicaSoftAntiAffinity: "disabled",
+      },
+      provisioner: "driver.longhorn.io",
+      reclaimPolicy: "Retain",
+      volumeBindingMode: "WaitForFirstConsumer",
     },
   ],
 } satisfies ManifestBundle;
