@@ -1,4 +1,4 @@
-import type { JobInventory } from "@homelab/api/jobs";
+import type { JobInventory, JobsWatch } from "@homelab/api/jobs";
 import type { DeploymentInventory } from "@homelab/api/workloads";
 import type { Machine } from "@homelab/domain/machine";
 import { machineState } from "@homelab/domain/machine";
@@ -10,22 +10,57 @@ import { linkTo } from "../workloads/workloads-model.ts";
 
 // Match scheduled runs by owner identity so a recreated schedule never
 // inherits the last outcome from another schedule with the same name.
-export const latestRuns = (jobs: readonly JobInventory[]) => {
+const scheduleKey = (namespace: string, uid: string) =>
+  `${namespace}/CronJob/${uid}`;
+const runKey = (job: JobInventory) =>
+  job.ownerKind === "CronJob" && job.ownerUid
+    ? scheduleKey(job.namespace, job.ownerUid)
+    : `${job.namespace}/Job/${job.uid ?? job.name}`;
+const runTime = (job: JobInventory) => job.startTime ?? job.created;
+
+const latestRuns = (jobs: readonly JobInventory[]) => {
   const latest = new Map<string, JobInventory>();
   for (const job of jobs) {
-    const key =
-      job.ownerKind === "CronJob" && job.ownerUid
-        ? `${job.namespace}/CronJob/${job.ownerUid}`
-        : `${job.namespace}/Job/${job.uid ?? job.name}`;
+    const key = runKey(job);
     const previous = latest.get(key);
-    if (
-      !previous ||
-      (job.startTime ?? job.created) > (previous.startTime ?? previous.created)
-    ) {
+    if (!previous || runTime(job) > runTime(previous)) {
       latest.set(key, job);
     }
   }
-  return [...latest.values()];
+  return latest;
+};
+
+export const automationCoverage = ({
+  cronJobs,
+  cronJobStatus,
+  jobs,
+  jobStatus,
+}: JobsWatch) => {
+  const latest = latestRuns(jobs);
+  const outcomes = { Failed: 0, "Result unknown": 0, Running: 0, Succeeded: 0 };
+  for (const job of latest.values()) {
+    outcomes[jobOutcome(job)] += 1;
+  }
+  const successes = latestRuns(
+    jobs.filter((job) => jobOutcome(job) === "Succeeded")
+  );
+  const recovered = jobs.filter((job) => {
+    const success = successes.get(runKey(job));
+    return (
+      job.ownerKind === "CronJob" &&
+      success &&
+      runTime(success) > runTime(job) &&
+      jobOutcome(job) === "Failed"
+    );
+  }).length;
+  const unobserved =
+    cronJobStatus === "live" && jobStatus === "live"
+      ? cronJobs.filter(
+          ({ namespace, uid }) =>
+            !uid || !latest.has(scheduleKey(namespace, uid))
+        ).length
+      : null;
+  return { observed: latest.size, outcomes, recovered, unobserved };
 };
 
 interface Coverage {
@@ -132,7 +167,7 @@ export const healthOf = (
     readonly waiting?: readonly string[];
   } = {}
 ) => {
-  const runs = latestRuns(jobs ?? []);
+  const runs = [...latestRuns(jobs ?? []).values()];
   const findings: Finding[] = [
     ...extra,
     ...(machines ?? [])

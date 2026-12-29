@@ -45,6 +45,8 @@ export const checkOverviewEvidence = async (
   await expect(capacity).toContainText("45.5 GiB");
   await expect(capacity).toContainText("25.0 GiB");
   await expect(capacity).toContainText("20.5 GiB");
+  await expect(capacity.getByText("SSD sample time")).toBeVisible();
+  await expect(capacity.locator("time")).toHaveAttribute("datetime", /T/u);
   await expect(capacity).toContainText("14.2 GiB used / 16.0 GiB limit");
   await expect(capacity).toContainText(
     "Previous pod exceeded 16 GiB local ephemeral storage"
@@ -84,7 +86,7 @@ export const checkOverviewEvidence = async (
   await expect(
     deploy
       .locator("dl > div")
-      .filter({ hasText: "Deployed revision" })
+      .filter({ hasText: "Deployed Work T3 revision" })
       .locator("code")
   ).toHaveText("47db8af");
   await expect(
