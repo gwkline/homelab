@@ -144,7 +144,7 @@ const kustomizedDirs = Effect.fnUntraced(function* kustomizedDirs(
 });
 
 const installPinnedTools =
-  'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
+  'bun tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
 const addToolsToPath = 'echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"';
 const photosOutput = `\${{ steps.scope.outputs.photos }}`;
 
@@ -217,22 +217,34 @@ const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const installBun = "./scripts/ci/install-bun.sh";
 const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
 const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
+const frozenRootInstall = `${frozenInstall} --filter homelab`;
 const mainHistoryCondition = "github.ref == 'refs/heads/main'";
 const mainHistoryFetch = 'git fetch --no-tags --unshallow origin "$GITHUB_SHA"';
-const installDepsWithMainHistory = [
-  'history_pid=""',
-  `if [[ "\${GITHUB_REF:-}" == refs/heads/main ]]; then`,
-  `  ${mainHistoryFetch} &`,
-  "  history_pid=$!",
-  "fi",
-  "status=0",
-  `${installBun} &&`,
-  `  PATH="$RUNNER_TEMP/bun:$PATH" ${frozenInstall} || status=$?`,
-  'if [[ -n "$history_pid" ]]; then',
-  '  wait "$history_pid" || status=$?',
-  "fi",
-  'exit "$status"',
-].join("\n");
+const installDepsWithMainHistoryFor = (installCommand: string) =>
+  [
+    'history_pid=""',
+    `if [[ "\${GITHUB_REF:-}" == refs/heads/main ]]; then`,
+    `  ${mainHistoryFetch} &`,
+    "  history_pid=$!",
+    "fi",
+    "status=0",
+    `${installBun} &&`,
+    `  PATH="$RUNNER_TEMP/bun:$PATH" ${installCommand} || status=$?`,
+    'if [[ -n "$history_pid" ]]; then',
+    '  wait "$history_pid" || status=$?',
+    "fi",
+    'exit "$status"',
+  ].join("\n");
+const installDepsWithMainHistory = installDepsWithMainHistoryFor(frozenInstall);
+const installRootDepsWithMainHistory =
+  installDepsWithMainHistoryFor(frozenRootInstall);
+const matchesMainHistoryInstall = (run: string | undefined) => {
+  const trimmed = run?.trim();
+  return (
+    trimmed === installDepsWithMainHistory ||
+    trimmed === installRootDepsWithMainHistory
+  );
+};
 const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
 const renovateInstall =
   'npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund';
@@ -246,9 +258,12 @@ const coreJobs = ["check", "tests"];
 const checkScopeRun = [
   `${installPinnedTools} &`,
   "tools_pid=$!",
+  "bun scripts/ci/ci-gates.ts &",
+  "gates_pid=$!",
   "status=0",
-  "node scripts/ci/ci-workspaces.ts scope || status=$?",
+  "bun scripts/ci/ci-workspaces.ts scope || status=$?",
   'wait "$tools_pid" || status=$?',
+  'wait "$gates_pid" || status=$?',
   addToolsToPath,
   'exit "$status"',
 ].join("\n");
@@ -318,7 +333,7 @@ const installConditionMatches = (steps: readonly Step[], index: number) => {
   ) {
     return false;
   }
-  if (step.run?.trim() === installDepsWithMainHistory) {
+  if (matchesMainHistoryInstall(step.run)) {
     return true;
   }
   const bun = steps
@@ -1213,8 +1228,7 @@ const historyCheckoutMatches = (
   const fetchIndex = steps.findIndex(
     (step) =>
       (step.if === mainHistoryCondition && step.run === mainHistoryFetch) ||
-      (!Object.hasOwn(step, "if") &&
-        step.run?.trim() === installDepsWithMainHistory)
+      (!Object.hasOwn(step, "if") && matchesMainHistoryInstall(step.run))
   );
   const fetch = fetchIndex === -1 ? undefined : steps[fetchIndex];
   const mainDepth = `${mainHistoryCondition} && 1 || 0`;
@@ -1261,7 +1275,7 @@ const scopeSelectionProblems = (workflow: Workflow) => {
     const scopeRun =
       jobName === "check"
         ? checkScopeRun
-        : `${runtime} scripts/ci/ci-workspaces.ts scope`;
+        : "bun scripts/ci/ci-workspaces.ts scope";
     if (
       scopeStep?.run?.trim() !== scopeRun ||
       Object.hasOwn(scopeStep, "if") ||
@@ -1520,8 +1534,7 @@ const lateInstallFixture = (workflow: Workflow) => {
   const [install] = steps.splice(
     steps.findIndex(
       (step) =>
-        step.run === frozenInstall ||
-        step.run?.trim() === installDepsWithMainHistory
+        step.run === frozenInstall || matchesMainHistoryInstall(step.run)
     ),
     1
   );
@@ -2364,8 +2377,7 @@ const checkWorkflowFixtures = (
     needed(
       steps.find(
         (step) =>
-          step.run === frozenInstall ||
-          step.run?.trim() === installDepsWithMainHistory
+          step.run === frozenInstall || matchesMainHistoryInstall(step.run)
       ),
       "fixture install"
     );
@@ -2416,8 +2428,7 @@ const checkWorkflowFixtures = (
     const steps = stepsOf(withoutHistoryFetch, name);
     const idx = steps.findIndex(
       (step) =>
-        step.run === mainHistoryFetch ||
-        step.run?.trim() === installDepsWithMainHistory
+        step.run === mainHistoryFetch || matchesMainHistoryInstall(step.run)
     );
     steps.splice(idx, 1);
     fixtures.push([withoutHistoryFetch, historyProblems[name]]);
