@@ -18,10 +18,11 @@ import { fileURLToPath } from "node:url";
 
 import { NodeServices } from "@effect/platform-node";
 import { it, onTestFinished } from "@effect/vitest";
-import { Console, Effect, Schema } from "effect";
+import { ConfigProvider, Console, Effect, Schema } from "effect";
 import { TestClock } from "effect/testing";
 
 import {
+  monitorConfigLayer,
   Notification,
   notify,
   REMINDER_SECONDS,
@@ -224,15 +225,15 @@ it.effect(
       let failDelivery = false;
       const monitor = (now: number) =>
         TestClock.setTime(now * 1000).pipe(
-          Effect.andThen(
-            runMonitor(
-              {
+          Effect.andThen(runMonitor(false)),
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromUnknown({
                 CREDENTIALS_DIRECTORY: directory,
                 STATE_DIRECTORY: directory,
                 MEDIA_UUID: expected,
                 MEDIA_MOUNT: "/private",
-              },
-              false
+              })
             )
           ),
           Effect.provideService(HostDisk, disk),
@@ -301,6 +302,101 @@ it.effect(
     })
 );
 
+it.effect("a blank media mount still reports low root space", () =>
+  Effect.gen(function* checkBlankMount() {
+    const { directory, snapshot } = stateFixture();
+    const { disk, fixture } = diskFixture();
+    fixture.rootAvailable = 9n;
+    const sent: string[] = [];
+    const output: unknown[] = [];
+    yield* TestClock.setTime(1000);
+    const code = yield* runMonitor(false).pipe(
+      Effect.provide(
+        monitorConfigLayer({
+          CREDENTIALS_DIRECTORY: directory,
+          MEDIA_MOUNT: "",
+          MEDIA_UUID: expected,
+          STATE_DIRECTORY: directory,
+        })
+      ),
+      Effect.provideService(HostDisk, {
+        ...disk,
+        mountKind: (mount) => {
+          assert.equal(mount, "");
+          return Effect.succeed("invalid_mount");
+        },
+      }),
+      Effect.provideService(Notification, {
+        send: (_host, _path, body) =>
+          Effect.sync(() => {
+            sent.push(body);
+            return 200;
+          }),
+      }),
+      Effect.provideService(Console.Console, {
+        ...console,
+        log: (...args: readonly unknown[]) => {
+          output.push(...args);
+        },
+      }),
+      Effect.provide(NodeServices.layer)
+    );
+    assert.equal(code, 1);
+    assert.deepEqual(output, ['{"disk_status":["root","unverified"]}']);
+    assert.deepEqual(decodeJson(readFileSync(snapshot, "utf-8")), {
+      findings: ["root", "unverified"],
+      format: 1,
+      media: null,
+      observed_at: 1,
+    });
+    assert.deepEqual(sent, [
+      "System disk has less than 10% available. Check host storage. Photos storage could not be verified. Check the mount before uploading.",
+    ]);
+  })
+);
+
+it.effect("delivery test needs only the credential directory", () =>
+  Effect.gen(function* checkConfig() {
+    const { directory } = stateFixture();
+    const sent: string[] = [];
+    const errors: unknown[] = [];
+    const check = (test: boolean, config: Record<string, string>) =>
+      runMonitor(test).pipe(
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown(config))
+        ),
+        Effect.provideService(HostDisk, {
+          mountInfo: () => Effect.die("unexpected disk probe"),
+          mountKind: () => Effect.die("unexpected disk probe"),
+          space: () => Effect.die("unexpected disk probe"),
+        }),
+        Effect.provideService(Notification, {
+          send: (_host, _path, body) =>
+            Effect.sync(() => {
+              sent.push(body);
+              return 200;
+            }),
+        }),
+        Effect.provideService(Console.Console, {
+          ...console,
+          error: (...args: readonly unknown[]) => {
+            errors.push(...args);
+          },
+        }),
+        Effect.provide(NodeServices.layer)
+      );
+    const config = { CREDENTIALS_DIRECTORY: directory };
+    assert.equal(yield* check(true, config), 0);
+    assert.equal(yield* check(false, config), 2);
+    assert.equal(yield* check(true, {}), 2);
+    assert.deepEqual(sent, ["Photos disk monitor delivery test."]);
+    assert.deepEqual(errors, [
+      "Disk monitor reporting failed",
+      "Disk monitor reporting failed",
+    ]);
+  })
+);
+
 it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
   "compiled monitor writes a private snapshot and sanitizes a credential failure unprivileged",
   () => {
@@ -317,6 +413,14 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
           MEDIA_MOUNT: "/private",
         },
       });
+    const help = check("-h");
+    assert.equal(help.status, 0);
+    assert.equal(help.stdout.trim(), "Usage: monitor [--test]");
+    assert.equal(help.stderr, "");
+    const invalid = check("--invalid");
+    assert.equal(invalid.status, 2);
+    assert.equal(invalid.stdout, "");
+    assert.equal(invalid.stderr.trim(), "Usage: monitor [--test]");
     const failed = check();
     assert.equal(failed.status, 2);
     assert.equal(failed.stderr.trim(), "Disk monitor reporting failed");

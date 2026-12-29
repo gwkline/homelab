@@ -7,9 +7,15 @@ resources:
   - deployment.yaml
   - service.yaml
   - netpol.yaml
+  - backup.yaml
+  - cron-policy.yaml
 configMapGenerator:
   - name: hermes-desktop-bootstrap
     namespace: hermes-desktop
     files:
       - check-ready.py
       - profile-env.py
+  - name: hermes-desktop-snapshot
+    namespace: hermes-desktop
+    files:
+      - sqlite-backup.py

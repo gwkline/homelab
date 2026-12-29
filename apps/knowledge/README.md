@@ -17,7 +17,7 @@ npm run typecheck -w apps/knowledge
 npm run eval -w apps/knowledge   # retrieval eval; --json, --subset, --out run.json
 ```
 
-The live-database tests are skipped unless `DATABASE_URL` points at a Postgres with pgvector and pg_textsearch whose user can create databases. CI's `knowledge-postgres` job runs them all against `tests/postgres/Dockerfile`. To match it locally:
+The live-database tests are skipped unless `DATABASE_URL` points at a Postgres with pgvector and pg_textsearch whose user can create databases. The `ci.yaml` workflow's `e2e` job runs them against `tests/postgres/Dockerfile` when the Knowledge Postgres suite is in scope. To match it locally:
 
 ```sh
 docker build -t knowledge-pg apps/knowledge/tests/postgres   # amd64; add --platform linux/amd64 elsewhere

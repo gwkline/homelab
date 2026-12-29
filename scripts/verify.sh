@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repo static checks; CI's `validate` job runs this.
+# Repo static checks; CI's `check` job runs this.
 # Usage: ./scripts/verify.sh
 set -euo pipefail
 

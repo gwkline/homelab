@@ -150,6 +150,8 @@ const makeStore = Effect.fnUntraced(function* (
       ),
     getItem: (scope: PersonalScope, id: string) =>
       withSnapshot(scope, ({ items }) => findItem(items, id)),
+    listItems: (scope: PersonalScope) =>
+      withSnapshot(scope, ({ items }) => Effect.succeed(items)),
     recordPriceObservation: (
       scope: PersonalScope,
       id: string,

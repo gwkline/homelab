@@ -9,7 +9,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@effect/platform-node": "4.2.1",
     "@homelab/domain": "workspace:*",
     "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.1"
   }
 }

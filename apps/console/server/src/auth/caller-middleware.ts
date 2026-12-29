@@ -1,7 +1,7 @@
 // The RPC middleware that carries caller identity, for the first
 // mutating rpc to declare. Split from caller.ts so each module owns one
 // class, per the repo's lint rules.
-import { Effect, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import { RpcMiddleware } from "effect/rpc";
 
 import type { CallerAuth } from "./caller.ts";
@@ -21,9 +21,13 @@ export const CallerMiddlewareLive = Layer.effect(
   CallerMiddleware,
   Effect.gen(function* () {
     const auth: CallerAuth = yield* callerAuth;
+    const fs = yield* FileSystem.FileSystem;
     return (effect, options) =>
-      Effect.flatMap(callerFrom(auth, options.headers), (caller) =>
-        Effect.provideService(effect, Caller, caller)
+      callerFrom(auth, options.headers).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.flatMap((caller) =>
+          Effect.provideService(effect, Caller, caller)
+        )
       );
   })
 );

@@ -38,6 +38,7 @@ it.live(
         knowledgePostgres: false,
         photos: false,
         photosRuntime: false,
+        renovate: false,
         shellFixtures: false,
         typescriptFixtures: false,
         workspaces: [],
@@ -48,6 +49,7 @@ it.live(
         knowledgePostgres: false,
         photos: false,
         photosRuntime: false,
+        renovate: false,
         shellFixtures: false,
         typescriptFixtures: true,
         workspaces: ["apps/console", "packages/fixtures"],
@@ -63,7 +65,10 @@ it.live(
         "scripts/ci/ci-workspaces.ts",
         "scripts/ci/gate-cli.ts",
       ]) {
-        expect(scopeForPaths([input])).toStrictEqual(scopeForPaths(null));
+        expect(scopeForPaths([input])).toStrictEqual({
+          ...scopeForPaths(null),
+          renovate: false,
+        });
       }
       expect(
         scopeForPaths(["models/email-classifier/fetch/export-gmail.ts"])
@@ -72,6 +77,27 @@ it.live(
       expect(
         scopeForPaths(["scripts/ci/knowledge-pg.ts"]).knowledgePostgres
       ).toBe(true);
+      for (const input of [
+        "apps/knowledge/tests/postgres/Dockerfile",
+        "packages/domain/src/index.ts",
+        "packages/pg/src/index.ts",
+        "packages/process/src/index.ts",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml",
+        ".npmrc",
+        ".github/workflows/ci.yaml",
+        "scripts/ci/install-bun.sh",
+        "scripts/ci/knowledge-pg.ts",
+      ]) {
+        const scope = scopeForPaths([input]);
+        expect(scope.knowledgePostgres, input).toBe(true);
+        expect(
+          scope.workspaces === "all" ||
+            scope.workspaces.includes("apps/knowledge"),
+          input
+        ).toBe(true);
+      }
       const unknown = scopeForPaths(["packages/unknown/src/index.ts"]);
       expect(unknown.workspaces).toBe("all");
       for (const base of [
@@ -99,6 +125,55 @@ it.live(
       expect(unknown.photos).toBe(true);
       expect(unknown.console).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.live("verify scopes only the rendered and personal-skills contracts", () =>
+  Effect.gen(function* verify() {
+    const { scopeForPaths, verifyScopeForPaths } =
+      yield* loadWorkspaceScope(repo);
+    const verifyScope = (paths: readonly string[] | null, rawPaths = paths) => {
+      const { kustomize, personalSkills } = verifyScopeForPaths(
+        rawPaths,
+        scopeForPaths(paths).workspaces
+      );
+      return [kustomize, personalSkills];
+    };
+    for (const input of [
+      "apps/knowledge/server/index.ts",
+      "packages/domain/src/index.ts",
+      "tools/personal-skills-extra/src/index.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([false, false]);
+    }
+    for (const input of [
+      "clusters/home/base/kustomization.yaml",
+      "deploy/components/labels/kustomization.yaml",
+      "deploy/tailscale/tests/exposure.test.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([true, false]);
+    }
+    for (const input of [
+      "examples/personal-skills-fixture/skills.yaml",
+      "tools/personal-skills/src/install.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([false, true]);
+    }
+    for (const input of [
+      ".github/workflows/ci.yaml",
+      "apps/knowledge/package.json",
+      "packages/process/src/live.ts",
+      "packages/unknown/src/index.ts",
+      "scripts/ci/verify-kustomize-scope.ts",
+      "scripts/verify.sh",
+      "tools/fetch-pinned/src/pins.ts",
+      "tsconfig.check.json",
+      "vitest.config.ts",
+    ]) {
+      expect(verifyScope([input]), input).toEqual([true, true]);
+    }
+    expect(verifyScope(null)).toEqual([true, true]);
+    expect(verifyScope(["apps/knowledge"], ["bun.lock"])).toEqual([true, true]);
+  }).pipe(Effect.provide(NodeServices.layer))
 );
 
 it.live("Photos scopes image policy changes only when home renders them", () =>
@@ -439,11 +514,13 @@ it.live(
           "knowledge_postgres=true",
           "photos=true",
           "photos_runtime=true",
+          "renovate=true",
           "typescript_fixtures=true",
           "fixture_suites=all",
           "shell_fixtures=true",
-          "unit_tests_shard_2=true",
           "deployer=true",
+          "verify_kustomize=true",
+          "verify_personal_skills=true",
           "",
         ].join("\n")
       );
@@ -451,6 +528,17 @@ it.live(
         cwd,
         env: { CI_WORKSPACES: "[]" },
       });
+      yield* runWorkspaceGate(repo, "scope", {
+        cwd,
+        env: {
+          GITHUB_EVENT_NAME: "pull_request",
+          GITHUB_OUTPUT: output,
+          PR_BASE: "0".repeat(40),
+        },
+      });
+      expect(
+        readFileSync(output, "utf-8").match(/^renovate=true$/gmu)
+      ).toHaveLength(2);
       const invalid = yield* Effect.result(
         runWorkspaceGate(repo, "typecheck", {
           cwd,
@@ -511,15 +599,11 @@ it.live(
   }
 );
 
-it.each([
-  ["1/2", 7],
-  ["1/2", 0],
-  ["2/2", 7],
-] as const)(
-  "workspace shard %s builds bundles only if it runs the smoke suites (build exit %i)",
+it.each([0, 7])(
+  "workspace full tests run npm test without sharding (exit %i)",
   { timeout: 30_000 },
-  (shard, exitCode) => {
-    const cwd = mkdtempSync(path.join(tmpdir(), "ci-workspaces-shard-"));
+  (exitCode) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "ci-workspaces-full-"));
     onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
     writeFileSync(
       path.join(cwd, "npm"),
@@ -527,7 +611,7 @@ it.each([
         "#!/bin/sh",
         'printf "out: %s\\n" "$*"',
         'printf "err: %s\\n" "$*" >&2',
-        'if [ "$4" = "apps/knowledge" ]; then exit "$BUILD_EXIT"; fi',
+        'exit "$TEST_EXIT"',
         "",
       ].join("\n"),
       { mode: 0o755 }
@@ -541,46 +625,15 @@ it.each([
         encoding: "utf-8",
         env: {
           ...process.env,
-          BUILD_EXIT: String(exitCode),
-          CI_VITEST_SHARD: shard,
           CI_WORKSPACES: "all",
           PATH: cwd,
+          TEST_EXIT: String(exitCode),
         },
       }
     );
-    const builds = shard === "1/2";
-    const expectedExit = builds ? exitCode : 0;
-    expect(child.status).toBe(expectedExit);
-    expect(child.stderr).toBe(
-      expectedExit === 0
-        ? `err: exec -- vitest run --no-isolate --shard=${shard}\n`
-        : ""
-    );
-    expect(
-      child.stdout.split("\n").filter((line) => line.startsWith("> npm "))
-    ).toStrictEqual(
-      builds
-        ? [
-            "> npm run build -w apps/knowledge",
-            "> npm run build -w apps/knowledge-embedder",
-          ]
-        : []
-    );
-    if (builds) {
-      expect(child.stdout).toMatch(/^err: run build -w apps\/knowledge$/mu);
-    } else {
-      expect(child.stdout).not.toMatch(/run build/u);
-    }
-    if (expectedExit === 0) {
-      expect(child.stdout).toMatch(
-        new RegExp(
-          `^out: exec -- vitest run --no-isolate --shard=${shard}$`,
-          "mu"
-        )
-      );
-    } else {
-      expect(child.stdout).not.toMatch(/vitest/u);
-    }
+    expect(child.status).toBe(exitCode);
+    expect(child.stdout).toBe("out: test\n");
+    expect(child.stderr).toBe("err: test\n");
   }
 );
 
@@ -798,8 +851,9 @@ it.live.each([
     },
     "all",
   ],
+  ["the Renovate config", { "renovate.json": "{}\n" }, []],
 ] as const)(
-  "changes, unit-tests and validate agree on the scope of %s",
+  "changes, tests and check agree on the scope of %s",
   ([, change, expected]) =>
     Effect.gen(function* verify() {
       const temp = mkdtempSync(path.join(tmpdir(), "ci-workspaces-parity-"));
@@ -848,9 +902,9 @@ it.live.each([
       git(changes, "checkout", "-q");
       const checkouts = [
         changes,
-        // unit-tests on a PR, and validate with full history.
-        clone("unit-tests", "--depth=2"),
-        clone("validate"),
+        // tests on a PR, and check with full history.
+        clone("tests", "--depth=2"),
+        clone("check"),
       ];
       const scopes = checkouts.map((cwd) => {
         const output = `${cwd}.output`;
@@ -870,10 +924,12 @@ it.live.each([
       const selection = outputs[0]?.match(/^workspaces=(?<value>.*)$/mu)?.groups
         ?.value;
       expect(selection).toBe(
-        expected === "all" ? "all" : `["${expected.join('","')}"]`
+        expected === "all"
+          ? "all"
+          : `[${expected.map((workspace) => `"${workspace}"`).join(",")}]`
       );
       expect(outputs[0]).toContain(
-        `unit_tests_shard_2=${expected === "all"}\n`
+        `renovate=${Object.hasOwn(change, "renovate.json")}\n`
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   { timeout: 30_000 }

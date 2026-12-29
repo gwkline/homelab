@@ -4,9 +4,8 @@
 //
 // FileSink appends to EMAIL_CLASSIFIER_LOG (Mac default
 // ~/git-dev/email-classifier-local/predictions/predictions.jsonl — the
-// same file the Python pipeline writes). StdoutSink emits JSON lines to
-// stdout instead, for cluster mode where `kubectl logs` collects them.
-// LOG_SINK=file|stdout selects (default file).
+// same file the Python pipeline writes). StdoutSink emits aggregate counts
+// instead, for shared logs. LOG_SINK=file|stdout selects (default stdout).
 import { Config, Console, Context, Effect, FileSystem, Layer } from "effect";
 
 import type { LogRow, LogSinkService } from "./domain.ts";
@@ -20,6 +19,13 @@ export class LogSink extends Context.Service<LogSink, LogSinkService>()(
 ) {}
 
 const encodeRow = (row: LogRow): string => `${JSON.stringify(row)}\n`;
+
+const encodeSummary = (rows: readonly LogRow[]): string =>
+  JSON.stringify({
+    auto_archived: rows.filter((row) => "auto_archive" in row).length,
+    event: "triage_log_summary",
+    total: rows.length,
+  });
 
 export const FileSinkLive = Layer.effect(
   LogSink,
@@ -63,12 +69,12 @@ export const FileSinkLive = Layer.effect(
   })
 );
 
-// Cluster mode: one JSON line per row on stdout, for kubectl logs.
 export const StdoutSinkLive = Layer.succeed(LogSink, {
   append: (rows: readonly LogRow[]) =>
     Effect.gen(function* appendRows() {
-      for (const row of rows) {
-        yield* Console.log(encodeRow(row).trimEnd());
+      if (rows.length === 0) {
+        return;
       }
+      yield* Console.log(encodeSummary(rows));
     }),
 });

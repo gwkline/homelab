@@ -102,17 +102,15 @@ export class MachinesState extends Context.Service<
         });
       });
 
-      const onNodeStatus = (update: ReconnectStatus): Effect.Effect<void> =>
-        Effect.andThen(
-          Ref.update(nodeStatusRef, () => statusFor(update)),
-          publishMachines
-        );
-
-      const onPodStatus = (update: ReconnectStatus): Effect.Effect<void> =>
-        Effect.andThen(
-          Ref.update(podStatusRef, () => statusFor(update)),
-          publishPods
-        );
+      const onStatus =
+        (ref: typeof nodeStatusRef, publish: Effect.Effect<void>) =>
+        (update: ReconnectStatus) =>
+          Effect.gen(function* () {
+            yield* Ref.set(ref, statusFor(update, yield* nowIso));
+            yield* publish;
+          });
+      const onNodeStatus = onStatus(nodeStatusRef, publishMachines);
+      const onPodStatus = onStatus(podStatusRef, publishPods);
 
       const drainNodes = kubernetes.watchNodes({ onStatus: onNodeStatus }).pipe(
         Stream.mapAccum(
@@ -123,10 +121,11 @@ export class MachinesState extends Context.Service<
           }
         ),
         Stream.mapEffect((state) =>
-          Effect.andThen(
-            Ref.set(machinesRef, state),
-            Effect.andThen(Ref.set(nodeUpdateRef, nowIso()), publishMachines)
-          )
+          Effect.gen(function* () {
+            yield* Ref.set(machinesRef, state);
+            yield* Ref.set(nodeUpdateRef, yield* nowIso);
+            yield* publishMachines;
+          })
         ),
         // Permanent failures were reported through the status hook; keep the last envelope.
         Stream.catchTag("KubernetesError", () => Stream.empty),
@@ -144,10 +143,11 @@ export class MachinesState extends Context.Service<
           }
         ),
         Stream.mapEffect((state) =>
-          Effect.andThen(
-            Ref.set(podsRef, state),
-            Effect.andThen(Ref.set(podUpdateRef, nowIso()), publishPods)
-          )
+          Effect.gen(function* () {
+            yield* Ref.set(podsRef, state);
+            yield* Ref.set(podUpdateRef, yield* nowIso);
+            yield* publishPods;
+          })
         ),
         Stream.catchTag("KubernetesError", () => Stream.empty),
         Stream.runDrain,
