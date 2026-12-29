@@ -222,6 +222,14 @@ jobs:
         env:
           CONSOLE_WEB_BUILT: "1"
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
+      # apps/console is deliberately not an npm workspace (the
+      # symlinked-link resolution broke on these runners), so the perf
+      # command runs from the app directory, resolving the hoisted
+      # vite and the root node_modules like every other console script.
+      - name: Console budgets and production smoke
+        if: needs.changes.outputs.console != 'false'
+        working-directory: apps/console
+        run: npm run perf
 
       - name: Prepare disposable Training databases
         if: needs.changes.outputs.console != 'false'
@@ -261,14 +269,6 @@ jobs:
           path: ${{ runner.temp }}/console-training-results/**/training-*.png
           if-no-files-found: error
 
-      # apps/console is deliberately not an npm workspace (the
-      # symlinked-link resolution broke on these runners), so the perf
-      # command runs from the app directory, resolving the hoisted
-      # vite and the root node_modules like every other console script.
-      - name: Console budgets and production smoke
-        if: needs.changes.outputs.console != 'false'
-        working-directory: apps/console
-        run: npm run perf
       - name: Wait for Postgres readiness
         if: needs.changes.outputs.knowledge_postgres != 'false'
         run: node scripts/ci/knowledge-pg.ts
