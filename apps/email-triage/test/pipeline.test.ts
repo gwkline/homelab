@@ -1,934 +1,615 @@
-// Pipeline tests: the full triage run against faked Gmail transports,
-// faked classifier answers and a captured log sink — NO network, no
-// real Gmail. The executor transport's elicitation-pause protocol (the
-// security-critical write path) is exercised against a scripted fake
-// HttpClient.
+import { createHash } from "node:crypto";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
-  utimesSync,
-  writeFileSync,
+  statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Cause, ConfigProvider, Console, Effect, Exit, Layer } from "effect";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { TestConsole } from "effect/testing";
 import { expect } from "vitest";
-import { parse } from "yaml";
+import { parse as parseYaml } from "yaml";
 
 import { manifests } from "../../../deploy/email-triage/manifests.ts";
 import { renderBase } from "../../../scripts/ci/render-manifests.ts";
 import { Classifier } from "../src/classifier.ts";
-import type { ClassifyOutput, GmailMessage, LogRow } from "../src/domain.ts";
-import { gmailFailure, TriageError } from "../src/domain.ts";
-import { ExecutorGmail, expectedBatchModify } from "../src/gmail/executor.ts";
+import type { ClassifyOutput, GmailMessage } from "../src/domain.ts";
+import { gmailFailure } from "../src/domain.ts";
+import { connectExecutor, ExecutorGmail } from "../src/gmail/executor.ts";
+import { OAuthGmail } from "../src/gmail/oauth.ts";
 import { GmailTransport } from "../src/gmail/transport.ts";
-import type {
-  GmailTransportService,
-  LabelsReadback,
-} from "../src/gmail/transport.ts";
-import { plan as guardPlan } from "../src/guard.ts";
-import { LogSink, StdoutSinkLive } from "../src/log.ts";
+import type { GmailTransportService } from "../src/gmail/transport.ts";
 import { runTriageEntry } from "../src/main.ts";
-import type { TriageOptions } from "../src/pipeline.ts";
 import { runTriage } from "../src/pipeline.ts";
+import type { TriageMode } from "../src/pipeline.ts";
+import { acquireLease, releaseLease } from "../src/state.ts";
 
-// ------------------------------------------------------------- fixtures
-
-const INBOX: readonly GmailMessage[] = [
-  {
-    from: "digest@weekly-roundup.test",
-    id: "msg-a",
-    labelIds: ["INBOX", "UNREAD"],
-    snippet: "Ten links we loved this week.",
-    subject: "Your weekly roundup",
-  },
-  {
-    from: "b@newsletters.test",
-    id: "msg-b",
-    labelIds: ["INBOX", "UNREAD"],
-    snippet: "More stories for you.",
-    subject: "Daily digest B",
-  },
-  {
-    from: "boss@widgets-inc.test",
-    id: "msg-c",
-    labelIds: ["INBOX", "UNREAD"],
-    snippet: "Can you take a first pass at the deck?",
-    subject: "Re: quarterly plan",
-  },
-];
-
-const healthyOutput = (): ClassifyOutput => ({
-  count: 3,
+const dir = Effect.acquireRelease(
+  Effect.sync(() => mkdtempSync(path.join(tmpdir(), "triage-fixture-"))),
+  (folder) =>
+    Effect.sync(() => rmSync(folder, { force: true, recursive: true }))
+);
+const parse = (folder: string, file: string): unknown =>
+  JSON.parse(readFileSync(path.join(folder, file), "utf-8"));
+const score = (id: string, archive = 0.99, respond = 0.01) => ({
+  failed: false,
+  id,
+  model_version: "neural-fixture",
+  predicted: "archive",
+  probabilities: { archive, respond },
+});
+const batch = (...predictions: readonly unknown[]): ClassifyOutput => ({
+  count: predictions.length,
   degraded: false,
-  model_version: "neural-v4",
+  model_version: "neural-fixture",
   ok: true,
-  predictions: [
-    {
-      confidence: 0.99,
-      failed: false,
-      from: "digest@weekly-roundup.test",
-      id: "msg-a",
-      labelIds: ["INBOX", "UNREAD"],
-      model_version: "neural-v4",
-      predicted: "archive",
-      probabilities: { archive: 0.99, "mark-read": 0.006, respond: 0.004 },
-      snippet: "Ten links we loved this week.",
-      subject: "Your weekly roundup",
-    },
-    {
-      confidence: 0.97,
-      failed: false,
-      from: "b@newsletters.test",
-      id: "msg-b",
-      labelIds: ["INBOX", "UNREAD"],
-      model_version: "neural-v4",
-      predicted: "archive",
-      probabilities: { archive: 0.97, "mark-read": 0.027, respond: 0.003 },
-      snippet: "More stories for you.",
-      subject: "Daily digest B",
-    },
-    {
-      confidence: 0.72,
-      failed: false,
-      from: "boss@widgets-inc.test",
-      id: "msg-c",
-      labelIds: ["INBOX", "UNREAD"],
-      model_version: "neural-v4",
-      predicted: "respond",
-      probabilities: { archive: 0.11, "mark-read": 0.17, respond: 0.72 },
-      snippet: "Can you take a first pass at the deck?",
-      subject: "Re: quarterly plan",
-    },
-  ],
+  predictions,
 });
-
-const degradedOutput = (): ClassifyOutput => ({
-  degraded: true,
-  ok: false,
-  predictions: [],
-  reason: "classifier unreachable",
+const msg = (id: string): GmailMessage => ({
+  from: "private-sender",
+  id,
+  labelIds: ["INBOX", "UNREAD"],
+  snippet: "private-snippet",
+  subject: id === "protected" ? "Security alert" : "private-subject",
 });
-
-const baseOptions = (runsDir: string): TriageOptions => ({
-  cap: 50,
-  degradedStreakEscalate: 12,
-  dryRun: false,
-  gmailBackoffSeconds: 0.01,
-  gmailRetries: 3,
-  lockStaleSeconds: 900,
-  maxPerRun: 40,
-  metaBatch: 40,
-  metaPauseSeconds: 0.001,
-  privateArtifacts: true,
-  query: "is:unread in:inbox",
-  runsDir,
-});
-
-// ------------------------------------------------------------- the fakes
-
-interface GmailSpec {
-  readonly entries?: readonly GmailMessage[];
-  readonly labelsAfter?: (id: string) => readonly string[];
-  readonly listFailures?: readonly TriageError[];
-  readonly modifyFailures?: readonly TriageError[];
-  readonly readback?: (ids: readonly string[]) => readonly LabelsReadback[];
-}
-
-const makeGmail = (spec: GmailSpec) => {
-  const entries = spec.entries ?? INBOX;
-  const labelsAfter = spec.labelsAfter ?? (() => ["UNREAD"]);
-  const listFailures = [...(spec.listFailures ?? [])];
-  const modifyFailures = [...(spec.modifyFailures ?? [])];
-  const calls = {
-    batchModify: [] as (readonly string[])[],
-    labels: [] as (readonly string[])[],
-    list: 0,
-  };
-  const service: GmailTransportService = {
+const fake = (overrides: Partial<GmailTransportService> = {}) => {
+  const writes: (readonly string[])[] = [];
+  const pages: (string | null)[] = [];
+  const transport: GmailTransportService = {
     batchModify: (ids) =>
-      Effect.gen(function* modify() {
-        calls.batchModify.push(ids);
-        const failed = modifyFailures.shift();
-        if (failed !== undefined) {
-          return yield* failed;
-        }
-      }),
-    labelsFor: (ids) =>
       Effect.sync(() => {
-        calls.labels.push(ids);
-        return (
-          spec.readback?.(ids) ??
-          ids.map((id) => ({ id, labels: labelsAfter(id) }))
-        );
+        writes.push(ids);
       }),
-    listIds: (_query, cap) =>
-      Effect.gen(function* list() {
-        calls.list += 1;
-        const failed = listFailures.shift();
-        if (failed !== undefined) {
-          return yield* failed;
-        }
-        return entries.map((entry) => entry.id).slice(0, cap);
+    canWrite: true,
+    labelsFor: (ids) =>
+      Effect.succeed(ids.map((id) => ({ id, labels: ["UNREAD"] }))),
+    listPage: (cursor) =>
+      Effect.sync(() => {
+        pages.push(cursor);
+        return {
+          ids: cursor === null ? ["private-id", "second"] : ["older"],
+          next: cursor === null ? "older-page" : null,
+        };
       }),
-    metadata: (ids) =>
-      Effect.succeed(
-        ids.flatMap((id) => {
-          const found = entries.find((entry) => entry.id === id);
-          return found === undefined ? [] : [found];
-        })
-      ),
+    metadata: (ids) => Effect.succeed(ids.map(msg)),
+    verify: () => Effect.succeed("verified-fixture"),
+    ...overrides,
   };
-  return { calls, layer: Layer.succeed(GmailTransport, service) };
+  return { gmail: Layer.succeed(GmailTransport, transport), pages, writes };
 };
-
-const makeHarness = (
-  spec: GmailSpec,
-  output: () => ClassifyOutput,
-  sharedRows?: readonly LogRow[]
-) => {
-  const runsDir = mkdtempSync(path.join(tmpdir(), "email-triage-test-"));
-  const gmail = makeGmail(spec);
-  const logRows: LogRow[] = [];
-  const messages: string[] = [];
-  const stderr: string[] = [];
-  const stdout: string[] = [];
-  const capture: Console.Console = {
-    ...console,
-    error: (...args: readonly unknown[]) => {
-      const line = args.join(" ");
-      messages.push(line);
-      stderr.push(line);
-    },
-    log: (...args: readonly unknown[]) => {
-      const line = args.join(" ");
-      messages.push(line);
-      stdout.push(line);
-    },
-  };
-  const sink =
-    sharedRows === undefined
-      ? Layer.succeed(LogSink, {
-          append: (rows) =>
-            Effect.sync(() => {
-              logRows.push(...rows);
-            }),
-        })
-      : StdoutSinkLive;
-  const classifier = Layer.effect(
-    Classifier,
-    Effect.gen(function* buildClassifier() {
-      const log = yield* LogSink;
-      return {
-        classify: () =>
-          Effect.sync(output).pipe(
-            Effect.tap(() =>
-              sharedRows === undefined ? Effect.void : log.append(sharedRows)
-            )
-          ),
-      };
+const invoke = <E>(
+  stateDir: string,
+  gmail: Layer.Layer<GmailTransport, E>,
+  mode: TriageMode = "write",
+  output = (messages: readonly GmailMessage[]) =>
+    batch(...messages.map(({ id }) => score(id)))
+) =>
+  runTriage({ cap: 500, maxPerRun: 500, mode, stateDir }).pipe(
+    Effect.provide(gmail),
+    Effect.provideService(Classifier, {
+      classify: (messages) => Effect.sync(() => output(messages)),
     })
-  ).pipe(Layer.provideMerge(sink));
-  const layers = Layer.mergeAll(gmail.layer, classifier, NodeServices.layer);
-  const call = (options?: Partial<TriageOptions>) =>
-    runTriage({
-      ...baseOptions(runsDir),
-      privateArtifacts: sharedRows === undefined,
-      ...options,
-    }).pipe(
-      Effect.provide(layers),
-      Effect.provideService(Console.Console, capture)
-    );
-  return {
-    call,
-    calls: gmail.calls,
-    cleanup: () => rmSync(runsDir, { force: true, recursive: true }),
-    entry: (
-      env: Record<string, string>,
-      argv: readonly string[],
-      options?: Partial<TriageOptions>
-    ) =>
-      runTriageEntry(argv, (mode) =>
-        call({ ...options, dryRun: mode === "dry-run" })
-      ).pipe(
-        Effect.provideService(
-          ConfigProvider.ConfigProvider,
-          ConfigProvider.fromEnv({ env })
-        ),
-        Effect.provideService(Console.Console, capture)
-      ),
-    logRows,
-    messages,
-    runsDir,
-    stderr,
-    stdout,
-  };
-};
+  );
 
-// Pure helpers: JSON reads live outside Effect code.
-const parseJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-};
-
-const jsonText = (value: unknown): string => JSON.stringify(value);
-
-const stateOf = (runsDir: string): Record<string, unknown> =>
-  parseJson(
-    readFileSync(path.join(runsDir, "triage-state.json"), "utf-8")
-  ) as Record<string, unknown>;
-
-// --------------------------------------------------------------- the run
-
-it.live("a healthy run archives the guard's rows, verifies, then logs", () =>
-  Effect.gen(function* happyPath() {
-    const harness = makeHarness({}, healthyOutput);
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    const code = yield* harness.call();
-    expect(code).toBe(0);
-    // ONE batchModify, ids ordered by p_archive descending
-    expect(harness.calls.batchModify).toEqual([["msg-a", "msg-b"]]);
-    // the respond row is protected: it was never written, never logged
-    expect(harness.logRows).toHaveLength(2);
-    expect(
-      harness.logRows.every(
-        (row) => "write" in row && row.write === "remove_INBOX_keep_UNREAD"
-      )
-    ).toBe(true);
-    for (const id of ["msg-a", "msg-b"]) {
-      const row = harness.logRows.find(
-        (candidate) => "message_id" in candidate && candidate.message_id === id
+it.live(
+  "fails closed before Executor fetching in both modes and blocks direct writes",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      for (const mode of ["dry-run", "write"] as const) {
+        expect(yield* invoke(folder, ExecutorGmail, mode)).toBe(1);
+        expect(parse(folder, "health.json")).toMatchObject({
+          lastSuccessAt: null,
+          outcome: "scope",
+        });
+      }
+      const executor = yield* Effect.service(GmailTransport).pipe(
+        Effect.provide(ExecutorGmail)
       );
-      expect(row).toMatchObject({
-        auto_archive: true,
-        message_id: id,
-        predicted: "archive",
-        verified: true,
-        write: "remove_INBOX_keep_UNREAD",
+      expect(executor.canWrite).toBe(false);
+      expect((yield* Effect.result(executor.listPage(null, 1)))._tag).toBe(
+        "Failure"
+      );
+      expect((yield* Effect.result(executor.metadata(["fixture"])))._tag).toBe(
+        "Failure"
+      );
+      expect(
+        (yield* Effect.result(executor.batchModify(["fixture"])))._tag
+      ).toBe("Failure");
+    })
+);
+
+it.live(
+  "persists separate cursors across runs and never writes or trains in shadow/evaluation",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const { gmail, pages, writes } = fake();
+      expect(yield* invoke(folder, gmail, "evaluation")).toBe(0);
+      expect(parse(folder, "health.json")).toMatchObject({
+        lastSuccessAt: null,
       });
-    }
-    const summary = harness.messages
-      .map((line) => line.startsWith("TRIAGE ok:"))
-      .filter(Boolean).length;
-    expect(summary).toBe(1);
-    expect(
-      harness.messages.some((line) => line.includes("archived=2 gate=neural"))
-    ).toBe(true);
-    expect(
-      harness.messages.some((line) => line.includes("flagged:respond"))
-    ).toBe(true);
-    // state reset by the healthy gate
-    expect(stateOf(harness.runsDir)).toMatchObject({
-      degraded_streak: 0,
-      escalated: false,
-      last_gate: "neural",
+      expect(yield* invoke(folder, gmail, "dry-run")).toBe(0);
+      expect(yield* invoke(folder, gmail)).toBe(0);
+      expect(yield* invoke(folder, gmail, "dry-run")).toBe(0);
+      expect(yield* invoke(folder, gmail)).toBe(0);
+      expect(yield* invoke(folder, gmail)).toBe(0);
+      expect(pages).toEqual([
+        null,
+        null,
+        null,
+        "older-page",
+        "older-page",
+        null,
+      ]);
+      expect(writes).toEqual([["private-id", "second"], ["older"]]);
+    })
+);
+
+it.live(
+  "blocks the entire batch for partial, malformed, duplicate, fallback or degraded scores",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const { gmail, writes } = fake({
+        listPage: () =>
+          Effect.succeed({ ids: ["private-id", "second"], next: null }),
+      });
+      const valid = score("private-id");
+      const second = score("second");
+      for (const output of [
+        batch(valid),
+        batch(valid, {
+          ...second,
+          probabilities: { archive: "0.99", respond: 0.01 },
+        }),
+        batch(valid, {
+          ...second,
+          probabilities: { archive: 1.1, respond: 0.01 },
+        }),
+        batch(valid, valid),
+        batch(valid, { ...second, degraded: true }),
+        batch(valid, { ...second, predicted: "unrecognized" }),
+        batch(valid, { ...second, model_version: "classical-fixture" }),
+        batch(valid, { ...second, failed: true }),
+        { ...batch(valid, second), degraded: true },
+      ]) {
+        expect(yield* invoke(folder, gmail, "write", () => output)).toBe(1);
+        expect(parse(folder, "health.json")).toMatchObject({
+          outcome: "degraded",
+        });
+      }
+      expect(writes).toEqual([]);
+    })
+);
+
+it.live("preserves strict thresholds, protections, and the hard cap", () =>
+  Effect.gen(function* () {
+    const folder = yield* dir;
+    const { gmail, writes } = fake({
+      listPage: (_, limit) =>
+        Effect.sync(() => {
+          expect(limit).toBe(50);
+          return {
+            ids: ["archive-edge", "respond-edge", "protected", "safe"],
+            next: null,
+          };
+        }),
     });
-    // run artifacts landed under the timestamped run dir
-    const runDirs = readdirSync(harness.runsDir).filter((name) =>
-      /^triage-\d{8}-\d{6}$/u.test(name)
-    );
-    expect(runDirs).toHaveLength(1);
-    const runDirPath = path.join(harness.runsDir, runDirs[0] ?? "");
-    for (const artifact of [
-      "batch.json",
-      "classify-output.json",
-      "plan.json",
-      "verified.json",
-      "summary.json",
-    ]) {
-      expect(existsSync(path.join(runDirPath, artifact))).toBe(true);
-    }
-    const planArtifact = parseJson(
-      readFileSync(path.join(runDirPath, "plan.json"), "utf-8")
-    ) as Record<string, unknown>;
-    expect(planArtifact.gate).toBe("neural");
     expect(
-      (planArtifact.qualifying as readonly { id: string }[]).map(
-        (row) => row.id
+      yield* invoke(folder, gmail, "write", () =>
+        batch(
+          score("archive-edge", 0.9),
+          score("respond-edge", 0.99, 0.05),
+          score("protected"),
+          score("safe")
+        )
       )
-    ).toEqual(["msg-a", "msg-b"]);
-    const verifiedArtifact = parseJson(
-      readFileSync(path.join(runDirPath, "verified.json"), "utf-8")
-    ) as readonly { id: string; verified: boolean }[];
-    expect(verifiedArtifact.map((row) => row.id)).toEqual(["msg-a", "msg-b"]);
-    expect(verifiedArtifact.every((row) => row.verified)).toBe(true);
+    ).toBe(0);
+    expect(writes).toEqual([["safe"]]);
   })
 );
 
 it.live(
-  "a dry-run stops after the plan: no writes, no logs, no state save",
+  "reconciles a persisted ambiguous attempt before listing or retrying any write",
   () =>
-    Effect.gen(function* dryRun() {
-      const harness = makeHarness({}, healthyOutput);
-      yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-      const code = yield* harness.call({ dryRun: true });
-      expect(code).toBe(0);
-      expect(harness.calls.batchModify).toEqual([]);
-      expect(harness.logRows).toEqual([]);
-      expect(
-        harness.messages.some((line) =>
-          line.includes("TRIAGE dry-run: listed=3 scored=3")
-        )
-      ).toBe(true);
-      expect(
-        harness.messages.some((line) =>
-          line.includes("qualifying=2 has_note=false")
-        )
-      ).toBe(true);
-      // the plan branch never saves state on a dry run
-      expect(() => stateOf(harness.runsDir)).toThrow();
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      let readbackWorks = false;
+      const { gmail, pages, writes } = fake({
+        labelsFor: (ids) =>
+          Effect.sync(() =>
+            readbackWorks ? ids.map((id) => ({ id, labels: ["UNREAD"] })) : []
+          ),
+      });
+      expect(yield* invoke(folder, gmail)).toBe(1);
+      expect(parse(folder, "worker.json")).toMatchObject({
+        pending: [{ id: "private-id" }, { id: "second" }],
+      });
+      readbackWorks = true;
+      expect(yield* invoke(folder, gmail)).toBe(0);
+      expect(writes).toEqual([["private-id", "second"]]);
+      expect(pages).toEqual([null]);
+      expect(parse(folder, "worker.json")).toMatchObject({
+        audit: [
+          { id: "private-id", status: "attempted" },
+          { id: "second", status: "attempted" },
+          { id: "private-id", status: "verified" },
+          { id: "second", status: "verified" },
+        ],
+        pending: [],
+      });
+      expect(statSync(path.join(folder, "worker.json")).mode % 0o1000).toBe(
+        0o600
+      );
     })
 );
 
-it.live("a degraded classifier writes nothing and counts the streak", () =>
-  Effect.gen(function* degradedStreak() {
-    const harness = makeHarness({}, degradedOutput);
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    for (let run = 1; run <= 11; run += 1) {
-      const code = yield* harness.call();
-      expect(code).toBe(0);
-    }
-    expect(harness.calls.batchModify).toEqual([]);
-    expect(stateOf(harness.runsDir)).toMatchObject({ degraded_streak: 11 });
-    // run 12 escalates once, with exit 1
-    const escalation = yield* harness.call();
-    expect(escalation).toBe(1);
-    expect(
-      harness.messages.some((line) =>
-        line.includes(
-          "TRIAGE ESCALATION: classifier degraded for 12 consecutive runs"
+it.live("quarantines an unverifiable mutation without blind retry", () =>
+  Effect.gen(function* () {
+    const folder = yield* dir;
+    let attempts = 0;
+    const { gmail } = fake({
+      batchModify: () =>
+        Effect.sync(() => {
+          attempts += 1;
+        }).pipe(Effect.andThen(gmailFailure("private-provider-error"))),
+      labelsFor: (ids) =>
+        Effect.succeed(ids.map((id) => ({ id, labels: ["INBOX"] }))),
+      listPage: () => Effect.succeed({ ids: ["private-id"], next: null }),
+    });
+    expect(yield* invoke(folder, gmail)).toBe(1);
+    expect(yield* invoke(folder, gmail)).toBe(0);
+    expect(attempts).toBe(1);
+    expect(parse(folder, "worker.json")).toMatchObject({
+      audit: [{ status: "attempted" }, { status: "uncertain" }],
+    });
+  })
+);
+
+it.live("treats a lost UNREAD label as a verification failure", () =>
+  Effect.gen(function* () {
+    const folder = yield* dir;
+    const { gmail, writes } = fake({
+      labelsFor: (ids) => Effect.succeed(ids.map((id) => ({ id, labels: [] }))),
+      listPage: () => Effect.succeed({ ids: ["private-id"], next: null }),
+    });
+    expect(yield* invoke(folder, gmail)).toBe(1);
+    expect(writes).toEqual([["private-id"]]);
+    expect(parse(folder, "health.json")).toMatchObject({ outcome: "error" });
+    expect(parse(folder, "worker.json")).toMatchObject({
+      audit: [{ status: "attempted" }, { status: "uncertain" }],
+    });
+  })
+);
+
+it.live(
+  "backs off a transient read, then completes an empty page without classifying",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      let reads = 0;
+      const { gmail, writes } = fake({
+        listPage: () =>
+          Effect.gen(function* () {
+            reads += 1;
+            if (reads === 1) {
+              return yield* gmailFailure("transient fixture");
+            }
+            return { ids: [], next: null };
+          }),
+      });
+      expect(
+        yield* invoke(folder, gmail, "write", () => {
+          throw new Error("classifier must not run on empty pages");
+        })
+      ).toBe(0);
+      expect(reads).toBe(2);
+      expect(writes).toEqual([]);
+      expect(parse(folder, "health.json")).toMatchObject({
+        lastSuccessAt: expect.any(String),
+        outcome: "ok",
+      });
+    })
+);
+
+it.live(
+  "excludes a second worker, atomically publishes health, and redacts terminal auth",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      let attempts = 0;
+      const { gmail, pages } = fake({
+        verify: () =>
+          Effect.sync(() => {
+            attempts += 1;
+          }).pipe(
+            Effect.andThen(
+              gmailFailure("private-provider-error", { auth: true })
+            )
+          ),
+      });
+      const lease = yield* acquireLease(folder);
+      expect(lease).not.toBeNull();
+      try {
+        expect(yield* invoke(folder, gmail)).toBe(0);
+        expect(readdirSync(folder)).toEqual([".worker.lock"]);
+      } finally {
+        yield* releaseLease(lease);
+      }
+      expect(yield* invoke(folder, gmail)).toBe(1);
+      expect(attempts).toBe(1);
+      expect(pages).toEqual([]);
+      expect(readdirSync(folder).toSorted()).toEqual([
+        ".worker.lock",
+        "health.json",
+      ]);
+      expect(parse(folder, "health.json")).toEqual({
+        lastAttemptAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/u),
+        lastSuccessAt: null,
+        outcome: "auth",
+        version: 1,
+      });
+      const logs = yield* TestConsole.logLines;
+      expect(logs.join("\n")).toContain("outcome=auth");
+      expect(logs.join("\n")).not.toContain("private-provider-error");
+    }).pipe(Effect.provide(TestConsole.layer))
+);
+
+const fixtureEnv = {
+  GMAIL_CLIENT_ID: "fixture-client",
+  GMAIL_CLIENT_SECRET: "fixture-secret",
+  GMAIL_REFRESH_TOKEN: "fixture-refresh",
+  TRIAGE_PERSONAL_ACCOUNT: "personal@example.test",
+  TRIAGE_PERSONAL_CONNECTION_SHA256: createHash("sha256")
+    .update("fixture-client\0fixture-refresh")
+    .digest("hex"),
+  TRIAGE_PERSONAL_WRITES: "yes",
+};
+const oauth = (
+  account = fixtureEnv.TRIAGE_PERSONAL_ACCOUNT,
+  overrides: Record<string, string> = {}
+) => {
+  const calls: { body: string; method: string; url: string }[] = [];
+  const http = HttpClient.make((request) =>
+    Effect.sync(() => {
+      calls.push({
+        body:
+          request.body._tag === "Uint8Array" ? (request.body.text ?? "") : "",
+        method: request.method,
+        url: request.url,
+      });
+      let response: Response;
+      if (request.url.endsWith("/token")) {
+        response = Response.json({ access_token: "fixture-access" });
+      } else if (request.url.includes("/profile")) {
+        response = Response.json({ emailAddress: account });
+      } else if (request.url.endsWith("/batchModify")) {
+        response = new Response(null, { status: 204 });
+      } else if (request.url.includes("format=minimal")) {
+        response = Response.json({ id: "private-id", labelIds: ["UNREAD"] });
+      } else if (request.url.includes("/messages/private-id")) {
+        response = Response.json({
+          id: "private-id",
+          labelIds: ["INBOX", "UNREAD"],
+          payload: {
+            headers: [{ name: "From", value: "private-sender@example.test" }],
+          },
+          snippet: "private-snippet",
+        });
+      } else {
+        response = Response.json({ messages: [{ id: "private-id" }] });
+      }
+      return HttpClientResponse.fromWeb(request, response);
+    })
+  );
+  const gmail = OAuthGmail.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(HttpClient.HttpClient, http),
+        ConfigProvider.layer(
+          ConfigProvider.fromEnvRecord({ ...fixtureEnv, ...overrides })
         )
       )
-    ).toBe(true);
-    expect(stateOf(harness.runsDir)).toMatchObject({
-      degraded_streak: 12,
-      escalated: true,
-    });
-    // run 13 stays quiet: one ping per outage
-    const quiet = yield* harness.call();
-    expect(quiet).toBe(0);
-    const escalations = harness.messages.filter((line) =>
-      line.includes("TRIAGE ESCALATION")
-    ).length;
-    expect(escalations).toBe(1);
-  })
-);
-
-it.live("recovery resets the streak and the escalation latch", () =>
-  Effect.gen(function* recovery() {
-    const degradedHarness = makeHarness({}, degradedOutput);
-    yield* Effect.addFinalizer(() => Effect.sync(degradedHarness.cleanup));
-    for (let run = 0; run < 12; run += 1) {
-      yield* degradedHarness.call();
-    }
-    expect(stateOf(degradedHarness.runsDir)).toMatchObject({
-      degraded_streak: 12,
-      escalated: true,
-    });
-    // the same state dir, a healthy run: streak and latch reset
-    const recovered = makeHarness({}, healthyOutput);
-    yield* Effect.addFinalizer(() => Effect.sync(recovered.cleanup));
-    // reuse the degraded run's state dir
-    const code = yield* recovered.call({ runsDir: degradedHarness.runsDir });
-    expect(code).toBe(0);
-    expect(stateOf(degradedHarness.runsDir)).toMatchObject({
-      degraded_streak: 0,
-      escalated: false,
-      last_gate: "neural",
-    });
-  })
-);
-
-it.live("an INBOX that survives the write is a verification failure", () =>
-  Effect.gen(function* verificationFailure() {
-    const harness = makeHarness(
-      {
-        labelsAfter: (id) =>
-          id === "msg-b" ? ["INBOX", "UNREAD"] : ["UNREAD"],
-      },
-      healthyOutput
-    );
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    const code = yield* harness.call();
-    expect(code).toBe(1);
-    expect(
-      harness.messages.some((line) =>
-        line.includes("TRIAGE VERIFICATION FAILURES")
-      )
-    ).toBe(true);
-    expect(
-      harness.messages.some((line) => line.includes('"inbox_present":1'))
-    ).toBe(true);
-    // only the verified row is logged
-    expect(harness.logRows).toHaveLength(1);
-    expect(harness.logRows[0]).toMatchObject({ message_id: "msg-a" });
-  })
-);
-
-it.live("a lost UNREAD label is a verification failure", () =>
-  Effect.gen(function* unreadLost() {
-    const harness = makeHarness(
-      { labelsAfter: (id) => (id === "msg-b" ? [] : ["UNREAD"]) },
-      healthyOutput
-    );
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    const code = yield* harness.call();
-    expect(code).toBe(1);
-    expect(
-      harness.messages.some((line) => line.includes('"unread_lost":1'))
-    ).toBe(true);
-    expect(harness.logRows).toHaveLength(1);
-  })
-);
-
-it.live("a fresh lock skips the run; a stale lock is broken", () =>
-  Effect.gen(function* lock() {
-    const harness = makeHarness({}, healthyOutput);
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    const lockPath = path.join(harness.runsDir, ".triage.lock");
-    writeFileSync(lockPath, "1 2026-12-24T08:00:00-05:00");
-    const skipped = yield* harness.call();
-    expect(skipped).toBe(0);
-    expect(
-      harness.messages.some((line) =>
-        line.includes("TRIAGE skipped: previous run still active")
-      )
-    ).toBe(true);
-    expect(harness.calls.list).toBe(0);
-    // stale: mtime two hours old with a 900s staleness window
-    const stale = Date.now() / 1000 - 7200;
-    utimesSync(lockPath, stale, stale);
-    const code = yield* harness.call();
-    expect(code).toBe(0);
-    expect(harness.calls.list).toBe(1);
-  })
-);
-
-it.live("Gmail steps retry with backoff, then succeed", () =>
-  Effect.gen(function* retries() {
-    const harness = makeHarness(
-      {
-        listFailures: [
-          gmailFailure("403 upstream rejected"),
-          gmailFailure("403 upstream rejected"),
-        ],
-      },
-      healthyOutput
-    );
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    const code = yield* harness.call();
-    expect(code).toBe(0);
-    expect(harness.calls.list).toBe(3);
-    expect(
-      harness.messages.some(
-        (line) =>
-          line.includes("gmail list attempt 1 failed") &&
-          line.includes("backing off")
-      )
-    ).toBe(true);
-  })
-);
-
-it.live("a declined write is never retried and fails the run", () =>
-  Effect.gen(function* declined() {
-    const harness = makeHarness(
-      {
-        modifyFailures: [
-          gmailFailure(
-            "batchModify paused with unexpected args (echo != plan; declined)",
-            { declined: true }
-          ),
-        ],
-      },
-      healthyOutput
-    );
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    const outcome = yield* Effect.exit(harness.call());
-    let failure: unknown = null;
-    if (Exit.isFailure(outcome)) {
-      failure = Cause.squash(outcome.cause);
-    }
-    expect(Exit.isFailure(outcome)).toBe(true);
-    expect(failure).toBeInstanceOf(TriageError);
-    if (failure instanceof TriageError) {
-      expect(failure.declined).toBe(true);
-      expect(failure.message).toContain("declined");
-    }
-    // exactly one write attempt: no blind retry of a mismatched write
-    expect(harness.calls.batchModify).toHaveLength(1);
-  })
-);
-
-const CANARIES = {
-  error: "canary-provider-error",
-  from: "canary-sender@example.test",
-  id: "canary-message-id",
-  label: "canary-prediction-label",
-  model: "neural-canary-model",
-  query: "canary-query",
-  snippet: "canary-message-snippet",
-  subject: "canary-message-subject",
-};
-const canaryMessage: GmailMessage = {
-  from: CANARIES.from,
-  id: CANARIES.id,
-  labelIds: ["INBOX", "UNREAD"],
-  snippet: CANARIES.snippet,
-  subject: CANARIES.subject,
-};
-const canaryPrediction: LogRow = {
-  confidence: 0.99,
-  from: CANARIES.from,
-  message_id: CANARIES.id,
-  model_version: CANARIES.model,
-  predicted: "archive",
-  subject: CANARIES.subject,
-  ts: "2026-12-24T08:00:00-05:00",
-};
-const canaryOutput = (): ClassifyOutput => ({
-  ...healthyOutput(),
-  model_version: CANARIES.model,
-  predictions: [
-    {
-      ...canaryMessage,
-      model_version: CANARIES.model,
-      predicted: "archive",
-      probabilities: { archive: 0.99, respond: 0.01 },
-    },
-    {
-      ...canaryMessage,
-      id: "other-id",
-      model_version: CANARIES.model,
-      predicted: CANARIES.label,
-      probabilities: { archive: 0.01, respond: 0.99 },
-    },
-    {
-      ...canaryMessage,
-      id: "fallback-id",
-      model_version: "classical",
-      predicted: "archive",
-      probabilities: { archive: 0.99, respond: 0.01 },
-    },
-  ],
-});
-
-const expectNoCanaries = ({
-  stderr,
-  stdout,
-}: ReturnType<typeof makeHarness>) => {
-  for (const channel of [stdout, stderr]) {
-    for (const canary of Object.values(CANARIES)) {
-      expect(channel.join("\n")).not.toContain(canary);
-    }
-  }
+    )
+  );
+  return { calls, gmail };
 };
 
-const makeSharedHarness = (spec: GmailSpec = {}, output = canaryOutput) =>
-  makeHarness({ entries: [canaryMessage], ...spec }, output, [
-    canaryPrediction,
-  ]);
-
-it.live("a freshly rendered suspended CronJob only starts shadow jobs", () =>
-  Effect.gen(function* defaults() {
-    const root = mkdtempSync(path.join(tmpdir(), "email-triage-manifest-"));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => rmSync(root, { force: true, recursive: true }))
-    );
-    const problems = yield* renderBase(
-      root,
-      "email-triage",
-      manifests,
-      "write"
-    ).pipe(Effect.provide(NodeServices.layer));
-    expect(problems).toEqual([]);
-    const rendered = readFileSync(
-      path.join(root, "deploy/email-triage/base/cronjob.yaml"),
-      "utf-8"
-    );
-    expect(rendered).toBe(
-      readFileSync(
-        new URL(
-          "../../../deploy/email-triage/base/cronjob.yaml",
-          import.meta.url
-        ),
-        "utf-8"
-      )
-    );
-    const cronjob = parse(
-      rendered
-    ) as (typeof manifests)["cronjob.yaml"][number];
-    expect(cronjob.spec.suspend).toBe(true);
-    const [container] = cronjob.spec.jobTemplate.spec.template.spec.containers;
-    expect(container?.name).toBe("triage");
-    expect(container?.args).toEqual(["--dry-run"]);
-    const mode = container?.env.find(
-      ({ name }) => name === "TRIAGE_MODE"
-    )?.value;
-    expect(mode).toBe("dry-run");
-
-    const harness = makeSharedHarness();
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    expect(
-      yield* harness.entry({ TRIAGE_MODE: mode ?? "" }, container?.args ?? [])
-    ).toBe(0);
-    expect(harness.calls.list).toBe(1);
-    expect(harness.calls.batchModify).toEqual([]);
-    expect(harness.stdout.join("\n")).toContain("qualifying=1 has_note=true");
-    expect(harness.stdout.join("\n")).toContain('"flagged:other":1');
-    const note = guardPlan(canaryOutput(), 50).briefing_note;
-    expect(note).not.toBeNull();
-    expect(harness.stdout.join("\n")).not.toContain(note ?? "");
-    expect(harness.stderr).toEqual([]);
-    expect(readdirSync(harness.runsDir)).toEqual([]);
-    expectNoCanaries(harness);
-  })
+it.live(
+  "checks the exact approved OAuth grant and live profile before any message call",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const wrong = oauth("other@example.test");
+      expect(yield* invoke(folder, wrong.gmail, "dry-run")).toBe(1);
+      expect(wrong.calls).toHaveLength(2);
+      expect(wrong.calls[1]?.url).toContain("/profile");
+      expect(wrong.calls.some(({ url }) => url.includes("/messages"))).toBe(
+        false
+      );
+      const unapproved = oauth(undefined, {
+        GMAIL_REFRESH_TOKEN: "other-grant",
+      });
+      expect(yield* invoke(folder, unapproved.gmail)).toBe(1);
+      expect(unapproved.calls).toEqual([]);
+      const evalUnapproved = oauth();
+      expect(yield* invoke(folder, evalUnapproved.gmail, "evaluation")).toBe(1);
+      expect(evalUnapproved.calls).toEqual([]);
+      const writeUnapproved = oauth(undefined, { TRIAGE_PERSONAL_WRITES: "" });
+      expect(yield* invoke(folder, writeUnapproved.gmail)).toBe(1);
+      expect(writeUnapproved.calls).toEqual([]);
+      const evaluation = oauth(undefined, {
+        TRIAGE_PERSONAL_EVALUATION: "yes",
+      });
+      expect(yield* invoke(folder, evaluation.gmail, "evaluation")).toBe(0);
+      expect(
+        evaluation.calls.filter(({ method }) => method === "POST")
+      ).toHaveLength(1);
+      const approved = oauth();
+      expect(yield* invoke(folder, approved.gmail)).toBe(0);
+      expect(approved.calls[1]?.url).toContain("/profile");
+      expect(approved.calls[2]?.url).toContain("/messages?");
+      const modify = approved.calls.find(({ url }) =>
+        url.endsWith("/batchModify")
+      );
+      const body = yield* Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.Unknown)
+      )(modify?.body ?? "");
+      expect(body).toEqual({
+        ids: ["private-id"],
+        removeLabelIds: ["INBOX"],
+      });
+      expect(approved.calls.at(-1)?.url).toContain("format=minimal");
+      const logs = [
+        ...(yield* TestConsole.logLines),
+        ...(yield* TestConsole.errorLines),
+      ].join("\n");
+      for (const privateText of [
+        "private-id",
+        "private-snippet",
+        "private-sender@example.test",
+        "personal@example.test",
+        "fixture-access",
+      ]) {
+        expect(logs).not.toContain(privateText);
+      }
+    }).pipe(Effect.provide(TestConsole.layer))
 );
 
 it.live(
   "requires a valid explicit mode and lets the flag force shadow mode",
   () =>
-    Effect.gen(function* modes() {
-      const harness = makeSharedHarness();
-      yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-      expect(yield* harness.entry({}, [])).toBe(1);
-      expect(yield* harness.entry({ TRIAGE_MODE: CANARIES.error }, [])).toBe(1);
-      expect(
-        yield* harness.entry({ TRIAGE_MODE: CANARIES.error }, ["--dry-run"])
-      ).toBe(1);
-      expect(harness.calls.list).toBe(0);
-      expect(harness.stderr).toContain(
-        "TRIAGE FAILED: invalid_or_missing_mode"
-      );
-      expect(harness.stdout).toEqual([]);
-      expect(yield* harness.entry({}, ["--dry-run"])).toBe(0);
-      expect(yield* harness.entry({ TRIAGE_MODE: "dry-run" }, [])).toBe(0);
-      expect(
-        yield* harness.entry({ TRIAGE_MODE: "write" }, ["--dry-run"])
-      ).toBe(0);
-      expect(harness.calls.list).toBe(3);
-      expect(harness.calls.batchModify).toEqual([]);
-      expectNoCanaries(harness);
-    })
-);
-
-it.live(
-  "explicit write mode guards, verifies, and emits only aggregate rows",
-  () =>
-    Effect.gen(function* write() {
-      const harness = makeSharedHarness();
-      yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-      expect(yield* harness.entry({ TRIAGE_MODE: "write" }, [])).toBe(0);
-      expect(harness.calls.batchModify).toEqual([[CANARIES.id]]);
-      expect(harness.calls.labels).toEqual([[CANARIES.id]]);
-      expect(
-        harness.stdout.filter((line) => line.startsWith("{")).map(parseJson)
-      ).toEqual([
-        { auto_archived: 0, event: "triage_log_summary", total: 1 },
-        { auto_archived: 1, event: "triage_log_summary", total: 1 },
-      ]);
-      expect(harness.stderr).toEqual([]);
-      expect(readdirSync(harness.runsDir)).toEqual(["triage-state.json"]);
-      expectNoCanaries(harness);
-    })
-);
-
-it.live("an empty run or append never logs the query or emits a row", () =>
-  Effect.gen(function* empty() {
-    const harness = makeSharedHarness({ entries: [] });
-    yield* Effect.addFinalizer(() => Effect.sync(harness.cleanup));
-    expect(
-      yield* harness.entry({}, ["--dry-run"], { query: CANARIES.query })
-    ).toBe(0);
-    expect(harness.stdout).toEqual(["TRIAGE ok: listed=0"]);
-    expect(harness.calls.batchModify).toEqual([]);
-    expectNoCanaries(harness);
-
-    const emptySink = makeHarness({}, canaryOutput, []);
-    yield* Effect.addFinalizer(() => Effect.sync(emptySink.cleanup));
-    expect(yield* emptySink.entry({}, ["--dry-run"])).toBe(0);
-    expect(emptySink.stdout).toHaveLength(1);
-    expect(emptySink.stdout[0]).toContain("TRIAGE dry-run:");
-  })
-);
-
-it.live(
-  "redacts classifier degradation, Gmail errors, verification errors, and defects",
-  () =>
-    Effect.gen(function* failures() {
-      const error = gmailFailure(CANARIES.error);
-      const cases = [
-        {
-          code: 0,
-          expected: "classifier_degraded",
-          harness: makeSharedHarness({}, () => ({
-            ...degradedOutput(),
-            reason: CANARIES.error,
-          })),
-          writes: 0,
-        },
-        {
-          code: 1,
-          expected: "retry_exhausted",
-          harness: makeSharedHarness({ listFailures: [error, error, error] }),
-          writes: 0,
-        },
-        {
-          code: 1,
-          expected: '"readback_error":1',
-          harness: makeSharedHarness({
-            readback: () => [{ err: CANARIES.error, id: CANARIES.id }],
-          }),
-          writes: 1,
-        },
-        {
-          code: 1,
-          expected: "write_declined",
-          harness: makeSharedHarness({
-            modifyFailures: [gmailFailure(CANARIES.error, { declined: true })],
-          }),
-          writes: 1,
-        },
-        {
-          code: 1,
-          expected: "unexpected_error",
-          harness: makeSharedHarness({}, () => {
-            throw new Error(CANARIES.error);
-          }),
-          writes: 0,
-        },
-      ];
-      yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      const calls: TriageMode[] = [];
+      const run = (mode: TriageMode) =>
         Effect.sync(() => {
-          for (const { harness } of cases) {
-            harness.cleanup();
+          calls.push(mode);
+          return 0;
+        });
+      const entry = (env: Record<string, string>, argv: readonly string[]) =>
+        runTriageEntry(argv, run).pipe(
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))
+          )
+        );
+      expect(yield* entry({}, [])).toBe(1);
+      expect(yield* entry({ TRIAGE_MODE: "invalid" }, ["--dry-run"])).toBe(1);
+      expect(yield* entry({ TRIAGE_MODE: "write" }, ["--dry-run"])).toBe(0);
+      expect(yield* entry({ TRIAGE_MODE: "evaluation" }, [])).toBe(0);
+      expect(calls).toEqual(["dry-run", "evaluation"]);
+    })
+);
+
+it.live(
+  "a freshly rendered suspended CronJob remains dry-run and fetches nothing",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* dir;
+      const problems = yield* renderBase(
+        root,
+        "email-triage",
+        manifests,
+        "write"
+      ).pipe(Effect.provide(NodeServices.layer));
+      expect(problems).toEqual([]);
+      const rendered = readFileSync(
+        path.join(root, "deploy/email-triage/base/cronjob.yaml"),
+        "utf-8"
+      );
+      expect(rendered).toBe(
+        readFileSync(
+          new URL(
+            "../../../deploy/email-triage/base/cronjob.yaml",
+            import.meta.url
+          ),
+          "utf-8"
+        )
+      );
+      const cronjob = parseYaml(
+        rendered
+      ) as (typeof manifests)["cronjob.yaml"][number];
+      expect(cronjob.spec.suspend).toBe(true);
+      const [container] =
+        cronjob.spec.jobTemplate.spec.template.spec.containers;
+      expect(container?.name).toBe("triage");
+      expect(container?.args).toEqual(["--dry-run"]);
+      const mode = container?.env.find(
+        ({ name }) => name === "TRIAGE_MODE"
+      )?.value;
+      expect(mode).toBe("dry-run");
+      expect(
+        yield* runTriageEntry(container?.args ?? [], (selected) =>
+          invoke(root, ExecutorGmail, selected)
+        ).pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnvRecord({ TRIAGE_MODE: mode ?? "" })
+            )
+          )
+        )
+      ).toBe(1);
+      expect(parse(root, "health.json")).toMatchObject({ outcome: "scope" });
+    })
+);
+
+const rpcMethod = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ method: Schema.String }))
+);
+it.live(
+  "the shared Executor client rotates on the twentieth call and clears a missing session ID",
+  () =>
+    Effect.gen(function* () {
+      const requests: (readonly [string, string | null])[] = [];
+      const home = yield* dir;
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          const { method } = rpcMethod(
+            request.body._tag === "Uint8Array" ? (request.body.text ?? "") : ""
+          );
+          requests.push([method, request.headers["mcp-session-id"] ?? null]);
+          let response: Response;
+          if (requests.length === 1) {
+            response = new Response('data: {"result":{}}\n\n', {
+              headers: {
+                "content-type": "text/event-stream",
+                "mcp-session-id": "sess-1",
+              },
+            });
+          } else if (method === "notifications/initialized") {
+            response = new Response("", { status: 202 });
+          } else {
+            response = Response.json({ result: {} });
           }
+          return HttpClientResponse.fromWeb(request, response);
         })
       );
-      for (const { code, expected, harness, writes } of cases) {
-        expect(yield* harness.entry({ TRIAGE_MODE: "write" }, [])).toBe(code);
-        expect(harness.messages.join("\n")).toContain(expected);
-        expect(harness.calls.batchModify).toHaveLength(writes);
-        expectNoCanaries(harness);
-      }
-      expect(cases[1]?.harness.stdout.join("\n")).toContain(
-        "gmail list attempt 1 failed (gmail_error)"
+      const executor = yield* connectExecutor.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            Layer.succeed(HttpClient.HttpClient, client),
+            ConfigProvider.layer(
+              ConfigProvider.fromEnvRecord({
+                EXECUTOR_TOKEN: "tok-1",
+                EXECUTOR_URL: "http://executor.test/mcp",
+                HOME: home,
+              })
+            )
+          )
+        )
       );
-      expect(cases[1]?.harness.stderr).toContain("TRIAGE FAILED: gmail_error");
-      expect(cases[1]?.harness.calls.list).toBe(3);
-    })
-);
-
-// ------------------------------------------- executor elicitation pause
-
-interface RecordedRequest {
-  readonly bodyText: string;
-  readonly method: string;
-  readonly sessionId: string | null;
-  readonly url: string;
-}
-
-const fakeHttpClientLayer = (
-  respond: (index: number) => globalThis.Response
-) => {
-  const requests: RecordedRequest[] = [];
-  const client = HttpClient.make((request) =>
-    Effect.sync(() => {
-      const bodyText =
-        request.body._tag === "Uint8Array" && request.body.text !== undefined
-          ? request.body.text
-          : "";
-      requests.push({
-        bodyText,
-        method: request.method,
-        sessionId: request.headers["mcp-session-id"] ?? null,
-        url: request.url,
-      });
-      return HttpClientResponse.fromWeb(request, respond(requests.length - 1));
-    })
-  );
-  return {
-    layer: Layer.succeed(HttpClient.HttpClient, client),
-    requests,
-  };
-};
-
-const sseBody = (result: unknown): string =>
-  `data: ${JSON.stringify({ id: 1, jsonrpc: "2.0", result })}\n\n`;
-
-const executorEnv = (home: string): ConfigProvider.ConfigProvider =>
-  ConfigProvider.fromEnvRecord(
-    {
-      EXECUTOR_TOKEN: "tok-1",
-      EXECUTOR_URL: "http://executor.test/mcp",
-      HOME: home,
-    },
-    { preserveEmptyStrings: true }
-  );
-
-const buildExecutor = (
-  respond: (index: number) => globalThis.Response,
-  home: string
-) =>
-  Effect.gen(function* build() {
-    const http = fakeHttpClientLayer(respond);
-    const transport = yield* Effect.provide(
-      GmailTransport,
-      ExecutorGmail.pipe(
-        Layer.provide(http.layer),
-        Layer.provide(NodeServices.layer)
-      )
-    ).pipe(
-      Effect.provideService(ConfigProvider.ConfigProvider, executorEnv(home))
-    );
-    return { requests: http.requests, transport };
-  });
-
-it.live(
-  "the executor rotates on the twentieth call and clears a missing session ID",
-  () =>
-    Effect.gen(function* rotateSession() {
-      const home = mkdtempSync(path.join(tmpdir(), "email-triage-home-"));
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => rmSync(home, { force: true, recursive: true }))
-      );
-      const { requests, transport } = yield* buildExecutor((index) => {
-        if (index === 0) {
-          return new Response(sseBody({}), {
-            headers: {
-              "content-type": "text/event-stream",
-              "mcp-session-id": "sess-1",
-            },
-          });
-        }
-        if (index === 21) {
-          return Response.json({ result: {} });
-        }
-        if (index === 1 || index === 22) {
-          return new Response("", { status: 202 });
-        }
-        return Response.json({
-          result: { content: [{ text: '[log] {"ids":[]}', type: "text" }] },
-        });
-      }, home);
       for (let call = 0; call < 20; call += 1) {
-        expect(yield* transport.listIds("in:inbox", 10)).toEqual([]);
+        yield* executor.callRaw("execute", {});
       }
-      expect(
-        requests.map(({ bodyText, sessionId }) => [
-          (parseJson(bodyText) as { method: string }).method,
-          sessionId,
-        ])
-      ).toEqual([
+      expect(requests).toEqual([
         ["initialize", null],
         ["notifications/initialized", "sess-1"],
         ...Array.from({ length: 19 }, () => ["tools/call", "sess-1"]),
@@ -937,190 +618,4 @@ it.live(
         ["tools/call", null],
       ]);
     })
-);
-
-it.live("the executor batchModify resumes only an exactly echoed write", () =>
-  Effect.gen(function* acceptPath() {
-    const home = mkdtempSync(path.join(tmpdir(), "email-triage-home-"));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => rmSync(home, { force: true, recursive: true }))
-    );
-    const ids = ["m1", "m2"];
-    const expected = expectedBatchModify(["t1", "t2"]);
-    let request = 0;
-    const { requests, transport } = yield* buildExecutor(() => {
-      const index = request;
-      request += 1;
-      if (index === 0) {
-        return new Response(sseBody({ protocolVersion: "2025-06-18" }), {
-          headers: {
-            "content-type": "text/event-stream",
-            "mcp-session-id": "sess-1",
-          },
-        });
-      }
-      if (index === 1) {
-        return new Response("", { status: 202 });
-      }
-      if (index === 2) {
-        // the map-threads execute: readMessage rows for each id
-        const rows = [
-          { id: "m1", t: "t1" },
-          { id: "m2", t: "t2" },
-        ];
-        const logLine = `[log] ${JSON.stringify({ batch: rows })}`;
-        return new Response(
-          sseBody({
-            content: [
-              {
-                text: logLine,
-                type: "text",
-              },
-            ],
-          }),
-          { headers: { "content-type": "text/event-stream" } }
-        );
-      }
-      if (index === 3) {
-        return Response.json(
-          {
-            id: 1,
-            jsonrpc: "2.0",
-            result: {
-              content: [],
-              structuredContent: {
-                executionId: "exec-9",
-                interaction: { args: expected },
-                status: "waiting_for_interaction",
-              },
-            },
-          },
-          { headers: { "content-type": "application/json" } }
-        );
-      }
-      return new Response(
-        sseBody({
-          content: [
-            {
-              text: `[log] ${JSON.stringify({ n: 2, ok: true })}`,
-              type: "text",
-            },
-          ],
-        }),
-        { headers: { "content-type": "text/event-stream" } }
-      );
-    }, home);
-    yield* transport.batchModify(ids);
-    // the handshake ran, the session id echoes on later calls
-    expect(requests[0]?.sessionId).toBeNull();
-    for (const later of requests.slice(1)) {
-      expect(later.sessionId).toBe("sess-1");
-    }
-    // the resume carries the FULL original arguments and an accept
-    const resume = parseJson(requests[4]?.bodyText ?? "{}") as {
-      params: {
-        arguments: { action: string; content: string; executionId: string };
-        name: string;
-      };
-    };
-    expect(resume.params.name).toBe("resume");
-    expect(resume.params.arguments.action).toBe("accept");
-    expect(resume.params.arguments.executionId).toBe("exec-9");
-    const content = parseJson(resume.params.arguments.content);
-    const encoded = parseJson(jsonText(expected));
-    expect(content).toEqual(encoded);
-    // the paused execute carried exactly the planned write
-    const execute = parseJson(requests[3]?.bodyText ?? "{}") as {
-      params: { arguments: { code: string }; name: string };
-    };
-    expect(execute.params.name).toBe("execute");
-    expect(execute.params.arguments.code).toContain('removed: ["INBOX"]');
-    expect(execute.params.arguments.code).toContain('"t1"');
-  })
-);
-
-it.live("a mismatched elicitation echo is declined and fails closed", () =>
-  Effect.gen(function* declinePath() {
-    const home = mkdtempSync(path.join(tmpdir(), "email-triage-home-"));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => rmSync(home, { force: true, recursive: true }))
-    );
-    const ids = ["m1"];
-    const expected = expectedBatchModify(["t1"]);
-    // the echo widens the write: INBOX *and* UNREAD would be removed
-    const widened = {
-      removed: ["INBOX", "UNREAD"],
-      threadIds: ["t1"],
-    };
-    expect(jsonText(widened)).not.toBe(jsonText(expected));
-    let request = 0;
-    const { requests, transport } = yield* buildExecutor(() => {
-      const index = request;
-      request += 1;
-      if (index === 0) {
-        return new Response(sseBody({ protocolVersion: "2025-06-18" }), {
-          headers: {
-            "content-type": "text/event-stream",
-            "mcp-session-id": "sess-1",
-          },
-        });
-      }
-      if (index === 1) {
-        return new Response("", { status: 202 });
-      }
-      if (index === 2) {
-        // the map-threads execute: readMessage row for the id
-        const logLine = `[log] ${JSON.stringify({ batch: [{ id: "m1", t: "t1" }] })}`;
-        return new Response(
-          sseBody({
-            content: [
-              {
-                text: logLine,
-                type: "text",
-              },
-            ],
-          }),
-          { headers: { "content-type": "text/event-stream" } }
-        );
-      }
-      if (index === 3) {
-        return Response.json(
-          {
-            id: 1,
-            jsonrpc: "2.0",
-            result: {
-              content: [],
-              structuredContent: {
-                executionId: "exec-9",
-                interaction: { args: widened },
-                status: "waiting_for_interaction",
-              },
-            },
-          },
-          { headers: { "content-type": "application/json" } }
-        );
-      }
-      return new Response(sseBody({}), {
-        headers: { "content-type": "text/event-stream" },
-      });
-    }, home);
-    const outcome = yield* Effect.exit(transport.batchModify(ids));
-    let failure: unknown = null;
-    if (Exit.isFailure(outcome)) {
-      failure = Cause.squash(outcome.cause);
-    }
-    expect(Exit.isFailure(outcome)).toBe(true);
-    expect(failure).toBeInstanceOf(TriageError);
-    if (failure instanceof TriageError) {
-      expect(failure.declined).toBe(true);
-      expect(failure.message).toContain("declined");
-    }
-    // exactly one resume, and it declines
-    const decline = parseJson(requests[4]?.bodyText ?? "{}") as {
-      params: { arguments: { action: string }; name: string };
-    };
-    expect(decline.params.name).toBe("resume");
-    expect(decline.params.arguments.action).toBe("decline");
-    expect(requests).toHaveLength(5);
-  })
 );

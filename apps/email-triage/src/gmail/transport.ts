@@ -17,11 +17,14 @@ export interface LabelsReadback {
 }
 
 export interface GmailTransportService {
-  // list inbox ids for a query, capped at `cap`.
-  readonly listIds: (
-    query: string,
-    cap: number
-  ) => Effect.Effect<readonly string[], TriageError>;
+  readonly verify: (
+    purpose: "dry-run" | "evaluation" | "write"
+  ) => Effect.Effect<string | null, TriageError>;
+  readonly canWrite: boolean;
+  readonly listPage: (
+    cursor: string | null,
+    limit: number
+  ) => Effect.Effect<MessagePage, TriageError>;
   // metadata for a batch of ids: From, Subject, snippet, labelIds.
   readonly metadata: (
     ids: readonly string[]
@@ -34,6 +37,11 @@ export interface GmailTransportService {
   readonly labelsFor: (
     ids: readonly string[]
   ) => Effect.Effect<readonly LabelsReadback[], TriageError>;
+}
+
+export interface MessagePage {
+  readonly ids: readonly string[];
+  readonly next: string | null;
 }
 
 export class GmailTransport extends Context.Service<

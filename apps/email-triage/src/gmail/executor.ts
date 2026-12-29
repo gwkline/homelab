@@ -1,20 +1,5 @@
-// Executor MCP transport: JSON-RPC over HTTP to the self-hosted Executor
-// v2 in the cluster (default http://executor.agents.svc:8080/mcp).
-//
-// v2 Gmail tool surface (probed live 2026-12-24): tools.gmail.search
-// ({query, max}) -> {threads: [{messageId, threadId, from, to, subject,
-// date, snippet, unread, labels, messageCount}]}; tools.gmail.readMessage
-// ({messageId}) -> the same rich shape for one message; tools.gmail.modify
-// ({threadIds, removed}) -> {threads, added, removed, trashed} — the
-// thread-level batchModify. UNREAD is a separate boolean, not a label;
-// the verify template folds it back into the labels array so the
-// pipeline's INBOX-gone / UNREAD-kept checks are unchanged.
-//
-// Writes do not pause under an org PAT (automatic approval mode accepts
-// app approvals), but the pause path is kept: a paused write echoes its
-// exact arguments, and the resume is accepted ONLY if the echo matches
-// the plan's write form EXACTLY (same threadIds, removed exactly
-// ["INBOX"]). A mismatch is declined (best-effort) and fails the run.
+// Shared Executor MCP client. The v2 Gmail tools do not attest the
+// mailbox behind a connection, and their curated modify is thread-level.
 import {
   Cause,
   Config,
@@ -27,10 +12,9 @@ import {
 } from "effect";
 import { Headers, HttpClient, HttpClientRequest } from "effect/http";
 
-import type { GmailMessage } from "../domain.ts";
 import { gmailFailure, TriageError } from "../domain.ts";
 import { GmailTransport } from "./transport.ts";
-import type { GmailTransportService, LabelsReadback } from "./transport.ts";
+import type { GmailTransportService } from "./transport.ts";
 
 const DEFAULT_EXECUTOR_URL = "http://executor.agents.svc:8080/mcp";
 const CALL_TIMEOUT_SECONDS = 180;
@@ -204,112 +188,6 @@ export const extractLogs = (text: string): readonly JsonObject[] => {
   return out;
 };
 
-// -------------------------------------------------------- executor code
-
-// The TypeScript the Executor sandbox runs against the v2 tools.gmail
-// surface. Errors are caught per row so one bad message cannot lose the
-// batch; every call logs one JSON object with an ok/error/batch shape.
-const searchCode = (query: string, cap: number): string => `
-const r = await tools.gmail.search({ query: ${JSON.stringify(query)}, max: ${cap} });
-const ids = (r.threads || []).map((t) => t.messageId).filter((x) => typeof x === "string");
-console.log(JSON.stringify({ ids: ids.slice(0, ${cap}) }));
-`;
-
-const readRowsCode = (ids: readonly string[]): string => `
-const ids = ${JSON.stringify(ids)};
-const out = [];
-for (const id of ids) {
-  try {
-    const r = await tools.gmail.readMessage({ messageId: id });
-    out.push({ id, f: r.from || "", s: r.subject || "", sn: r.snippet || "",
-               l: Array.isArray(r.labels) ? r.labels : [],
-               u: r.unread === true });
-  } catch (e) { out.push({ id, err: String(e).slice(0, 90) }); }
-}
-console.log(JSON.stringify({ batch: out }));
-`;
-
-// Map the plan's message ids to their threads first, so the write's
-// paused-args echo (if a deployment ever pauses writes) can be compared
-// EXACTLY against precomputed values.
-const mapThreadsCode = (ids: readonly string[]): string => `
-const ids = ${JSON.stringify(ids)};
-const out = [];
-for (const id of ids) {
-  try {
-    const r = await tools.gmail.readMessage({ messageId: id });
-    out.push({ id, t: r.threadId || "" });
-  } catch (e) { out.push({ id, err: String(e).slice(0, 90) }); }
-}
-console.log(JSON.stringify({ batch: out }));
-`;
-
-const batchModifyCode = (threadIds: readonly string[]): string => `
-const threadIds = ${JSON.stringify(threadIds)};
-const r = await tools.gmail.modify({ threadIds, removed: ["INBOX"] });
-console.log(JSON.stringify(r && r.threads >= 0
-  ? { ok: true, threads: r.threads, n: threadIds.length }
-  : { ok: false, error: "modify failed" }));
-`;
-
-// Verification rows: labels plus a folded-in UNREAD marker so the
-// pipeline's INBOX-gone / UNREAD-kept checks see v1-shaped labels.
-const verifyCode = (ids: readonly string[]): string => `
-const ids = ${JSON.stringify(ids)};
-const out = [];
-for (const id of ids) {
-  try {
-    const r = await tools.gmail.readMessage({ messageId: id });
-    const labels = Array.isArray(r.labels) ? [...r.labels] : [];
-    if (r.unread === true) { labels.push("UNREAD"); }
-    out.push({ id, labels });
-  } catch (e) { out.push({ id, err: String(e).slice(0, 90) }); }
-}
-console.log(JSON.stringify({ batch: out }));
-`;
-
-// ------------------------------------------------------------ deep equal
-
-// Structural equality for JSON values: objects compare unordered, arrays
-// and strings in order.
-export const jsonEquals = (left: unknown, right: unknown): boolean => {
-  if (left === right) {
-    return true;
-  }
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return (
-      left.length === right.length &&
-      left.every((item, index) => jsonEquals(item, right[index]))
-    );
-  }
-  if (isRecord(left) && isRecord(right)) {
-    const leftKeys = Object.keys(left);
-    const rightKeys = Object.keys(right);
-    return (
-      leftKeys.length === rightKeys.length &&
-      leftKeys.every(
-        (key) => Object.hasOwn(right, key) && jsonEquals(left[key], right[key])
-      )
-    );
-  }
-  return false;
-};
-
-// The exact write the plan authorizes: the same thread ids in the same
-// order, removed exactly ["INBOX"], and nothing else.
-export const expectedBatchModify = (
-  threadIds: readonly string[]
-): JsonObject => ({ removed: ["INBOX"], threadIds: [...threadIds] });
-
-// The resume protocol echoes the FULL original arguments as a JSON
-// string; both stringifies live outside Effect code so a malformed value
-// can never throw mid-gen.
-const resumeContent = (expected: JsonObject): string =>
-  JSON.stringify(expected);
-
-const echoSummary = (echoed: unknown): string =>
-  JSON.stringify(echoed).slice(0, 200);
-
 // ------------------------------------------------------------ the layer
 
 interface Session {
@@ -378,23 +256,6 @@ const logsFromResult = (
       return yield* failure(`executor: no [log] output: ${text.slice(-300)}`);
     }
     return logs;
-  });
-
-// A successful write answers {ok: true}; anything else with an error key
-// is a rejection; silence is a failure.
-const scanBatchModifyLogs = (
-  logs: readonly JsonObject[]
-): Effect.Effect<void, TriageError> =>
-  Effect.gen(function* scanLogs() {
-    for (const obj of logs) {
-      if (obj.ok === true) {
-        return;
-      }
-      if ("error" in obj) {
-        return yield* failure(`batchModify rejected: ${String(obj.error)}`);
-      }
-    }
-    return yield* failure("batchModify: no result object");
   });
 
 // A connected MCP session against the Executor: raw tools/call plus the
@@ -586,167 +447,14 @@ export const findBatch = (
   return [];
 };
 
-export const ExecutorGmail = Layer.effect(
-  GmailTransport,
-  Effect.gen(function* buildExecutorTransport() {
-    const { callRaw, runCode } = yield* connectExecutor;
-
-    const service: GmailTransportService = {
-      // ONE modify removing INBOX from the plan's threads, through the
-      // executor's elicitation pause if one occurs. The pause echoes the
-      // exact paused arguments; accept the resume ONLY if the echo
-      // matches the plan's write form EXACTLY. A mismatch is DECLINED
-      // (fail closed) and failed, never retried blind. One resume per
-      // write call.
-      batchModify: (ids) =>
-        Effect.gen(function* executorBatchModify() {
-          if (ids.length === 0) {
-            return;
-          }
-          // Resolve message ids -> thread ids first (reads only), so the
-          // write form is fully known before any mutation.
-          const mapLogs = yield* runCode(mapThreadsCode(ids));
-          const rows = findBatch(mapLogs);
-          const threadIds: string[] = [];
-          const unmapped: string[] = [];
-          for (const row of rows) {
-            const id = typeof row.id === "string" ? row.id : "";
-            if (typeof row.t === "string" && row.t !== "") {
-              threadIds.push(row.t);
-            } else {
-              unmapped.push(id);
-            }
-          }
-          if (unmapped.length > 0 || threadIds.length !== ids.length) {
-            return yield* failure(
-              `batchModify: could not map ${unmapped.length} of ` +
-                `${ids.length} messages to threads`
-            );
-          }
-          const expected = expectedBatchModify(threadIds);
-          const code = batchModifyCode(threadIds);
-          const result = yield* callRaw("execute", { code });
-          const structured = isRecord(result.result)
-            ? result.result.structuredContent
-            : undefined;
-          if (!(
-            isRecord(structured) &&
-            structured.status === "waiting_for_interaction"
-          )) {
-            // no pause (org PATs auto-approve app writes) — scan the
-            // logs directly
-            const logs = yield* logsFromResult(result, code);
-            return yield* scanBatchModifyLogs(logs);
-          }
-          const interaction = isRecord(structured.interaction)
-            ? structured.interaction
-            : {};
-          const executionId =
-            typeof structured.executionId === "string"
-              ? structured.executionId
-              : "";
-          if (executionId === "") {
-            return yield* failure("batchModify paused without an executionId");
-          }
-          const echoed = interaction.args;
-          if (!jsonEquals(echoed, expected)) {
-            // fail closed: decline the paused write (best-effort), never
-            // accept it and never retry a mismatched write.
-            yield* callRaw("resume", {
-              action: "decline",
-              content: "{}",
-              executionId,
-            }).pipe(Effect.ignore);
-            return yield* gmailFailure(
-              "batchModify paused with unexpected args (echo != plan; " +
-                `declined): ${echoSummary(echoed)}`,
-              { declined: true }
-            );
-          }
-          // one resume per write call: the execution continues and the
-          // [log] lines arrive in the resume result.
-          const resume = yield* callRaw("resume", {
-            action: "accept",
-            content: resumeContent(expected),
-            executionId,
-          });
-          const logs = yield* logsFromResult(resume, code);
-          return yield* scanBatchModifyLogs(logs);
-        }),
-      labelsFor: (ids) =>
-        Effect.gen(function* executorLabelsFor() {
-          if (ids.length === 0) {
-            return [];
-          }
-          const logs = yield* runCode(verifyCode(ids));
-          const out: LabelsReadback[] = [];
-          for (const row of findBatch(logs)) {
-            const id = typeof row.id === "string" ? row.id : "";
-            if ("err" in row) {
-              out.push({ err: String(row.err).slice(0, 90), id });
-              continue;
-            }
-            out.push({
-              id,
-              labels: Array.isArray(row.labels)
-                ? row.labels.filter(
-                    (label): label is string => typeof label === "string"
-                  )
-                : [],
-            });
-          }
-          return out;
-        }),
-
-      listIds: (query, cap) =>
-        Effect.gen(function* executorListIds() {
-          const logs = yield* runCode(searchCode(query, cap));
-          for (const obj of logs) {
-            if (Array.isArray(obj.ids)) {
-              return obj.ids
-                .filter((id): id is string => typeof id === "string")
-                .slice(0, cap);
-            }
-          }
-          return [];
-        }),
-      metadata: (ids) =>
-        Effect.gen(function* executorMetadata() {
-          if (ids.length === 0) {
-            return [];
-          }
-          const logs = yield* runCode(readRowsCode(ids));
-          const entries: GmailMessage[] = [];
-          const failed: string[] = [];
-          for (const row of findBatch(logs)) {
-            const id = typeof row.id === "string" ? row.id : "";
-            if ("err" in row) {
-              failed.push(id);
-              continue;
-            }
-            entries.push({
-              from: typeof row.f === "string" ? row.f : "",
-              id,
-              labelIds: Array.isArray(row.l)
-                ? row.l.filter(
-                    (label): label is string => typeof label === "string"
-                  )
-                : [],
-              snippet: typeof row.sn === "string" ? row.sn : "",
-              subject: typeof row.s === "string" ? row.s : "",
-            });
-          }
-          if (failed.length > 0) {
-            return yield* failure(
-              `${failed.length} metadata gets failed: ${failed
-                .slice(0, 5)
-                .join(",")}`
-            );
-          }
-          return entries;
-        }),
-    };
-
-    return service;
-  })
+const unsupported = Effect.fail(
+  failure("executor Gmail scope is not verifiable")
 );
+export const ExecutorGmail = Layer.succeed(GmailTransport, {
+  batchModify: () => unsupported,
+  canWrite: false,
+  labelsFor: () => unsupported,
+  listPage: () => unsupported,
+  metadata: () => unsupported,
+  verify: () => Effect.succeed(null),
+} satisfies GmailTransportService);

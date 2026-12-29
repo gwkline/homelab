@@ -1,0 +1,128 @@
+import { spawnSync } from "node:child_process";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+
+import { Effect, Schema } from "effect";
+
+import { pipelineFailure } from "./domain.ts";
+
+const io = <A>(tryIo: () => A) =>
+  Effect.try({
+    catch: () => pipelineFailure("worker state unavailable"),
+    try: tryIo,
+  });
+
+export const acquireLease = (dir: string) =>
+  io(() => {
+    mkdirSync(dir, { mode: 0o700, recursive: true });
+    const fd = openSync(path.join(dir, ".worker.lock"), "a+", 0o600);
+    const lock = spawnSync("/usr/bin/flock", ["-n", "-E", "73", "3"], {
+      stdio: ["ignore", "ignore", "ignore", fd],
+      timeout: 5000,
+    });
+    if (lock.status === 0) {
+      return fd;
+    }
+    closeSync(fd);
+    if (lock.status === 73) {
+      return null;
+    }
+    throw new Error("lease unavailable");
+  });
+
+export const releaseLease = (fd: number | null) =>
+  fd === null ? Effect.void : io(() => closeSync(fd)).pipe(Effect.ignore);
+
+const parseFile = (file: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(file, "utf-8"));
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+};
+
+const note = Schema.Struct({
+  id: Schema.String,
+  unread: Schema.Boolean,
+});
+const auditEntry = Schema.Struct({
+  at: Schema.String,
+  id: Schema.String,
+  status: Schema.Literals(["attempted", "verified", "uncertain"]),
+});
+const stateSchema = Schema.Struct({
+  audit: Schema.Array(auditEntry),
+  binding: Schema.NullOr(Schema.String),
+  dryCursor: Schema.NullOr(Schema.String),
+  evaluationCursor: Schema.NullOr(Schema.String),
+  pending: Schema.Array(note),
+  writeCursor: Schema.NullOr(Schema.String),
+});
+export type WorkerState = typeof stateSchema.Type;
+
+const healthSchema = Schema.Struct({
+  lastAttemptAt: Schema.String,
+  lastSuccessAt: Schema.NullOr(Schema.String),
+  outcome: Schema.Literals(["ok", "auth", "scope", "degraded", "error"]),
+  version: Schema.Literal(1),
+});
+export type Health = typeof healthSchema.Type;
+
+const emptyState: WorkerState = {
+  audit: [],
+  binding: null,
+  dryCursor: null,
+  evaluationCursor: null,
+  pending: [],
+  writeCursor: null,
+};
+
+export const workerStore = (dir: string) => {
+  const statePath = path.join(dir, "worker.json");
+  const healthPath = path.join(dir, "health.json");
+  const atomic = (file: string, data: unknown) =>
+    io(() => {
+      const temporary = `${file}.next`;
+      const fd = openSync(temporary, "w", 0o600);
+      try {
+        writeFileSync(fd, JSON.stringify(data));
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(temporary, file);
+      const directory = openSync(dir, "r");
+      try {
+        fsyncSync(directory);
+      } finally {
+        closeSync(directory);
+      }
+    });
+  return {
+    health: io(() => {
+      const data = parseFile(healthPath);
+      return data === undefined
+        ? null
+        : Schema.decodeUnknownSync(healthSchema)(data);
+    }),
+    save: (state: WorkerState) => atomic(statePath, state),
+    saveHealth: (health: Health) => atomic(healthPath, health),
+    state: io(() => {
+      const data = parseFile(statePath);
+      return data === undefined
+        ? emptyState
+        : Schema.decodeUnknownSync(stateSchema)(data);
+    }),
+  };
+};
