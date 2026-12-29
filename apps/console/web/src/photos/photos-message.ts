@@ -3,6 +3,7 @@ import { Schema } from "effect";
 import { UiSchema } from "effect/ui";
 
 export const Message = UiSchema.TaggedEnum({
+  AccessDenied: {},
   ClosedViewer: {},
   FailedFavorite: {},
   LoadedMore: {},

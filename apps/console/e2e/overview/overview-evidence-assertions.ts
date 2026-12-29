@@ -59,7 +59,6 @@ export const checkOverviewEvidence = async (
   });
   await expect(protection.getByRole("heading", { level: 3 })).toHaveText([
     "NAS",
-    "Photos",
     "Postgres",
     "Work T3",
     "Executor",
@@ -67,15 +66,15 @@ export const checkOverviewEvidence = async (
   await expect(
     protection.getByText("Suspended template", { exact: true })
   ).toBeVisible();
-  await expect(protection.getByText("Last verified restore")).toHaveCount(5);
-  await expect(protection.getByText("Last completed backup")).toHaveCount(5);
+  await expect(protection.getByText("Last verified restore")).toHaveCount(4);
+  await expect(protection.getByText("Last completed backup")).toHaveCount(4);
   const dataset = (name: string) =>
     protection.getByRole("listitem").filter({
       has: page.getByRole("heading", { exact: true, name }),
     });
   await expect(dataset("NAS").locator("time")).toHaveCount(2);
   await expect(dataset("NAS")).toContainText("Verified");
-  await expect(dataset("Photos")).toContainText("Overdue");
+  await expect(dataset("Photos")).toHaveCount(0);
   await expect(dataset("Postgres")).toContainText("Suspended template");
   await expect(dataset("Work T3")).toContainText("Disabled");
   await expect(

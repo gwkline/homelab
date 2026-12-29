@@ -1,5 +1,7 @@
 import { PhotoAsset } from "@homelab/api/photos";
-import { Schema } from "effect";
+import type { PhotosProblem } from "@homelab/api/photos";
+import { Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
@@ -19,9 +21,18 @@ export const Selected = Schema.Struct({
   index: Schema.Finite,
 });
 
+const onDenied = (result: AsyncResult.AsyncResult<unknown, PhotosProblem>) =>
+  Option.exists(AsyncResult.error(result), ({ state }) => state === "denied")
+    ? Message.AccessDenied()
+    : undefined;
+
+const ready = (status: AsyncResult.AsyncResult<{ readonly state: string }>) =>
+  AsyncResult.isSuccess(status) && status.value.state === "ready";
+
 export const PhotosPage = Html.component({
   message: Message,
   model: Schema.Struct({
+    denied: Schema.Boolean,
     failed: Schema.Boolean,
     viewer: Schema.NullOr(Selected),
   }),
@@ -29,20 +40,32 @@ export const PhotosPage = Html.component({
   props: Schema.Struct({ route: AppRoute.cases.Photos }),
   queries: {
     album: {
-      args: ({ props }) =>
-        props.route.search.album ? { id: props.route.search.album } : undefined,
+      args: ({ model, props, queries }) =>
+        !model.denied && props.route.search.album && ready(queries.status)
+          ? { id: props.route.search.album }
+          : undefined,
       dropPrevious: true,
+      onChange: onDenied,
       query: OneAlbum,
+      restore: false,
     },
     albums: {
-      args: ({ props }) =>
-        albumListShown(props.route.search) ? {} : undefined,
+      args: ({ model, props, queries }) =>
+        !model.denied &&
+        ready(queries.status) &&
+        albumListShown(props.route.search)
+          ? {}
+          : undefined,
+      onChange: onDenied,
       query: PhotoAlbums,
+      restore: false,
     },
     assets: {
-      args: ({ props }) => {
+      args: ({ model, props, queries }) => {
         const { album, favorite, q } = props.route.search;
-        return albumListShown(props.route.search)
+        return model.denied ||
+          !ready(queries.status) ||
+          albumListShown(props.route.search)
           ? undefined
           : {
               album: album ?? "",
@@ -52,8 +75,24 @@ export const PhotosPage = Html.component({
       },
       debounce: "250 millis",
       dropPrevious: true,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) &&
+        result.value.more._tag === "Failed" &&
+        result.value.more.error.state === "denied"
+          ? Message.AccessDenied()
+          : onDenied(result),
       query: PhotoAssets,
+      restore: false,
     },
-    status: { args: () => ({}), query: ImmichStatus },
+    status: {
+      args: ({ model }) => (model.denied ? undefined : {}),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) && result.value.state === "denied"
+          ? Message.AccessDenied()
+          : undefined,
+      query: ImmichStatus,
+      restore: false,
+    },
   },
+  restore: false,
 });

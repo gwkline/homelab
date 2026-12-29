@@ -1,0 +1,47 @@
+- op: add
+  path: /spec/template/metadata/labels/homelab.gwkline.io~1backup-alert-delivery
+  value: "true"
+- op: test
+  path: /spec/template/spec/containers/0/args/5
+  value: -notifier.blackhole
+- op: replace
+  path: /spec/template/spec/containers/0/args/5
+  value: -notifier.url=http://127.0.0.1:9093
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: -notifier.sendTimeout=25s
+- op: add
+  path: /spec/template/spec/containers/-
+  value:
+    name: backup-alert-receiver
+    image: ghcr.io/gwkline/homelab/backup-alerts:latest
+    imagePullPolicy: Always
+    env:
+      - name: NOTIFY_URL
+        valueFrom:
+          secretKeyRef:
+            name: grafana-ntfy
+            key: url
+            optional: true
+    readinessProbe:
+      exec:
+        command:
+          - node
+          - -e
+          - 'fetch("http://127.0.0.1:9093/healthz").then(r => { if (!r.ok) process.exitCode = 1 })'
+      timeoutSeconds: 2
+      periodSeconds: 15
+    resources:
+      limits:
+        memory: 96Mi
+      requests:
+        cpu: 10m
+        memory: 32Mi
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
