@@ -1,0 +1,153 @@
+# The publisher owns the data key, not the ConfigMap lifecycle.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: console-fleet-snapshot
+  namespace: agents
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: console-fleet-snapshot-publisher
+  namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: console-fleet-snapshot-publisher
+rules:
+  - apiGroups: [""]
+    resources:
+      [nodes, pods, services, persistentvolumes, persistentvolumeclaims]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets]
+    verbs: [list]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: console-fleet-snapshot-publisher
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: console-fleet-snapshot-publisher
+subjects:
+  - kind: ServiceAccount
+    name: console-fleet-snapshot-publisher
+    namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-fleet-snapshot-publisher
+  namespace: kube-node-lease
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-fleet-snapshot-publisher
+  namespace: kube-node-lease
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-fleet-snapshot-publisher
+subjects:
+  - kind: ServiceAccount
+    name: console-fleet-snapshot-publisher
+    namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-fleet-snapshot-publisher
+  namespace: agents
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [console-fleet-snapshot]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-fleet-snapshot-publisher
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-fleet-snapshot-publisher
+subjects:
+  - kind: ServiceAccount
+    name: console-fleet-snapshot-publisher
+    namespace: agents
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: console-fleet-snapshot-publisher
+  namespace: agents
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 120
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: console-fleet-snapshot-publisher
+        spec:
+          serviceAccountName: console-fleet-snapshot-publisher
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: publisher
+              image: ghcr.io/gwkline/homelab/console:latest
+              env:
+                - name: NODE_EXTRA_CA_CERTS
+                  value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                - name: CONSOLE_FLEET_PUBLISHER_ONLY
+                  value: "true"
+                - name: CONSOLE_FLEET_INVENTORY_PATH
+                  value: /var/run/console-fleet-inventory/inventory.json
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                readOnlyRootFilesystem: true
+              volumeMounts:
+                - name: fleet-inventory
+                  mountPath: /var/run/console-fleet-inventory
+                  readOnly: true
+          volumes:
+            - name: fleet-inventory
+              configMap:
+                name: console-fleet-inventory
+                optional: true
