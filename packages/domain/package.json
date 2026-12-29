@@ -38,6 +38,9 @@
     "./devtool": "./src/devtool.ts",
     "./deploy": "./src/deploy.ts",
     "./knowledge": "./src/knowledge.ts",
+    "./knowledge-chunk": "./src/knowledge-chunk/index.ts",
+    "./knowledge-fusion": "./src/knowledge-fusion.ts",
+    "./personal-knowledge": "./src/personal-knowledge/index.ts",
     "./travel": "./src/travel.ts",
     "./travel-dates": "./src/travel-dates.ts",
     "./travel-schema": "./src/travel-schema.ts"

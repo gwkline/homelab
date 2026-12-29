@@ -5,10 +5,12 @@ import { PageLayout } from "@homelab/design/PageLayout";
 import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { PersonalKnowledgePanel } from "./knowledge-panel.ts";
 import { PersonalClientLive, PersonalRequest } from "./personal-client.ts";
 import { emptyDraft, Message, Model } from "./personal-model.ts";
 import type { DeskReading } from "./personal-model.ts";
 import { AddForm, DeskNotice, Items } from "./personal-view.ts";
+import { ReminderPanel } from "./reminder-panel.ts";
 
 import "./personal.css";
 
@@ -18,6 +20,10 @@ const canEdit = ({ state, desk }: DeskReading) =>
   (state === "blank" || state === "ready" || state === "stale");
 
 const PersonalPageComponent = Html.component({
+  children: () => ({
+    knowledge: Component.child(PersonalKnowledgePanel, {}),
+    reminders: Component.child(ReminderPanel, {}),
+  }),
   message: Message,
   model: Model,
   name: "PersonalPage",
@@ -123,7 +129,9 @@ const PersonalPageComponent = Html.component({
         canEdit(reading) && reading.state !== "blank" && reading.desk !== null
           ? Items(h, model, reading.desk.items)
           : null,
-        canEdit(reading) ? AddForm(h, model) : null
+        canEdit(reading) ? AddForm(h, model) : null,
+        h.children.reminders(),
+        h.children.knowledge()
       ),
       layout: "collection",
       title: "Personal",

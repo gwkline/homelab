@@ -1,6 +1,6 @@
-export type PersonalScope = "manual";
+type PersonalScope = "manual";
 
-export const admitPersonalSource = (input: unknown): PersonalScope | null =>
+const admitPersonalSource = (input: unknown): PersonalScope | null =>
   input === "manual" ? "manual" : null;
 
 export interface PersonalSource {
