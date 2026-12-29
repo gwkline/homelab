@@ -231,6 +231,49 @@ it.effect(
     )
 );
 
+it.effect("clears price-watch fields when switching to a refund", () =>
+  withPersonal((settle) =>
+    Effect.gen(function* () {
+      const root = yield* TestHost.mount(PersonalTrackerPage, {});
+      yield* settle;
+      const input = (label: string) =>
+        root.get(
+          Locator.attr(
+            "id",
+            String(
+              root.get(Locator.and(Locator.tag("label"), Locator.text(label)))
+                .attrs.for
+            )
+          )
+        );
+      const currency = () => input("Currency (three-letter code)");
+      const pick = (next: string) =>
+        Effect.gen(function* () {
+          Locator.fire(root.get(Locator.attr("role", "combobox")), "click", {
+            pointerType: "",
+          });
+          yield* settle;
+          Locator.fire(root.get(Locator.attr("data-value", next)), "click", {
+            pointerType: "",
+          });
+          yield* settle;
+        });
+      yield* pick("price_watch");
+      const target = () => input("Target price (minor units, e.g. cents)");
+      Locator.fire(target(), "input", { checked: false, value: "900" });
+      Locator.fire(currency(), "input", { checked: false, value: "USD" });
+      yield* settle;
+      expect(target().props.value).toBe("900");
+      expect(currency().props.value).toBe("USD");
+      yield* pick("refund");
+      expect(input("Expected refund (optional, minor units)").props.value).toBe(
+        ""
+      );
+      expect(currency().props.value).toBe("");
+    })
+  )
+);
+
 it.effect(
   "explains denied and unavailable access without exposing mutations",
   () =>

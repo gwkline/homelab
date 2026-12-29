@@ -81,7 +81,17 @@ const PersonalTracker = Html.component({
           });
     },
     Invalid: ($) => $.evolve({ problem: "invalid" }),
-    KindPicked: ($, { kind }) => $.evolve({ draftKey: null, kind }),
+    KindPicked: ($, { kind }) =>
+      kind === $.model.kind
+        ? $.model
+        : $.evolve({
+            draft: {
+              evidence: $.model.draft.evidence ?? "",
+              title: $.model.draft.title ?? "",
+            },
+            draftKey: null,
+            kind,
+          }),
     Loaded: ($, { data }) => {
       const item = data.items.find(
         (candidate) => candidate.id === $.model.selected
