@@ -14,22 +14,44 @@ const now = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-01T10:00:00Z"));
 const published = () =>
   projectFleetSnapshot(syntheticFleet(now), undefined, now);
 
-const withImpact = (
+const clear = (
   host: MachineFleetHost,
-  outages: readonly string[],
-  unknowns: MachineFleetHost["offlineImpact"]["unknowns"] = []
+  impact: Partial<MachineFleetHost["offlineImpact"]>
 ): MachineFleetHost => ({
   ...host,
   offlineImpact: {
     ...host.offlineImpact,
+    capacityBlockers: [],
+    confirmedSurvivors: [],
+    dependentRoutes: [],
+    maintenanceBlockers: [],
+    quorumImpact: { ...host.offlineImpact.quorumImpact, status: "safe" },
+    singleHostOrPinnedOutages: [],
+    unknowns: [],
+    ...impact,
+  },
+});
+
+const assess = (impact: Partial<MachineFleetHost["offlineImpact"]>): string => {
+  const [host] = published().hosts;
+  assert(host !== undefined);
+  const value = clear(host, impact);
+  return offlineSummary(value, [value], [{ name: value.id, ready: true }]);
+};
+
+const withImpact = (
+  host: MachineFleetHost,
+  outages: readonly string[],
+  unknowns: MachineFleetHost["offlineImpact"]["unknowns"] = []
+): MachineFleetHost =>
+  clear(host, {
     singleHostOrPinnedOutages: outages.map((name) => ({
       kind: "service",
       name,
       reason: "Only here.",
     })),
     unknowns,
-  },
-});
+  });
 
 it.effect("names what stops without repeating or hiding uncertainty", () =>
   Effect.sync(() => {
@@ -57,6 +79,75 @@ it.effect("names what stops without repeating or hiding uncertainty", () =>
     assert.strictEqual(
       offlineSummary(withImpact(host, []), [host], null),
       "Not verified"
+    );
+  })
+);
+
+it.effect("does not report a workload with a surviving copy as stopped", () =>
+  Effect.sync(() => {
+    const item = { kind: "workload", name: "a", reason: "r" } as const;
+    assert.strictEqual(
+      assess({
+        confirmedSurvivors: [item],
+        singleHostOrPinnedOutages: [item],
+      }),
+      "No outage reported"
+    );
+  })
+);
+
+it.effect("counts only the routes whose backend service stops", () =>
+  Effect.sync(() => {
+    assert.strictEqual(
+      assess({
+        dependentRoutes: [
+          { kind: "route", name: "down", reason: "s: Only here." },
+          { kind: "route", name: "up", reason: "This route depends on t." },
+        ],
+        singleHostOrPinnedOutages: [
+          { kind: "service", name: "s", reason: "Only here." },
+        ],
+      }),
+      "Stops s, down"
+    );
+  })
+);
+
+it.effect("names risks that stop no named workload", () =>
+  Effect.sync(() => {
+    const [host] = published().hosts;
+    assert(host !== undefined);
+    const item = { kind: "storage", name: "disk", reason: "r" } as const;
+    const quorum = host.offlineImpact.quorumImpact;
+    assert.strictEqual(
+      assess({ singleHostOrPinnedOutages: [item] }),
+      "Pinned volume: disk"
+    );
+    assert.strictEqual(
+      assess({ capacityBlockers: [{ ...item, kind: "workload" }] }),
+      "Capacity blocked"
+    );
+    assert.strictEqual(
+      assess({
+        maintenanceBlockers: [
+          {
+            code: "X",
+            observedAt: host.offlineImpact.assessedAt,
+            summary: "s",
+          },
+        ],
+      }),
+      "Review before maintenance"
+    );
+    assert.strictEqual(
+      assess({
+        quorumImpact: { ...quorum, status: "single-server-risk" },
+      }),
+      "Single-server risk"
+    );
+    assert.strictEqual(
+      assess({ quorumImpact: { ...quorum, status: "quorum-loss" } }),
+      "Quorum loss"
     );
   })
 );

@@ -153,6 +153,12 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.machines-wide .data-table th {
+  overflow-wrap: normal;
+}
+.machines-wide .data-table th:first-child {
+  width: 5.5rem;
+}
 .machines-wide .data-table td {
   vertical-align: top;
 }

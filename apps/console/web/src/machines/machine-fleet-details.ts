@@ -52,7 +52,14 @@ export const MachineFleetDetails = MachinePageDef.fragment(
           h.div.class("machine-fleet-grid").children(
             KeyValueGrid(h, {
               facts: [
-                { term: "Declared role", value: fleetRole(host?.declaredRole) },
+                ...(host === undefined || host.declaredRole === "unknown"
+                  ? []
+                  : [
+                      {
+                        term: "Declared role",
+                        value: fleetRole(host.declaredRole),
+                      },
+                    ]),
                 {
                   term: "Actual role",
                   value:

@@ -61,7 +61,7 @@ it.live(
       assert.include(text, "Ineligible");
       assert.include(text, "Allocatable / Requested");
       assert.include(text, "14 cores / 4.5 cores");
-      assert.include(text, "VRAM Unknown");
+      assert.notInclude(text, "VRAM Unknown");
       assert.include(text, "Unregistered");
       assert.include(text, "build-1");
       assert.include(text, "Pending enrollment: pending-desktop");

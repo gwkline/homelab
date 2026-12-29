@@ -60,7 +60,7 @@ const assertList = async (page: Page, width: number) => {
   await expect(
     worker.getByText("14 cores / 4.5 cores", { exact: width === 390 })
   ).toBeVisible();
-  await expect(worker.getByText(/VRAM unknown/iu)).toBeVisible();
+  await expect(worker.getByText(/VRAM unknown/iu)).toHaveCount(0);
   await expect(worker.getByText(/opportunistic/u)).toBeVisible();
   await expect(verified.getByText(/\bVerified\b/u)).toBeVisible();
   if (width === 390) {

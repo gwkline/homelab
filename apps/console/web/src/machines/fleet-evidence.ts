@@ -198,10 +198,14 @@ export const listFacts = (host: MachineFleetHost | undefined) => {
         : headroom.cpu,
     drain: draining === true ? drainingOf(host) : undefined,
     gpu:
-      compute.gpu.installed === "unknown" &&
-      compute.gpu.availableVramBytes === "unknown"
-        ? undefined
-        : `${gpu.installed} · VRAM ${gpu.vram}`,
+      [
+        compute.gpu.installed === "unknown" ? null : gpu.installed,
+        compute.gpu.availableVramBytes === "unknown"
+          ? null
+          : `VRAM ${gpu.vram}`,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ") || undefined,
     memory:
       compute.allocatableMemoryBytes === "unknown" &&
       compute.requestedMemoryBytes === "unknown"
@@ -215,6 +219,57 @@ export const listFacts = (host: MachineFleetHost | undefined) => {
   };
 };
 
+type OfflineImpact = ReturnType<typeof simulateOfflineImpact>;
+
+const stoppedBy = ({
+  confirmedSurvivors,
+  dependentRoutes,
+  singleHostOrPinnedOutages,
+}: OfflineImpact) => {
+  const outages = singleHostOrPinnedOutages.filter(
+    (outage) =>
+      outage.kind !== "storage" &&
+      !(
+        outage.kind === "workload" &&
+        confirmedSurvivors.some(
+          (survivor) =>
+            survivor.kind === "workload" && survivor.name === outage.name
+        )
+      )
+  );
+  // The publisher words a route's reason as its backend service's verdict.
+  const routes = dependentRoutes.filter((route) =>
+    outages.some(
+      ({ kind, name, reason }) =>
+        kind === "service" && route.reason === `${name}: ${reason}`
+    )
+  );
+  return [...new Set([...outages, ...routes].map(({ name }) => name))];
+};
+
+const riskOf = (impact: OfflineImpact) => {
+  const { status } = impact.quorumImpact;
+  if (status === "quorum-loss") {
+    return "Quorum loss";
+  }
+  if (status === "single-server-risk") {
+    return "Single-server risk";
+  }
+  const volume = impact.singleHostOrPinnedOutages.find(
+    ({ kind }) => kind === "storage"
+  );
+  if (volume !== undefined) {
+    return `Pinned volume: ${volume.name}`;
+  }
+  if (impact.capacityBlockers.length > 0) {
+    return "Capacity blocked";
+  }
+  if (impact.maintenanceBlockers.length > 0) {
+    return "Review before maintenance";
+  }
+  return impact.unknowns.length > 0 ? "Not verified" : "No outage reported";
+};
+
 export const offlineSummary = (
   host: MachineFleetHost | undefined,
   hosts: readonly MachineFleetHost[],
@@ -224,16 +279,10 @@ export const offlineSummary = (
     return "Not assessed";
   }
   const impact = simulateOfflineImpact(host, hosts, liveMachines);
-  const stops = [
-    ...new Set(
-      impact.singleHostOrPinnedOutages
-        .filter(({ kind }) => kind !== "storage")
-        .map(({ name }) => name)
-    ),
-  ];
-  if (stops.length > 0) {
-    const more = stops.length > 2 ? ` +${stops.length - 2} more` : "";
-    return `Stops ${stops.slice(0, 2).join(", ")}${more}`;
+  const stops = stoppedBy(impact);
+  if (stops.length === 0) {
+    return riskOf(impact);
   }
-  return impact.unknowns.length > 0 ? "Not verified" : "No outage reported";
+  const more = stops.length > 2 ? ` +${stops.length - 2} more` : "";
+  return `Stops ${stops.slice(0, 2).join(", ")}${more}`;
 };
