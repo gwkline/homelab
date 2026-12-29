@@ -25,9 +25,9 @@ export const actionProxy = Layer.unwrap(
             return HttpServerResponse.empty({ status: 503 });
           }
           const caller = yield* Effect.result(
-            tailnetCallerFrom(auth, request.headers).pipe(
-              Effect.provideService(FileSystem.FileSystem, fs)
-            )
+            tailnetCallerFrom(auth, request.headers, {
+              checkOrigin: true,
+            }).pipe(Effect.provideService(FileSystem.FileSystem, fs))
           );
           const login = request.headers["tailscale-user-login"];
           if (caller._tag === "Failure" || !login) {

@@ -54,6 +54,9 @@ const details = (entry: AuditEntry) => {
   if ("model" in entry) {
     return `${actionLabels[entry.action]} · ${entry.model} · ${entry.version}`;
   }
+  if (entry.action === "WakeMachine") {
+    return `${actionLabels[entry.action]} · ${entry.target.name}`;
+  }
   return [
     `${actionLabels[entry.action]} · ${entry.target.namespace}/${entry.target.name}`,
     entry.replicas === undefined ? "" : ` (${entry.replicas})`,

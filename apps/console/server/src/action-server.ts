@@ -29,6 +29,7 @@ import { hermesActions } from "./hermes-actions.ts";
 import { hermesRuns } from "./hermes-runs.ts";
 import { storeEmailFeedback } from "./model-feedback-store.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
+import { wolActions } from "./wol-action.ts";
 
 export const actionCallerLayer = Layer.effect(
   ActionCaller,
@@ -36,7 +37,7 @@ export const actionCallerLayer = Layer.effect(
     const auth = yield* callerAuth;
     const fs = yield* FileSystem.FileSystem;
     return (effect, options) =>
-      tailnetCallerFrom(auth, options.headers).pipe(
+      tailnetCallerFrom(auth, options.headers, { checkOrigin: true }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.mapError(() => actionFailure("forbidden")),
         Effect.flatMap((caller) =>
@@ -63,6 +64,7 @@ const handlers = ActionRpcs.toLayer(
 
     return {
       ...hermesActions(actors, send, hermes),
+      ...(yield* wolActions(actors, send)),
       CanExecuteActions: Effect.fnUntraced(function* () {
         return actors.has(yield* ActionActor);
       }),
