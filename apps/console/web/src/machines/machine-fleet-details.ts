@@ -1,6 +1,7 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
 import type { Machine } from "@homelab/domain/machine";
+import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
 import {
   availabilityOf,
@@ -23,6 +24,13 @@ const enrollments = {
   pending: "Pending enrollment",
   unregistered: "Unregistered",
 };
+
+const unmeasured = (gpu: MachineFleetHost["compute"]["gpu"] | undefined) =>
+  gpu !== undefined &&
+  gpu.model === null &&
+  [gpu.installed, gpu.allocatableDevices, gpu.availableVramBytes].every(
+    (value) => value === "unknown"
+  );
 
 export const MachineFleetDetails = MachinePageDef.fragment(
   (h, machine: Machine, watch: MachinesWatch, expanded: boolean) => {
@@ -94,15 +102,17 @@ export const MachineFleetDetails = MachinePageDef.fragment(
                 label: "Compute headroom",
               }),
               h.h3.children("GPU"),
-              KeyValueGrid(h, {
-                facts: [
-                  { term: "GPU status", value: gpu.installed },
-                  { term: "GPU model", value: gpu.model },
-                  { term: "Allocatable GPU devices", value: gpu.devices },
-                  { term: "Available VRAM", value: gpu.vram },
-                ],
-                label: "GPU",
-              })
+              unmeasured(host?.compute.gpu)
+                ? h.p.class("muted").children("Not measured")
+                : KeyValueGrid(h, {
+                    facts: [
+                      { term: "GPU status", value: gpu.installed },
+                      { term: "GPU model", value: gpu.model },
+                      { term: "Allocatable GPU devices", value: gpu.devices },
+                      { term: "Available VRAM", value: gpu.vram },
+                    ],
+                    label: "GPU",
+                  })
             )
           ),
           h.details.class("machine-fleet-storage").children(

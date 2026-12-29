@@ -61,12 +61,21 @@ for (const width of [390, 1280]) {
         await row.locator("summary").click();
       }
       await expect(row.getByText(/3\.5 cores \/ 1\.2/u)).toBeVisible();
+      await expect(row.getByText(/Stops .+/u)).toBeVisible();
+      await expect(row.getByText(/unknown/iu)).toHaveCount(0);
+      await page.screenshot({
+        fullPage: true,
+        path: info.outputPath(`published-list-${width}.png`),
+      });
       await link.click();
       await expect(
         page.getByText(
           /model support and free video memory were not measured/iu
         )
       ).toBeVisible();
+      const fleet = page.getByRole("region", { name: "Fleet role & compute" });
+      await fleet.getByText("Storage breakdown", { exact: true }).click();
+      await expect(fleet.getByText("Not measured").first()).toBeVisible();
       await page
         .getByRole("button", { name: "What if this host is offline?" })
         .click();
@@ -77,6 +86,12 @@ for (const width of [390, 1280]) {
       await expect(
         assessment.getByText(/depends on storage tied to this machine/u)
       ).toBeVisible();
+      await page.screenshot({
+        fullPage: true,
+        path: info.outputPath(`published-detail-${width}.png`),
+        style:
+          ".shell, .main-col, .main { height: auto !important; overflow: visible !important; }",
+      });
     } finally {
       await server.close();
     }

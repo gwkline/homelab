@@ -1,6 +1,7 @@
 import type { FleetSnapshotResponse } from "@homelab/api/machines";
 import { StatusDot } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
+import { simulateOfflineImpact } from "@homelab/domain/machine-fleet";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
@@ -70,7 +71,8 @@ export const fleetRoleSummary = (
     return "Unregistered";
   }
   const actual = fleetRole(host.actualRole);
-  return host.declaredRole === host.actualRole
+  return host.declaredRole === host.actualRole ||
+    host.declaredRole === "unknown"
     ? actual
     : `${fleetRole(host.declaredRole)} (actual: ${actual})`;
 };
@@ -104,7 +106,9 @@ export const drainingOf = (host: MachineFleetHost | undefined) =>
   booleanLabel(host?.draining, "Draining", "Not draining");
 
 export const timeLabel = (date: string) =>
-  `${date.slice(0, 10)} ${date.slice(11)}`.replace("Z", " UTC");
+  `${date.slice(0, 10)} ${date.slice(11)}`
+    .replace(/\.\d+/u, "")
+    .replace("Z", " UTC");
 
 export const lastSeenOf = (host: MachineFleetHost | undefined) =>
   host?.lastSeenAt ? timeLabel(host.lastSeenAt) : "Unknown";
@@ -143,6 +147,25 @@ export const gpuOf = (host: MachineFleetHost | undefined) => {
   };
 };
 
+const bucketLabel = (bucket: MachineFleetHost["storage"]["system"]) => {
+  const parts = (
+    [
+      [bucket.usedBytes, "used"],
+      [bucket.freeBytes, "free"],
+      [bucket.capacityBytes, "capacity"],
+    ] as const
+  ).flatMap(([value, label]) =>
+    value === "unknown" ? [] : [`${bytesLabel(value)} ${label}`]
+  );
+  if (parts.length === 0) {
+    return "Not measured";
+  }
+  if (bucket.usedBytes === "unknown" && bucket.freeBytes === "unknown") {
+    parts.push("usage not measured");
+  }
+  return parts.join(" · ");
+};
+
 export const storageOf = (host: MachineFleetHost | undefined) =>
   (
     [
@@ -151,10 +174,66 @@ export const storageOf = (host: MachineFleetHost | undefined) =>
       ["Physical volumes", "physicalVolumes"],
       ["PVCs", "pvcs"],
     ] as const
-  ).map(([label, key]) => {
-    const bucket = host?.storage[key];
-    return {
-      label,
-      value: `${bytesLabel(bucket?.usedBytes)} used · ${bytesLabel(bucket?.freeBytes)} free · ${bytesLabel(bucket?.capacityBytes)} capacity`,
-    };
-  });
+  ).map(([label, key]) => ({
+    label,
+    value: host === undefined ? "Unknown" : bucketLabel(host.storage[key]),
+  }));
+
+// Published facts worth a list row. Unmeasured signals are explained once on
+// the machine page instead of repeating "Unknown" down the list.
+export const listFacts = (host: MachineFleetHost | undefined) => {
+  if (host === undefined) {
+    return {};
+  }
+  const { compute, draining, lastSeenAt, modelEligibility } = host;
+  const headroom = headroomOf(host);
+  const gpu = gpuOf(host);
+  return {
+    availability:
+      host.availability === "unknown" ? undefined : host.availability,
+    cpu:
+      compute.allocatableCpuCores === "unknown" &&
+      compute.requestedCpuCores === "unknown"
+        ? undefined
+        : headroom.cpu,
+    drain: draining === true ? drainingOf(host) : undefined,
+    gpu:
+      compute.gpu.installed === "unknown" &&
+      compute.gpu.availableVramBytes === "unknown"
+        ? undefined
+        : `${gpu.installed} · VRAM ${gpu.vram}`,
+    memory:
+      compute.allocatableMemoryBytes === "unknown" &&
+      compute.requestedMemoryBytes === "unknown"
+        ? undefined
+        : headroom.memory,
+    model:
+      modelEligibility.status === "unknown"
+        ? undefined
+        : modelEligibilityOf(host),
+    seen: lastSeenAt === null ? undefined : lastSeenOf(host),
+  };
+};
+
+export const offlineSummary = (
+  host: MachineFleetHost | undefined,
+  hosts: readonly MachineFleetHost[],
+  liveMachines: Parameters<typeof simulateOfflineImpact>[2]
+) => {
+  if (host === undefined) {
+    return "Not assessed";
+  }
+  const impact = simulateOfflineImpact(host, hosts, liveMachines);
+  const stops = [
+    ...new Set(
+      impact.singleHostOrPinnedOutages
+        .filter(({ kind }) => kind !== "storage")
+        .map(({ name }) => name)
+    ),
+  ];
+  if (stops.length > 0) {
+    const more = stops.length > 2 ? ` +${stops.length - 2} more` : "";
+    return `Stops ${stops.slice(0, 2).join(", ")}${more}`;
+  }
+  return impact.unknowns.length > 0 ? "Not verified" : "No outage reported";
+};

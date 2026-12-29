@@ -121,7 +121,7 @@ const assertFleetDetail = async (page: Page) => {
   ).toHaveText("8 GiB used · 24 GiB free · 32 GiB capacity");
   await expect(
     breakdown.filter({ hasText: "PVCs" }).locator("+ dd")
-  ).toHaveText("Unknown used · Unknown free · Unknown capacity");
+  ).toHaveText("Not measured");
   await storage.click();
   return storage;
 };

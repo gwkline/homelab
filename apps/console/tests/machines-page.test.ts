@@ -67,6 +67,9 @@ it.live(
       assert.include(text, "Pending enrollment: pending-desktop");
       assert.include(text, "Physical volumes");
       assert.include(text, "PVCs");
+      assert.include(text, "If offline");
+      assert.notInclude(text, "Model: Unknown");
+      assert.notInclude(text, "Availability: Unknown");
     })
 );
 
@@ -99,7 +102,7 @@ it.live("does not reuse stale fleet fields or hide the live list", () =>
       });
       assert.include(text, notice);
       assert.include(text, "build-1");
-      assert.include(text, "Unknown");
+      assert.include(text, "Not assessed");
       assert.notInclude(text, "14 cores / 4.5 cores");
       assert.notInclude(text, "pending-desktop");
     }
