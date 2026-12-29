@@ -33,7 +33,9 @@ The worker alone mounts its private state and audit at `/var/lib/triage`. The co
 
    Set `TRIAGE_NODE` privately to the exact `kubernetes.io/hostname` label value of the operator-approved node. Confirm the value identifies exactly one eligible node and keep it out of the repository and shared logs. Both the worker and exporter are pinned to that node. The local variant uses two private RWO claims backed by the dedicated `email-triage-local` Retain/WaitForFirstConsumer class; confirm the provisioner handles that class. Local storage does not survive loss of that node or disk; it adds no CSI driver or backup. Choose storage before provisioning. Never try to switch bound claims by reapplying the other variant or deleting a claim.
 
-   A new local-path volume root may be world-writable. Before the first worker run, ensure private records are written only in a nested, worker-owned directory with mode `0700` and state files with mode `0600`. Verify ownership and modes without printing state; do not activate a worker release that writes private records directly at the volume root or cannot preserve these modes.
+   Use the local-path variant only with fresh volumes. The state PVC still mounts at `/var/lib/triage`, but the worker uses `TRIAGE_STATE_DIR=/var/lib/triage/private` and `RUNS_DIR=/var/lib/triage/private/runs`. Do not restage an existing installation with these paths and silently abandon a checkpoint under `/var/lib/triage`; stop and arrange a separate reviewed migration that preserves the checkpoint.
+
+   A new local-path volume root may be world-writable. Before the first worker run, ensure private records are written only under the worker-owned private directory with mode `0700` and state files with mode `0600`. Verify ownership and modes without printing state; do not activate a worker release that writes private records directly at the volume root or cannot preserve these modes.
 
    Stop if staging fails. Before any rollout, review the staged names and diff, and run a scoped server-side dry-run:
 

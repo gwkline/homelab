@@ -7,6 +7,7 @@ import {
   legacyTriageImage,
   manifests,
   triageImageRepository,
+  triageStatePath,
 } from "./manifests.ts";
 
 const imagePrefix = `${triageImageRepository}@sha256:`;
@@ -84,7 +85,19 @@ export const stageEmailTriage = (
 ) => {
   const placement = localNodeSelector(storage, node);
   const cronJob = approvedCronJob(image, revision, verify);
-  Object.assign(cronJob.spec.jobTemplate.spec.template.spec, placement);
+  const pod = cronJob.spec.jobTemplate.spec.template.spec;
+  Object.assign(pod, placement);
+  const isLocal = storage === "local-path";
+  if (isLocal) {
+    const privateState = `${triageStatePath}/private`;
+    for (const entry of pod.containers[0].env) {
+      if (entry.name === "TRIAGE_STATE_DIR") {
+        entry.value = privateState;
+      } else if (entry.name === "RUNS_DIR") {
+        entry.value = `${privateState}/runs`;
+      }
+    }
+  }
   const [replicated] = manifests["storageclass.yaml"];
   const className = "email-triage-local";
   const local = {
@@ -95,7 +108,6 @@ export const stageEmailTriage = (
     reclaimPolicy: "Retain",
     volumeBindingMode: "WaitForFirstConsumer",
   };
-  const isLocal = storage === "local-path";
   const claims = manifests["pvc.yaml"].map((claim) =>
     isLocal
       ? {

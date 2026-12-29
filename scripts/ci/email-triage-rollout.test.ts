@@ -320,6 +320,41 @@ it("opts into retained single-node local storage without exposing private state 
   const defaultObjects = parseObjects(
     stageEmailTriage(image, revision, vi.fn())
   );
+  const worker = (bundle: typeof objects) =>
+    bundle.at(-1).spec.jobTemplate.spec.template.spec.containers[0];
+  expect(worker(objects)).toMatchObject({
+    env: expect.arrayContaining([
+      { name: "TRIAGE_STATE_DIR", value: "/var/lib/triage/private" },
+      { name: "RUNS_DIR", value: "/var/lib/triage/private/runs" },
+      { name: "TRIAGE_HEALTH_DIR", value: "/var/lib/triage-health" },
+    ]),
+    volumeMounts: expect.arrayContaining([
+      { mountPath: "/var/lib/triage", name: "state" },
+      { mountPath: "/var/lib/triage-health", name: "health" },
+    ]),
+  });
+  expect(worker(defaultObjects).env).toEqual(
+    expect.arrayContaining([
+      { name: "TRIAGE_STATE_DIR", value: "/var/lib/triage" },
+      { name: "RUNS_DIR", value: "/var/lib/triage/runs" },
+    ])
+  );
+  const exporter = objects.find(({ kind }) => kind === "Deployment").spec
+    .template.spec;
+  expect(exporter.containers[0].volumeMounts).toStrictEqual([
+    { mountPath: "/exporter", name: "exporter", readOnly: true },
+    { mountPath: "/aggregate", name: "health", readOnly: true },
+  ]);
+  expect(exporter.volumes).toStrictEqual([
+    { configMap: { name: "email-triage-health" }, name: "exporter" },
+    {
+      name: "health",
+      persistentVolumeClaim: {
+        claimName: "email-triage-health",
+        readOnly: true,
+      },
+    },
+  ]);
   for (const bundle of [objects, defaultObjects]) {
     const cronJob = bundle.at(-1);
     const deployment = bundle.find(({ kind }) => kind === "Deployment");
@@ -335,6 +370,11 @@ it("opts into retained single-node local storage without exposing private state 
       } else {
         expect(pod).not.toHaveProperty("nodeSelector");
       }
+    }
+  }
+  for (const entry of worker(objects).env) {
+    if (entry.name === "TRIAGE_STATE_DIR" || entry.name === "RUNS_DIR") {
+      entry.value = entry.value.replace("/triage/private", "/triage");
     }
   }
   expect(objects.slice(3)).toStrictEqual(defaultObjects.slice(3));
