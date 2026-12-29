@@ -133,7 +133,7 @@ Install the files as root with numeric ownership for the container. No host acco
 )
 ```
 
-The pod mounts two read-only, in-memory `.env` files; restart the Deployment after approved credential changes. Keep backup credentials out of the pod. The manifest routes the optional Discord token to default and the optional Photon pair to homelab; review and adjust those mappings before enabling if Gavin selects different profiles. Do not enable either on a second gateway before Phase 3. Confirm the unwrapped image can start the Photon sidecar and exchange a disposable message before switching phone traffic; the manifest does not publish the sidecar port.
+The pod mounts two read-only, in-memory `.env` files; restart the Deployment after approved credential changes. Keep backup credentials out of the pod. The optional Photon bindings preserve the default profile; the trial does not select either Discord bot. Do not enable production adapters while the old gateway is consuming. Confirm Photon sidecar startup with fixtures during rehearsal; use the [cutover runbook](runbook-hermes-desktop-cutover.md#2-verify-the-desktop-and-repoint-clients) for the approved live round trip. The manifest does not publish the sidecar port.
 
 ## 4. Admit, then activate only the reviewed subset
 
