@@ -11,7 +11,7 @@ export const logSummaryCoverage = (
   page.coverage
     ? Console.log(
         JSON.stringify({
-          backlogRemaining: page.next !== null,
+          backlogRemaining: page.coverage.backlogRemaining,
           event: "triage_summary_coverage",
           multiMessage: page.coverage.multiMessage,
           previouslyScored,
