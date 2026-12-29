@@ -10,6 +10,7 @@ export class SetFavorite extends Command.Service<SetFavorite>()(
   "photos/SetFavorite",
   {
     args: { favorite: Schema.Boolean, id: Schema.String },
+    error: Schema.Boolean,
     invalidates: () => [PhotoAssets],
     success: Message,
   }
@@ -26,13 +27,23 @@ export class SetFavorite extends Command.Service<SetFavorite>()(
               ).pipe(HttpClientRequest.bodyJsonUnsafe({ favorite }))
             )
             .pipe(
-              Effect.flatMap(HttpClientResponse.filterStatusOk),
-              Effect.flatMap(HttpClientResponse.schemaBodyJson(FavoriteResult)),
-              Effect.timeout("15 seconds"),
-              Effect.match({
-                onFailure: () => Message.FailedFavorite(),
-                onSuccess: (result) =>
-                  Message.SavedFavorite({ favorite: result.favorite, id }),
+              Effect.flatMap((response) =>
+                response.status === 403
+                  ? Effect.fail(true)
+                  : HttpClientResponse.filterStatusOk(response).pipe(
+                      Effect.flatMap(
+                        HttpClientResponse.schemaBodyJson(FavoriteResult)
+                      ),
+                      Effect.mapError(() => false),
+                      Effect.map((result) =>
+                        Message.SavedFavorite({ favorite: result.favorite, id })
+                      )
+                    )
+              ),
+              Effect.mapError((error) => error === true),
+              Effect.timeoutOrElse({
+                duration: "15 seconds",
+                orElse: () => Effect.fail(false),
               })
             )
     )

@@ -8,13 +8,14 @@ import { Clock, Effect, Layer } from "effect";
 
 import { HttpProbe } from "../src/http-probe.ts";
 import {
-  extractHeadlampNodeIps,
+  extractApiEgressNodeIps,
   extractManifestDrift,
   extractRenderedKeys,
   filterOrphanKinds,
   parseRebuildArgs,
   parseUnownedLiveKeys,
 } from "../src/rebuild-check-parse.ts";
+import type { RebuildScope } from "../src/rebuild-check-parse.ts";
 import { runRebuildCheck } from "../src/rebuild-check.ts";
 import { K3S_VERSION } from "../src/versions.ts";
 import {
@@ -81,10 +82,13 @@ describe("rebuild-check parsers", () => {
     })
   );
 
-  it("extracts headlamp node IP CIDRs without the Service or other policies", () => {
+  it("extracts labeled API policy node IP CIDRs without the Service or other policies", () => {
     const yaml = [
+      "kind: NetworkPolicy",
       "metadata:",
-      "  name: headlamp-kube-api",
+      "  name: agents-egress-kube-api",
+      "  labels:",
+      '    homelab.gwkline.io/kube-api-egress: "true"',
       "spec:",
       "  egress:",
       "    - to:",
@@ -103,11 +107,11 @@ describe("rebuild-check parsers", () => {
       "        - ipBlock:",
       "            cidr: 192.168.1.44/32",
     ].join("\n");
-    expect(extractHeadlampNodeIps(yaml)).toEqual([
+    expect(extractApiEgressNodeIps(yaml)).toEqual([
       "192.168.1.42",
       "192.168.1.43",
     ]);
-    expect(extractHeadlampNodeIps("")).toEqual([]);
+    expect(extractApiEgressNodeIps("")).toEqual([]);
   });
 
   it("filters image and generation lines from kubectl diff output", () => {
@@ -191,12 +195,19 @@ const nasKubectlResult = (
   }
 };
 
+const emptyRoutes: {
+  readonly items: readonly unknown[];
+  readonly kind: string;
+} = { items: [], kind: "List" };
+
 const checkCluster = (
   phase: "all" | "cluster" | "manual",
   workloads = "Deployment/agents/console 1 1|\n",
   hostnames = "node1",
   externalSecrets = "ExternalSecret/agents/github-token True\n",
-  nasJobsReadable = true
+  nasJobsReadable = true,
+  routes = emptyRoutes,
+  scope: RebuildScope = "full"
 ) =>
   Effect.gen(function* checkClusterProgram() {
     const nowIso = new Date().toISOString();
@@ -229,13 +240,24 @@ const checkCluster = (
               stdout: `node1 ${K3S_VERSION} ,Ready=True,MemoryPressure=False,\n`,
             });
           }
-          if (joined === "kustomize deploy/policies/base") {
+          if (joined === "kustomize clusters/home") {
             return Effect.succeed({
               command: "kubectl",
               exitCode: 0,
               stderr: "",
               stdout:
-                "name: headlamp-kube-api\ncidr: 10.43.0.1/32\ncidr: 192.168.1.42/32\ncidr: 192.168.1.43/32\n",
+                'kind: NetworkPolicy\nmetadata:\n  name: agents-egress-kube-api\n  labels:\n    homelab.gwkline.io/kube-api-egress: "true"\nspec:\n  egress:\n    - to:\n        - ipBlock:\n            cidr: 10.43.0.1/32\n        - ipBlock:\n            cidr: 192.168.1.42/32\n        - ipBlock:\n            cidr: 192.168.1.43/32\n',
+            });
+          }
+          if (
+            joined ===
+            "get ingresses,services,pods,endpointslices,statefulsets -A -o json"
+          ) {
+            return Effect.succeed({
+              command: "kubectl",
+              exitCode: 0,
+              stderr: "",
+              stdout: JSON.stringify(routes),
             });
           }
           if (joined.includes("get endpointslices")) {
@@ -351,7 +373,7 @@ const checkCluster = (
       })
     );
 
-    return yield* runRebuildCheck(phase, "/tmp").pipe(
+    return yield* runRebuildCheck(phase, "/tmp", scope).pipe(
       Effect.provide(
         Layer.mergeAll(
           NodeFileSystem.layer,
@@ -373,6 +395,9 @@ describe("runRebuildCheck", () => {
       const outcome = yield* checkCluster("all");
 
       expect(outcome.exitCode).toBe(0);
+      expect(outcome.stdout).toContain(
+        "  ok: no exact backend or retired UI selector findings"
+      );
       expect(outcome.stdout.at(-1)).toBe("ALL CHECKS PASS (all)");
       expect(outcome.stdout.join("\n")).toContain(
         "ok: backup/nas-restore-drill independent restore evidence: last successful drill"
@@ -396,6 +421,73 @@ describe("runRebuildCheck", () => {
         expect(output).toContain("unknown (could not read live Jobs)");
         expect(output).toContain("independent restore evidence: unknown");
         expect(output).not.toContain("fixture private error");
+      })
+  );
+
+  it.effect(
+    "audits retired and protected routes in core scope without requiring NAS evidence",
+    () =>
+      Effect.gen(function* () {
+        const names = [
+          "grafana",
+          "console",
+          "t3code-0",
+          "work-t3code-0",
+          "knowledge",
+        ];
+        const cluster = yield* checkCluster(
+          "cluster",
+          undefined,
+          undefined,
+          undefined,
+          false,
+          {
+            items: names.map((name) => ({
+              kind: "Ingress",
+              metadata: {
+                name,
+                namespace: name === "work-t3code-0" ? "work" : "agents",
+              },
+              spec: { defaultBackend: { service: { name } } },
+            })),
+            kind: "List",
+          },
+          "core"
+        );
+        for (const name of names) {
+          const ns = name === "work-t3code-0" ? "work" : "agents";
+          expect(cluster.stdout.join("\n")).toContain(
+            `WARN: missing_backend: Ingress/${ns}/${name} defaultBackend -> Service/${ns}/${name}`
+          );
+        }
+        expect(cluster.stdout.join("\n")).toContain(
+          "NAS backup and restore evidence not observed in core rebuild"
+        );
+        expect(cluster.stdout.join("\n")).not.toContain(
+          "could not read live Jobs"
+        );
+        expect(cluster.exitCode).toBe(0);
+      })
+  );
+
+  it.effect(
+    "does not report a clean audit when live route inventory is invalid",
+    () =>
+      Effect.gen(function* () {
+        const cluster = yield* checkCluster(
+          "cluster",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            items: [],
+            kind: "Status",
+          }
+        );
+        expect(cluster.stdout).toContain(
+          "  WARN: unknown: cannot parse live route inventory"
+        );
       })
   );
 

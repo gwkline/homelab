@@ -92,6 +92,51 @@ test("browses, views, favorites and searches the library", async ({
   );
 });
 
+test("losing owner access clears the open photo and stops library requests", async ({
+  library,
+  page,
+}) => {
+  await page.clock.install();
+  let owner = true;
+  let statusCalls = 0;
+  let deniedRequests = 0;
+  await page.route("**/api/photos/immich/**", (route) => {
+    if (route.request().url().endsWith("/status")) {
+      statusCalls += 1;
+      return owner ? route.fallback() : route.fulfill({ status: 403 });
+    }
+    if (!owner) {
+      deniedRequests += 1;
+    }
+    return route.fallback();
+  });
+  await page.goto(`${library.url}/photos`);
+  await page.getByRole("button", { name: /^garden-lunch-2\.jpg/u }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  owner = false;
+  await page.clock.fastForward(61_000);
+  await expect(
+    page.getByText("This account is not the Photos owner.")
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".photos-tile")).toHaveCount(0);
+  await page.clock.fastForward(125_000);
+  expect(statusCalls).toBe(2);
+  expect(deniedRequests).toBe(0);
+});
+
+test("an owner gets a next step when Immich is unreachable", async ({
+  library,
+  page,
+}) => {
+  await page.route("**/api/photos/immich/status", (route) =>
+    route.fulfill({ json: { state: "unreachable", tailnet: null } })
+  );
+  await page.goto(`${library.url}/photos`);
+  await expect(page.getByText(/Check the Photos app in Apps/u)).toBeVisible();
+  await expect(page.locator(".photos-tile")).toHaveCount(0);
+});
+
 for (const width of [390, 1280]) {
   for (const theme of ["light", "dark"]) {
     test(`Photos library fits in ${theme} at ${width}`, async ({

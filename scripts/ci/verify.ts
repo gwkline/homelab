@@ -563,7 +563,7 @@ const discoverKustomizeDirs = Effect.fnUntraced(function* discoverKustomizeDirs(
   for (const name of deployEntries) {
     candidates.push(`deploy/${name}/base`);
   }
-  candidates.push("clusters/home");
+  candidates.push("clusters/home", "deploy/victoriametrics/notify");
   for (const name of deployEntries) {
     candidates.push(`deploy/${name}/trial`);
   }

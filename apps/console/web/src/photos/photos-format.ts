@@ -60,5 +60,6 @@ export const problemReasons = {
   rejected:
     "Immich refused the Console's API key. Check the key and its permissions.",
   unconfigured: "Immich is not connected to the Console yet.",
-  unreachable: "Immich could not be reached. Try again in a moment.",
+  unreachable:
+    "Immich could not be reached. Check the Photos app in Apps, then try again.",
 } satisfies Record<PhotosProblem["state"], string>;
