@@ -355,8 +355,8 @@ data:
               absent(email_triage_health_state) or
               ((email_triage_health_state{state="invalid"} == 1) and on ()
               (up{job="email-triage-health"} == 1)))) or
-              (absent(kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"})
-              and on () (up{job="email-triage-health"} == 1))) > 0
+              absent(kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}))
+              > 0
             for: 5m
           - alert: EmailTriageAuth
             annotations:

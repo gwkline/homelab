@@ -41,7 +41,7 @@ export const emailTriageAlerts = {
     {
       ...alert(
         "MonitorUnavailable",
-        `((${active}) and on () ((up{job="email-triage-health"} == 0) or absent(up{job="email-triage-health"}) or absent(email_triage_health_state) or ((email_triage_health_state{state="invalid"} == 1) and on () (${monitored})))) or (absent(kube_cronjob_spec_suspend${schedule}) and on () (${monitored}))`,
+        `((${active}) and on () ((up{job="email-triage-health"} == 0) or absent(up{job="email-triage-health"}) or absent(email_triage_health_state) or ((email_triage_health_state{state="invalid"} == 1) and on () (${monitored})))) or absent(kube_cronjob_spec_suspend${schedule})`,
         "Email triage schedule or aggregate monitoring is unavailable"
       ),
       for: "5m",

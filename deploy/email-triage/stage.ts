@@ -24,7 +24,7 @@ const verifyPublish = (image: string, revision: string) => {
   ]);
 };
 
-export const stageEmailTriage = (
+const approvedCronJob = (
   image: string,
   revision: string,
   verify = verifyPublish
@@ -46,9 +46,42 @@ export const stageEmailTriage = (
   verify(image, revision);
   const [cronJob] = structuredClone(manifests["cronjob.yaml"]);
   cronJob.spec.jobTemplate.spec.template.spec.containers[0].image = image;
+  return cronJob;
+};
+
+export const stageEmailTriage = (
+  image: string,
+  revision: string,
+  verify = verifyPublish,
+  storage: "longhorn" | "local-path" = "longhorn"
+) => {
+  const cronJob = approvedCronJob(image, revision, verify);
+  const [replicated] = manifests["storageclass.yaml"];
+  const className = "email-triage-local";
+  const local = {
+    apiVersion: replicated.apiVersion,
+    kind: replicated.kind,
+    metadata: { name: className },
+    provisioner: "rancher.io/local-path",
+    reclaimPolicy: "Retain",
+    volumeBindingMode: "WaitForFirstConsumer",
+  };
+  const isLocal = storage === "local-path";
+  const claims = manifests["pvc.yaml"].map((claim) =>
+    isLocal
+      ? {
+          ...claim,
+          spec: {
+            ...claim.spec,
+            accessModes: ["ReadWriteOnce"],
+            storageClassName: className,
+          },
+        }
+      : claim
+  );
   return [
-    ...manifests["storageclass.yaml"],
-    ...manifests["pvc.yaml"],
+    isLocal ? local : replicated,
+    ...claims,
     ...manifests["netpol.yaml"],
     ...manifests["health.yaml"],
     cronJob,
@@ -57,10 +90,47 @@ export const stageEmailTriage = (
     .join("---\n");
 };
 
+export const stageShadowActivation = (
+  image: string,
+  revision: string,
+  verify = verifyPublish
+) => {
+  const cronJob = approvedCronJob(image, revision, verify);
+  const [worker] = cronJob.spec.jobTemplate.spec.template.spec.containers;
+  const containerPath = "/spec/jobTemplate/spec/template/spec/containers/0";
+  const modeIndex = worker.env.findIndex(({ name }) => name === "TRIAGE_MODE");
+  return JSON.stringify([
+    { op: "test", path: "/spec/suspend", value: true },
+    { op: "test", path: `${containerPath}/image`, value: image },
+    { op: "test", path: `${containerPath}/args`, value: ["--dry-run"] },
+    {
+      op: "test",
+      path: `${containerPath}/env/${modeIndex}`,
+      value: { name: "TRIAGE_MODE", value: "dry-run" },
+    },
+    { op: "replace", path: "/spec/suspend", value: false },
+  ]);
+};
+
 if (import.meta.main) {
-  const [image = "", revision = ""] = process.argv.slice(2);
+  const [image = "", revision = "", option, ...extra] = process.argv.slice(2);
   try {
-    process.stdout.write(stageEmailTriage(image, revision));
+    if (
+      extra.length > 0 ||
+      (option && option !== "--local-path" && option !== "--shadow")
+    ) {
+      throw new Error("Unrecognized staging option.");
+    }
+    process.stdout.write(
+      option === "--shadow"
+        ? stageShadowActivation(image, revision)
+        : stageEmailTriage(
+            image,
+            revision,
+            verifyPublish,
+            option === "--local-path" ? "local-path" : "longhorn"
+          )
+    );
   } catch {
     process.stderr.write(
       "Could not stage email-triage: require a non-legacy digest signed by main CI for the approved release commit.\n"

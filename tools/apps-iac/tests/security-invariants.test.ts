@@ -27,7 +27,10 @@ const entries = (value: unknown) => list(value).map(record);
 const spec = (object: KubeObject) => record(object.spec);
 
 const expectClaimAccess = (key: string, claim: KubeObject) => {
-  if (key === "agents/email-triage-state") {
+  if (
+    key === "agents/email-triage-state" ||
+    key === "agents/email-triage-health"
+  ) {
     expect(spec(claim), objectId(claim)).toMatchObject({
       accessModes: ["ReadWriteMany"],
       storageClassName: "email-triage-private",

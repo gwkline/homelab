@@ -12,7 +12,7 @@ data:
 
     const outcomes = ["ok", "auth", "scope", "degraded", "error"] as const;
 
-    const healthFile = "/var/lib/triage/health.json";
+    const healthFile = "/aggregate/health.json";
 
     const maxBytes = 1024;
 
@@ -148,8 +148,8 @@ spec:
             - mountPath: /exporter
               name: exporter
               readOnly: true
-            - mountPath: /var/lib/triage
-              name: state
+            - mountPath: /aggregate
+              name: health
               readOnly: true
       enableServiceLinks: false
       securityContext:
@@ -159,9 +159,9 @@ spec:
         - configMap:
             name: email-triage-health
           name: exporter
-        - name: state
+        - name: health
           persistentVolumeClaim:
-            claimName: email-triage-state
+            claimName: email-triage-health
             readOnly: true
 ---
 apiVersion: v1

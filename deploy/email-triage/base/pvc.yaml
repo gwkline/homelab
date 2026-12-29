@@ -10,3 +10,16 @@ spec:
     requests:
       storage: 1Gi
   storageClassName: email-triage-private
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: email-triage-health
+  namespace: agents
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: email-triage-private

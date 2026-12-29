@@ -1,8 +1,9 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
-import { monitorManifests } from "./monitor-manifests.ts";
+import { monitorManifests, triageHealthClaim } from "./monitor-manifests.ts";
 
 export const triageStatePath = "/var/lib/triage";
+const triageHealthPath = "/var/lib/triage-health";
 export const triageClaim = "email-triage-state";
 const triageStorageClass = "email-triage-private";
 export const triageImageRepository = "ghcr.io/gwkline/homelab/email-triage";
@@ -11,7 +12,7 @@ const legacyImageDigest =
 export const legacyTriageImage = `${triageImageRepository}@sha256:${legacyImageDigest}`;
 
 export const manifests = {
-  ...monitorManifests(triageClaim, triageStatePath),
+  ...monitorManifests,
   "cronjob.yaml": [
     {
       apiVersion: "batch/v1",
@@ -56,9 +57,39 @@ export const manifests = {
                         value:
                           "http://email-classifier.email-agent.svc.cluster.local/predict",
                       },
+                      { name: "EMAIL_CLASSIFIER_WORKERS", value: "1" },
                       { name: "LOG_SINK", value: "stdout" },
+                      { name: "MAX_PER_RUN", value: "40" },
                       { name: "RUNS_DIR", value: `${triageStatePath}/runs` },
+                      { name: "TRIAGE_HEALTH_DIR", value: triageHealthPath },
                       { name: "TRIAGE_MODE", value: "dry-run" },
+                      {
+                        name: "TRIAGE_PERSONAL_ACCOUNT",
+                        valueFrom: {
+                          secretKeyRef: {
+                            key: "email",
+                            name: "email-triage-scope",
+                          },
+                        },
+                      },
+                      {
+                        name: "TRIAGE_PERSONAL_ACCOUNT_ID",
+                        valueFrom: {
+                          secretKeyRef: {
+                            key: "account-id",
+                            name: "email-triage-scope",
+                          },
+                        },
+                      },
+                      {
+                        name: "TRIAGE_PERSONAL_ONLY",
+                        valueFrom: {
+                          secretKeyRef: {
+                            key: "personal-only",
+                            name: "email-triage-scope",
+                          },
+                        },
+                      },
                       { name: "TRIAGE_STATE_DIR", value: triageStatePath },
                     ],
                     image: legacyTriageImage,
@@ -78,6 +109,7 @@ export const manifests = {
                     volumeMounts: [
                       { mountPath: "/tmp", name: "tmp" },
                       { mountPath: triageStatePath, name: "state" },
+                      { mountPath: triageHealthPath, name: "health" },
                     ],
                   },
                 ],
@@ -92,6 +124,10 @@ export const manifests = {
                   {
                     name: "state",
                     persistentVolumeClaim: { claimName: triageClaim },
+                  },
+                  {
+                    name: "health",
+                    persistentVolumeClaim: { claimName: triageHealthClaim },
                   },
                 ],
               },
@@ -170,6 +206,16 @@ export const manifests = {
       apiVersion: "v1",
       kind: "PersistentVolumeClaim",
       metadata: { name: triageClaim, namespace: "agents" },
+      spec: {
+        accessModes: ["ReadWriteMany"],
+        resources: { requests: { storage: "1Gi" } },
+        storageClassName: triageStorageClass,
+      },
+    },
+    {
+      apiVersion: "v1",
+      kind: "PersistentVolumeClaim",
+      metadata: { name: triageHealthClaim, namespace: "agents" },
       spec: {
         accessModes: ["ReadWriteMany"],
         resources: { requests: { storage: "1Gi" } },

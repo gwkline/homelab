@@ -1,13 +1,18 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 import { expect, it, vi } from "vitest";
 import { parse, parseAllDocuments } from "yaml";
 
 import { renderTriageMetrics } from "../../deploy/email-triage/health-exporter.ts";
 import { legacyTriageImage } from "../../deploy/email-triage/manifests.ts";
-import { stageEmailTriage } from "../../deploy/email-triage/stage.ts";
+import {
+  stageEmailTriage,
+  stageShadowActivation,
+} from "../../deploy/email-triage/stage.ts";
 import { emailTriageAlerts } from "../../deploy/victoriametrics/email-triage-alerts.ts";
 import { manifests as metrics } from "../../deploy/victoriametrics/manifests.ts";
+import { selectImages } from "./image-scope.ts";
 
 const image =
   "ghcr.io/gwkline/homelab/email-triage@sha256:1172ff09b48a872622afd8176f1447466bdcd9e33d3922f74856aaef956912d7";
@@ -21,7 +26,16 @@ const render = (path: string) =>
     execFileSync("kubectl", ["kustomize", path], { encoding: "utf-8" })
   );
 
-it("renders only one worker with private storage, no new credentials or RBAC, and bounded suspended dry runs", () => {
+const scopeReferences = [
+  ["TRIAGE_PERSONAL_ACCOUNT", "email"],
+  ["TRIAGE_PERSONAL_ACCOUNT_ID", "account-id"],
+  ["TRIAGE_PERSONAL_ONLY", "personal-only"],
+].map(([name, key]) => ({
+  name,
+  valueFrom: { secretKeyRef: { key, name: "email-triage-scope" } },
+}));
+
+it("renders one bounded suspended shadow worker with required personal scope and no OAuth credentials or RBAC", () => {
   const objects = render("deploy/email-triage/base");
   const cronJobs = objects.filter(({ kind }) => kind === "CronJob");
   expect(cronJobs).toHaveLength(1);
@@ -41,8 +55,15 @@ it("renders only one worker with private storage, no new credentials or RBAC, an
                 expect.objectContaining({
                   args: ["--dry-run"],
                   env: expect.arrayContaining([
+                    { name: "GMAIL_TRANSPORT", value: "executor" },
+                    { name: "EMAIL_CLASSIFIER_WORKERS", value: "1" },
+                    { name: "MAX_PER_RUN", value: "40" },
                     { name: "TRIAGE_MODE", value: "dry-run" },
                     { name: "TRIAGE_STATE_DIR", value: "/var/lib/triage" },
+                    {
+                      name: "TRIAGE_HEALTH_DIR",
+                      value: "/var/lib/triage-health",
+                    },
                     {
                       name: "CLASSIFIER_URL",
                       value: expect.stringMatching(/\/predict$/u),
@@ -50,6 +71,7 @@ it("renders only one worker with private storage, no new credentials or RBAC, an
                   ]),
                   volumeMounts: expect.arrayContaining([
                     { mountPath: "/var/lib/triage", name: "state" },
+                    { mountPath: "/var/lib/triage-health", name: "health" },
                   ]),
                 }),
               ],
@@ -57,6 +79,10 @@ it("renders only one worker with private storage, no new credentials or RBAC, an
                 {
                   name: "state",
                   persistentVolumeClaim: { claimName: "email-triage-state" },
+                },
+                {
+                  name: "health",
+                  persistentVolumeClaim: { claimName: "email-triage-health" },
                 },
               ]),
             },
@@ -71,15 +97,19 @@ it("renders only one worker with private storage, no new credentials or RBAC, an
   });
   expect(
     objects.filter(({ kind }) => kind === "PersistentVolumeClaim")
-  ).toMatchObject([
-    {
-      metadata: { name: "email-triage-state" },
-      spec: {
-        accessModes: ["ReadWriteMany"],
-        storageClassName: "email-triage-private",
-      },
-    },
-  ]);
+  ).toEqual(
+    expect.arrayContaining(
+      ["email-triage-state", "email-triage-health"].map((name) =>
+        expect.objectContaining({
+          metadata: expect.objectContaining({ name }),
+          spec: expect.objectContaining({
+            accessModes: ["ReadWriteMany"],
+            storageClassName: "email-triage-private",
+          }),
+        })
+      )
+    )
+  );
   expect(objects.find(({ kind }) => kind === "StorageClass")).toMatchObject({
     metadata: { name: "email-triage-private" },
     parameters: {
@@ -95,32 +125,54 @@ it("renders only one worker with private storage, no new credentials or RBAC, an
   expect(JSON.stringify(objects)).not.toMatch(
     /"kind":"(?:Cluster)?Role(?:Binding)?"/u
   );
-  expect(JSON.stringify(objects).match(/"secretKeyRef"/gu)).toHaveLength(1);
+  const [cronJob] = cronJobs;
+  const [worker] = cronJob.spec.jobTemplate.spec.template.spec.containers;
+  expect(
+    worker.env.filter(({ valueFrom }: { valueFrom?: unknown }) => valueFrom)
+  ).toStrictEqual([
+    {
+      name: "EXECUTOR_TOKEN",
+      valueFrom: {
+        secretKeyRef: { key: "token", name: "executor-pat", optional: false },
+      },
+    },
+    ...scopeReferences,
+  ]);
+  expect(JSON.stringify(objects)).not.toMatch(
+    /"kind":"(?:External)?Secret"|gmail-oauth/u
+  );
+  expect(JSON.stringify(objects).match(/"secretKeyRef"/gu)).toHaveLength(4);
 });
 
 it("only lets VictoriaMetrics scrape the independent monitor and denies its baseline egress", () => {
   const objects = render("deploy/email-triage/base");
-  expect(objects.find(({ kind }) => kind === "Deployment")).toMatchObject({
+  const exporter = objects.find(({ kind }) => kind === "Deployment");
+  expect(JSON.stringify(exporter)).not.toMatch(
+    /secret|executor|oauth|email-triage-state/iu
+  );
+  expect(exporter).toMatchObject({
     spec: {
       template: {
         spec: {
           automountServiceAccountToken: false,
           containers: [
             expect.objectContaining({
-              volumeMounts: expect.arrayContaining([
-                { mountPath: "/var/lib/triage", name: "state", readOnly: true },
-              ]),
+              volumeMounts: [
+                { mountPath: "/exporter", name: "exporter", readOnly: true },
+                { mountPath: "/aggregate", name: "health", readOnly: true },
+              ],
             }),
           ],
-          volumes: expect.arrayContaining([
+          volumes: [
+            { configMap: { name: "email-triage-health" }, name: "exporter" },
             {
-              name: "state",
+              name: "health",
               persistentVolumeClaim: {
-                claimName: "email-triage-state",
+                claimName: "email-triage-health",
                 readOnly: true,
               },
             },
-          ]),
+          ],
         },
       },
     },
@@ -152,7 +204,10 @@ it("only lets VictoriaMetrics scrape the independent monitor and denies its base
           expect.objectContaining({
             key: "app",
             operator: "NotIn",
-            values: expect.arrayContaining(["email-triage-health"]),
+            values: expect.arrayContaining([
+              "email-triage",
+              "email-triage-health",
+            ]),
           }),
         ]),
       },
@@ -162,6 +217,20 @@ it("only lets VictoriaMetrics scrape the independent monitor and denies its base
   expect(config.data["promscrape.yml"]).toContain(
     'targets: ["email-triage-health.agents.svc:9100"]'
   );
+});
+
+it("selects the worker image for publication on companion code changes, not on staging changes alone", () => {
+  const dir = "apps/email-triage";
+  const dockerfile = readFileSync(`${dir}/Dockerfile`, "utf-8");
+  const worker = { customIgnore: false, dir, dockerfile };
+  const snapshots = new Map<string, string>();
+  const readAt = (_ref: string, path: string) => snapshots.get(path);
+  expect(selectImages([worker], [`${dir}/src/state.ts`], readAt)).toStrictEqual(
+    [worker]
+  );
+  expect(
+    selectImages([worker], ["deploy/email-triage/stage.ts"], readAt)
+  ).toStrictEqual([]);
 });
 
 it.each([
@@ -191,6 +260,7 @@ it("stages only triage objects after verifying the exact image and commit", () =
   ).toStrictEqual([
     ["StorageClass", "email-triage-private"],
     ["PersistentVolumeClaim", "email-triage-state"],
+    ["PersistentVolumeClaim", "email-triage-health"],
     ["NetworkPolicy", "email-triage-egress"],
     ["ConfigMap", "email-triage-health"],
     ["Deployment", "email-triage-health"],
@@ -222,6 +292,73 @@ it("stages only triage objects after verifying the exact image and commit", () =
       throw new Error("signature failed");
     })
   ).toThrow("signature failed");
+});
+
+it("opts into retained single-node local storage without exposing private state to the exporter", () => {
+  const verify = vi.fn();
+  const objects = parseObjects(
+    stageEmailTriage(image, revision, verify, "local-path")
+  );
+  expect(verify).toHaveBeenCalledExactlyOnceWith(image, revision);
+  const [storage, state, aggregate] = objects;
+  expect(storage).toStrictEqual({
+    apiVersion: "storage.k8s.io/v1",
+    kind: "StorageClass",
+    metadata: { name: "email-triage-local" },
+    provisioner: "rancher.io/local-path",
+    reclaimPolicy: "Retain",
+    volumeBindingMode: "WaitForFirstConsumer",
+  });
+  for (const claim of [state, aggregate]) {
+    expect(claim.spec).toMatchObject({
+      accessModes: ["ReadWriteOnce"],
+      storageClassName: "email-triage-local",
+    });
+  }
+  const defaultObjects = parseObjects(
+    stageEmailTriage(image, revision, vi.fn())
+  );
+  expect(objects.slice(3)).toStrictEqual(defaultObjects.slice(3));
+  expect(() =>
+    stageEmailTriage(legacyTriageImage, revision, verify, "local-path")
+  ).toThrow("digest only");
+});
+
+it("activates only an existing signed suspended shadow CronJob and stages suspension for rollback", () => {
+  const verify = vi.fn();
+  const patch = JSON.parse(stageShadowActivation(image, revision, verify));
+  expect(verify).toHaveBeenCalledExactlyOnceWith(image, revision);
+  const cronJob = parseObjects(stageEmailTriage(image, revision, vi.fn())).at(
+    -1
+  );
+  const tests = patch.slice(0, -1);
+  expect(tests.map(({ value }: { value: unknown }) => value)).toStrictEqual([
+    true,
+    image,
+    ["--dry-run"],
+    { name: "TRIAGE_MODE", value: "dry-run" },
+  ]);
+  for (const test of tests) {
+    expect(test.op).toBe("test");
+    let actual = cronJob;
+    for (const key of test.path.slice(1).split("/")) {
+      actual = actual[key];
+    }
+    expect(actual).toStrictEqual(test.value);
+  }
+  expect(patch.at(-1)).toStrictEqual({
+    op: "replace",
+    path: "/spec/suspend",
+    value: false,
+  });
+  expect(cronJob).toMatchObject({
+    kind: "CronJob",
+    metadata: { name: "email-triage", namespace: "agents" },
+    spec: { suspend: true },
+  });
+  expect(() =>
+    stageShadowActivation(legacyTriageImage, revision, verify)
+  ).toThrow("digest only");
 });
 
 const attempted = "2026-01-01T00:10:00Z";
@@ -257,6 +394,16 @@ it("loads the independent alert group in both blackhole and approved receiver mo
       'kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"} == 0'
     );
   }
+});
+
+it("reports dual scrape loss without relying on a healthy exporter sample", () => {
+  const rule = emailTriageAlerts.rules.find(
+    ({ alert }) => alert === "EmailTriageMonitorUnavailable"
+  );
+  expect(rule).toMatchObject({ for: "5m" });
+  expect(rule?.expr.split(" or absent(kube_cronjob_spec_suspend").at(-1)).toBe(
+    '{namespace="agents",cronjob="email-triage"})) > 0'
+  );
 });
 
 it("exports only allowlisted aggregate timestamps and outcomes", () => {

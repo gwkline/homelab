@@ -2,17 +2,36 @@
 
 The standalone candidate reuses `agents/email-triage`, hourly at minute 15, with no overlapping scheduled Jobs and no Job retries. It stays suspended with both `TRIAGE_MODE=dry-run` and `--dry-run`. Do not run the base's legacy image; this rollout depends on the companion worker from #1138.
 
-The worker alone writes its private state and audit under `/var/lib/triage`. The dedicated Longhorn class retains two replicas on approved disks and does not opt into the shared backup group. The RWX claim lets the monitor read on a different node without blocking the worker; the monitor mounts it read-only and serves only allowlisted aggregate `health.json` fields. It has no Executor or OAuth configuration, Kubernetes API token, or network egress. Before provisioning, verify two approved disks on distinct nodes, healthy Longhorn CSI and NFS client support, and the monitor's policy exclusion. Do not delete the claim on rollback or put it in a shared backup, log, or metrics pipeline.
+The worker alone mounts its private state and audit at `/var/lib/triage`. The companion worker must honor `TRIAGE_HEALTH_DIR=/var/lib/triage-health`: publish only the allowlisted aggregate `health.json` there, replacing it atomically on the same filesystem. The monitor mounts only that dedicated claim, read-only at `/aggregate`, so it sees replacements without a restart and cannot access worker records. It has no Secret, Executor or OAuth configuration, Kubernetes API token, or network egress. The Longhorn class retains two replicas on approved disks and does not opt into the shared backup group. Before provisioning, verify two approved disks on distinct nodes, healthy Longhorn CSI and NFS client support, and the monitor's policy exclusion. Keep both claims on rollback; never put private state in a shared backup, log, or metrics pipeline.
 
 ## Stage (operator only)
 
-1. Wait for the companion worker to land and for successful main CI to publish it. Record the reviewed release commit and the published `ghcr.io/gwkline/homelab/email-triage@sha256:…` reference. The staging guard requires Cosign and checks the main CI signature for that exact commit and digest; it rejects the known legacy digest, tags, and placeholders.
+1. Wait for the companion worker to land, verify that it supports both the account binding and the dedicated health directory, and identify the full reviewed main commit that actually ran a successful `publish email-triage` step. A deployment-only commit may not build the worker image. API/build success alone is not an image release. Set `TRIAGE_RELEASE_SHA` to that full commit, discover the digest from its commit-specific tag (not `:latest`), and stop if either command fails:
+
+   ```sh
+   repo=ghcr.io/gwkline/homelab/email-triage
+   tag="sha-$(printf '%.7s' "$TRIAGE_RELEASE_SHA")"
+   manifest=$(docker buildx imagetools inspect "$repo:$tag" --format '{{json .Manifest}}')
+   digest=$(printf '%s\n' "$manifest" | jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))')
+   TRIAGE_IMAGE="$repo@$digest"
+   ```
+
+   The staging guard requires Cosign and checks the main CI signature for that exact full commit and digest; it rejects the known legacy digest, tags, and placeholders.
+
 2. From the repo root, set `TRIAGE_IMAGE` and `TRIAGE_RELEASE_SHA` from that reviewed release. Stage only the triage objects:
 
    ```sh
    stage_dir=$(mktemp -d)
    node deploy/email-triage/stage.ts "$TRIAGE_IMAGE" "$TRIAGE_RELEASE_SHA" > "$stage_dir/triage.yaml"
    ```
+
+   On the single-node target with local-path only and no Longhorn CSI, explicitly choose this command **instead**:
+
+   ```sh
+   node deploy/email-triage/stage.ts "$TRIAGE_IMAGE" "$TRIAGE_RELEASE_SHA" --local-path > "$stage_dir/triage.yaml"
+   ```
+
+   The local variant uses two private RWO claims backed by the dedicated `email-triage-local` Retain/WaitForFirstConsumer class. The exporter binds the aggregate claim on the sole eligible node; the worker must also use that claim, which co-locates both pods. Confirm the local-path provisioner handles the dedicated class and that only one node is eligible. Local storage does not survive loss of that node or disk; it adds no CSI driver or backup. Choose storage before provisioning. Never try to switch bound claims by reapplying the other variant or deleting a claim.
 
    Stop if staging fails. Before any rollout, review the staged names and diff, and run a scoped server-side dry-run:
 
@@ -26,13 +45,20 @@ The worker alone writes its private state and audit under `/var/lib/triage`. The
 
 ## Verify and roll out
 
-1. **Executor auth:** Verify the approved worker credential authenticates to the intended Executor v2 endpoint and permits the approved calls. Do not print the credential. A successful MCP connection does not prove Gmail authorization.
-2. **OAuth and account binding:** Independently verify the Gmail OAuth scopes and positively match the approved account and connection to an exclusively personal mailbox using the worker's binding check. Before **any** search, list, snippet, or other message fetch, both checks must succeed. Do not use the default connection, fall back to another account, or infer scope from a negative filter. Stop on ambiguity.
+1. **Executor auth:** Verify the approved worker credential authenticates to the intended Executor v2 origin and permits the approved calls. Do not print the credential. A successful MCP connection does not prove Gmail authorization.
+2. **OAuth and account binding:** The operator provisions `agents/email-triage-scope` through the approved private Secret path. Its required `email` and `account-id` keys identify the approved personal mailbox and Executor account; set `personal-only` to `true` only after confirming the mailbox is exclusively personal. Independently verify the Gmail OAuth authorization and require the worker's authenticated Executor preflight to prove that exact binding before **any** fetch. Stop on ambiguity or failed verification; there is no default account or fallback. Do not copy OAuth credentials into this Secret or switch to direct OAuth to bypass the separate direct-OAuth gates.
 3. Pause duplicate schedulers and consumers, including the Mac pipeline. Confirm no scheduled or manual triage Job is active; `Forbid` does not prevent a manually created Job from overlapping another Job.
 4. Run a **synthetic canary** against an isolated evaluator, synthetic CronJob/aggregate metrics, and an approved sink or canary window. With the fixture active, force a stale or never-run incident and each of `auth`, `scope`, `degraded`, and `error`. Restore fresh `ok` data and confirm alert clearance and device receipt. Repeat with a suspended fixture and confirm silence. Simulate an unavailable monitor separately. Never change a real mailbox or backup to test delivery.
-5. After the owner approves a one-off shadow run, render its Job from the staged CronJob template, verify that it retains both dry-run controls, and have the operator run only that Job. Keep the schedule suspended. Inspect only aggregate outcomes and review guard counts with the owner. If approved, enable hourly **shadow** operation through Git and check that the latest attempt and success are fresh. Enabling writes requires separate explicit owner approval and a separately reviewed Git change; no step here enables writes.
+5. After the owner approves a one-off shadow run, render its Job from the staged CronJob template, verify that it retains both dry-run controls, and have the operator run only that Job. Keep the schedule suspended. Inspect only aggregate outcomes and review guard counts with the owner.
+6. After explicit operator approval for hourly **shadow** operation, render the activation patch below. It applies only to the existing `agents/email-triage` CronJob, and refuses to unsuspend unless the signed image and both dry-run controls still match. Review the patch and its server-side dry-run, then record the reviewed activation through Git. Never include this patch in a fresh install. Check that the latest attempt and success are fresh. Enabling writes requires separate owner approval and a separate reviewed Git change; no step here enables writes.
 
-The evaluator reads suspension independently from kube-state-metrics, not the worker. After two hours without a first record, an active schedule is never-run; after two hours without a recent attempt or success, it is stale. An unreadable aggregate or unavailable scrape has a separate monitor alert. A clearance means the condition stopped firing, not necessarily that the worker succeeded: check for suspension, sensor loss, or a fresh `ok` result.
+   ```sh
+   node deploy/email-triage/stage.ts "$TRIAGE_IMAGE" "$TRIAGE_RELEASE_SHA" --shadow > "$stage_dir/shadow.json"
+   KUBECONFIG=~/kubeconfig-homelab kubectl --namespace agents patch cronjob email-triage --type=json \
+     --patch-file "$stage_dir/shadow.json" --dry-run=server -o name
+   ```
+
+The evaluator reads suspension independently from kube-state-metrics, not the worker. After two hours without a first record, an active schedule is never-run; after two hours without a recent attempt or success, it is stale. A missing schedule sample raises the monitor alert even if the aggregate scrape is also down; this is unknown schedule status, not intentional suspension. An active schedule with an unreadable aggregate or unavailable scrape also raises the monitor alert. A clearance means the condition stopped firing, not necessarily that the worker succeeded: check for suspension, sensor loss, or a fresh `ok` result.
 
 ## Rollback
 

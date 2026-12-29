@@ -2,7 +2,7 @@ import { closeSync, constants, openSync, readSync } from "node:fs";
 import { createServer } from "node:http";
 
 const outcomes = ["ok", "auth", "scope", "degraded", "error"] as const;
-const healthFile = "/var/lib/triage/health.json";
+const healthFile = "/aggregate/health.json";
 const maxBytes = 1024;
 
 const timestamp = (value: unknown) =>
