@@ -208,6 +208,9 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Install Chromium and build Console web assets
         if: needs.changes.outputs.console != 'false'
+        # The browser specs open /gallery; `npm run perf` rebuilds without it.
+        env:
+          VITE_CONSOLE_GALLERY: "true"
         run: |
           npx playwright install --only-shell chromium &
           chromium_pid=$!
