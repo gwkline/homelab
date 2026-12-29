@@ -7,7 +7,13 @@ import { load } from "./photos-load.ts";
 
 export class ImmichStatus extends Query.Service<ImmichStatus>()(
   "photos/ImmichStatus",
-  { persist: false, staleTime: "30 seconds", success: PhotosStatus }
+  {
+    idleTimeToLive: "0 seconds",
+    persist: false,
+    refetchInterval: "1 minute",
+    staleTime: "0 seconds",
+    success: PhotosStatus,
+  }
 ) {
   static readonly layer = this.toLayer(
     Effect.map(

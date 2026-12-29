@@ -25,6 +25,10 @@
         "yaml": "2.9.1",
       },
     },
+    "apps/backup-alerts": {
+      "name": "@homelab/backup-alerts",
+      "version": "0.1.0",
+    },
     "apps/email-triage": {
       "name": "@homelab/email-triage",
       "version": "0.1.0",
@@ -507,6 +511,8 @@
     "@homelab/domain": ["@homelab/domain@workspace:packages/domain"],
 
     "@homelab/email-classifier-ops": ["@homelab/email-classifier-ops@workspace:deploy/email-classifier"],
+
+    "@homelab/backup-alerts": ["@homelab/backup-alerts@workspace:apps/backup-alerts"],
 
     "@homelab/email-triage": ["@homelab/email-triage@workspace:apps/email-triage"],
 

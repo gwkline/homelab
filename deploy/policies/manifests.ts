@@ -114,66 +114,6 @@ export const manifests = {
         labels: {
           "homelab.gwkline.io/kube-api-egress": "true",
         },
-        name: "headlamp-kube-api",
-        namespace: "agents",
-      },
-      spec: {
-        egress: [
-          {
-            ports: [
-              {
-                port: 443,
-                protocol: "TCP",
-              },
-              {
-                port: 6443,
-                protocol: "TCP",
-              },
-            ],
-            to: [
-              {
-                ipBlock: {
-                  cidr: "10.43.0.1/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.2/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.3/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.4/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.5/32",
-                },
-              },
-            ],
-          },
-        ],
-        podSelector: {
-          matchLabels: {
-            app: "headlamp",
-          },
-        },
-        policyTypes: ["Egress"],
-      },
-    },
-    {
-      apiVersion: "networking.k8s.io/v1",
-      kind: "NetworkPolicy",
-      metadata: {
-        labels: {
-          "homelab.gwkline.io/kube-api-egress": "true",
-        },
         name: "pg-primary-kube-api",
         namespace: "database",
       },
@@ -602,6 +542,11 @@ export const manifests = {
             },
             {
               key: "homelab.gwkline.io/ssd-headroom-managed",
+              operator: "NotIn",
+              values: ["true"],
+            },
+            {
+              key: "homelab.gwkline.io/backup-alert-delivery",
               operator: "NotIn",
               values: ["true"],
             },

@@ -28,7 +28,7 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -155,7 +155,7 @@ jobs:
     needs: [changes]
     if: >-
       needs.changes.outputs.console != 'false' || needs.changes.outputs.knowledge_postgres != 'false' || needs.changes.outputs.photos_runtime != 'false'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -206,6 +206,9 @@ jobs:
           node-version: 24
       - run: ./scripts/ci/install-bun.sh
       - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium system dependencies on ARC
+        if: runner.environment == 'self-hosted' && needs.changes.outputs.console != 'false'
+        run: npx playwright install-deps chromium
       - name: Install Chromium and build Console web assets
         if: needs.changes.outputs.console != 'false'
         # The browser specs open /gallery; `npm run perf` rebuilds without it.
@@ -286,7 +289,7 @@ jobs:
         run: node deploy/photos/tests/runtime.ts
 
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -321,6 +324,13 @@ jobs:
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install build tools on ARC
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! command -v cc >/dev/null || ! command -v make >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential
+          fi
       - name: Unit tests (including Console)
         env:
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
@@ -357,7 +367,7 @@ jobs:
   # last green run, so a failed build is retried by the next push. Scheduled
   # and manual runs rebuild everything.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -424,7 +434,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -508,6 +518,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') && needs.tests.result == 'success' && needs.changes.outputs.images != '[]' && (needs.image.result == 'success' || needs.image.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish
+    # Keep the keyless signing identity off the homelab cluster.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -556,7 +567,7 @@ jobs:
       - changes
       - image
       - publish
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require Console and repository checks
