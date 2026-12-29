@@ -1,6 +1,7 @@
 // Keep the single required CI check tied to the Console and fixture gates it promises.
 import { deepStrictEqual } from "node:assert/strict";
 import nodePath from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import type { PlatformError } from "effect";
@@ -534,6 +535,59 @@ const e2eRuntimeSteps = [
   ],
 ] as const;
 const consolePerfName = "Console budgets and production smoke";
+const trainingBrowserRun =
+  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts";
+const trainingOutcome = "aggregate outcomes show a matched window";
+const e2eTrainingSteps = [
+  {
+    name: "Prepare disposable Training databases",
+    run: [
+      "for ((attempt = 0; attempt < 120; attempt += 1)); do",
+      '  if [[ -s "$RUNNER_TEMP/console-training-pg.status" ]]; then',
+      "    break",
+      "  fi",
+      "  sleep 1",
+      "done",
+      'cat "$RUNNER_TEMP/console-training-pg.log"',
+      'test "$(cat "$RUNNER_TEMP/console-training-pg.status")" = 0',
+      "bash apps/console/tests/support/training-postgres.sh prepare",
+    ].join("\n"),
+  },
+  {
+    env: {
+      CONSOLE_TRAINING_TEST_DATABASE_URL:
+        "postgresql://postgres@127.0.0.1:55432/training_integration",
+    },
+    name: "Training production integration",
+    run: "npm --prefix apps/console test -- tests/training-live.test.ts",
+  },
+  {
+    env: { CONSOLE_TRAINING_ENABLED: "false" },
+    name: "Training browser fixtures",
+    run: `${trainingBrowserRun} --grep-invert '${trainingOutcome}'`,
+  },
+  {
+    env: {
+      CONSOLE_TRAINING_DATABASE_URL:
+        "postgresql://postgres@127.0.0.1:55432/training_browser",
+      CONSOLE_TRAINING_ENABLED: "true",
+    },
+    name: "Training browser against seeded Postgres",
+    run: [
+      "node apps/console/tests/support/seed-training.ts",
+      `${trainingBrowserRun} --grep '${trainingOutcome}' --output "$RUNNER_TEMP/console-training-results"`,
+    ].join("\n"),
+  },
+  {
+    name: "Upload synthetic Training screenshots",
+    uses: "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+    with: {
+      "if-no-files-found": "error",
+      name: "console-training-screenshots",
+      path: `\${{ runner.temp }}/console-training-results/**/training-*.png`,
+    },
+  },
+] as const;
 const chromiumInstall = "npx playwright install --only-shell chromium";
 const consoleSetupRun = [
   `${chromiumInstall} &`,
@@ -588,8 +642,20 @@ const e2ePrefetchProblems = (steps: readonly Step[]) => {
   });
 };
 
+const e2eTrainingProblems = (steps: readonly Step[]): readonly string[] =>
+  e2eTrainingSteps.flatMap((expected, index) => {
+    const step = steps[index];
+    const actual = step?.run ? { ...step, run: step.run.trim() } : step;
+    return isDeepStrictEqual(actual, { ...expected, if: consoleScope })
+      ? []
+      : [
+          `${expected.name} must run in order after Console perf with its Training configuration`,
+        ];
+  });
+
 const e2eRuntimeProblems = (steps: readonly Step[], perf: number) => {
-  const runtime = steps.slice(perf + 1);
+  const afterPerf = steps.slice(perf + 1);
+  const runtime = afterPerf.slice(e2eTrainingSteps.length);
   const problems = e2eRuntimeSteps.flatMap(([name, command, scope], index) => {
     const step = runtime[index];
     return step?.name === name && requiredE2eStep(step, command, scope)
@@ -608,7 +674,7 @@ const e2eRuntimeProblems = (steps: readonly Step[], perf: number) => {
   ) {
     problems.push(`${photosRuntimeName} must end e2e with a 12-minute timeout`);
   }
-  return problems;
+  return [...e2eTrainingProblems(afterPerf), ...problems];
 };
 
 const e2eSuiteProblems = (workflow: Workflow) => {
@@ -1842,6 +1908,7 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
       [consoleSetupName, "e2e must install headless Chromium once"],
       [galleryName, galleryName],
       [consolePerfName, "Console production gate must run"],
+      ...e2eTrainingSteps.map(({ name }) => [name, name] as const),
       ...e2eRuntimeSteps.map(([name]) => [name, name] as const),
     ] as const
   ).map(([key, problem]): [Workflow, string] => {
@@ -1890,6 +1957,28 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
     ...earlyPerfSteps.splice(perfIndex, 1)
   );
   fixtures.push([earlyPerf, "Console production gate must run"]);
+  const lateTraining = structuredClone(workflow);
+  const trainingSteps = stepsOf(lateTraining, e2eJob);
+  trainingSteps.splice(
+    perfIndex + 2,
+    0,
+    ...trainingSteps.splice(perfIndex + 1, 1)
+  );
+  fixtures.push([lateTraining, e2eTrainingSteps[0].name]);
+  const optionalTraining = structuredClone(workflow);
+  stepOf(
+    optionalTraining,
+    e2eJob,
+    (step) => step.name === e2eTrainingSteps[1].name
+  )["continue-on-error"] = true;
+  fixtures.push([optionalTraining, e2eTrainingSteps[1].name]);
+  const missingTrainingDatabase = structuredClone(workflow);
+  delete stepOf(
+    missingTrainingDatabase,
+    e2eJob,
+    (step) => step.name === e2eTrainingSteps[3].name
+  ).env?.CONSOLE_TRAINING_DATABASE_URL;
+  fixtures.push([missingTrainingDatabase, e2eTrainingSteps[3].name]);
   const earlyRuntime = structuredClone(workflow);
   const runtimeSteps = stepsOf(earlyRuntime, e2eJob);
   const runtimeIndex = runtimeSteps.findIndex(
