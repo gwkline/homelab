@@ -556,32 +556,49 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/bun-cli/package*.json
+            /scripts/ci/install-bun.sh
+            /scripts/ci/install-cosign.sh
+            /scripts/ci/publish.ts
+            /scripts/ci/gate-cli.ts
+            /package.json
+            /bun.lock
+            /bunfig.toml
+            /apps/*/package.json
+            /deploy/*/package.json
+            /models/*/package.json
+            /packages/*/package.json
+            /tools/*/package.json
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      # Bun runs publish.ts directly, so this job skips Node setup and overlaps
+      # Cosign download, GHCR login, and root-only Bun dependency install.
+      - name: Set up Bun, Cosign, and registry auth
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/ci/install-cosign.sh &
+          cosign_pid=$!
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin &
+          login_pid=$!
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts --filter homelab || status=$?
+          wait "$cosign_pid" || status=$?
+          wait "$login_pid" || status=$?
+          exit "$status"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: digest-*
           path: ${{ runner.temp }}/staged
 
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-        with:
-          cosign-release: v2.6.5
-
       - name: Sign, tag, and attest staged images
         env:
           IMAGES_JSON: ${{ needs.changes.outputs.images }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/publish.ts
+        run: bun scripts/ci/publish.ts
 
   # PR branch protection requires this status; the deployer uses the workflow
   # conclusion on main, where a failed job already fails the run.
