@@ -321,6 +321,13 @@ jobs:
         run: |
           node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install build tools on ARC
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! command -v cc >/dev/null || ! command -v make >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential
+          fi
       - name: Unit tests (including Console)
         env:
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
