@@ -272,6 +272,10 @@ describe("recovery-drill", () => {
           );
 
           expect(outcome.exitCode).toBe(0);
+          expect(outcome.stdout.join("\n")).toContain(
+            "NAS backup and restore evidence not observed in core rebuild"
+          );
+          expect(kubectlCalls).not.toContain("-n backup get cronjobs -o json");
           const certManager = kubectlCalls.indexOf(
             "apply --server-side -k deploy/cert-manager/base"
           );

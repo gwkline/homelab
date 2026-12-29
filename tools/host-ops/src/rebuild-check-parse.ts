@@ -4,30 +4,46 @@ import type { HostOpsError } from "./errors.ts";
 import { hostOpsError } from "./errors.ts";
 
 export type RebuildPhase = "nodes" | "cluster" | "manual" | "all";
+export type RebuildScope = "full" | "core";
+
+interface RebuildArgs {
+  readonly phase: RebuildPhase;
+  readonly scope: RebuildScope;
+}
 
 export const parseRebuildArgs = (
   args: readonly string[]
-): Effect.Effect<RebuildPhase, HostOpsError> => {
-  if (args.length === 0) {
-    return Effect.succeed("all");
+): Effect.Effect<RebuildArgs, HostOpsError> => {
+  let phase: RebuildPhase | undefined;
+  let scope: RebuildScope | undefined;
+  for (let index = 0; index < args.length; index += 2) {
+    const flag = args[index];
+    const value = args[index + 1];
+    if (
+      flag === "--phase" &&
+      phase === undefined &&
+      (value === "nodes" ||
+        value === "cluster" ||
+        value === "manual" ||
+        value === "all")
+    ) {
+      phase = value;
+    } else if (
+      flag === "--scope" &&
+      scope === undefined &&
+      (value === "full" || value === "core")
+    ) {
+      scope = value;
+    } else {
+      return Effect.fail(
+        hostOpsError(
+          "usage",
+          "usage: rebuild-check [--phase nodes|cluster|manual|all] [--scope full|core]"
+        )
+      );
+    }
   }
-  const [flag, phase] = args;
-  if (
-    args.length === 2 &&
-    flag === "--phase" &&
-    (phase === "nodes" ||
-      phase === "cluster" ||
-      phase === "manual" ||
-      phase === "all")
-  ) {
-    return Effect.succeed(phase);
-  }
-  return Effect.fail(
-    hostOpsError(
-      "usage",
-      "usage: rebuild-check [--phase nodes|cluster|manual|all]"
-    )
-  );
+  return Effect.succeed({ phase: phase ?? "all", scope: scope ?? "full" });
 };
 
 export const extractHeadlampNodeIps = (
