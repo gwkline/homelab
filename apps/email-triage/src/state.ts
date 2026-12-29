@@ -90,11 +90,12 @@ const emptyState: WorkerState = {
   writeCursor: null,
 };
 
-export const workerStore = (dir: string) => {
-  const statePath = path.join(dir, "worker.json");
-  const healthPath = path.join(dir, "health.json");
+export const workerStore = (stateDir: string, healthDir = stateDir) => {
+  const statePath = path.join(stateDir, "worker.json");
+  const healthPath = path.join(healthDir, "health.json");
   const atomic = (file: string, data: unknown) =>
     io(() => {
+      const dir = path.dirname(file);
       const temporary = `${file}.next`;
       const fd = openSync(temporary, "w", 0o600);
       try {
@@ -119,7 +120,10 @@ export const workerStore = (dir: string) => {
         : Schema.decodeUnknownSync(healthSchema)(data);
     }),
     save: (state: WorkerState) => atomic(statePath, state),
-    saveHealth: (health: Health) => atomic(healthPath, health),
+    saveHealth: (health: Health) =>
+      io(() => mkdirSync(healthDir, { mode: 0o700, recursive: true })).pipe(
+        Effect.andThen(atomic(healthPath, health))
+      ),
     state: io(() => {
       const data = parseFile(statePath);
       return data === undefined

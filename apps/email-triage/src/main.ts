@@ -34,13 +34,18 @@ const program = Effect.fnUntraced(function* main(mode: TriageMode) {
     return yield* pipelineFailure("unsupported Gmail transport");
   }
   const gmail = transport === "oauth" ? OAuthGmail : ExecutorGmail;
+  const stateDir = yield* Config.String("TRIAGE_STATE_DIR").pipe(
+    Config.withDefault("/var/lib/triage")
+  );
+  const healthDir = yield* Config.String("TRIAGE_HEALTH_DIR").pipe(
+    Config.withDefault("")
+  );
   const options = {
     cap: yield* Config.Number("CAP").pipe(Config.withDefault(DEFAULT_CAP)),
+    healthDir: healthDir || stateDir,
     maxPerRun: yield* Config.Number("MAX_PER_RUN").pipe(Config.withDefault(40)),
     mode,
-    stateDir: yield* Config.String("TRIAGE_STATE_DIR").pipe(
-      Config.withDefault("/var/lib/triage")
-    ),
+    stateDir,
   };
   const classifier = ClassifierLive.pipe(Layer.provide(StdoutSinkLive));
   const layers = Layer.mergeAll(gmail, classifier).pipe(

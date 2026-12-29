@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  fstatSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -90,9 +93,16 @@ const invoke = <E>(
   mode: TriageMode = "write",
   output = (messages: readonly GmailMessage[]) =>
     batch(...messages.map(({ id }) => score(id))),
-  maxPerRun = 500
+  maxPerRun = 500,
+  healthDir?: string
 ) =>
-  runTriage({ cap: 500, maxPerRun, mode, stateDir }).pipe(
+  runTriage({
+    cap: 500,
+    ...(healthDir === undefined ? {} : { healthDir }),
+    maxPerRun,
+    mode,
+    stateDir,
+  }).pipe(
     Effect.provide(gmail),
     Effect.provideService(Classifier, {
       classify: (messages) => Effect.sync(() => output(messages)),
@@ -106,6 +116,103 @@ const executorEnv = {
   TRIAGE_PERSONAL_ACCOUNT_ID: "private-account",
   TRIAGE_PERSONAL_ONLY: "true",
 };
+
+const workerWithEnv = (env: Record<string, string>) =>
+  runTriageEntry([]).pipe(
+    Effect.provide(
+      ConfigProvider.layer(
+        ConfigProvider.fromEnvRecord(
+          { TRIAGE_MODE: "dry-run", ...env },
+          { preserveEmptyStrings: true }
+        )
+      )
+    )
+  );
+
+it.live(
+  "publishes only atomically replaced aggregate health in TRIAGE_HEALTH_DIR",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* dir;
+      const stateDir = path.join(root, "private");
+      const healthDir = path.join(root, "exporter", "aggregate");
+      const healthPath = path.join(healthDir, "health.json");
+      const { gmail } = fake();
+      expect(
+        yield* invoke(stateDir, gmail, "write", undefined, undefined, healthDir)
+      ).toBe(0);
+      const first = parse(healthDir, "health.json");
+      expect(first).toEqual({
+        lastAttemptAt: expect.any(String),
+        lastSuccessAt: expect.any(String),
+        outcome: "ok",
+        version: 1,
+      });
+      const previous = yield* Effect.acquireRelease(
+        Effect.sync(() => openSync(healthPath, "r")),
+        (fd) => Effect.sync(() => closeSync(fd))
+      );
+      const previousHealth = readFileSync(healthPath, "utf-8");
+      const state = readFileSync(path.join(stateDir, "worker.json"), "utf-8");
+      expect(state).toContain("private-id");
+
+      expect(
+        yield* workerWithEnv({
+          TRIAGE_HEALTH_DIR: healthDir,
+          TRIAGE_STATE_DIR: stateDir,
+        })
+      ).toBe(1);
+      expect(statSync(healthPath).ino).not.toBe(fstatSync(previous).ino);
+      expect(readFileSync(previous, "utf-8")).toBe(previousHealth);
+      expect(parse(healthDir, "health.json")).toEqual({
+        ...(first as object),
+        lastAttemptAt: expect.any(String),
+        outcome: "scope",
+      });
+      expect(readdirSync(healthDir)).toEqual(["health.json"]);
+      expect(readdirSync(stateDir).toSorted()).toEqual([
+        ".worker.lock",
+        "worker.json",
+      ]);
+      expect(readFileSync(path.join(stateDir, "worker.json"), "utf-8")).toBe(
+        state
+      );
+    })
+);
+
+for (const [setting, env] of [
+  ["unset", {}],
+  ["empty", { TRIAGE_HEALTH_DIR: "" }],
+] as const) {
+  it.live(
+    `falls back to private state when TRIAGE_HEALTH_DIR is ${setting}`,
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* dir;
+        expect(
+          yield* workerWithEnv({ ...env, TRIAGE_STATE_DIR: stateDir })
+        ).toBe(1);
+        expect(parse(stateDir, "health.json")).toMatchObject({
+          outcome: "scope",
+        });
+      })
+  );
+}
+
+it.live(
+  "does not fall back to private state when the health path is invalid",
+  () =>
+    Effect.gen(function* () {
+      const stateDir = yield* dir;
+      expect(
+        yield* workerWithEnv({
+          TRIAGE_HEALTH_DIR: path.join(stateDir, ".worker.lock", "invalid"),
+          TRIAGE_STATE_DIR: stateDir,
+        })
+      ).toBe(1);
+      expect(readdirSync(stateDir)).toEqual([".worker.lock"]);
+    })
+);
 const executorInventory = {
   accounts: [
     {

@@ -13,6 +13,7 @@ export type TriageMode = Parameters<GmailTransportService["verify"]>[0];
 
 export interface TriageOptions {
   readonly cap: number;
+  readonly healthDir?: string;
   readonly maxPerRun: number;
   readonly mode: TriageMode;
   readonly stateDir: string;
@@ -304,7 +305,7 @@ export const runTriage = (options: TriageOptions) =>
         if (fd === null) {
           return 0;
         }
-        const store = workerStore(options.stateDir);
+        const store = workerStore(options.stateDir, options.healthDir);
         const lastSuccessAt = (yield* store.health)?.lastSuccessAt ?? null;
         const lastAttemptAt = yield* isoNow;
         yield* store.saveHealth({
