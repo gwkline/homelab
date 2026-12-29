@@ -124,6 +124,7 @@ Omit ExternalSecrets for disabled or unprovisioned integrations from the applied
 
 | Secret (keys) | Namespace | How | Notes |
 | --- | --- | --- | --- |
+| `github-runner-token` (`github_token`) | arc-runners | Operator-created; see [ARC setup](../deploy/github-runners/README.md) | Opt-in ARC scale set only. Fine-grained PAT scoped to `gwkline/homelab` with repository Administration read/write. Not mounted in runner pods |
 | `pvc-backup-b2` (`keyID`, `appKey`) | email-agent | Deliver from `backblaze-b2` or a bucket-scoped key restricted to the classifier repository prefix | Refresh the Secret after rotating the key. The shared External Secrets store does not serve this namespace |
 | `pvc-backup-restic` (`password`) | email-agent | Deliver from `restic-nas` or store a separate repository password in 1Password and deliver it through the same protected path | Must match the initialized classifier repository. Do not put values in command arguments or Git |
 | `onepassword-service-account` (`token`) | external-secrets | `node tools/host-ops/src/onepassword-sa-main.ts` (env, stdin, or hidden prompt; server-side apply) | The bootstrap secret. Rotation: `deploy/eso/README.md` |
