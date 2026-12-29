@@ -99,20 +99,122 @@ const invoke = <E>(
     })
   );
 
+const executorEnv = {
+  EXECUTOR_TOKEN: "fixture-executor-pat",
+  EXECUTOR_URL: "https://executor.example.test/mcp",
+  TRIAGE_PERSONAL_ACCOUNT: "personal@example.test",
+  TRIAGE_PERSONAL_ACCOUNT_ID: "private-account",
+  TRIAGE_PERSONAL_ONLY: "true",
+};
+const executorInventory = {
+  accounts: [
+    {
+      health: { info: { email: executorEnv.TRIAGE_PERSONAL_ACCOUNT } },
+      id: executorEnv.TRIAGE_PERSONAL_ACCOUNT_ID,
+      method: "oauth",
+    },
+  ],
+  apps: [{ id: "private-app", slug: "gmail" }],
+  links: [
+    { account: executorEnv.TRIAGE_PERSONAL_ACCOUNT_ID, app: "private-app" },
+  ],
+};
+const decodeRpc = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      method: Schema.String,
+      params: Schema.optionalKey(
+        Schema.Struct({
+          arguments: Schema.optionalKey(Schema.Struct({ code: Schema.String })),
+        })
+      ),
+    })
+  )
+);
+const encodeFixture = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const scopedExecutor = (
+  options: {
+    readonly context?: Response;
+    readonly env?: Record<string, string>;
+    readonly inventory?: Response;
+    readonly search?: (code: string) => unknown;
+  } = {}
+) => {
+  const calls: { authorization: string | undefined; url: string }[] = [];
+  const queries: string[] = [];
+  const http = HttpClient.make((request) =>
+    Effect.sync(() => {
+      calls.push({
+        authorization: request.headers.authorization,
+        url: request.url,
+      });
+      let result: Response;
+      if (request.url.endsWith("/api/context")) {
+        result =
+          options.context?.clone() ??
+          Response.json({ organization: "org/private" });
+      } else if (request.url.endsWith("/inventory")) {
+        result = options.inventory?.clone() ?? Response.json(executorInventory);
+      } else {
+        const { method, params } = decodeRpc(
+          request.body._tag === "Uint8Array" ? (request.body.text ?? "") : ""
+        );
+        if (method === "tools/call") {
+          const code = params?.arguments?.code ?? "";
+          queries.push(code);
+          const logs = [
+            encodeFixture(options.search?.(code) ?? { threads: [] }),
+          ];
+          result = Response.json({
+            result: {
+              content: [
+                {
+                  text: encodeFixture({
+                    execution: { logs, ok: true },
+                    status: "completed",
+                  }),
+                },
+              ],
+            },
+          });
+        } else {
+          result = Response.json({ result: {} });
+        }
+      }
+      return HttpClientResponse.fromWeb(request, result);
+    })
+  );
+  const gmail = ExecutorGmail.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(HttpClient.HttpClient, http),
+        ConfigProvider.layer(
+          ConfigProvider.fromEnvRecord({ ...executorEnv, ...options.env })
+        )
+      )
+    )
+  );
+  return { calls, gmail, queries };
+};
+
 it.live(
-  "fails closed before Executor fetching in both modes and blocks direct writes",
+  "fails closed without attestation, blocks Executor write mode and blocks direct writes",
   () =>
     Effect.gen(function* () {
       const folder = yield* dir;
       for (const mode of ["dry-run", "write"] as const) {
-        expect(yield* invoke(folder, ExecutorGmail, mode)).toBe(1);
+        const { calls, gmail } = scopedExecutor(
+          mode === "dry-run" ? { env: { TRIAGE_PERSONAL_ONLY: "" } } : {}
+        );
+        expect(yield* invoke(folder, gmail, mode)).toBe(1);
+        expect(calls).toEqual([]);
         expect(parse(folder, "health.json")).toMatchObject({
           lastSuccessAt: null,
           outcome: "scope",
         });
       }
       const executor = yield* Effect.service(GmailTransport).pipe(
-        Effect.provide(ExecutorGmail)
+        Effect.provide(scopedExecutor().gmail)
       );
       expect(executor.canWrite).toBe(false);
       expect((yield* Effect.result(executor.listPage(null, 1)))._tag).toBe(
@@ -124,6 +226,194 @@ it.live(
       expect(
         (yield* Effect.result(executor.batchModify(["fixture"])))._tag
       ).toBe("Failure");
+    })
+);
+
+it.live(
+  "rejects unprovable or denied Executor preflight without starting the MCP session",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      for (const [options, outcome, callCount] of [
+        [
+          { env: { TRIAGE_PERSONAL_ACCOUNT: "other@example.test" } },
+          "scope",
+          2,
+        ],
+        [
+          { env: { TRIAGE_PERSONAL_ACCOUNT_ID: "unknown-account" } },
+          "scope",
+          2,
+        ],
+        [{ context: Response.json({}) }, "scope", 1],
+        [
+          {
+            inventory: Response.json({
+              ...executorInventory,
+              links: [...executorInventory.links, ...executorInventory.links],
+            }),
+          },
+          "scope",
+          2,
+        ],
+        [
+          {
+            inventory: Response.json({
+              ...executorInventory,
+              accounts: [{ ...executorInventory.accounts[0], health: {} }],
+            }),
+          },
+          "scope",
+          2,
+        ],
+        [
+          {
+            context: new Response(null, {
+              headers: { location: "https://other.example.test/api/context" },
+              status: 302,
+            }),
+          },
+          "scope",
+          1,
+        ],
+        [
+          { context: new Response("private-context-error", { status: 401 }) },
+          "auth",
+          1,
+        ],
+        [
+          {
+            inventory: new Response("private-inventory-error", { status: 403 }),
+          },
+          "auth",
+          2,
+        ],
+      ] as const) {
+        const { calls, gmail, queries } = scopedExecutor(options);
+        expect(yield* invoke(folder, gmail, "dry-run")).toBe(1);
+        expect(parse(folder, "health.json")).toMatchObject({ outcome });
+        expect(calls).toHaveLength(callCount);
+        expect(queries).toEqual([]);
+      }
+      const logs = (yield* TestConsole.logLines).join("\n");
+      expect(logs).not.toMatch(/private-|personal@example\.test|org\/private/u);
+    }).pipe(Effect.provide(TestConsole.layer))
+);
+
+const thread = (messageId: string, second: number) => ({
+  date: new Date(second * 1000).toISOString(),
+  from: "private-from",
+  labels: ["INBOX"],
+  messageCount: 1,
+  messageId,
+  snippet: "private-snippet",
+  subject: "private-subject",
+  unread: true,
+});
+
+it.live(
+  "scores account-scoped summaries, overlaps timestamp boundaries and durably dedupes",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const newest = thread("recent", 2000);
+      const other = thread("other", 1900);
+      const older = thread("older", 1800);
+      const frontier = thread("frontier", 1700);
+      const search = (code: string) => {
+        if (code.includes("before:1901")) {
+          return { threads: [other, older] };
+        }
+        if (code.includes("before:1801")) {
+          return { threads: [older, frontier] };
+        }
+        if (code.includes("before:1701")) {
+          return { threads: [frontier] };
+        }
+        return { threads: [newest, other] };
+      };
+      const scored: string[][] = [];
+      const output = (messages: readonly GmailMessage[]) => {
+        scored.push(messages.map(({ id }) => id));
+        expect(messages[0]?.labelIds).toEqual(["INBOX", "UNREAD"]);
+        return batch(...messages.map(({ id }) => score(id)));
+      };
+      for (const [index, outcome, boundary] of [
+        [0, "degraded", null],
+        [1, "degraded", 1901],
+        [2, "degraded", 1801],
+        [3, "ok", 1701],
+        [4, "degraded", null],
+      ] as const) {
+        const { calls, gmail, queries } = scopedExecutor({ search });
+        expect(yield* invoke(folder, gmail, "dry-run", output, 2)).toBe(
+          outcome === "ok" ? 0 : 1
+        );
+        expect(parse(folder, "health.json")).toMatchObject({ outcome });
+        expect(calls.slice(0, 2).map(({ url }) => url)).toEqual([
+          "https://executor.example.test/api/context",
+          "https://executor.example.test/api/organizations/org%2Fprivate/inventory",
+        ]);
+        expect(
+          calls.every(
+            ({ authorization, url }) =>
+              authorization === `Bearer ${executorEnv.EXECUTOR_TOKEN}` &&
+              new URL(url).origin === "https://executor.example.test"
+          )
+        ).toBe(true);
+        expect(queries).toHaveLength(1);
+        expect(queries[0]).toContain(
+          'const filters = {"account":"private-account","max":2,"query":"is:unread in:inbox'
+        );
+        expect(queries[0]).toContain("tools.gmail.search(filters)");
+        expect(queries[0]).not.toMatch(/readMessage|modify/u);
+        expect(queries[0]?.includes("before:")).toBe(boundary !== null);
+        if (boundary !== null) {
+          expect(queries[0]).toContain(`before:${boundary}`);
+        }
+        expect(scored).toHaveLength(Math.min(index + 1, 3));
+      }
+      expect(scored).toEqual([["recent", "other"], ["older"], ["frontier"]]);
+      const logs = (yield* TestConsole.logLines).join("\n");
+      expect(logs).not.toMatch(
+        /private-|personal@example\.test|org\/private|fixture-executor-pat|recent|frontier/u
+      );
+    }).pipe(Effect.provide(TestConsole.layer))
+);
+
+it.live(
+  "keeps coverage degraded for unscored summaries and rejects malformed search responses",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const partial = scopedExecutor({
+        search: () => ({
+          threads: [
+            { ...thread("read", 2000), messageCount: 2, unread: false },
+            { ...thread("not-inbox", 1900), labels: [] },
+          ],
+        }),
+      });
+      const unexpected = () => {
+        throw new Error("must not score these summaries");
+      };
+      expect(yield* invoke(folder, partial.gmail, "dry-run", unexpected)).toBe(
+        1
+      );
+      expect(parse(folder, "health.json")).toMatchObject({
+        outcome: "degraded",
+      });
+      for (const value of [
+        {},
+        { threads: [null] },
+        { threads: [thread("duplicate", 2000), thread("duplicate", 1900)] },
+      ]) {
+        const { gmail } = scopedExecutor({ search: () => value });
+        expect(yield* invoke(folder, gmail, "dry-run", unexpected)).toBe(1);
+        expect(parse(folder, "health.json")).toMatchObject({
+          outcome: "error",
+        });
+      }
     })
 );
 
@@ -636,7 +926,11 @@ it.live(
       expect(mode).toBe("dry-run");
       expect(
         yield* runTriageEntry(container?.args ?? [], (selected) =>
-          invoke(root, ExecutorGmail, selected)
+          invoke(
+            root,
+            scopedExecutor({ env: { TRIAGE_PERSONAL_ONLY: "" } }).gmail,
+            selected
+          )
         ).pipe(
           Effect.provide(
             ConfigProvider.layer(

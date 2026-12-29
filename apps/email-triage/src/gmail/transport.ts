@@ -37,7 +37,9 @@ export interface GmailTransportService {
 }
 
 export interface MessagePage {
+  readonly dedupe?: true;
   readonly ids: readonly string[];
+  readonly incomplete?: boolean;
   readonly next: string | null;
 }
 

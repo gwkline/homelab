@@ -4,7 +4,7 @@ import { Classifier } from "./classifier.ts";
 import { PredictionRow, pipelineFailure, TriageError } from "./domain.ts";
 import type { ClassifyOutput, GmailMessage } from "./domain.ts";
 import { GmailTransport } from "./gmail/transport.ts";
-import type { GmailTransportService } from "./gmail/transport.ts";
+import type { GmailTransportService, MessagePage } from "./gmail/transport.ts";
 import { DEFAULT_CAP, NEURAL_PREFIX, plan } from "./guard.ts";
 import { acquireLease, releaseLease, workerStore } from "./state.ts";
 import type { Health, WorkerState } from "./state.ts";
@@ -147,6 +147,35 @@ const clamp = (value: number, fallback: number) =>
     ? Math.max(0, Math.min(DEFAULT_CAP, Math.trunc(value)))
     : fallback;
 
+const selection = (state: WorkerState, mode: TriageMode, page: MessagePage) => {
+  if (mode === "write") {
+    const attempted = new Set(state.audit.map(({ id }) => id));
+    return {
+      ids: page.ids.filter((id) => !attempted.has(id)),
+      remember: (next: WorkerState) => next,
+    };
+  }
+  if (!page.dedupe) {
+    return { ids: page.ids, remember: (next: WorkerState) => next };
+  }
+  const key = mode === "evaluation" ? "evaluationScored" : "dryScored";
+  const seen = new Set(state[key]);
+  const ids = page.ids.filter((id) => !seen.has(id));
+  return {
+    ids,
+    remember: (next: WorkerState) => ({ ...next, [key]: [...seen, ...ids] }),
+  };
+};
+
+const saveDegraded = (
+  page: MessagePage,
+  store: ReturnType<typeof workerStore>,
+  next: WorkerState
+) =>
+  (page.dedupe ? Effect.void : store.save(next)).pipe(
+    Effect.as("degraded" as const)
+  );
+
 const workPage = (
   options: TriageOptions,
   limit: number,
@@ -180,12 +209,11 @@ const workPage = (
       return "degraded" as const;
     }
     const next = { ...state, binding, [key]: page.next };
-    const attempted = new Set(state.audit.map(({ id }) => id));
-    const ids =
-      mode === "write" ? page.ids.filter((id) => !attempted.has(id)) : page.ids;
+    const { ids, remember } = selection(state, mode, page);
+    const coverage = page.incomplete ? ("degraded" as const) : ("ok" as const);
     if (ids.length === 0) {
       yield* store.save(next);
-      return "ok" as const;
+      return coverage;
     }
     const messages = yield* read(transport.metadata(ids));
     const messageById = new Map(
@@ -196,8 +224,7 @@ const workPage = (
       messageById.size !== ids.length ||
       !ids.every((id) => messageById.has(id))
     ) {
-      yield* store.save(next);
-      return "degraded" as const;
+      return yield* saveDegraded(page, store, next);
     }
     const scores = yield* classifier.classify(messages).pipe(
       Effect.timeout("120 seconds"),
@@ -205,8 +232,7 @@ const workPage = (
     );
     const predictions = scores === null ? null : fullBatch(messages, scores);
     if (!predictions || scores === null) {
-      yield* store.save(next);
-      return "degraded" as const;
+      return yield* saveDegraded(page, store, next);
     }
     const guarded = plan(
       { ...scores, predictions },
@@ -222,8 +248,8 @@ const workPage = (
       `TRIAGE mode=${mode} processed=${ids.length} eligible=${pending.length}`
     );
     if (mode !== "write" || pending.length === 0) {
-      yield* store.save(next);
-      return "ok" as const;
+      yield* store.save(remember(next));
+      return coverage;
     }
     const at = yield* isoNow;
     const inFlight: WorkerState = {

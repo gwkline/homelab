@@ -1,10 +1,12 @@
 # email-triage
 
-Deterministic Gmail triage for an operator-approved, exclusively personal mailbox. The worker defaults to Executor, which **fails closed**: the checked-in v2 tools do not attest mailbox identity before fetching, and their curated mutation operates on threads. No mailbox calls or writes are attempted through that transport. The worker never falls back to OAuth automatically.
+Deterministic Gmail triage for an operator-approved, exclusively personal mailbox. The worker defaults to Executor v2 for read-only scoring and never falls back to OAuth automatically. Executor write mode fails closed before any mailbox call: its mutation operates on whole threads.
 
 ## Operator gates
 
-Keep the cluster CronJob suspended and in dry-run. The app changes neither the deployment nor existing Gmail permissions. For an approved OAuth run, select `GMAIL_TRANSPORT=oauth` explicitly and provide an existing `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN` through the private configuration channel.
+Keep the cluster CronJob suspended and in dry-run until separately approved. The app changes neither deployment nor existing Gmail permissions. For Executor v2, configure a trusted `EXECUTOR_URL`, its `EXECUTOR_TOKEN`, the exact `TRIAGE_PERSONAL_ACCOUNT` email and `TRIAGE_PERSONAL_ACCOUNT_ID`, and `TRIAGE_PERSONAL_ONLY=true` as a private operator attestation. Using that PAT on the same origin, the worker verifies the organization and Gmail OAuth link before making any account-scoped Gmail call. Missing, ambiguous or mismatched scope blocks all reads; redirects are not followed.
+
+For an approved direct OAuth run, select `GMAIL_TRANSPORT=oauth` explicitly and provide an existing `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN` through the private configuration channel.
 
 Review the mailbox and grant independently: the account must be exclusively personal, not a mixed inbox, and both the account and exact OAuth grant must be approved. Configure the exact Google profile address as `TRIAGE_PERSONAL_ACCOUNT`. From trusted tooling, compute the lowercase SHA-256 digest of the UTF-8 client ID, a single NUL byte, and the UTF-8 refresh token; supply only the digest as `TRIAGE_PERSONAL_CONNECTION_SHA256`. Treat the digest as private configuration as well. The worker checks the configured grant before token exchange, then verifies the profile address using that grant before listing or fetching any message. Absence or mismatch blocks all mailbox reads and writes. Replacing the grant requires a separate approval and state review; never reset the state to clear a binding mismatch without reconciling prior attempts.
 
@@ -21,6 +23,8 @@ Mount `TRIAGE_STATE_DIR` (default `/var/lib/triage`) on a private persistent fil
 The private `worker.json` holds the three pagination cursors, dedupe entries, pending writes, and audit history. Each invocation processes at most one page and advances its own cursor; after the final page it returns to the top. The worker durably records intent before a write, reads back the affected messages afterward, and reconciles a pending attempt before processing a new live page. A pending attempt is never reissued automatically. Confirmed outcomes and uncertain IDs remain in the private audit; do not delete or edit the journal to retry an uncertain archive. Review such cases privately with the operator.
 
 `health.json` is atomically replaced and contains only `{ version: 1, lastAttemptAt, lastSuccessAt, outcome }`, with ISO timestamps and nullable `lastSuccessAt`. Outcomes are `ok`, `auth`, `scope`, `degraded`, or `error`. Auth errors stop provider work without retrying. A busy worker leaves health untouched; a successful evaluation does not advance the ordinary success timestamp. Shared logs and health contain no private message fields, account or connection identifiers, or provider response text. Do not export the private state or audit.
+
+Executor scores only the latest summary from each returned thread, and only when that message is unread and in INBOX. It never expands a thread. It stores per-mode dedupe and an overlapping `before:` checkpoint so a busy first page cannot starve older pages. Full pages report `degraded` while catch-up is in progress. Coverage remains degraded for the scan if a saturated timestamp or a thread summary leaves messages unaccounted for. A short page ends the scan and resets its cursor; dedupe survives the reset.
 
 ## Tests
 

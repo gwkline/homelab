@@ -65,7 +65,9 @@ const stateSchema = Schema.Struct({
   audit: Schema.Array(auditEntry),
   binding: Schema.NullOr(Schema.String),
   dryCursor: Schema.NullOr(Schema.String),
+  dryScored: Schema.optionalKey(Schema.Array(Schema.String)),
   evaluationCursor: Schema.NullOr(Schema.String),
+  evaluationScored: Schema.optionalKey(Schema.Array(Schema.String)),
   pending: Schema.Array(note),
   writeCursor: Schema.NullOr(Schema.String),
 });
