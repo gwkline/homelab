@@ -1,10 +1,8 @@
-import type { BigIntStats } from "node:fs";
-
-import { Console, Effect, Option } from "effect";
+import { Console, Effect, Option, Schema, SchemaGetter } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
 import { isMain, print, run } from "./cli.ts";
-import type { ExportRoot } from "./files.ts";
+import type { ExportRoot, RawFileInfo } from "./files.ts";
 import {
   checkReadable,
   entryPath,
@@ -17,6 +15,7 @@ import {
   libraryBundle,
   overlaps,
   placeholder,
+  RawFilesLive,
   readDirectory,
 } from "./files.ts";
 
@@ -57,7 +56,7 @@ export const scan = Effect.fnUntraced(function* scan(
   const hashes = new Map<string, number>();
   const identities = new Set<string>();
   const counts = { shared: 0 };
-  const directories: { info: BigIntStats; path: Buffer }[] = [
+  const directories: { info: RawFileInfo; path: Buffer }[] = [
     { info: root.info, path: Buffer.from(root.path) },
   ];
   const visit = Effect.fnUntraced(
@@ -135,15 +134,22 @@ export const missing = (
   return count;
 };
 
-const decimal = /^[+-]?\d(?:_?\d)*$/u;
-const parseCount = (value: string) => {
-  const trimmed = value.trim();
-  if (!decimal.test(trimmed)) {
-    return null;
-  }
-  const count = BigInt(trimmed.replaceAll("_", ""));
-  return count >= 0n ? count : null;
-};
+const Count = Schema.Trimmed.check(
+  Schema.isPattern(/^[+-]?\d(?:_?\d)*$/u)
+).pipe(
+  Schema.decodeTo(
+    Schema.BigInt.check(Schema.isGreaterThanOrEqualToBigInt(0n)),
+    {
+      decode: SchemaGetter.transform((value) =>
+        BigInt(value.replaceAll("_", ""))
+      ),
+      encode: SchemaGetter.transform(String),
+    }
+  )
+);
+const parseCount = Schema.decodeOption(
+  Schema.Trim.pipe(Schema.decodeTo(Count))
+);
 
 // JSON.rawJSON is available in Node 24 but is not yet in the TS lib.
 const encodeInventory = (result: object) =>
@@ -183,13 +189,13 @@ const command = Command.make(
   Effect.fnUntraced(function* command(args) {
     const unexported = Option.match(args.unexported, {
       onNone: () => null,
-      onSome: parseCount,
+      onSome: (value) => Option.getOrNull(parseCount(value)),
     });
     if (Option.isSome(args.unexported) && unexported === null) {
       return yield* invalid("missing item count must be a nonnegative integer");
     }
     const annual = parseCount(args.annualGb);
-    if (annual === null) {
+    if (Option.isNone(annual)) {
       return yield* invalid("growth must be a nonnegative integer");
     }
     const roots = yield* Effect.option(
@@ -216,7 +222,7 @@ const command = Command.make(
       first.totals.files === 0 ||
       (unexported ?? 0n) > 0n;
     const projected =
-      (BigInt(first.totals.bytes) + 3n * annual * 1_000_000_000n) * 8n;
+      (BigInt(first.totals.bytes) + 3n * annual.value * 1_000_000_000n) * 8n;
     const projection = failed
       ? {}
       : { primary_gb_3y: (projected + 4_999_999_999n) / 5_000_000_000n };
@@ -245,7 +251,7 @@ const command = Command.make(
     // oxlint-disable-next-line sort-keys -- Output field order is part of the CLI format.
     const result = {
       export: first.totals,
-      annual_gb: annual,
+      annual_gb: annual.value,
       unexported,
       ...projection,
       ...comparison,
@@ -256,7 +262,8 @@ const command = Command.make(
 ).pipe(
   Command.withDescription(
     "Offline reconciliation of static export trees. Never emit paths or hashes."
-  )
+  ),
+  Command.provide(RawFilesLive)
 );
 
 export const runInventoryCli = () => run(command);

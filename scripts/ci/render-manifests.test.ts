@@ -38,7 +38,12 @@ import { bases, renderBase, renderManifests } from "./render-manifests.ts";
 
 it("registers every non-vendored deploy base for drift checks", () => {
   const deployDir = path.join(import.meta.dirname, "../../deploy");
-  const vendored = new Set(["cnpg", "eso"]);
+  const vendored = new Set([
+    "cert-manager",
+    "cnpg",
+    "eso",
+    "plugin-barman-cloud",
+  ]);
   const managed = readdirSync(deployDir, { withFileTypes: true })
     .filter(
       (entry) =>
@@ -118,7 +123,8 @@ it("templates a single bounded and hardened SSD monitor schedule using the exist
             valueFrom: { secretKeyRef: { key: "url", name: "grafana-ntfy" } },
           },
         ],
-        image: "ghcr.io/gwkline/homelab/work-ssd-headroom:activation-required",
+        image:
+          "ghcr.io/gwkline/homelab/work-ssd-headroom@sha256:9866521ceb274330fd640805172261a8bf0648aa67cdfa2c61e187cb87a2fa8b",
         name: "work-ssd-headroom",
         resources: {
           limits: { cpu: "200m", memory: "128Mi" },

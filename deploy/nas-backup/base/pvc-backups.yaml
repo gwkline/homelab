@@ -6,12 +6,12 @@ metadata:
 spec:
   data:
     - remoteRef:
-        key: backblaze-b2/keyID
+        key: backblaze-b2/key_id
       secretKey: keyID
     - remoteRef:
-        key: backblaze-b2/appKey
+        key: backblaze-b2/secret_key
       secretKey: appKey
-  refreshInterval: 1h
+  refreshInterval: 24h
   secretStoreRef:
     kind: ClusterSecretStore
     name: onepassword
@@ -32,9 +32,9 @@ metadata:
 spec:
   data:
     - remoteRef:
-        key: restic-nas-password/password
+        key: restic-nas/password
       secretKey: password
-  refreshInterval: 1h
+  refreshInterval: 24h
   secretStoreRef:
     kind: ClusterSecretStore
     name: onepassword
@@ -1156,7 +1156,7 @@ spec:
     - remoteRef:
         key: work-backup-b2/repository
       secretKey: repository
-  refreshInterval: 1h
+  refreshInterval: 24h
   secretStoreRef:
     kind: ClusterSecretStore
     name: onepassword
@@ -1180,7 +1180,7 @@ spec:
     - remoteRef:
         key: work-backup-restic/password
       secretKey: password
-  refreshInterval: 1h
+  refreshInterval: 24h
   secretStoreRef:
     kind: ClusterSecretStore
     name: onepassword

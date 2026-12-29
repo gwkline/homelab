@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import YAML from "yaml";
 
+import { manifests as executor } from "../../deploy/executor/manifests.ts";
 import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as loki } from "../../deploy/loki/manifests.ts";
 import { manifests as nas } from "../../deploy/nas-backup/manifests.ts";
@@ -125,12 +126,21 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
       {
         name: "backup-resilience",
         rules: expect.arrayContaining([
+          expect.objectContaining({
+            alert: "BackupMetricsSourceDown",
+            expr: 'min(up{job="kube-state-metrics"}) != 1 or absent(up{job="kube-state-metrics"})',
+            for: "0m",
+          }),
           expect.objectContaining({ alert: "LatestBackupJobFailed" }),
         ]),
       },
     ],
   });
+  expect(rules.indexOf("- alert: BackupMetricsSourceDown")).toBeLessThan(
+    rules.indexOf("- alert: BackupScheduleStale")
+  );
   for (const cron of [
+    ...executor["backup-cronjob.yaml"],
     ...postgres["backup.yaml"],
     ...nas["jobs.yaml"],
     ...nas["pvc-backups.yaml"],
@@ -141,9 +151,46 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
         expect(rules).not.toContain(selector);
       } else {
         expect(rules).toContain(selector);
+        const schedule = `{namespace="${cron.metadata.namespace}",${selector}}`;
+        expect(rules).toContain(
+          `or absent(kube_cronjob_created${schedule})\n          and on () (up{job="kube-state-metrics"} == 1)`
+        );
       }
     }
   }
+});
+
+it("covers the daily executor backup at 36 hours and considers its failed jobs", () => {
+  const [config, evaluator] = metrics["backup-alerts.yaml"];
+  const rules = config.data["backup.yaml"];
+  expect(executor["backup-cronjob.yaml"][0]).toMatchObject({
+    kind: "CronJob",
+    metadata: { name: "executor-backup", namespace: "agents" },
+    spec: { schedule: "17 3 * * *" },
+  });
+  expect(YAML.parse(rules)).toMatchObject({
+    groups: [
+      {
+        rules: expect.arrayContaining([
+          expect.objectContaining({
+            alert: "BackupScheduleStale",
+            expr: expect.stringMatching(
+              /kube_cronjob_status_last_successful_time\{namespace="agents",cronjob="executor-backup"\}.* > 129600/su
+            ),
+          }),
+          expect.objectContaining({
+            alert: "LatestBackupJobFailed",
+            expr: expect.stringMatching(
+              /owner_name=~"[^"]*\bexecutor-backup\b[^"]*".*kube_cronjob_status_last_successful_time\{namespace=~"[^"]*\bagents\b[^"]*"\}/su
+            ),
+          }),
+        ]),
+      },
+    ],
+  });
+  expect(evaluator.spec.template.spec.containers[0].args).toContain(
+    "-notifier.blackhole"
+  );
 });
 
 it("backs up PVCs read-only and verifies the remote repository without PVC access", () => {
@@ -237,6 +284,9 @@ it("only alerts on active Photos schedules and always monitors the Work VM drill
   expect(staleWork?.expr).toContain(
     `> 129600 or absent(kube_cronjob_created${work})`
   );
+  expect(staleWork?.expr).toContain(
+    'and on () (up{job="kube-state-metrics"} == 1)'
+  );
   expect(staleWork?.expr).not.toContain("spec_suspend");
 
   const failed = rules.find((rule) => rule.alert === "LatestBackupJobFailed");
@@ -264,7 +314,7 @@ it("loads operations alerts alongside backup alerts with database scrape and kub
   const [config, evaluator] = metrics["backup-alerts.yaml"];
   expect(config.data["backup.yaml"]).toContain("BackupScheduleStale");
   expect(evaluator.spec.template.spec.containers[0]?.args).toEqual(
-    expect.arrayContaining(["-rule=/rules/*.yaml", "-notifier.blackhole"])
+    expect.arrayContaining(["-rule=/rules/*/*.yaml", "-notifier.blackhole"])
   );
   expect(YAML.parse(config.data["operations.yaml"])).toMatchObject({
     groups: [

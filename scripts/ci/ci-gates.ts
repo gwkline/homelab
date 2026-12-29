@@ -1,6 +1,7 @@
 // Keep the single required CI check tied to the Console and fixture gates it promises.
 import { deepStrictEqual } from "node:assert/strict";
 import nodePath from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import type { PlatformError } from "effect";
@@ -28,18 +29,27 @@ const stepSchema = Schema.Struct({
   if: mutableOptional(Schema.Union([Schema.String, Schema.Boolean])),
   name: Schema.optional(Schema.String),
   run: mutableOptional(Schema.String),
+  "timeout-minutes": mutableOptional(Schema.Unknown),
   uses: Schema.optional(Schema.String),
   with: Schema.optional(dictionary),
+  "working-directory": Schema.optional(Schema.String),
 });
 const jobSchema = Schema.Struct({
   "continue-on-error": Schema.optional(Schema.Unknown),
   if: mutableOptional(Schema.Union([Schema.String, Schema.Boolean])),
+  name: Schema.optional(Schema.String),
   needs: mutableOptional(
     Schema.Union([Schema.String, Schema.Array(Schema.String)])
   ),
   outputs: Schema.optional(dictionary),
   permissions: Schema.optional(dictionary),
   steps: mutableOptional(Schema.mutable(Schema.Array(stepSchema))),
+  strategy: Schema.optional(
+    Schema.Struct({
+      "fail-fast": Schema.optional(Schema.Unknown),
+      matrix: Schema.optional(dictionary),
+    })
+  ),
   "timeout-minutes": Schema.optional(Schema.Unknown),
 });
 const jobsSchema = Schema.Record(Schema.String, jobSchema);
@@ -54,6 +64,7 @@ type WorkspaceSelector = (paths: readonly string[] | null) => {
   readonly knowledgePostgres: boolean;
   readonly photos: boolean;
   readonly photosRuntime: boolean;
+  readonly renovate: boolean;
   readonly shellFixtures: boolean;
   readonly typescriptFixtures: boolean;
   readonly workspaces: "all" | readonly string[];
@@ -132,18 +143,14 @@ const kustomizedDirs = Effect.fnUntraced(function* kustomizedDirs(
   return directories;
 });
 
-const required = new Map([
-  ["Lint (including Console)", "npm run lint"],
-  ["Format check", "oxfmt --check ."],
-  [
-    "Typecheck (including Console)",
-    "node scripts/ci/ci-workspaces.ts typecheck",
-  ],
-]);
+const installPinnedTools =
+  'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
+const addToolsToPath = 'echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"';
+const photosOutput = `\${{ steps.scope.outputs.photos }}`;
 
-const tsFixturesJob = "typescript-fixtures";
-const knowledgePostgresJob = "knowledge-postgres";
-const tsFixturesName = "TypeScript fixture tests";
+const tsFixturesLane = "typescript-fixtures";
+const tsFixtureRun = `node scripts/ci/lanes.ts ${tsFixturesLane}`;
+const affectedTsFixtures = "steps.scope.outputs.typescript_fixtures != 'false'";
 const sharedFixture = "apps/shared/tests/work-resource-guard.test.ts";
 const sharedFixtureRunner = "node_modules/.bin/vitest run --project shared";
 const migratedVitestFixtures = [[sharedFixtureRunner, sharedFixture]] as const;
@@ -172,7 +179,7 @@ const tsFixtureCommandProblems = (commands: readonly string[]) => {
     for (const fixture of fixtures) {
       if (!args.has(fixture)) {
         problems.push(
-          `${tsFixturesJob}: TypeScript fixtures must run ${fixture} with Vitest`
+          `${tsFixturesLane}: TypeScript fixtures must run ${fixture} with Vitest`
         );
       }
     }
@@ -181,7 +188,7 @@ const tsFixtureCommandProblems = (commands: readonly string[]) => {
   for (const suite of vitestFixtureSuites) {
     if (!words.has(suite)) {
       problems.push(
-        `${tsFixturesJob}: TypeScript fixtures must include ${suite}`
+        `${tsFixturesLane}: TypeScript fixtures must include ${suite}`
       );
     }
   }
@@ -192,27 +199,15 @@ const fixtureLaneCommands = (job: keyof typeof fixtureLanes) =>
   fixtureLanes[job].flatMap((lane) =>
     lane.commands.map((command) => command.join(" "))
   );
-const tsFixtureCommands = fixtureLaneCommands(tsFixturesJob);
+const tsFixtureCommands = fixtureLaneCommands(tsFixturesLane);
 const photosFixtureStep = "node scripts/ci/lanes.ts photos-fixtures";
-
-const tsFixtureProblems = (step: Step | undefined) => {
-  const problems = tsFixtureCommandProblems(tsFixtureCommands);
-  if (step?.run !== "node scripts/ci/lanes.ts typescript-fixtures") {
-    problems.push(`${tsFixturesName} must run the TypeScript fixture lanes`);
-  }
-  if (
-    step?.env?.CI_FIXTURE_SUITES !==
-    `\${{ needs.changes.outputs.fixture_suites }}`
-  ) {
-    problems.push(`${tsFixturesName} must run the suites selected by changes`);
-  }
-  if (step && Object.hasOwn(step, "continue-on-error")) {
-    problems.push(
-      `${tsFixturesJob}: TypeScript fixtures must not set continue-on-error`
-    );
-  }
-  return problems;
-};
+const rootTestsPassedEnv = 'CI_ROOT_TESTS_PASSED="$root_tests_passed"';
+const unitFixtureRun = (command: string) =>
+  `${rootTestsPassedEnv} ${command} || status=$?`;
+const photosFixtureScope = "steps.scope.outputs.photos != 'false'";
+const fixtureToolsScope = `${photosFixtureScope} || ${affectedTsFixtures}`;
+const shellFixtureStep = "node scripts/ci/lanes.ts shell-fixtures";
+const skillsBuild = "npm --prefix tools/skills run build";
 
 const fullSuiteScope = "steps.scope.outputs.workspaces == 'all'";
 const workspaceOutput = `\${{ steps.scope.outputs.workspaces }}`;
@@ -222,33 +217,26 @@ const setupNode = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
 const installBun = "./scripts/ci/install-bun.sh";
 const workspaceScope = "steps.scope.outputs.workspaces != '[]'";
 const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
-const installFor = (job: string) =>
-  job === "photos-runtime-smoke"
-    ? `${frozenInstall} --production --filter ./apps/photos`
-    : frozenInstall;
 const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
-const optionalScopes = {
-  "console-gallery": "console",
-  "console-perf": "console",
-  [knowledgePostgresJob]: "knowledge_postgres",
-  "photos-fixtures": "photos",
-  "photos-runtime-smoke": "photos_runtime",
-  "shell-fixtures": "shell_fixtures",
-  [tsFixturesJob]: "typescript_fixtures",
-  "unit-tests-shard-2": "unit_tests_shard_2",
-};
-const optionalJobs = Object.keys(optionalScopes);
-const coreJobs = ["check", "unit-tests", "validate"];
-const pinnedToolJobs = new Set([
-  "validate",
-  "photos-fixtures",
-  "shell-fixtures",
-  tsFixturesJob,
-]);
-const installPinnedTools =
-  'node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"';
+const renovateInstall =
+  'npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund';
+const renovateScope = "steps.scope.outputs.renovate == 'true'";
+const changesScopeFlags = ["console", "knowledge_postgres", "photos_runtime"];
+const changesScopeCondition = (flag: string) =>
+  `needs.changes.outputs.${flag} != 'false'`;
+const e2eJob = "e2e";
+const e2eCondition = changesScopeFlags.map(changesScopeCondition).join(" || ");
+const coreJobs = ["check", "tests"];
+const checkScopeRun = [
+  `${installPinnedTools} &`,
+  "tools_pid=$!",
+  "status=0",
+  "node scripts/ci/ci-workspaces.ts scope || status=$?",
+  'wait "$tools_pid" || status=$?',
+  addToolsToPath,
+  'exit "$status"',
+].join("\n");
 const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
-  [knowledgePostgresJob]: ["npm test -w apps/knowledge"],
   "photos-fixtures": [
     "npm test -w apps/photos",
     "node_modules/.bin/effect-tsgo tsc -p deploy/photos/tests --noEmit",
@@ -256,11 +244,12 @@ const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
     "node_modules/.bin/vitest run --root deploy/photos --exclude **/link-policy.test.ts",
   ],
   "shell-fixtures": [
-    "npm --prefix tools/skills run build",
+    skillsBuild,
     "npm --prefix tools/skills run typecheck",
     "npm --prefix tools/skills test",
+    "./scripts/run-shell-fixtures.sh",
   ],
-  [tsFixturesJob]: [
+  [tsFixturesLane]: [
     "npx effect-tsgo tsc -p deploy/work-t3code/src",
     "npx effect-tsgo tsc -p deploy/t3code-desktop/node-profiles",
     "npx vitest run --root deploy/work-t3code",
@@ -272,25 +261,64 @@ const fixtureCommands: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-const hasWorkspaceScope = (step: Step | undefined) =>
-  step?.if === workspaceScope && step.env?.CI_WORKSPACES === workspaceOutput;
+const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
+  const problems = [];
+  const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
+  const laneInvocation = `node scripts/ci/lanes.ts ${jobName}`;
+  if (
+    (jobName === tsFixturesLane ||
+      jobName === "shell-fixtures" ||
+      jobName === "photos-fixtures") &&
+    commands.some((line) => {
+      const command = line.trim();
+      return (
+        command === laneInvocation ||
+        command === `${laneInvocation} || status=$?` ||
+        command === unitFixtureRun(laneInvocation)
+      );
+    })
+  ) {
+    commands.push(...fixtureLaneCommands(jobName));
+  }
+  for (const command of fixtureCommands[jobName] ?? []) {
+    if (
+      !commands.some(
+        (line) =>
+          line.trim() === command || line.trim().startsWith(`${command} `)
+      )
+    ) {
+      problems.push(`${jobName} must run ${command}`);
+    }
+  }
+  return problems;
+};
 
-const installConditionMatches = (
-  job: string,
-  steps: readonly Step[],
-  index: number
-) => {
+const installConditionMatches = (steps: readonly Step[], index: number) => {
   const step = steps[index];
   const bun = steps
     .slice(0, Math.max(0, index))
     .find((candidate) => candidate.run === installBun);
   return (
-    step?.run === installFor(job) &&
+    step?.run === frozenInstall &&
     !Object.hasOwn(step, "continue-on-error") &&
     !Object.hasOwn(step, "if") &&
     bun !== undefined &&
     !Object.hasOwn(bun, "if") &&
     !Object.hasOwn(bun, "continue-on-error")
+  );
+};
+
+const installsPinnedTools = (step: Step, condition: string) => {
+  const lines = new Set(
+    String(step.run)
+      .split("\n")
+      .map((line) => line.trim())
+  );
+  return (
+    step.if === condition &&
+    !Object.hasOwn(step, "continue-on-error") &&
+    lines.has(installPinnedTools) &&
+    lines.has(addToolsToPath)
   );
 };
 
@@ -304,7 +332,7 @@ const verifyDependencies = (
   const problems = [];
   const checkIndex = steps.findIndex(matchesCheck);
   const installIndex = steps.findIndex((_, index) =>
-    installConditionMatches(job, steps, index)
+    installConditionMatches(steps, index)
   );
   const nodeIndex = steps.findIndex(
     (step) => step.uses === setupNode && !Object.hasOwn(step, "if")
@@ -323,173 +351,393 @@ const verifyDependencies = (
     problems.push(`${job} must set up Node before installing dependencies`);
   }
   if (
-    steps.filter((step) => installsDependencies.test(String(step.run)))
-      .length !== 1
+    steps.filter((step) =>
+      step.run
+        ?.split("\n")
+        .some(
+          (line) =>
+            installsDependencies.test(line) &&
+            !(job === "check" && line === renovateInstall)
+        )
+    ).length !== 1
   ) {
     problems.push(`${job} must use one dependency install for its checks`);
   }
-  if (
-    pinnedToolJobs.has(job) &&
-    installIndex !== -1 &&
-    !steps.slice(installIndex + 1, Math.max(0, checkIndex)).some((step) => {
-      const lines = new Set(
-        String(step.run)
-          .split("\n")
-          .map((line) => line.trim())
-      );
-      return (
-        !Object.hasOwn(step, "if") &&
-        lines.has(installPinnedTools) &&
-        lines.has('echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"')
-      );
-    })
-  ) {
-    problems.push(
-      `${job} must install pinned tools after bun install and before ${check}`
-    );
-  }
-  return { checkIndex, problems };
+  return { checkIndex, installIndex, problems };
 };
 
-const fixtureDependencyProblems = (
-  workflow: Workflow,
-  validate: readonly Step[]
-) => {
-  const fixtures = workflow.jobs?.["shell-fixtures"]?.steps ?? [];
-  const script = "run-shell-fixtures.sh";
-  const { problems } = verifyDependencies(
-    "shell-fixtures",
-    fixtures,
-    script,
-    (step) => step.run === "node scripts/ci/lanes.ts shell-fixtures"
+const scopedFixtureStep = (step: Step | undefined, condition: string) =>
+  step?.if === condition && !Object.hasOwn(step, "continue-on-error");
+
+const renovateValidator =
+  '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict';
+const renovateProblem =
+  "check must run scoped Renovate validation and dry run after setup";
+const cachesRenovateCli = (step: Step) =>
+  step.id === "renovate-cli-cache" &&
+  scopedFixtureStep(step, renovateScope) &&
+  step.uses?.startsWith("actions/cache@") &&
+  step.with?.path === `\${{ runner.temp }}/renovate-cli` &&
+  String(step.with?.key).includes(
+    `\${{ steps.setup-node.outputs.node-version }}-\${{ env.RENOVATE_VERSION }}-\${{ hashFiles('.github/renovate-cli/package-lock.json') }}`
+  );
+const installsRenovateCli = (step: Step) =>
+  scopedFixtureStep(
+    step,
+    `${renovateScope} && steps.renovate-cli-cache.outputs.cache-hit != 'true'`
+  ) && step.run?.split("\n").includes(renovateInstall);
+
+const renovateStepProblems = (steps: readonly Step[]) => {
+  const required = [
+    (step: Step) => step.uses === setupNode && step.id === "setup-node",
+    (step: Step) => step.id === "scope",
+    (step: Step) =>
+      step.name === "Read Renovate version" &&
+      scopedFixtureStep(step, renovateScope) &&
+      step.run?.includes(".github/renovate-cli/package.json"),
+    cachesRenovateCli,
+    installsRenovateCli,
+    (step: Step) =>
+      step.run === renovateValidator && scopedFixtureStep(step, renovateScope),
+    (step: Step) =>
+      step.name === "Dry run" &&
+      scopedFixtureStep(step, renovateScope) &&
+      step.run?.includes("--platform=local --dry-run=lookup"),
+  ];
+  const indexes = required.map((match) => steps.findIndex(match));
+  return indexes.every((index, i) => index > (indexes[i - 1] ?? -1))
+    ? []
+    : [renovateProblem];
+};
+
+const checkStepName = "Lint, format, typecheck, and verify";
+const checkRunProblem =
+  "check must run lint, format, typecheck, and validation in parallel and fail on any error";
+const checkScopeOrderProblem =
+  "check must install pinned tools after bun install and before verify.sh";
+const checkCacheProblem =
+  "check must restore scoped TypeScript build info before typecheck and save it afterward on main";
+const checkHistoryProblem = "check must fetch full history for verify.sh";
+const checkEnv = {
+  CI_SHELL_FIXTURES: `\${{ steps.scope.outputs.shell_fixtures }}`,
+  CI_WORKSPACES: workspaceOutput,
+  VERIFY_DEPLOYER: `\${{ steps.scope.outputs.deployer }}`,
+  VERIFY_HISTORY_SCAN: "true",
+  VERIFY_KUSTOMIZE: `\${{ steps.scope.outputs.verify_kustomize }}`,
+  VERIFY_PERSONAL_SKILLS: `\${{ steps.scope.outputs.verify_personal_skills }}`,
+  VERIFY_TS_SLOP: "false",
+};
+const checkRun = [
+  "run_typecheck() {",
+  `  if [[ "$CI_WORKSPACES" != '[]' ]]; then`,
+  "    # Restored outputs may be newer than this checkout; still compare input contents.",
+  "    find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} + &&",
+  "      node scripts/ci/ci-workspaces.ts typecheck",
+  "  fi",
+  "}",
+  "run_validation() {",
+  '  ./scripts/verify.sh || return "$?"',
+  '  if [[ "$CI_SHELL_FIXTURES" != false ]]; then',
+  `    ${skillsBuild} &&`,
+  `      ${shellFixtureStep}`,
+  "  fi",
+  "}",
+  "pids=()",
+  'npm run lint & pids+=("$!")',
+  'npx oxfmt --check . & pids+=("$!")',
+  'run_typecheck & pids+=("$!")',
+  'run_validation & pids+=("$!")',
+  "status=0",
+  `for pid in "\${pids[@]}"; do`,
+  '  wait "$pid" || status=$?',
+  "done",
+  'exit "$status"',
+].join("\n");
+
+const typecheckCacheProblems = (steps: readonly Step[], checkIndex: number) => {
+  const restore = steps.findIndex((step) => step.id === "tsbuildinfo");
+  const save = steps.findIndex(
+    (step) => step.name === "Save TypeScript build info"
+  );
+  const restores = steps[restore];
+  const saves = steps[save];
+  const saveScope = `github.ref == 'refs/heads/main' && ${workspaceScope} && steps.tsbuildinfo.outputs.cache-hit != 'true'`;
+  return restore !== -1 &&
+    restore < checkIndex &&
+    checkIndex < save &&
+    scopedFixtureStep(restores, workspaceScope) &&
+    scopedFixtureStep(saves, saveScope) &&
+    restores?.uses?.startsWith("actions/cache/restore@") &&
+    saves?.uses?.startsWith("actions/cache/save@") &&
+    typeof restores?.with?.path === "string" &&
+    restores.with.path === saves.with?.path &&
+    saves.with?.key === `\${{ steps.tsbuildinfo.outputs.cache-primary-key }}`
+    ? []
+    : [checkCacheProblem];
+};
+
+const checkProblems = (job: Job | undefined) => {
+  const steps = job?.steps ?? [];
+  const { checkIndex, installIndex, problems } = verifyDependencies(
+    "check",
+    steps,
+    "verify.sh",
+    (step) => step.name === checkStepName
+  );
+  const check = steps[checkIndex];
+  if (check === undefined) {
+    problems.push(`missing required step: ${checkStepName}`);
+  } else if (
+    check.run?.trim() !== checkRun ||
+    Object.hasOwn(check, "if") ||
+    Object.hasOwn(check, "continue-on-error") ||
+    Object.hasOwn(job ?? {}, "continue-on-error")
+  ) {
+    problems.push(checkRunProblem);
+  }
+  for (const [name, value] of Object.entries(checkEnv)) {
+    if (check?.env?.[name] !== value) {
+      problems.push(`check must pass ${name} to the combined checks`);
+    }
+  }
+  const scope = steps.findIndex((step) => step.id === "scope");
+  if (scope <= installIndex || scope >= checkIndex) {
+    problems.push(checkScopeOrderProblem);
+  }
+  return [
+    ...problems,
+    ...typecheckCacheProblems(steps, checkIndex),
+    ...fixtureCommandProblems("shell-fixtures", steps),
+  ];
+};
+
+const postgresStartName =
+  "Start Postgres with pgvector and pg_textsearch in the background";
+const photosPrefetchName = "Prefetch pinned Photos images";
+const postgresScope = changesScopeCondition("knowledge_postgres");
+const photosRuntimeScope = changesScopeCondition("photos_runtime");
+const consoleScope = changesScopeCondition("console");
+const consoleSetupName = "Install Chromium and build Console web assets";
+const galleryName = "Console Gallery keyboard and axe";
+const galleryRun =
+  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts";
+const postgresReadyName = "Wait for Postgres readiness";
+const knowledgePostgresName = "Run Knowledge suites against Postgres";
+const knowledgePostgresRun = "npm run test:pg -w apps/knowledge";
+const photosRuntimeName = "Exercise Photos sharing in disposable containers";
+const e2eRuntimeSteps = [
+  [postgresReadyName, "node scripts/ci/knowledge-pg.ts", postgresScope],
+  [knowledgePostgresName, knowledgePostgresRun, postgresScope],
+  [
+    photosRuntimeName,
+    "node deploy/photos/tests/runtime.ts",
+    photosRuntimeScope,
+  ],
+] as const;
+const consolePerfName = "Console budgets and production smoke";
+const trainingBrowserRun =
+  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts";
+const trainingOutcome = "aggregate outcomes show a matched window";
+const e2eTrainingSteps = [
+  {
+    name: "Prepare disposable Training databases",
+    run: [
+      "for ((attempt = 0; attempt < 120; attempt += 1)); do",
+      '  if [[ -s "$RUNNER_TEMP/console-training-pg.status" ]]; then',
+      "    break",
+      "  fi",
+      "  sleep 1",
+      "done",
+      'cat "$RUNNER_TEMP/console-training-pg.log"',
+      'test "$(cat "$RUNNER_TEMP/console-training-pg.status")" = 0',
+      "bash apps/console/tests/support/training-postgres.sh prepare",
+    ].join("\n"),
+  },
+  {
+    env: {
+      CONSOLE_TRAINING_TEST_DATABASE_URL:
+        "postgresql://postgres@127.0.0.1:55432/training_integration",
+    },
+    name: "Training production integration",
+    run: "npm --prefix apps/console test -- tests/training-live.test.ts",
+  },
+  {
+    env: { CONSOLE_TRAINING_ENABLED: "false" },
+    name: "Training browser fixtures",
+    run: `${trainingBrowserRun} --grep-invert '${trainingOutcome}'`,
+  },
+  {
+    env: {
+      CONSOLE_TRAINING_DATABASE_URL:
+        "postgresql://postgres@127.0.0.1:55432/training_browser",
+      CONSOLE_TRAINING_ENABLED: "true",
+    },
+    name: "Training browser against seeded Postgres",
+    run: [
+      "node apps/console/tests/support/seed-training.ts",
+      `${trainingBrowserRun} --grep '${trainingOutcome}' --output "$RUNNER_TEMP/console-training-results"`,
+    ].join("\n"),
+  },
+  {
+    action: /^actions\/upload-artifact@[0-9a-f]{40}$/u,
+    name: "Upload synthetic Training screenshots",
+    with: {
+      "if-no-files-found": "error",
+      name: "console-training-screenshots",
+      path: `\${{ runner.temp }}/console-training-results/**/training-*.png`,
+    },
+  },
+] as const;
+const chromiumInstall = "npx playwright install --only-shell chromium";
+const consoleSetupRun = [
+  `${chromiumInstall} &`,
+  "chromium_pid=$!",
+  "(cd apps/console && npx vite build) &",
+  "build_pid=$!",
+  "status=0",
+  'wait "$chromium_pid" || status=$?',
+  'wait "$build_pid" || status=$?',
+  'exit "$status"',
+].join("\n");
+const requiredE2eStep = (
+  step: Step | undefined,
+  command: string,
+  scope: string,
+  directory?: string
+) =>
+  step?.run?.trim() === command &&
+  step["working-directory"] === directory &&
+  step.if === scope &&
+  !Object.hasOwn(step, "continue-on-error");
+
+const e2ePrefetchProblems = (steps: readonly Step[]) => {
+  const node = steps.findIndex((step) => step.uses === setupNode);
+  return (
+    [
+      [
+        postgresStartName,
+        postgresScope,
+        [
+          "docker build -t knowledge-pg",
+          "docker run -d --name knowledge-pg",
+          "knowledge-pg.status",
+          "2>&1 &",
+        ],
+      ],
+      [
+        photosPrefetchName,
+        photosRuntimeScope,
+        ["docker pull -q", "PHOTOS_PREFETCH_DIR", "<<'PREFETCH' &"],
+      ],
+    ] as const
+  ).flatMap(([name, scope, markers]) => {
+    const index = steps.findIndex((step) => step.name === name);
+    const step = steps[index];
+    return index > 0 &&
+      index < node &&
+      step?.if === scope &&
+      markers.every((marker) => step.run?.includes(marker))
+      ? []
+      : [`e2e must run scoped ${name} in the background before Node setup`];
+  });
+};
+
+const e2eTrainingProblems = (steps: readonly Step[]): readonly string[] =>
+  e2eTrainingSteps.flatMap((training, index) => {
+    const step = steps[index];
+    const { uses, run, ...actual } = step ?? {};
+    const { action, ...expected } = { action: undefined, ...training };
+    const actionMatches = action ? action.test(uses ?? "") : uses === undefined;
+    return actionMatches &&
+      isDeepStrictEqual(
+        run === undefined ? actual : { ...actual, run: run.trim() },
+        { ...expected, if: consoleScope }
+      )
+      ? []
+      : [
+          `${expected.name} must run in order after Console perf with its Training configuration`,
+        ];
+  });
+
+const e2eRuntimeProblems = (steps: readonly Step[], perf: number) => {
+  const afterPerf = steps.slice(perf + 1);
+  const runtime = afterPerf.slice(e2eTrainingSteps.length);
+  const problems = e2eRuntimeSteps.flatMap(([name, command, scope], index) => {
+    const step = runtime[index];
+    return step?.name === name && requiredE2eStep(step, command, scope)
+      ? []
+      : [`${name} must run in order after Console perf with its suite scope`];
+  });
+  if (
+    runtime[1]?.env?.DATABASE_URL !==
+    "postgresql://postgres:knowledge@localhost:5432/knowledge"
+  ) {
+    problems.push(`${knowledgePostgresName} must use the live Postgres URL`);
+  }
+  if (
+    runtime.length !== e2eRuntimeSteps.length ||
+    runtime[2]?.["timeout-minutes"] !== 12
+  ) {
+    problems.push(`${photosRuntimeName} must end e2e with a 12-minute timeout`);
+  }
+  return [...e2eTrainingProblems(afterPerf), ...problems];
+};
+
+const e2eSuiteProblems = (workflow: Workflow) => {
+  const browserSteps = workflow.jobs?.[e2eJob]?.steps ?? [];
+  const check = workflow.jobs?.check?.steps ?? [];
+  const { checkIndex, problems } = verifyDependencies(
+    e2eJob,
+    browserSteps,
+    consoleSetupName,
+    (step) => step.name === consoleSetupName
+  );
+  const setup = browserSteps[checkIndex];
+  if (
+    !requiredE2eStep(setup, consoleSetupRun, consoleScope) ||
+    browserSteps.filter((step) => step.run?.includes(chromiumInstall))
+      .length !== 1
+  ) {
+    problems.push(
+      "e2e must install headless Chromium once and wait for it and the web build"
+    );
+  }
+  const afterSetup = browserSteps.slice(checkIndex + 1);
+  const galleryIndex = afterSetup.findIndex(
+    (step) => step.name === galleryName
+  );
+  const gallery = afterSetup[galleryIndex];
+  if (
+    !requiredE2eStep(gallery, galleryRun, consoleScope) ||
+    gallery?.env?.CONSOLE_WEB_BUILT !== "1" ||
+    check.some((step) => step.name === galleryName)
+  ) {
+    problems.push(
+      `${galleryName} must run after scoped Chromium installation and reuse the web build in e2e, not check`
+    );
+  }
+  const perfIndex = afterSetup.findIndex(
+    (step) => step.name === consolePerfName
   );
   if (
-    !fixtureLaneCommands("shell-fixtures").includes(`./scripts/${script}`) ||
-    validate.some((step) => String(step.run).includes(`./scripts/${script}`))
+    perfIndex !== galleryIndex + 1 ||
+    !requiredE2eStep(
+      afterSetup[perfIndex],
+      "npm run perf",
+      consoleScope,
+      "apps/console"
+    ) ||
+    check.some((step) => step.name === consolePerfName)
   ) {
-    problems.push("Shell fixture tests must run outside validate");
-  }
-  const tsFixtures = workflow.jobs?.[tsFixturesJob]?.steps ?? [];
-  const tsValidation = verifyDependencies(
-    tsFixturesJob,
-    tsFixtures,
-    tsFixturesName,
-    (step) => step.name === tsFixturesName
-  );
-  for (const [name, command] of [
-    ["photos-fixtures", photosFixtureStep],
-    ["photos-runtime-smoke", "node deploy/photos/tests/runtime.ts"],
-  ] as const) {
     problems.push(
-      ...verifyDependencies(
-        name,
-        workflow.jobs?.[name]?.steps ?? [],
-        command,
-        (step) => step.run === command
-      ).problems
+      "Console production gate must run immediately after Gallery in e2e, not check"
     );
   }
   return [
     ...problems,
-    ...tsValidation.problems,
-    ...tsFixtureProblems(tsFixtures[tsValidation.checkIndex]),
+    ...e2ePrefetchProblems(browserSteps),
+    ...e2eRuntimeProblems(afterSetup, perfIndex),
   ];
-};
-
-const slopSkipProblems = (workflow: Workflow, verify: Step | undefined) => {
-  const lint = workflow.jobs?.check?.steps?.find(
-    (step) => step.name === "Lint (including Console)"
-  );
-  return verify?.env?.VERIFY_TS_SLOP === "false" &&
-    (lint?.run !== "npm run lint" ||
-      Object.hasOwn(lint, "if") ||
-      Object.hasOwn(lint, "continue-on-error"))
-    ? ["validate may skip anti-slop only while check lints always"]
-    : [];
-};
-
-const validateProblems = (workflow: Workflow) => {
-  const job = workflow.jobs?.validate;
-  const steps = job?.steps ?? [];
-  const { checkIndex, problems } = verifyDependencies(
-    "validate",
-    steps,
-    "verify.sh"
-  );
-  const verify = steps[checkIndex];
-  if (verify?.env?.VERIFY_DEPLOYER !== `\${{ steps.scope.outputs.deployer }}`) {
-    problems.push("validate must pass the deployer scope to verify.sh");
-  }
-  if (verify?.env?.VERIFY_HISTORY_SCAN !== "true") {
-    problems.push("validate must run the git history secret scan in verify.sh");
-  }
-  problems.push(...slopSkipProblems(workflow, verify));
-  if (
-    job?.["continue-on-error"] ||
-    steps.some((step) => Object.hasOwn(step, "if") || step["continue-on-error"])
-  ) {
-    problems.push("validate must run all checks without conditions");
-  }
-  return [...problems, ...fixtureDependencyProblems(workflow, steps)];
-};
-
-const browserGatePresent = (
-  steps: readonly Step[],
-  install: string,
-  name: string,
-  command: string,
-  condition?: string
-) => {
-  const browserIndex = steps.findIndex(
-    (step) => step.run === install && step.if === condition
-  );
-  return (
-    browserIndex !== -1 &&
-    steps
-      .slice(browserIndex + 1)
-      .some(
-        (step) =>
-          step.name === name &&
-          step.if === condition &&
-          String(step.run).includes(command)
-      )
-  );
-};
-
-const galleryGateProblems = (workflow: Workflow) => {
-  const problems = [];
-  const galleryName = "Console Gallery keyboard and axe";
-  const perfName = "Console production build, budgets, and production smoke";
-  const gallery = workflow.jobs?.["console-gallery"]?.steps ?? [];
-  const perf = workflow.jobs?.["console-perf"]?.steps ?? [];
-  const check = workflow.jobs?.check?.steps ?? [];
-  if (
-    !browserGatePresent(
-      gallery,
-      "npx playwright install --only-shell chromium",
-      galleryName,
-      "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts"
-    ) ||
-    check.some((step) => step.name === galleryName)
-  ) {
-    problems.push(
-      `${galleryName} must run after scoped Chromium installation in console-gallery, not check`
-    );
-  }
-  if (
-    !browserGatePresent(
-      perf,
-      "npx playwright install --only-shell chromium",
-      perfName,
-      "vite build && npm run perf"
-    ) ||
-    check.some((step) => step.name === perfName)
-  ) {
-    problems.push(
-      "Console production gate must run after scoped Chromium installation in console-perf, not check"
-    );
-  }
-  return problems;
 };
 
 const kindJobs = [
@@ -502,6 +750,15 @@ const kindJobs = [
 
 const dependencyList = (needs: Job["needs"]): readonly string[] =>
   typeof needs === "string" ? [needs] : (needs ?? []);
+
+const renovateProblems = ({ jobs = {} }: Workflow) => [
+  ...renovateStepProblems(jobs.check?.steps ?? []),
+  ...(jobs.renovate ||
+  Object.hasOwn(jobs.changes?.outputs ?? {}, "renovate") ||
+  dependencyList(jobs.ci?.needs).includes("renovate")
+    ? ["Renovate must not be a standalone CI job"]
+    : []),
+];
 
 const checkoutStep = (job: Job | undefined) =>
   job?.steps?.find((step) => String(step.uses).startsWith("actions/checkout@"));
@@ -550,48 +807,122 @@ const kindSeparationProblems = ({ jobs = {} }: Workflow) =>
     .filter((job) => jobs[job] || dependencyList(jobs.ci?.needs).includes(job))
     .map((job) => `${job} must stay outside the required ci workflow`);
 
-const unitGateProblems = (workflow: Workflow) => {
-  const problems = [];
-  const testCommand = "node scripts/ci/ci-workspaces.ts test";
-  const unitStep = workflow.jobs?.["unit-tests"]?.steps?.find(
-    (step) => step.name === "Unit tests (including Console)"
+const unitTestCommand = "node scripts/ci/ci-workspaces.ts test";
+const knowledgeEvalCommands = [
+  "npm run eval -w apps/knowledge -- --json --subset",
+  "npm run eval:style -w apps/knowledge",
+];
+const unitStepName = "Unit tests (including Console)";
+const unitStepProblem = `${unitStepName} must run scoped tests and fixtures, always run Knowledge evals, and fail on error`;
+const unitToolsProblem =
+  "tests must install pinned tools before Photos and TypeScript fixtures";
+const classifierDependenciesProblem =
+  "tests must install classifier proxy dependencies before full and classifier-scoped runs";
+const classifierWorkspaceScope = `contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')`;
+const classifierScope = `${fullSuiteScope} || ${classifierWorkspaceScope}`;
+const classifierInstallRun = [
+  'python3 -m venv "$RUNNER_TEMP/classifier-test"',
+  '"$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt',
+  'echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"',
+].join("\n");
+const installsClassifierDependencies = (step: Step) =>
+  scopedFixtureStep(step, classifierScope) &&
+  step.run?.trim() === classifierInstallRun;
+const rootTestSuccessCondition =
+  'if [[ "$CI_WORKSPACES" == all && "$status" == 0 ]]; then';
+const scopedUnitRun = [
+  "pids=()",
+  ...knowledgeEvalCommands.map((command) => `${command} & pids+=("$!")`),
+  "status=0",
+  `${unitTestCommand} || status=$?`,
+  "root_tests_passed=0",
+  rootTestSuccessCondition,
+  "  root_tests_passed=1",
+  "fi",
+  "# Workspace tests and Photos fixtures can build into the same directory.",
+  'if [[ "$CI_PHOTOS" != false ]]; then',
+  `  ${unitFixtureRun(photosFixtureStep)}`,
+  "fi",
+  'if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
+  `  ${unitFixtureRun(tsFixtureRun)}`,
+  "fi",
+  `for pid in "\${pids[@]}"; do`,
+  '  wait "$pid" || status=$?',
+  "done",
+  'exit "$status"',
+].join("\n");
+const scopedUnitEnvironment = {
+  CI_FIXTURE_SUITES: `\${{ steps.scope.outputs.fixture_suites }}`,
+  CI_PHOTOS: photosOutput,
+  CI_TYPESCRIPT_FIXTURES: `\${{ steps.scope.outputs.typescript_fixtures }}`,
+  CI_WORKSPACES: workspaceOutput,
+};
+const scopedUnitStepMatches = (step: Step | undefined) =>
+  step?.run?.trim() === scopedUnitRun &&
+  !Object.hasOwn(step, "if") &&
+  !Object.hasOwn(step, "continue-on-error") &&
+  Object.entries(scopedUnitEnvironment).every(
+    ([name, value]) => step.env?.[name] === value
+  );
+
+const scopedUnitProblems = (unitJob: Job | undefined) => {
+  const steps = unitJob?.steps ?? [];
+  const {
+    checkIndex: unitIndex,
+    installIndex,
+    problems,
+  } = verifyDependencies(
+    "tests",
+    steps,
+    unitStepName,
+    (step) => step.name === unitStepName
   );
   if (
-    unitStep?.run !== testCommand ||
-    !hasWorkspaceScope(unitStep) ||
-    unitStep.env?.CI_VITEST_SHARD !== `\${{ ${fullSuiteScope} && '1/2' || '' }}`
+    !scopedUnitStepMatches(steps[unitIndex]) ||
+    Object.hasOwn(unitJob ?? {}, "continue-on-error")
   ) {
-    problems.push("missing required step: Unit tests (including Console)");
+    problems.push(unitStepProblem);
   }
-  const shardStep = workflow.jobs?.["unit-tests-shard-2"]?.steps?.find(
-    (step) => step.name === "Unit tests (Vitest shard 2/2)"
-  );
+  const scopeIndex = steps.findIndex((step) => step.id === "scope");
+  const scopedSetup =
+    scopeIndex === -1
+      ? []
+      : steps.slice(
+          Math.max(installIndex, scopeIndex) + 1,
+          Math.max(0, unitIndex)
+        );
   if (
-    shardStep?.run !== testCommand ||
-    Object.hasOwn(shardStep, "if") ||
-    shardStep.env?.CI_WORKSPACES !== "all" ||
-    shardStep.env?.CI_VITEST_SHARD !== "2/2"
+    !scopedSetup.some((step) => installsPinnedTools(step, fixtureToolsScope))
   ) {
-    problems.push(
-      "missing required full-suite step: Unit tests (Vitest shard 2/2)"
-    );
+    problems.push(unitToolsProblem);
   }
-  return problems;
+  if (!scopedSetup.some(installsClassifierDependencies)) {
+    problems.push(classifierDependenciesProblem);
+  }
+  return [
+    ...problems,
+    ...tsFixtureCommandProblems(tsFixtureCommands),
+    ...fixtureCommandProblems(tsFixturesLane, steps),
+    ...fixtureCommandProblems("photos-fixtures", steps),
+  ];
 };
 
-const stageCondition =
-  "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
-const stageSettled =
-  "(needs.stage.result == 'success' || needs.stage.result == 'failure')";
+const imagesSelected = "needs.changes.outputs.images != '[]'";
+const mainOnly =
+  "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
+const buildOnly =
+  "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'";
+const imageSettled =
+  "(needs.image.result == 'success' || needs.image.result == 'failure')";
 
 const successClause = (name: string) => `needs.${name}.result == 'success'`;
 const resultClause = (name: string) =>
-  Object.hasOwn(optionalScopes, name)
+  name === e2eJob
     ? `(${successClause(name)} || needs.${name}.result == 'skipped')`
     : successClause(name);
 const resultTest = (name: string) => {
   const test = `test "\${{ needs.${name}.result }}"`;
-  return Object.hasOwn(optionalScopes, name)
+  return name === e2eJob
     ? `${test} = success || ${test} = skipped`
     : `${test} = success`;
 };
@@ -601,7 +932,15 @@ const aggregateStep = (jobs: Jobs) =>
   );
 const aggregateGuard = `test "\${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false`;
 const strictlyRequiredJobs = ["changes", ...coreJobs];
-const requiredJobs = [...strictlyRequiredJobs, ...optionalJobs];
+const requiredJobs = [...strictlyRequiredJobs, e2eJob];
+const ciJobs = [...requiredJobs, "image", "publish", "ci"];
+const ciJobListProblems = (jobs: Jobs) =>
+  Object.keys(jobs).length === ciJobs.length &&
+  ciJobs.every((name) => Object.hasOwn(jobs, name))
+    ? []
+    : [
+        "ci.yaml must have exactly changes, check, tests, e2e, image, publish, and ci",
+      ];
 const independentJobProblems = (jobs: Jobs) => {
   const problems = [];
   for (const name of strictlyRequiredJobs) {
@@ -612,19 +951,14 @@ const independentJobProblems = (jobs: Jobs) => {
   }
   return problems;
 };
-const imageGateMatches = (name: string, clauses: readonly string[]) => {
-  const imageClauses =
-    name === "publish"
-      ? [...stageCondition.split(" && "), stageSettled]
-      : [
-          "needs.changes.outputs.images != '[]'",
-          "(github.event_name == 'pull_request' || github.ref != 'refs/heads/main')",
-        ];
+const publishGateMatches = (clauses: readonly string[]) => {
   const expectedClauses = [
     "always()",
     "!cancelled()",
     ...requiredJobs.map(resultClause),
-    ...imageClauses,
+    imagesSelected,
+    imageSettled,
+    ...mainOnly.split(" && "),
   ];
   return (
     clauses.length === expectedClauses.length &&
@@ -636,24 +970,28 @@ const aggregateProblems = (
   aggregate: Step | undefined,
   aggregateTests: readonly string[]
 ) =>
-  jobs.ci?.if !== "always()" ||
+  jobs.ci?.if !== "always() && github.event_name == 'pull_request'" ||
   !aggregateTests.includes(aggregateGuard) ||
   Object.hasOwn(aggregate ?? {}, "if") ||
   Object.hasOwn(aggregate ?? {}, "continue-on-error") ||
   Object.hasOwn(jobs.ci ?? {}, "continue-on-error")
-    ? ["ci must always reject failed or cancelled dependencies"]
+    ? ["ci must run only for PRs and reject failed or cancelled dependencies"]
     : [];
 
 const gateProblems = ({ jobs = {} }: Workflow) => {
   const aggregate = aggregateStep(jobs);
   const aggregateTests = String(aggregate?.run).trim().split(/\n\s*/u);
   const problems = [
+    ...ciJobListProblems(jobs),
     ...independentJobProblems(jobs),
     ...aggregateProblems(jobs, aggregate, aggregateTests),
   ];
-  for (const downstream of ["ci", "build", "publish"]) {
+  for (const downstream of ["ci", "publish"]) {
     const gate = jobs[downstream];
     const clauses = String(gate?.if).split(/\s+&&\s+/u);
+    if (!dependencyList(gate?.needs).includes("image")) {
+      problems.push(`${downstream} must depend on image`);
+    }
     for (const name of requiredJobs) {
       if (!dependencyList(gate?.needs).includes(name)) {
         problems.push(`${downstream} must depend on ${name}`);
@@ -663,15 +1001,13 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
           ? aggregateTests.includes(resultTest(name))
           : clauses.includes(resultClause(name));
       if (!requiresResult) {
-        const skip = Object.hasOwn(optionalScopes, name)
-          ? " or be skipped"
-          : "";
+        const skip = name === e2eJob ? " or be skipped" : "";
         problems.push(`${downstream} must require ${name} to succeed${skip}`);
       }
     }
-    if (downstream !== "ci" && !imageGateMatches(downstream, clauses)) {
+    if (downstream === "publish" && !publishGateMatches(clauses)) {
       problems.push(
-        `${downstream} must explicitly gate image work on scope and dependency results`
+        "publish must wait for image and explicitly gate release on scope and check results"
       );
     }
   }
@@ -706,6 +1042,7 @@ const publishReleaseProblems = (publish: Job | undefined) => {
   );
   const [release] = steps;
   if (
+    publish?.permissions?.["id-token"] !== "write" ||
     steps.length !== 1 ||
     release?.run !== publishCommand ||
     Object.hasOwn(release, "if") ||
@@ -713,55 +1050,170 @@ const publishReleaseProblems = (publish: Job | undefined) => {
     release.env?.IMAGES_JSON !== `\${{ needs.changes.outputs.images }}` ||
     release.env?.GH_TOKEN !== `\${{ github.token }}`
   ) {
-    return ["publish must run the staged image release script"];
+    return [
+      "publish must run the staged image release script with the signing identity",
+    ];
   }
   return [];
 };
 
-// `stage` pushes while the checks are still running, so it must leave nothing
-// deployable: no tag, and no way to sign or attest.
-const stagedImageProblems = ({ jobs = {} }: Workflow) => {
+const actionSteps = (steps: readonly Step[], action: string) =>
+  steps.filter((step) => step.uses?.startsWith(`${action}@`));
+
+const imageJobProblems = (image: Job | undefined) => {
+  const matrix = image?.strategy?.matrix;
+  return Array.isArray(image?.needs) &&
+    String(image.needs) === "changes" &&
+    image.if === imagesSelected &&
+    image.name === `image \${{ matrix.image.name }}` &&
+    image.strategy?.["fail-fast"] === false &&
+    matrix?.image === `\${{ fromJSON(needs.changes.outputs.images) }}` &&
+    image.permissions?.contents === "read" &&
+    image.permissions.packages === "write" &&
+    !Object.hasOwn(image, "continue-on-error")
+    ? []
+    : ["image must run the scoped matrix alongside the checks, after changes"];
+};
+
+const imageCacheRef = `type=registry,ref=\${{ env.IMAGE }}:buildcache`;
+const imageDockerfile = `\${{ matrix.image.dir }}/Dockerfile`;
+const digestOutput = `type=image,name=\${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,compression=gzip,compression-level=1`;
+
+const imageBuildProblems = (steps: readonly Step[]) => {
+  const builds = actionSteps(steps, "docker/build-push-action");
+  const dry = builds.find((step) => step.if === buildOnly);
+  const push = builds.find((step) => step.id === "push");
   const problems = [];
-  const stage = jobs.stage ?? {};
-  if (String(stage.needs) !== "changes" || stage.if !== stageCondition) {
-    problems.push("stage must run on main alongside the checks, after changes");
-  }
-  const pushes = (stage.steps ?? []).filter((step) =>
-    String(step.uses).startsWith("docker/build-push-action@")
-  );
   if (
-    pushes.length === 0 ||
-    pushes.some(
-      (step) =>
-        !String(step.with?.outputs)
-          .split(",")
-          .includes("push-by-digest=true") ||
-        Object.hasOwn(step.with ?? {}, "tags") ||
-        Object.hasOwn(step.with ?? {}, "push")
-    )
+    builds.length !== 2 ||
+    dry?.with?.context !== "." ||
+    dry.with.file !== imageDockerfile ||
+    dry.with["cache-from"] !== imageCacheRef ||
+    Object.keys(dry.with).length !== 3 ||
+    Object.hasOwn(dry, "continue-on-error")
   ) {
-    problems.push("stage must push by digest without a tag");
+    problems.push(
+      "image must build without push or cache export on PR and non-main runs"
+    );
   }
-  problems.push(...releaseOutsidePublishProblems(jobs));
   if (
-    !dependencyList(jobs.publish?.needs).includes("stage") ||
-    !String(jobs.publish?.if).includes(stageSettled)
+    push?.if !== mainOnly ||
+    push.with?.context !== "." ||
+    String(push.with.outputs).trim() !== digestOutput ||
+    Object.hasOwn(push.with, "tags") ||
+    Object.hasOwn(push.with, "push") ||
+    push.with.file !== imageDockerfile ||
+    push.with["cache-from"] !== imageCacheRef ||
+    !String(push.with["cache-to"]).startsWith(`${imageCacheRef},`) ||
+    Object.hasOwn(push, "continue-on-error")
   ) {
-    problems.push("publish must wait for stage");
-  }
-  problems.push(...publishReleaseProblems(jobs.publish));
-  if (!dependencyList(jobs.ci?.needs).includes("stage")) {
-    problems.push("ci must depend on stage");
+    problems.push(
+      "image must push by digest without a tag and export build cache only on main"
+    );
   }
   return problems;
 };
 
+const imageMainStep = (step: Step | undefined) =>
+  step?.if === mainOnly && !Object.hasOwn(step, "continue-on-error");
+
+const imageRegistryProblems = (steps: readonly Step[]) => {
+  const [login, ...otherLogins] = actionSteps(steps, "docker/login-action");
+  const [metadata, ...otherMetadata] = actionSteps(
+    steps,
+    "docker/metadata-action"
+  );
+  const push = steps.findIndex((step) => step.id === "push");
+  return imageMainStep(login) &&
+    imageMainStep(metadata) &&
+    otherLogins.length === 0 &&
+    otherMetadata.length === 0 &&
+    login?.with?.registry === "ghcr.io" &&
+    metadata?.id === "meta" &&
+    steps.indexOf(login) < push &&
+    steps.indexOf(metadata) < push
+    ? []
+    : [
+        "image must log in and generate metadata before the digest push, only on main",
+      ];
+};
+
+const imageArtifactProblems = (steps: readonly Step[]) => {
+  const record = steps.findIndex((step) => step.id === "record");
+  const push = steps.findIndex((step) => step.id === "push");
+  const [upload, ...otherUploads] = actionSteps(
+    steps,
+    "actions/upload-artifact"
+  );
+  return push !== -1 &&
+    record > push &&
+    imageMainStep(steps[record]) &&
+    steps[record]?.env?.DIGEST === `\${{ steps.push.outputs.digest }}` &&
+    imageMainStep(upload) &&
+    upload?.with?.name === `\${{ steps.record.outputs.artifact }}` &&
+    upload.with.path === `\${{ runner.temp }}/digest` &&
+    upload.with["if-no-files-found"] === "error" &&
+    steps.indexOf(upload) > record &&
+    otherUploads.length === 0
+    ? []
+    : [
+        "image must record and upload a digest artifact after the digest push, only on main",
+      ];
+};
+
+const imageProblems = ({ jobs = {} }: Workflow) => {
+  const steps = jobs.image?.steps ?? [];
+  return [
+    ...imageJobProblems(jobs.image),
+    ...imageBuildProblems(steps),
+    ...imageRegistryProblems(steps),
+    ...imageArtifactProblems(steps),
+    ...releaseOutsidePublishProblems(jobs),
+    ...publishReleaseProblems(jobs.publish),
+  ];
+};
+
+const mainHistoryCondition = "github.ref == 'refs/heads/main'";
+const mainHistoryFetch = 'git fetch --no-tags --unshallow origin "$GITHUB_SHA"';
+const historyProblems = {
+  changes: "changes must fetch history for the scope comparison",
+  check: checkHistoryProblem,
+  tests: "tests must fetch history for the main scope comparison",
+} as const;
+
+const historyCheckoutMatches = (
+  job: Job | undefined,
+  jobName: keyof typeof historyProblems
+) => {
+  const [checkout, fetch] = job?.steps ?? [];
+  const mainDepth = `${mainHistoryCondition} && 1 || 0`;
+  const depth =
+    jobName === "tests"
+      ? `\${{ github.event_name == 'pull_request' && 2 || (${mainDepth}) }}`
+      : `\${{ ${mainDepth} }}`;
+  return (
+    checkout !== undefined &&
+    checkout === checkoutStep(job) &&
+    checkout.with?.["fetch-depth"] === depth &&
+    checkout.with?.["persist-credentials"] === false &&
+    checkout.with?.ref === undefined &&
+    checkout.if === undefined &&
+    checkout["continue-on-error"] === undefined &&
+    fetch?.if === mainHistoryCondition &&
+    fetch.run === mainHistoryFetch &&
+    fetch["continue-on-error"] === undefined
+  );
+};
+
 const scopeSelectionProblems = (workflow: Workflow) => {
   const problems = [];
-  for (const jobName of ["changes", ...coreJobs]) {
+  for (const jobName of ["changes", "check", "tests"] as const) {
     const job = workflow.jobs?.[jobName];
     if (job?.permissions?.actions !== "read") {
       problems.push(`${jobName} must request actions: read for main scoping`);
+    }
+    if (!historyCheckoutMatches(job, jobName)) {
+      problems.push(historyProblems[jobName]);
     }
     const steps = job?.steps ?? [];
     // `changes` delays every later job, so it runs on Bun without Node setup.
@@ -775,8 +1227,12 @@ const scopeSelectionProblems = (workflow: Workflow) => {
     );
     problems.push(...selection.problems);
     const scopeStep = steps[selection.checkIndex];
+    const scopeRun =
+      jobName === "check"
+        ? checkScopeRun
+        : `${runtime} scripts/ci/ci-workspaces.ts scope`;
     if (
-      scopeStep?.run !== `${runtime} scripts/ci/ci-workspaces.ts scope` ||
+      scopeStep?.run?.trim() !== scopeRun ||
       Object.hasOwn(scopeStep, "if") ||
       scopeStep["continue-on-error"] ||
       scopeStep.env?.GH_TOKEN !== `\${{ github.token }}` ||
@@ -805,6 +1261,22 @@ const scopeInputsFor = (workspaces: readonly string[]) => [
   "packages/github/vitest.config.ts",
   ...workspaces.map((directory) => `${directory}/package.json`),
 ];
+const changesOutputProblems = (outputs: Job["outputs"]) => {
+  const problems = changesScopeFlags.flatMap((flag) =>
+    outputs?.[flag] === `\${{ steps.scope.outputs.${flag} }}`
+      ? []
+      : [`changes must export the ${flag} scope output`]
+  );
+  if (
+    outputs?.images !== `\${{ steps.diff.outputs.images }}` ||
+    Object.keys(outputs).length !== changesScopeFlags.length + 1
+  ) {
+    problems.push(
+      "changes must export only images and the three e2e scope outputs"
+    );
+  }
+  return problems;
+};
 const changesScopeProblems = (
   changes: Job | undefined,
   scopeInputs: readonly string[]
@@ -820,9 +1292,6 @@ const changesScopeProblems = (
       problems.push(`changes sparse checkout must include ${path}`);
     }
   }
-  if (checkout?.["fetch-depth"] !== 0) {
-    problems.push("changes must fetch history for the scope comparison");
-  }
   const imageScope = changes?.steps?.find((step) => step.id === "diff");
   if (
     imageScope?.run !==
@@ -832,84 +1301,51 @@ const changesScopeProblems = (
   ) {
     problems.push("changes must run image scope against the selected base");
   }
-  for (const flag of new Set([
-    ...Object.values(optionalScopes),
-    "fixture_suites",
-  ])) {
-    if (changes?.outputs?.[flag] !== `\${{ steps.scope.outputs.${flag} }}`) {
-      problems.push(`changes must export the ${flag} scope output`);
-    }
-  }
-  return problems;
+  return [...problems, ...changesOutputProblems(changes?.outputs)];
 };
 
-const optionalCheckoutPresent = (job: Job | undefined) => {
+const sharedE2eStep = (step: Step) =>
+  !Object.hasOwn(step, "if") && !Object.hasOwn(step, "continue-on-error");
+
+const e2eSetupProblems = (job: Job | undefined, steps: readonly Step[]) => {
   const checkout = checkoutStep(job);
-  return (
-    job?.permissions?.contents === "read" &&
-    !Object.hasOwn(job.permissions, "actions") &&
-    checkout &&
-    !Object.hasOwn(checkout.with ?? {}, "fetch-depth")
+  const setup = steps.filter((step) =>
+    /^(?:actions\/checkout|actions\/setup-node)@/u.test(String(step.uses))
   );
-};
-const optionalStepProblems = (jobName: string, steps: readonly Step[]) => {
-  const problems = [];
-  for (const step of steps) {
-    if (Object.hasOwn(step, "if")) {
-      problems.push(
-        `${jobName}: ${step.name ?? step.run ?? step.uses} must use job-level scope`
-      );
-    }
-    if (
-      step.id === "scope" ||
-      String(step.run).includes("scripts/ci/ci-workspaces.ts scope")
-    ) {
-      problems.push(`${jobName} must reuse scope from changes`);
-    }
-    if (Object.hasOwn(step, "continue-on-error")) {
-      problems.push(`${jobName} steps must not set continue-on-error`);
-    }
-  }
-  const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
-  if (
-    (jobName === tsFixturesJob ||
-      jobName === "shell-fixtures" ||
-      jobName === "photos-fixtures") &&
-    commands.includes(`node scripts/ci/lanes.ts ${jobName}`)
-  ) {
-    commands.push(...fixtureLaneCommands(jobName));
-  }
-  for (const command of fixtureCommands[jobName] ?? []) {
-    if (
-      !commands.some(
-        (line) =>
-          line.trim() === command || line.trim().startsWith(`${command} `)
-      )
-    ) {
-      problems.push(`${jobName} must run ${command}`);
-    }
-  }
-  return problems;
+  const bunCount = steps.filter((step) => step.run === installBun).length;
+  return job?.permissions?.contents === "read" &&
+    !Object.hasOwn(job.permissions, "actions") &&
+    checkout === steps[0] &&
+    checkout?.with?.["persist-credentials"] === false &&
+    !Object.hasOwn(checkout.with ?? {}, "fetch-depth") &&
+    setup.length === 2 &&
+    setup.every(sharedE2eStep) &&
+    bunCount === 1
+    ? []
+    : ["e2e must share one shallow checkout, Node setup, and Bun setup"];
 };
 
-const optionalJobProblems = (workflow: Workflow) => {
-  const problems = [];
-  for (const [jobName, flag] of Object.entries(optionalScopes)) {
-    const job = workflow.jobs?.[jobName];
-    const condition = `needs.changes.outputs.${flag} != 'false'`;
-    if (!Array.isArray(job?.needs) || String(job.needs) !== "changes") {
-      problems.push(`${jobName} must depend only on changes`);
-    }
-    if (job?.if !== condition) {
-      problems.push(`${jobName} must use ${condition} at job level`);
-    }
-    if (job && Object.hasOwn(job, "continue-on-error")) {
-      problems.push(`${jobName} must not set continue-on-error`);
-    }
-    if (!optionalCheckoutPresent(job)) {
-      problems.push(`${jobName} must use shallow checkout with contents: read`);
-    }
-    problems.push(...optionalStepProblems(jobName, job?.steps ?? []));
+const e2eJobProblems = (job: Job | undefined) => {
+  const steps = job?.steps ?? [];
+  const problems = e2eSetupProblems(job, steps);
+  if (!Array.isArray(job?.needs) || String(job.needs) !== "changes") {
+    problems.push("e2e must depend only on changes");
+  }
+  if (job?.if !== e2eCondition || job["timeout-minutes"] !== 30) {
+    problems.push(
+      "e2e must use the combined suite scope and a 30-minute timeout"
+    );
+  }
+  if (
+    Object.hasOwn(job ?? {}, "continue-on-error") ||
+    steps.some(
+      (step) =>
+        Object.hasOwn(step, "continue-on-error") ||
+        step.id === "scope" ||
+        String(step.run).includes("scripts/ci/ci-workspaces.ts scope")
+    )
+  ) {
+    problems.push("e2e must reuse changes scope and fail on errors");
   }
   return problems;
 };
@@ -921,33 +1357,18 @@ const scopedJobProblems = (
   const problems = [
     ...scopeSelectionProblems(workflow),
     ...changesScopeProblems(workflow.jobs?.changes, scopeInputs),
-    ...optionalJobProblems(workflow),
+    ...e2eJobProblems(workflow.jobs?.[e2eJob]),
   ];
-  for (const jobName of [
-    "check",
-    "unit-tests",
-    "console-gallery",
-    "console-perf",
-    "unit-tests-shard-2",
-    knowledgePostgresJob,
-  ]) {
+  for (const jobName of coreJobs) {
     const steps = workflow.jobs?.[jobName]?.steps ?? [];
     if (
       !steps.some(
         (step) => step.uses === setupNode && step.with?.["node-version"] === 24
       ) ||
-      !steps.some((_, index) => installConditionMatches(jobName, steps, index))
+      !steps.some((_, index) => installConditionMatches(steps, index))
     ) {
       problems.push(`${jobName} must set up Node 24 and install dependencies`);
     }
-  }
-  const saveTs = workflow.jobs?.check?.steps?.find(
-    (step) => step.name === "Save TypeScript build info"
-  );
-  if (!String(saveTs?.if).includes("steps.scope.outputs.workspaces != '[]'")) {
-    problems.push(
-      "Save TypeScript build info must skip when no workspaces are scoped"
-    );
   }
   return problems;
 };
@@ -983,7 +1404,7 @@ export const packageManagerProblems = (
     : [".github/bun-cli/package.json must pin the packageManager version"];
 };
 
-// CI's `validate` leaves the anti-slop gate to `check`, which runs this script.
+// CI runs the anti-slop gate in lint rather than repeating it in verify.sh.
 export const lintScriptProblems = (lint: string) =>
   // `||` or `;` anywhere in the chain can swallow its failure.
   !/\|\||;/u.test(lint) &&
@@ -1020,32 +1441,15 @@ const homeRenderProblems = (
 export const workflowProblems = (
   workflow: Workflow,
   workspaces: readonly string[]
-): string[] => {
-  const problems = [];
-  const steps = workflow.jobs?.check?.steps ?? [];
-  for (const [name, command] of required) {
-    const step = steps.find((candidate) => candidate.name === name);
-    if (!step) {
-      problems.push(`missing required step: ${name}`);
-    } else if (!String(step.run).includes(command)) {
-      problems.push(`${name} does not run ${command}`);
-    } else if (
-      name === "Typecheck (including Console)" &&
-      !hasWorkspaceScope(step)
-    ) {
-      problems.push(`${name} must use the selected workspaces`);
-    }
-  }
-  problems.push(
-    ...scopedJobProblems(workflow, scopeInputsFor(workspaces)),
-    ...unitGateProblems(workflow),
-    ...gateProblems(workflow),
-    ...galleryGateProblems(workflow),
-    ...stagedImageProblems(workflow),
-    ...validateProblems(workflow)
-  );
-  return problems;
-};
+): string[] => [
+  ...scopedJobProblems(workflow, scopeInputsFor(workspaces)),
+  ...checkProblems(workflow.jobs?.check),
+  ...renovateProblems(workflow),
+  ...scopedUnitProblems(workflow.jobs?.tests),
+  ...gateProblems(workflow),
+  ...e2eSuiteProblems(workflow),
+  ...imageProblems(workflow),
+];
 
 const needed = <A>(value: A | undefined, label: string): A => {
   if (value === undefined) {
@@ -1066,24 +1470,22 @@ const stepOf = (
 ) => needed(stepsOf(workflow, name).find(predicate), `${name} step`);
 const missingUnitFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  const job = jobOf(copy, "unit-tests");
-  job.steps = (job.steps ?? []).filter(
-    (step) => step.name !== "Unit tests (including Console)"
-  );
+  const job = jobOf(copy, "tests");
+  job.steps = (job.steps ?? []).filter((step) => step.name !== unitStepName);
   return copy;
 };
 
 const missingUnitDependencyFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
   jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
-    (job) => job !== "unit-tests"
+    (job) => job !== "tests"
   );
   return copy;
 };
 
 const lateInstallFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  const steps = stepsOf(copy, "validate");
+  const steps = stepsOf(copy, "check");
   const [install] = steps.splice(
     steps.findIndex((step) => step.run === frozenInstall),
     1
@@ -1100,32 +1502,13 @@ const lateInstallFixture = (workflow: Workflow) => {
 
 const missingNodeFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  jobOf(copy, "validate").steps = stepsOf(copy, "validate").filter(
+  jobOf(copy, "check").steps = stepsOf(copy, "check").filter(
     (step) => !String(step.uses).startsWith("actions/setup-node@")
   );
   return copy;
 };
 
-const missingTypeScriptFixtures = (workflow: Workflow) => {
-  const copy = structuredClone(workflow);
-  jobOf(copy, tsFixturesJob).steps = stepsOf(copy, tsFixturesJob).filter(
-    (step) => step.name !== tsFixturesName
-  );
-  return copy;
-};
-
-const changedTypeScriptFixtures = (
-  workflow: Workflow,
-  change: (step: Step) => Step
-) => {
-  const copy = structuredClone(workflow);
-  jobOf(copy, tsFixturesJob).steps = stepsOf(copy, tsFixturesJob).map((step) =>
-    step.name === tsFixturesName ? change(step) : step
-  );
-  return copy;
-};
-
-const missingKnowledgeSuccessRequirementFixture = (workflow: Workflow) => {
+const missingE2eSuccessRequirementFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
   jobOf(copy, "publish").if =
     "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
@@ -1134,9 +1517,9 @@ const missingKnowledgeSuccessRequirementFixture = (workflow: Workflow) => {
 
 const missingGalleryAxeFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  const gallery = jobOf(copy, "console-gallery");
+  const gallery = jobOf(copy, e2eJob);
   gallery.steps = (gallery.steps ?? []).filter(
-    (step) => step.name !== "Console Gallery keyboard and axe"
+    (step) => step.name !== galleryName
   );
   return copy;
 };
@@ -1158,6 +1541,7 @@ const emptyScope: ReturnType<WorkspaceSelector> = {
   knowledgePostgres: false,
   photos: false,
   photosRuntime: false,
+  renovate: false,
   shellFixtures: false,
   typescriptFixtures: false,
   workspaces: [],
@@ -1168,6 +1552,7 @@ const fullScope: typeof emptyScope = {
   knowledgePostgres: true,
   photos: true,
   photosRuntime: true,
+  renovate: false,
   shellFixtures: true,
   typescriptFixtures: true,
   workspaces: "all",
@@ -1181,7 +1566,7 @@ const scopeFixtures: readonly [
   readonly string[] | null,
   Partial<typeof emptyScope>,
 ][] = [
-  [null, fullScope],
+  [null, { ...fullScope, renovate: true }],
   [[], {}],
   [
     ["packages/design/src/panel.ts"],
@@ -1239,7 +1624,11 @@ const scopeFixtures: readonly [
   [["package.json"], fullScope],
   [[".npmrc"], fullScope],
   [[".github/workflows/ci.yaml"], fullScope],
-  [["scripts/ci/ci-gates.ts"], fullScope],
+  [["scripts/ci/ci-gates.ts"], { workspaces: ["scripts/ci"] }],
+  [
+    ["scripts/ci/vitest-sequencer.ts"],
+    { typescriptFixtures: true, workspaces: ["scripts/ci"] },
+  ],
   [["scripts/ci/ci-workspaces.ts"], fullScope],
   [["scripts/ci/gate-cli.ts"], fullScope],
   [["tsconfig.base.json"], fullScope],
@@ -1371,7 +1760,7 @@ const scopeFixtures: readonly [
       workspaces: ["tools/fetch-pinned"],
     },
   ],
-  [["renovate.json"], { workspaces: ["tools/fetch-pinned"] }],
+  [["renovate.json"], { renovate: true, workspaces: ["tools/fetch-pinned"] }],
   [
     ["scripts/ci/manifest-smoke.ts"],
     { console: false, workspaces: ["scripts/ci"] },
@@ -1514,36 +1903,286 @@ const baseFixtures: readonly [
   ],
 ];
 
-const verifyEnvFixtures = (workflow: Workflow) =>
-  (
+const checkFixtureStep = (workflow: Workflow) =>
+  stepOf(workflow, "check", (step) => step.name === checkStepName);
+
+const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
+  const uploaderName = e2eTrainingSteps[4].name;
+  const uploader = (copy: Workflow) =>
+    stepOf(copy, e2eJob, (step) => step.name === uploaderName);
+  const rotatedUpload = structuredClone(workflow);
+  const rotateSha = (sha: string) =>
+    (sha.startsWith("a") ? "b" : "a").repeat(40);
+  const rotatedUploader = uploader(rotatedUpload);
+  Object.assign(rotatedUploader, {
+    uses: rotatedUploader.uses?.replace(/[0-9a-f]{40}$/u, rotateSha),
+  });
+  deepStrictEqual(e2eSuiteProblems(rotatedUpload), []);
+  const fixtures = (
     [
-      ["VERIFY_DEPLOYER", "validate must pass the deployer scope"],
-      ["VERIFY_HISTORY_SCAN", "validate must run the git history secret scan"],
+      [postgresStartName, "e2e must run scoped Start Postgres"],
+      [photosPrefetchName, "e2e must run scoped Prefetch pinned Photos images"],
+      [consoleSetupName, "e2e must install headless Chromium once"],
+      [galleryName, galleryName],
+      [consolePerfName, "Console production gate must run"],
+      ...e2eTrainingSteps.map(({ name }) => [name, name] as const),
+      ...e2eRuntimeSteps.map(([name]) => [name, name] as const),
     ] as const
-  ).map(([name, expected]): [Workflow, string] => {
+  ).map(([key, problem]): [Workflow, string] => {
     const copy = structuredClone(workflow);
-    const verify = stepOf(
-      copy,
-      "validate",
-      (step) => step.run === "./scripts/verify.sh"
-    );
-    delete verify.env?.[name];
-    return [copy, expected];
+    delete stepOf(copy, e2eJob, (step) => step.name === key || step.run === key)
+      .if;
+    return [copy, problem];
+  });
+  for (const uses of [
+    undefined,
+    "actions/upload-artifact@v4",
+    `actions/download-artifact@${"a".repeat(40)}`,
+  ]) {
+    const copy = structuredClone(workflow);
+    Object.assign(uploader(copy), { uses });
+    fixtures.push([copy, uploaderName]);
+  }
+  const latePrefetch = structuredClone(workflow);
+  const steps = stepsOf(latePrefetch, e2eJob);
+  const index = steps.findIndex((step) => step.name === photosPrefetchName);
+  steps.push(...steps.splice(index, 1));
+  fixtures.push([
+    latePrefetch,
+    "e2e must run scoped Prefetch pinned Photos images",
+  ]);
+  const missingWebBuilt = structuredClone(workflow);
+  delete stepOf(missingWebBuilt, e2eJob, (step) => step.name === galleryName)
+    .env?.CONSOLE_WEB_BUILT;
+  fixtures.push([missingWebBuilt, galleryName]);
+  const missingDatabase = structuredClone(workflow);
+  delete stepOf(
+    missingDatabase,
+    e2eJob,
+    (step) => step.name === knowledgePostgresName
+  ).env?.DATABASE_URL;
+  fixtures.push([missingDatabase, knowledgePostgresName]);
+  const missingPhotosTimeout = structuredClone(workflow);
+  delete stepOf(
+    missingPhotosTimeout,
+    e2eJob,
+    (step) => step.name === photosRuntimeName
+  )["timeout-minutes"];
+  fixtures.push([missingPhotosTimeout, photosRuntimeName]);
+  const earlyPerf = structuredClone(workflow);
+  const earlyPerfSteps = stepsOf(earlyPerf, e2eJob);
+  const perfIndex = earlyPerfSteps.findIndex(
+    (step) => step.name === consolePerfName
+  );
+  const galleryIndex = earlyPerfSteps.findIndex(
+    (step) => step.name === galleryName
+  );
+  earlyPerfSteps.splice(
+    galleryIndex,
+    0,
+    ...earlyPerfSteps.splice(perfIndex, 1)
+  );
+  fixtures.push([earlyPerf, "Console production gate must run"]);
+  const lateTraining = structuredClone(workflow);
+  const trainingSteps = stepsOf(lateTraining, e2eJob);
+  trainingSteps.splice(
+    perfIndex + 2,
+    0,
+    ...trainingSteps.splice(perfIndex + 1, 1)
+  );
+  fixtures.push([lateTraining, e2eTrainingSteps[0].name]);
+  const optionalTraining = structuredClone(workflow);
+  stepOf(
+    optionalTraining,
+    e2eJob,
+    (step) => step.name === e2eTrainingSteps[1].name
+  )["continue-on-error"] = true;
+  fixtures.push([optionalTraining, e2eTrainingSteps[1].name]);
+  const missingTrainingDatabase = structuredClone(workflow);
+  delete stepOf(
+    missingTrainingDatabase,
+    e2eJob,
+    (step) => step.name === e2eTrainingSteps[3].name
+  ).env?.CONSOLE_TRAINING_DATABASE_URL;
+  fixtures.push([missingTrainingDatabase, e2eTrainingSteps[3].name]);
+  const earlyRuntime = structuredClone(workflow);
+  const runtimeSteps = stepsOf(earlyRuntime, e2eJob);
+  const runtimeIndex = runtimeSteps.findIndex(
+    (step) => step.name === photosRuntimeName
+  );
+  runtimeSteps.splice(perfIndex, 0, ...runtimeSteps.splice(runtimeIndex, 1));
+  fixtures.push([earlyRuntime, photosRuntimeName]);
+  const fullKnowledge = structuredClone(workflow);
+  stepOf(
+    fullKnowledge,
+    e2eJob,
+    (step) => step.name === knowledgePostgresName
+  ).run = "npm test -w apps/knowledge";
+  fixtures.push([fullKnowledge, knowledgePostgresName]);
+  const extraOutput = structuredClone(workflow);
+  needed(jobOf(extraOutput, "changes").outputs, "changes outputs").workspaces =
+    workspaceOutput;
+  fixtures.push([
+    extraOutput,
+    "changes must export only images and the three e2e scope outputs",
+  ]);
+  return fixtures;
+};
+
+const checkEnvFixtures = (workflow: Workflow) =>
+  Object.keys(checkEnv).map((name): [Workflow, string] => {
+    const copy = structuredClone(workflow);
+    delete checkFixtureStep(copy).env?.[name];
+    return [copy, `check must pass ${name} to the combined checks`];
   });
 
-const unlintedSlopFixtures = (workflow: Workflow) =>
-  (["if", "continue-on-error"] as const).map((field): [Workflow, string] => {
+const checkStepFixtures = (workflow: Workflow): [Workflow, string][] => {
+  const fixtures = (
+    [
+      ['exit "$status"', "exit 0"],
+      ['run_validation & pids+=("$!")', "run_validation"],
+      ['run_typecheck & pids+=("$!")', "run_typecheck"],
+      ["./scripts/verify.sh", "true"],
+      ['"$CI_WORKSPACES" !=', '"$CI_WORKSPACES" =='],
+      ['"$CI_SHELL_FIXTURES" !=', '"$CI_SHELL_FIXTURES" =='],
+      [skillsBuild, "true"],
+      [shellFixtureStep, "true"],
+    ] as const
+  ).map(([command, replacement]): [Workflow, string] => {
     const copy = structuredClone(workflow);
-    stepOf(copy, "check", (step) => step.name === "Lint (including Console)")[
-      field
-    ] = true;
-    const verify = stepOf(
+    const step = checkFixtureStep(copy);
+    step.run = String(step.run).replace(command, replacement);
+    return [copy, checkRunProblem];
+  });
+  for (const field of ["if", "continue-on-error"] as const) {
+    const copy = structuredClone(workflow);
+    checkFixtureStep(copy)[field] = field === "if" ? "false" : true;
+    fixtures.push([copy, checkRunProblem]);
+  }
+  const shallow = structuredClone(workflow);
+  needed(checkoutStep(shallow.jobs?.check)?.with, "check checkout")[
+    "fetch-depth"
+  ] = 2;
+  const earlySave = structuredClone(workflow);
+  const steps = stepsOf(earlySave, "check");
+  steps.unshift(
+    ...steps.splice(
+      steps.findIndex((step) => step.name === "Save TypeScript build info"),
+      1
+    )
+  );
+  return [
+    ...fixtures,
+    [shallow, checkHistoryProblem],
+    [earlySave, checkCacheProblem],
+  ];
+};
+
+const parallelStepFixtures = (workflow: Workflow): [Workflow, string][] =>
+  (
+    [
+      [
+        e2eJob,
+        consoleSetupName,
+        'wait "$build_pid" || status=$?',
+        'wait "$build_pid" || true',
+        "e2e must install headless Chromium once",
+      ],
+      [
+        e2eJob,
+        consoleSetupName,
+        chromiumInstall,
+        "npx playwright install --no-shell chromium",
+        "e2e must install headless Chromium once",
+      ],
+      [
+        "tests",
+        unitStepName,
+        'wait "$pid" || status=$?',
+        'wait "$pid" || true',
+        unitStepProblem,
+      ],
+      [
+        "tests",
+        unitStepName,
+        `${unitTestCommand} || status=$?`,
+        `${unitTestCommand} & pids+=("$!")`,
+        unitStepProblem,
+      ],
+      [
+        "tests",
+        unitStepName,
+        unitFixtureRun(tsFixtureRun),
+        `${rootTestsPassedEnv} ${tsFixtureRun} & pids+=("$!")`,
+        unitStepProblem,
+      ],
+    ] as const
+  ).map(([job, name, before, after, message]) => {
+    const copy = structuredClone(workflow);
+    const step = stepOf(copy, job, (candidate) => candidate.name === name);
+    step.run = String(step.run).replace(before, after);
+    return [copy, message];
+  });
+
+const movedUnitStepFixtures = (workflow: Workflow): [Workflow, string][] =>
+  [
+    [photosFixtureStep, "npm test -w apps/photos"],
+    ...knowledgeEvalCommands.map((command) => [command, "true"] as const),
+  ].map(([command, replacement]) => {
+    const copy = structuredClone(workflow);
+    const step = stepOf(
       copy,
-      "validate",
-      (step) => step.run === "./scripts/verify.sh"
+      "tests",
+      (candidate) => candidate.name === unitStepName
     );
-    verify.env = { ...verify.env, VERIFY_TS_SLOP: "false" };
-    return [copy, "validate may skip anti-slop only while check lints always"];
+    step.run = String(step.run).replace(command, replacement);
+    return [copy, unitStepProblem];
+  });
+
+const typeScriptUnitFixtures = (workflow: Workflow): [Workflow, string][] => {
+  const changes: readonly ((step: Step) => void)[] = [
+    (step) => {
+      step.run = String(step.run).replace(
+        rootTestSuccessCondition,
+        'if [[ "$CI_WORKSPACES" == all ]]; then'
+      );
+    },
+    (step) => {
+      step.run = String(step.run).replace(
+        rootTestSuccessCondition,
+        'if [[ "$status" == 0 ]]; then'
+      );
+    },
+    (step) => {
+      step.run = String(step.run).replace(tsFixtureRun, "true");
+    },
+    (step) => {
+      step.run = String(step.run).replace(
+        'if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then',
+        'if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then'
+      );
+    },
+    (step) => {
+      step["continue-on-error"] = true;
+    },
+    (step) => {
+      delete step.env?.CI_FIXTURE_SUITES;
+    },
+  ];
+  return changes.map((change) => {
+    const copy = structuredClone(workflow);
+    change(stepOf(copy, "tests", (step) => step.name === unitStepName));
+    return [copy, unitStepProblem];
+  });
+};
+
+const classifierDependencyFixtures = (
+  workflow: Workflow
+): [Workflow, string][] =>
+  [fullSuiteScope, classifierWorkspaceScope].map((condition) => {
+    const copy = structuredClone(workflow);
+    stepOf(copy, "tests", installsClassifierDependencies).if = condition;
+    return [copy, classifierDependenciesProblem];
   });
 
 const checkWorkflowFixtures = (
@@ -1574,66 +2213,59 @@ const checkWorkflowFixtures = (
   }
   const fixtures: [Workflow, string][] = [
     [missingUnitFixture(workflow), "Unit tests (including Console)"],
-    [
-      missingUnitDependencyFixture(workflow),
-      "publish must depend on unit-tests",
-    ],
+    [missingUnitDependencyFixture(workflow), "publish must depend on tests"],
     [lateInstallFixture(workflow), "install dependencies before verify.sh"],
     [missingNodeFixture(workflow), "set up pinned Node 24"],
+    ...typeScriptUnitFixtures(workflow),
     [
-      missingTypeScriptFixtures(workflow),
-      `${tsFixturesJob} must install dependencies before ${tsFixturesName}`,
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({ ...step, if: false })),
-      "TypeScript fixture tests must use",
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({
-        ...step,
-        "continue-on-error": true,
-      })),
-      "TypeScript fixtures must not set continue-on-error",
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({
-        ...step,
-        run: "true",
-      })),
-      "TypeScript fixture tests must run the TypeScript fixture lanes",
-    ],
-    [
-      changedTypeScriptFixtures(workflow, (step) => ({ ...step, env: {} })),
-      "TypeScript fixture tests must run the suites selected by changes",
-    ],
-    [
-      missingKnowledgeSuccessRequirementFixture(workflow),
-      "publish must require knowledge-postgres to succeed",
+      missingE2eSuccessRequirementFixture(workflow),
+      "publish must require e2e to succeed or be skipped",
     ],
     [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
+    ...parallelStepFixtures(workflow),
+    ...checkEnvFixtures(workflow),
+    ...checkStepFixtures(workflow),
+    ...e2eSuiteFixtures(workflow),
+    ...classifierDependencyFixtures(workflow),
   ];
-  const missingHeadlessShell = structuredClone(workflow);
-  stepOf(
-    missingHeadlessShell,
-    "console-perf",
-    (step) => step.run === "npx playwright install --only-shell chromium"
-  ).run = "npx playwright install --no-shell chromium";
-  fixtures.push(
-    [
-      missingHeadlessShell,
-      "Console production gate must run after scoped Chromium installation in console-perf, not check",
-    ],
-    ...verifyEnvFixtures(workflow),
-    ...unlintedSlopFixtures(workflow)
+  for (const name of [
+    "Read Renovate version",
+    "Install Renovate CLI",
+    "Dry run",
+  ]) {
+    const unscoped = structuredClone(workflow);
+    delete stepOf(unscoped, "check", (step) => step.name === name).if;
+    fixtures.push([unscoped, renovateProblem]);
+  }
+  const optionalRenovate = structuredClone(workflow);
+  stepOf(optionalRenovate, "check", (step) => step.run === renovateValidator)[
+    "continue-on-error"
+  ] = true;
+  fixtures.push([optionalRenovate, renovateProblem]);
+  const missingScopedFixtures = structuredClone(workflow);
+  const scopedUnit = stepOf(
+    missingScopedFixtures,
+    "tests",
+    (step) => step.name === unitStepName
   );
-  for (const [name, flag] of Object.entries(optionalScopes)) {
+  scopedUnit.if = workspaceScope;
+  fixtures.push([missingScopedFixtures, "Unit tests (including Console)"]);
+  const unpinnedScopedFixtures = structuredClone(workflow);
+  stepOf(
+    unpinnedScopedFixtures,
+    "tests",
+    (step) => step.if === fixtureToolsScope
+  ).if = false;
+  fixtures.push([unpinnedScopedFixtures, unitToolsProblem]);
+  {
+    const name = e2eJob;
     const unscoped = structuredClone(workflow);
     delete jobOf(unscoped, name).if;
-    fixtures.push([unscoped, `${name} must use needs.changes.outputs.${flag}`]);
+    fixtures.push([unscoped, `e2e must use the combined suite scope`]);
     const independent = structuredClone(workflow);
     delete jobOf(independent, name).needs;
     fixtures.push([independent, `${name} must depend only on changes`]);
-    for (const downstream of ["ci", "build", "publish"]) {
+    for (const downstream of ["ci", "publish"]) {
       const missing = structuredClone(workflow);
       jobOf(missing, downstream).needs = depsOf(missing, downstream).filter(
         (dependency) => dependency !== name
@@ -1666,30 +2298,17 @@ const checkWorkflowFixtures = (
       }
     }
   }
-  const fullSmokeInstall = structuredClone(workflow);
+  const partialSmokeInstall = structuredClone(workflow);
   stepOf(
-    fullSmokeInstall,
-    "photos-runtime-smoke",
-    (step) => step.run === installFor("photos-runtime-smoke")
-  ).run = frozenInstall;
-  fixtures.push([
-    fullSmokeInstall,
-    "photos-runtime-smoke must install dependencies before node deploy/photos/tests/runtime.ts",
-  ]);
-  const missingPhotosRunner = structuredClone(workflow);
-  stepOf(
-    missingPhotosRunner,
-    "photos-fixtures",
-    (step) => step.run === photosFixtureStep
-  ).run = "npm test -w apps/photos";
-  fixtures.push([
-    missingPhotosRunner,
-    `photos-fixtures must install dependencies before ${photosFixtureStep}`,
-  ]);
+    partialSmokeInstall,
+    e2eJob,
+    (step) => step.run === frozenInstall
+  ).run = `${frozenInstall} --production --filter ./apps/photos`;
+  fixtures.push([partialSmokeInstall, "e2e must install dependencies before"]);
   const earlyPhotosRunner = structuredClone(workflow);
-  const photosSteps = stepsOf(earlyPhotosRunner, "photos-fixtures");
+  const photosSteps = stepsOf(earlyPhotosRunner, "tests");
   const photosRunnerIndex = photosSteps.findIndex(
-    (step) => step.run === photosFixtureStep
+    (step) => step.name === unitStepName
   );
   const photosToolsIndex = photosSteps.findIndex((step) =>
     String(step.run).includes(installPinnedTools)
@@ -1699,10 +2318,13 @@ const checkWorkflowFixtures = (
     0,
     ...photosSteps.splice(photosRunnerIndex, 1)
   );
-  fixtures.push([
-    earlyPhotosRunner,
-    `photos-fixtures must install pinned tools after bun install and before ${photosFixtureStep}`,
-  ]);
+  const mainAggregator = structuredClone(workflow);
+  jobOf(mainAggregator, "ci").if = "always()";
+  fixtures.push(
+    ...movedUnitStepFixtures(workflow),
+    [earlyPhotosRunner, unitToolsProblem],
+    [mainAggregator, "ci must run only for PRs"]
+  );
   const install = (steps: Step[]) =>
     needed(
       steps.find((step) => step.run === frozenInstall),
@@ -1719,32 +2341,16 @@ const checkWorkflowFixtures = (
   ];
   for (const change of installChanges) {
     const copy = structuredClone(workflow);
-    change(stepsOf(copy, "validate"));
-    fixtures.push([
-      copy,
-      "validate must install dependencies before verify.sh",
-    ]);
+    change(stepsOf(copy, "check"));
+    fixtures.push([copy, "check must install dependencies before verify.sh"]);
   }
   const earlyPinnedTools = structuredClone(workflow);
-  const validateSteps = stepsOf(earlyPinnedTools, "validate");
-  const pinnedIndex = validateSteps.findIndex((step) =>
+  const checkSteps = stepsOf(earlyPinnedTools, "check");
+  const pinnedIndex = checkSteps.findIndex((step) =>
     String(step.run).includes(installPinnedTools)
   );
-  validateSteps.unshift(...validateSteps.splice(pinnedIndex, 1));
-  fixtures.push([
-    earlyPinnedTools,
-    "validate must install pinned tools after bun install and before verify.sh",
-  ]);
-  for (const field of ["if", "continue-on-error"] as const) {
-    const copy = structuredClone(workflow);
-    const verify = stepOf(
-      copy,
-      "validate",
-      (step) => step.run === "./scripts/verify.sh"
-    );
-    verify[field] = field === "if" ? "false" : true;
-    fixtures.push([copy, "validate must run all checks without conditions"]);
-  }
+  checkSteps.unshift(...checkSteps.splice(pinnedIndex, 1));
+  fixtures.push([earlyPinnedTools, checkScopeOrderProblem]);
   for (const name of strictlyRequiredJobs) {
     const missing = structuredClone(workflow);
     jobOf(missing, "ci").needs = depsOf(missing, "ci").filter(
@@ -1756,12 +2362,20 @@ const checkWorkflowFixtures = (
     fixtures.push([serialized, `${name} must start independently`]);
   }
   const missingScopeOutput = structuredClone(workflow);
-  const { outputs } = jobOf(missingScopeOutput, "changes");
-  delete outputs?.unit_tests_shard_2;
+  delete jobOf(missingScopeOutput, "changes").outputs?.photos_runtime;
   fixtures.push([
     missingScopeOutput,
-    "changes must export the unit_tests_shard_2 scope output",
+    "changes must export the photos_runtime scope output",
   ]);
+  for (const name of ["changes", "check", "tests"] as const) {
+    const withoutHistoryFetch = structuredClone(workflow);
+    const steps = stepsOf(withoutHistoryFetch, name);
+    steps.splice(
+      steps.findIndex((step) => step.run === mainHistoryFetch),
+      1
+    );
+    fixtures.push([withoutHistoryFetch, historyProblems[name]]);
+  }
   const missingScopeManifest = structuredClone(workflow);
   const sparse = needed(
     checkoutStep(jobOf(missingScopeManifest, "changes"))?.with,
@@ -1775,61 +2389,61 @@ const checkWorkflowFixtures = (
     missingScopeManifest,
     "changes sparse checkout must include apps/console/package.json",
   ]);
-  const stagePush = (copy: Workflow) =>
+  const imagePush = (copy: Workflow) =>
     needed(
-      stepOf(copy, "stage", (step) => step.id === "push").with,
-      "stage push"
+      stepOf(copy, "image", (step) => step.id === "push").with,
+      "image push"
     );
-  const stageChanges: readonly [(copy: Workflow) => unknown, string][] = [
+  const imageChanges: readonly [(copy: Workflow) => unknown, string][] = [
     [
-      (copy) => (jobOf(copy, "stage").needs = ["changes", "check"]),
-      "stage must run",
+      (copy) => (jobOf(copy, "image").needs = ["changes", "check"]),
+      "image must run",
     ],
-    [(copy) => (jobOf(copy, "stage").if = "always()"), "stage must run"],
+    [(copy) => (jobOf(copy, "image").if = "always()"), "image must run"],
     [
-      (copy) => (stagePush(copy).tags = "ghcr.io/example:latest"),
-      "stage must push by digest",
+      (copy) => (imagePush(copy).tags = "ghcr.io/example:latest"),
+      "image must push by digest",
     ],
     [
-      (copy) => (stagePush(copy).outputs = "type=registry"),
-      "stage must push by digest",
+      (copy) => (imagePush(copy).outputs = "type=registry"),
+      "image must push by digest",
     ],
     [
       (copy) =>
-        (needed(jobOf(copy, "stage").permissions, "stage permissions")[
+        (needed(jobOf(copy, "image").permissions, "image permissions")[
           "id-token"
         ] = "write"),
-      "stage must not hold a signing identity",
+      "image must not hold a signing identity",
     ],
     [
-      (copy) => stepsOf(copy, "stage").push({ run: "cosign sign --yes image" }),
-      "stage must not sign, attest or tag",
+      (copy) => stepsOf(copy, "image").push({ run: "cosign sign --yes image" }),
+      "image must not sign, attest or tag",
     ],
     [
       (copy) =>
-        stepsOf(copy, "stage").push({
+        stepsOf(copy, "image").push({
           run: "docker buildx imagetools create image",
         }),
-      "stage must not sign, attest or tag",
+      "image must not sign, attest or tag",
     ],
     [
-      (copy) => stepsOf(copy, "stage").push({ run: publishCommand }),
-      "stage must not sign, attest or tag",
+      (copy) => stepsOf(copy, "image").push({ run: publishCommand }),
+      "image must not sign, attest or tag",
     ],
     [
       (copy) =>
         (jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
-          (job) => job !== "stage"
+          (job) => job !== "image"
         )),
-      "publish must wait for stage",
+      "publish must depend on image",
     ],
     [
       (copy) =>
         (jobOf(copy, "publish").if = String(jobOf(copy, "publish").if).replace(
-          "needs.stage.result",
+          "needs.image.result",
           "x"
         )),
-      "publish must wait for stage",
+      "publish must wait for image",
     ],
     [
       (copy) => {
@@ -1845,12 +2459,66 @@ const checkWorkflowFixtures = (
     [
       (copy) =>
         (jobOf(copy, "ci").needs = depsOf(copy, "ci").filter(
-          (job) => job !== "stage"
+          (job) => job !== "image"
         )),
-      "ci must depend on stage",
+      "ci must depend on image",
+    ],
+    [
+      (copy) =>
+        (stepOf(copy, "image", (step) => step.id === "push").if = undefined),
+      "image must push by digest",
+    ],
+    [
+      (copy) => {
+        const step = stepOf(
+          copy,
+          "image",
+          (candidate) => candidate.if === buildOnly
+        );
+        needed(step.with, "build-only inputs").push = true;
+      },
+      "image must build without push",
+    ],
+    [
+      (copy) => {
+        const login = stepOf(
+          copy,
+          "image",
+          (step) => step.uses?.startsWith("docker/login-action@") === true
+        );
+        delete login.if;
+      },
+      "image must log in and generate metadata",
+    ],
+    [
+      (copy) =>
+        (stepOf(copy, "image", (step) => step.id === "record").if = buildOnly),
+      "image must record and upload a digest artifact",
+    ],
+    [
+      (copy) =>
+        (stepOf(
+          copy,
+          "image",
+          (step) => step.uses?.startsWith("actions/upload-artifact@") === true
+        ).if = buildOnly),
+      "image must record and upload a digest artifact",
+    ],
+    [
+      (copy) => {
+        delete needed(
+          jobOf(copy, "publish").permissions,
+          "publish permissions"
+        )["id-token"];
+      },
+      "publish must run the staged image release script with the signing identity",
+    ],
+    [
+      (copy) => Object.assign(needed(copy.jobs, "CI jobs"), { build: {} }),
+      "ci.yaml must have exactly changes, check, tests, e2e, image, publish, and ci",
     ],
   ];
-  for (const [change, expected] of stageChanges) {
+  for (const [change, expected] of imageChanges) {
     const copy = structuredClone(workflow);
     change(copy);
     fixtures.push([copy, expected]);

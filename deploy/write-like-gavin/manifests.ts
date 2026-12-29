@@ -108,7 +108,7 @@ export const manifests = {
             secretKey: "token",
           },
         ],
-        refreshInterval: "1h",
+        refreshInterval: "24h",
         secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
         target: { creationPolicy: "Owner", name: "write-like-gavin-token" },
       },

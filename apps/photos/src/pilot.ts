@@ -12,6 +12,7 @@ import {
   inputPath,
   outputPath,
   overlaps,
+  RawFilesLive,
   Unreadable,
 } from "./files.ts";
 import { missing, scan } from "./inventory.ts";
@@ -190,7 +191,8 @@ const command = Command.make("pilot").pipe(
       ({ first, second }) =>
         showResult(checkAlbum(inputPath(first), inputPath(second)))
     ),
-  ])
+  ]),
+  Command.provide(RawFilesLive)
 );
 
 if (isMain(import.meta.url, import.meta.main)) {

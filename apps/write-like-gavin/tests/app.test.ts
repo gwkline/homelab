@@ -6,12 +6,16 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 
+import { Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { preparePairs, prepareReview, scorePairs } from "../src/ab-eval.ts";
 import { loadConfig } from "../src/config.ts";
 import { ingestCorpus, ingestRequest, readCorpus } from "../src/ingest.ts";
-import { createKnowledgeClient } from "../src/knowledge-client.ts";
+import {
+  KnowledgeClient,
+  KnowledgeClientLive,
+} from "../src/knowledge-client.ts";
 import { createChatClient } from "../src/llm-client.ts";
 import { createRewriter } from "../src/rewrite.ts";
 import { createRewriteServer } from "../src/server.ts";
@@ -177,12 +181,15 @@ const setup = async (tokenFile?: string) => {
     WRITE_LIKE_GAVIN_TOKEN: fixtureToken,
     WRITE_LIKE_GAVIN_TOKEN_FILE: tokenFile,
   });
-  const knowledge = createKnowledgeClient(config);
+  const knowledge = Effect.runSync(
+    KnowledgeClient.pipe(Effect.provide(KnowledgeClientLive))
+  ).forConfig(config);
   const chat = createChatClient(config);
   const server = await listen(
     createRewriteServer({
       readToken: config.readToken,
-      ready: async () => (await knowledge.ready()) && (await chat.ready()),
+      ready: async () =>
+        (await Effect.runPromise(knowledge.ready())) && (await chat.ready()),
       rewrite: createRewriter(config, knowledge, chat),
     })
   );
@@ -352,13 +359,17 @@ describe("ingestion and A/B", () => {
     };
     await writeFile(path, JSON.stringify(record));
     const records = await readCorpus(path);
-    expect(await ingestCorpus(config, knowledge, records)).toEqual({
+    expect(
+      await Effect.runPromise(ingestCorpus(config, knowledge, records))
+    ).toEqual({
       duplicate: 0,
       enqueued: 1,
       jobIds: ["job-1"],
       total: 1,
     });
-    expect(await ingestCorpus(config, knowledge, records)).toEqual({
+    expect(
+      await Effect.runPromise(ingestCorpus(config, knowledge, records))
+    ).toEqual({
       duplicate: 1,
       enqueued: 0,
       jobIds: ["job-1"],
@@ -376,9 +387,11 @@ describe("ingestion and A/B", () => {
       ingestRequest(config.namespace, { ...record, text: "Changed." })
     ).toEqual({ ...body, content: "Changed." });
     await expect(
-      ingestCorpus(config, knowledge, [record, record])
+      Effect.runPromise(ingestCorpus(config, knowledge, [record, record]))
     ).rejects.toThrow("Duplicate style corpus identity");
-    expect(await ingestCorpus(config, knowledge, [])).toMatchObject({
+    expect(
+      await Effect.runPromise(ingestCorpus(config, knowledge, []))
+    ).toMatchObject({
       total: 0,
     });
     await writeFile(path, "not JSON");

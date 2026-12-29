@@ -25,6 +25,20 @@ const list = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
 const entries = (value: unknown) => list(value).map(record);
 const spec = (object: KubeObject) => record(object.spec);
+
+const expectClaimAccess = (key: string, claim: KubeObject) => {
+  if (
+    key === "agents/email-triage-state" ||
+    key === "agents/email-triage-health"
+  ) {
+    expect(spec(claim), objectId(claim)).toMatchObject({
+      accessModes: ["ReadWriteMany"],
+      storageClassName: "email-triage-private",
+    });
+  } else {
+    expect(spec(claim).accessModes, objectId(claim)).toEqual(["ReadWriteOnce"]);
+  }
+};
 const namespaceLabel = "kubernetes.io/metadata.name";
 const selectNamespace = (namespace: string) => ({
   matchLabels: { [namespaceLabel]: namespace },
@@ -100,6 +114,7 @@ const privateRanges = [
   "100.64.0.0/10",
 ];
 const webhookPorts = new Map<string, readonly number[]>([
+  ["cert-manager/allow-webhook", [10_250]],
   ["cnpg-system/allow-webhook", [9443]],
   ["cosign-system/allow-webhook", [8443]],
   ["external-secrets/allow-webhook", [10_250]],
@@ -212,10 +227,8 @@ layer(Live, renderOptions)("Alchemy deploy invariants", (test) => {
             .filter(({ kind }) => kind === "PersistentVolume")
             .map((volume) => [volume.metadata.name, volume])
         );
-        for (const claim of claims.values()) {
-          expect(spec(claim).accessModes, objectId(claim)).toEqual([
-            "ReadWriteOnce",
-          ]);
+        for (const [key, claim] of claims) {
+          expectClaimAccess(key, claim);
           expect(
             record(record(spec(claim).resources).requests).storage,
             objectId(claim)
@@ -424,6 +437,7 @@ layer(Live, renderOptions)("Alchemy deploy invariants", (test) => {
               "agents",
               "default",
               "external-secrets",
+              "cert-manager",
               "cnpg-system",
               "cosign-system",
               "tailscale",

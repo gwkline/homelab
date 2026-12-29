@@ -142,6 +142,7 @@ it.effect("propagates typed module errors", () =>
 
 const postgresResourceIds = [
   "postgresql.cnpg.io:Cluster:database:pg-primary",
+  "barmancloud.cnpg.io:ObjectStore:database:pg-primary-backup",
   "postgresql.cnpg.io:ScheduledBackup:database:pg-primary-barman-daily",
   ":PersistentVolumeClaim:database:pg-backup",
   "batch:CronJob:database:pg-backup",

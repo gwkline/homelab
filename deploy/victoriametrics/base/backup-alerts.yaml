@@ -9,6 +9,22 @@ data:
       - name: backup-resilience
         interval: 1m
         rules:
+          - alert: BackupMetricsSourceDown
+            expr: min(up{job="kube-state-metrics"}) != 1 or absent(up{job="kube-state-metrics"})
+            for: 0m
+            annotations:
+              summary: "Backup schedule metrics are unavailable"
+          - alert: BackupScheduleStale
+            expr: >-
+              time() - (
+                kube_cronjob_status_last_successful_time{namespace="agents",cronjob="executor-backup"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="executor-backup"}
+              ) > 129600
+              or absent(kube_cronjob_created{namespace="agents",cronjob="executor-backup"})
+              and on () (up{job="kube-state-metrics"} == 1)
+            for: 15m
+            annotations:
+              summary: "agents/executor-backup is missing or overdue"
           - alert: BackupScheduleStale
             expr: >-
               time() - (
@@ -16,6 +32,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="database",cronjob="pg-backup"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="database",cronjob="pg-backup"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "database/pg-backup is missing or overdue"
@@ -26,6 +43,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="database",cronjob="pg-restore-drill"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="database",cronjob="pg-restore-drill"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "database/pg-restore-drill is missing or overdue"
@@ -36,6 +54,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="backup",cronjob="nas-backup"}
               ) > 691200
               or absent(kube_cronjob_created{namespace="backup",cronjob="nas-backup"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "backup/nas-backup is missing or overdue"
@@ -46,6 +65,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="backup",cronjob="nas-restore-drill"}
               ) > 691200
               or absent(kube_cronjob_created{namespace="backup",cronjob="nas-restore-drill"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "backup/nas-restore-drill is missing or overdue"
@@ -56,6 +76,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="backup",cronjob="nas-backup-verify"}
               ) > 3024000
               or absent(kube_cronjob_created{namespace="backup",cronjob="nas-backup-verify"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "backup/nas-backup-verify is missing or overdue"
@@ -66,6 +87,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="work-vm-restore-drill"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="work",cronjob="work-vm-restore-drill"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "work/work-vm-restore-drill is missing or overdue"
@@ -76,6 +98,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-data-hermes-0"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-data-hermes-0"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-data-hermes-0 is missing or overdue"
@@ -86,6 +109,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-data-t3code-0"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-data-t3code-0"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-data-t3code-0 is missing or overdue"
@@ -96,6 +120,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-t3state-t3code-0"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-t3state-t3code-0"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-t3state-t3code-0 is missing or overdue"
@@ -106,6 +131,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-data-t3code-desktop-0"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-data-t3code-desktop-0"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-data-t3code-desktop-0 is missing or overdue"
@@ -116,6 +142,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-t3state-t3code-desktop"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-t3state-t3code-desktop"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-t3state-t3code-desktop is missing or overdue"
@@ -126,6 +153,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-console-model-feedback"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-console-model-feedback"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-console-model-feedback is missing or overdue"
@@ -136,6 +164,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-panel-stats"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-panel-stats"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-panel-stats is missing or overdue"
@@ -146,6 +175,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="agents",cronjob="pvc-backup-verify"}
               ) > 691200
               or absent(kube_cronjob_created{namespace="agents",cronjob="pvc-backup-verify"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "agents/pvc-backup-verify is missing or overdue"
@@ -156,6 +186,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="email-agent",cronjob="pvc-backup-email-classifier-state"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="email-agent",cronjob="pvc-backup-email-classifier-state"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "email-agent/pvc-backup-email-classifier-state is missing or overdue"
@@ -166,6 +197,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="email-agent",cronjob="pvc-backup-email-classifier-neural"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="email-agent",cronjob="pvc-backup-email-classifier-neural"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "email-agent/pvc-backup-email-classifier-neural is missing or overdue"
@@ -176,6 +208,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="email-agent",cronjob="pvc-backup-verify"}
               ) > 691200
               or absent(kube_cronjob_created{namespace="email-agent",cronjob="pvc-backup-verify"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "email-agent/pvc-backup-verify is missing or overdue"
@@ -186,6 +219,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="pvc-backup-data-work-t3code-ssd"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="work",cronjob="pvc-backup-data-work-t3code-ssd"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "work/pvc-backup-data-work-t3code-ssd is missing or overdue"
@@ -196,6 +230,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="pvc-backup-t3state-work-t3code-ssd"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="work",cronjob="pvc-backup-t3state-work-t3code-ssd"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "work/pvc-backup-t3state-work-t3code-ssd is missing or overdue"
@@ -206,6 +241,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="pvc-backup-t3state-work-t3code-0"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="work",cronjob="pvc-backup-t3state-work-t3code-0"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "work/pvc-backup-t3state-work-t3code-0 is missing or overdue"
@@ -216,6 +252,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="pvc-backup-data-work-t3code-desktop"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="work",cronjob="pvc-backup-data-work-t3code-desktop"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "work/pvc-backup-data-work-t3code-desktop is missing or overdue"
@@ -226,6 +263,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="pvc-backup-t3state-work-t3code-desktop"}
               ) > 129600
               or absent(kube_cronjob_created{namespace="work",cronjob="pvc-backup-t3state-work-t3code-desktop"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "work/pvc-backup-t3state-work-t3code-desktop is missing or overdue"
@@ -236,6 +274,7 @@ data:
                 or on (namespace, cronjob) kube_cronjob_created{namespace="work",cronjob="pvc-backup-verify"}
               ) > 691200
               or absent(kube_cronjob_created{namespace="work",cronjob="pvc-backup-verify"})
+              and on () (up{job="kube-state-metrics"} == 1)
             for: 15m
             annotations:
               summary: "work/pvc-backup-verify is missing or overdue"
@@ -265,12 +304,12 @@ data:
                 label_replace(
                   (kube_job_created and on (namespace, job_name) (kube_job_failed{condition="true"} == 1))
                   * on (namespace, job_name) group_left (owner_name)
-                  kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"pg-backup|pg-restore-drill|nas-backup|nas-restore-drill|nas-backup-verify|work-vm-restore-drill|pvc-backup-data-hermes-0|pvc-backup-data-t3code-0|pvc-backup-t3state-t3code-0|pvc-backup-data-t3code-desktop-0|pvc-backup-t3state-t3code-desktop|pvc-backup-console-model-feedback|pvc-backup-panel-stats|pvc-backup-verify|pvc-backup-email-classifier-state|pvc-backup-email-classifier-neural|pvc-backup-data-work-t3code-ssd|pvc-backup-t3state-work-t3code-ssd|pvc-backup-t3state-work-t3code-0|pvc-backup-data-work-t3code-desktop|pvc-backup-t3state-work-t3code-desktop|photos-backup|photos-restore-drill"},
+                  kube_job_owner{owner_kind="CronJob",owner_is_controller="true",owner_name=~"executor-backup|pg-backup|pg-restore-drill|nas-backup|nas-restore-drill|nas-backup-verify|work-vm-restore-drill|pvc-backup-data-hermes-0|pvc-backup-data-t3code-0|pvc-backup-t3state-t3code-0|pvc-backup-data-t3code-desktop-0|pvc-backup-t3state-t3code-desktop|pvc-backup-console-model-feedback|pvc-backup-panel-stats|pvc-backup-verify|pvc-backup-email-classifier-state|pvc-backup-email-classifier-neural|pvc-backup-data-work-t3code-ssd|pvc-backup-t3state-work-t3code-ssd|pvc-backup-t3state-work-t3code-0|pvc-backup-data-work-t3code-desktop|pvc-backup-t3state-work-t3code-desktop|photos-backup|photos-restore-drill"},
                   "cronjob", "$1", "owner_name", "(.*)"
                 )
               ) > on (namespace, cronjob) (
-                kube_cronjob_status_last_successful_time{namespace=~"database|backup|work|agents|email-agent"}
-                or on (namespace, cronjob) kube_cronjob_created{namespace=~"database|backup|work|agents|email-agent"}
+                kube_cronjob_status_last_successful_time{namespace=~"agents|database|backup|work|email-agent"}
+                or on (namespace, cronjob) kube_cronjob_created{namespace=~"agents|database|backup|work|email-agent"}
                 or (
                   (
                     kube_cronjob_status_last_successful_time{namespace="photos",cronjob=~"photos-backup|photos-restore-drill"}
@@ -358,7 +397,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - args:
-            - -rule=/rules/*.yaml
+            - -rule=/rules/*/*.yaml
             - -configCheckInterval=1m
             - -datasource.url=http://victoriametrics.agents.svc:8428
             - -remoteRead.url=http://victoriametrics.agents.svc:8428
@@ -382,8 +421,11 @@ spec:
             runAsNonRoot: true
             runAsUser: 65534
           volumeMounts:
-            - mountPath: /rules
+            - mountPath: /rules/backup
               name: rules
+              readOnly: true
+            - mountPath: /rules/email-triage
+              name: email-triage-rules
               readOnly: true
       securityContext:
         seccompProfile:
@@ -392,3 +434,7 @@ spec:
         - configMap:
             name: backup-alert-rules
           name: rules
+        - configMap:
+            name: email-triage-alert-rules
+            optional: true
+          name: email-triage-rules

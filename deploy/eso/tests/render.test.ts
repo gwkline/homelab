@@ -238,7 +238,7 @@ test("RBAC rules, bindings, and scope match the previous reviewed bundle", () =>
 test("bounded SDK cache conforms to served CRD without widening authority", () => {
   assert.deepEqual(store.spec.provider.onepasswordSDK, {
     vault: "homelab",
-    cache: { ttl: "5m", maxSize: 128 },
+    cache: { ttl: "15m", maxSize: 128 },
     auth: {
       serviceAccountSecretRef: {
         namespace: "external-secrets",

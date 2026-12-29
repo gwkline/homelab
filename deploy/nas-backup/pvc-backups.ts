@@ -7,26 +7,7 @@ import type {
   CronJobManifest,
   ManifestBundle,
 } from "../../scripts/ci/manifest-schema.ts";
-
-export const pvcBackupClaims = {
-  agents: [
-    "data-hermes-0",
-    "data-t3code-0",
-    "t3state-t3code-0",
-    "data-t3code-desktop-0",
-    "t3state-t3code-desktop",
-    "console-model-feedback",
-    "panel-stats",
-  ],
-  "email-agent": ["email-classifier-state", "email-classifier-neural"],
-  work: [
-    "data-work-t3code-ssd",
-    "t3state-work-t3code-ssd",
-    "t3state-work-t3code-0",
-    "data-work-t3code-desktop",
-    "t3state-work-t3code-desktop",
-  ],
-} as const;
+import { pvcBackupClaims, workVmDrillName } from "./schedules.ts";
 
 const app = { app: "pvc-backup" };
 const b2Secret = (namespace: string) =>
@@ -49,7 +30,6 @@ const verify = [
   "restic --retry-lock=30m prune --max-repack-size 2G",
 ].join("\n");
 
-export const workVmDrillName = "work-vm-restore-drill";
 const workVmDrill = [
   'snapshots="$(restic --retry-lock=30m snapshots --json --host work-docker-vm --latest 1)"',
   'snapshot="$(printf "%s\\n" "$snapshots" | jq -ec \'.[0] // error("no Work VM snapshot")\')"',
@@ -203,14 +183,15 @@ export const pvcBackupDocuments = (
               namespace === "work" ? "work-backup-b2" : "backblaze-b2",
               namespace === "work"
                 ? ["keyID", "appKey", "repository"]
-                : ["keyID", "appKey"]
+                : [
+                    ["keyID", "key_id"],
+                    ["appKey", "secret_key"],
+                  ]
             ),
             externalSecret(
               passwordSecret(namespace),
               namespace,
-              namespace === "work"
-                ? "work-backup-restic"
-                : "restic-nas-password",
+              namespace === "work" ? "work-backup-restic" : "restic-nas",
               ["password"]
             ),
           ]),

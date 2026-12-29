@@ -36,6 +36,67 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
+## Machines fleet publisher
+
+After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.
+
+From the repo root in Bash with Node 24 and repo dependencies installed:
+
+```sh
+set -o pipefail
+fleet_dir=$(mktemp -d)
+cp deploy/console/base/fleet-publisher.yaml "$fleet_dir/fleet-publisher.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl kustomize clusters/home |
+  node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { parseAllDocuments } from "yaml";
+    const policies = parseAllDocuments(readFileSync(0, "utf8"))
+      .map((doc) => doc.toJS())
+      .filter((obj) => obj?.kind === "NetworkPolicy" &&
+        obj.metadata?.namespace === "agents" && obj.metadata?.name === "console-kube-api");
+    if (policies.length !== 1) process.exit(1);
+    console.log(JSON.stringify(policies[0]));
+  ' > "$fleet_dir/console-kube-api.json"
+```
+
+Stop if the render or selection fails. Pin the CronJob image in the staged `fleet-publisher.yaml` to the approved signed Console digest. Read back the existing objects without printing ConfigMap data, then diff exactly the files you intend to apply:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get --ignore-not-found -o name \
+  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl diff --server-side \
+  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
+```
+
+A diff exit status of 1 means changes were found. Stop on errors or unexpected drift; apply only after reviewing the diff:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side \
+  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
+```
+
+After applying, verify the publisher's access. The first three commands should return `yes`; the last three should return `no`:
+
+```sh
+publisher=system:serviceaccount:agents:console-fleet-snapshot-publisher
+KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i list nodes --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-node-lease auth can-i list leases --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i patch configmap/console-fleet-snapshot --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i list secrets --all-namespaces --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i create configmaps --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i patch configmap/console-fleet-inventory --as="$publisher"
+```
+
+Optional declared inventory is a separate operator-owned ConfigMap; leave it absent if there are no declarations to publish. Wait for the scheduled Job to finish and check publication without printing the payload:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get cronjob console-fleet-snapshot-publisher
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap console-fleet-snapshot -o json \
+  | jq -e '.data["fleet-snapshot.json"] | fromjson | {schemaVersion, generatedAt, maxAgeSeconds, hostCount: (.hosts | length)}'
+```
+
+Verify that `generatedAt` advances after the next run and both Console replicas read the optional volume after the deployer rolls the Deployment. To roll back, use a reviewed Git change to suspend the publisher and remove `CONSOLE_FLEET_SNAPSHOT_PATH` and its volume from the Console Deployment. Use the same pinned kubeconfig, readback, diff and scoped apply procedure for the reviewed CronJob change only, and let the deployer roll the Deployment. Revoke the publisher bindings once running Jobs have finished; the last ConfigMap can remain for inspection. The registered Machines watch does not depend on the publisher.
+
 ## Corrected examples
 
 Before rolling out from the PVC-backed version, export its existing `/model-feedback/console-feedback.jsonl` from a pod that still mounts it into the private training home. Keep the old claim until the export is verified; the new Console pods do not mount it.
@@ -45,7 +106,7 @@ Before rolling out from the PVC-backed version, export its existing `/model-feed
 ```sh
 umask 077
 set -o pipefail
-kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n console-audit get configmaps \
+KUBECONFIG=~/kubeconfig-homelab kubectl -n console-audit get configmaps \
   -l homelab.gwkline.io/model-feedback=true -o json \
   | jq -r '.items | sort_by(.metadata.creationTimestamp, .metadata.name)[] | .data.example' \
   > "$EMAIL_CLASSIFIER_HOME/data/console-feedback-cluster.jsonl"

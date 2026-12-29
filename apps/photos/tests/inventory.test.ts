@@ -7,17 +7,23 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import Fs from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
 import Path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
-import { it, vi } from "@effect/vitest";
-import { Effect } from "effect";
+import { it } from "@effect/vitest";
+import { Effect, Layer } from "effect";
 
-import { exportRoot, fileInfo, fingerprint } from "../src/files.ts";
+import {
+  entryPath,
+  exportRoot,
+  fileInfo,
+  fingerprint,
+  RawFiles,
+  RawFilesLive,
+  Unreadable,
+} from "../src/files.ts";
 import { scan } from "../src/inventory.ts";
-import { cli, scratch } from "./fixtures.ts";
+import { cli, invokeFixtureCli, scratch } from "./fixtures.ts";
 
 const check = (root: string, code: number, ...args: string[]) =>
   cli("inventory", code, root, "--annual-gb", "250", ...args);
@@ -115,6 +121,42 @@ it("hard links do not count as independent copies", () => {
   assert.equal(check(a, 0, "--copy", b).shared_files, 0);
 });
 
+it("preserves count syntax and sanitized validation messages", () => {
+  const { a } = trees(scratch());
+  writeFileSync(Path.join(a, "private.jpg"), "a");
+  const result = cli(
+    "inventory",
+    0,
+    a,
+    "--annual-gb",
+    " +2_50 ",
+    "--unexported",
+    "-0"
+  );
+  assert.equal(result.annual_gb, 250);
+  assert.equal(result.unexported, 0);
+  const invalid = invokeFixtureCli(
+    "inventory",
+    a,
+    "--annual-gb",
+    "private",
+    "--unexported="
+  );
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, "");
+  assert.equal(
+    invalid.stderr,
+    "inventory: error: missing item count must be a nonnegative integer\n"
+  );
+  const growth = invokeFixtureCli("inventory", a, "--annual-gb", "1__0");
+  assert.equal(growth.status, 2);
+  assert.equal(growth.stdout, "");
+  assert.equal(
+    growth.stderr,
+    "inventory: error: growth must be a nonnegative integer\n"
+  );
+});
+
 it("refuses a subdirectory of a live library", () => {
   const a = Path.join(scratch(), "private.photoslibrary", "originals");
   mkdirSync(a, { recursive: true });
@@ -126,27 +168,66 @@ it.effect("an unreadable estimate is unresolved", () =>
   Effect.gen(function* checkUnreadable() {
     const { a } = trees(scratch());
     writeFileSync(Path.join(a, "private.jpg"), "photo");
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const open = vi
-          .spyOn(Fs, "open")
-          .mockRejectedValue(
-            Object.assign(new Error("access denied"), { code: "EACCES" })
-          );
-        syncBuiltinESMExports();
-        return open;
-      }),
-      (open) =>
-        Effect.sync(() => {
-          open.mockRestore();
-          syncBuiltinESMExports();
-        })
-    );
+    const files = yield* RawFiles;
     const root = yield* exportRoot(a);
-    const result = yield* scan(root, false);
+    const denied = Layer.succeed(RawFiles, {
+      ...files,
+      openRead: () => Effect.fail(new Unreadable({})),
+    });
+    const result = yield* scan(root, false).pipe(Effect.provide(denied));
     assert.equal(result.totals.unresolved, 1);
     assert.equal(result.totals.files, 0);
-  }).pipe(Effect.provide(NodeServices.layer))
+  }).pipe(Effect.provide([NodeServices.layer, RawFilesLive]))
+);
+
+it.effect("keeps byte filenames and closes a file changed during a read", () =>
+  Effect.gen(function* checkChangedFile() {
+    const { a } = trees(scratch());
+    const path = entryPath(
+      a,
+      process.platform === "darwin"
+        ? Buffer.from("private.jpg")
+        : Buffer.from([255, 46, 106, 112, 103])
+    );
+    writeFileSync(path, "photo");
+    const root = yield* exportRoot(a);
+    const stable = yield* scan(root, true);
+    assert.equal(stable.totals.photos, 1);
+    assert.equal(stable.totals.unresolved, 0);
+    const files = yield* RawFiles;
+    let closed = 0;
+    const changed = Layer.succeed(RawFiles, {
+      ...files,
+      openRead: (candidate) =>
+        Effect.map(files.openRead(candidate), (file) => {
+          assert.deepEqual(candidate, path);
+          let sampled = false;
+          return {
+            ...file,
+            close: file.close.pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  closed += 1;
+                })
+              )
+            ),
+            stat: file.stat.pipe(
+              Effect.map((info) => {
+                if (!sampled) {
+                  sampled = true;
+                  return info;
+                }
+                return { ...info, mtimeNs: info.mtimeNs + 1n };
+              })
+            ),
+          };
+        }),
+    });
+    const result = yield* scan(root, true).pipe(Effect.provide(changed));
+    assert.equal(result.totals.unresolved, 1);
+    assert.equal(result.totals.files, 0);
+    assert.equal(closed, 1);
+  }).pipe(Effect.provide([NodeServices.layer, RawFilesLive]))
 );
 
 it.effect("refuses both file and symlink replacements after enumeration", () =>
@@ -168,5 +249,5 @@ it.effect("refuses both file and symlink replacements after enumeration", () =>
       (yield* Effect.flip(fingerprint(path, before)))._tag,
       "Unreadable"
     );
-  })
+  }).pipe(Effect.provide(RawFilesLive))
 );

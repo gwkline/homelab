@@ -20,6 +20,7 @@ const status = (env: Record<string, string>, login?: string) =>
       Effect.sync(() =>
         HttpRouter.toWebHandler(
           personalTravelRoutes.pipe(
+            HttpRouter.provideRequest(NodeFileSystem.layer),
             Layer.provide(NodeHttpServer.layerHttpServices),
             Layer.provide(
               ConfigProvider.layer(

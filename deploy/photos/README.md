@@ -20,6 +20,80 @@ The photos namespace enforces restricted pod security and opts into image verifi
 
 [Kubernetes policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) combine grants. The test checks the entire rendered policy set and the absence of Photos from the home deployment. This does not establish runtime enforcement. DNS queries can leave the cluster through the resolver. Node traffic and privileged administrator access require separate controls.
 
+## Recover the server's database path
+
+Without `server-to-db`, default deny blocks the server from PostgreSQL while the database still reports Ready, because readiness probes do not come from the server pod. The [preflight](../../apps/photos/src/network-preflight.ts) tells a missing policy from a wrong one. It compares two saved files and never contacts the cluster. These steps are for an operator. Never apply the whole base to recover: it sets every Deployment to zero replicas.
+
+Run each block from the repository root, in one shell, after `bun install --frozen-lockfile` with Node.js 24.
+
+### 1. Compare the live objects with the rendered base
+
+```sh
+umask 077
+work=$(mktemp -d)
+kubectl kustomize deploy/photos/base >"$work/photos.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n photos get networkpolicy,deployment -o json >"$work/live.json"
+node apps/photos/src/network-preflight.ts check "$work/photos.yaml" "$work/live.json"
+```
+
+`server_to_db` is `ok`, `missing` or `incorrect`. `dependency_policies` reports the same for the four policies on the server's path, and `workloads` compares desired and Ready replicas. `connectivity` is always `not_checked`. Exit 0 means those policies match and all three workloads are Ready, exit 1 needs review and exit 2 means a file could not be used. A failed `kubectl` command is not a missing policy.
+
+Record everything under `other_gaps` separately. This procedure does not apply those policies.
+
+### 2. Rule out a deliberate hold
+
+Look for an intentional isolation or maintenance hold in the owner's notes and on the objects, and ask the owner if unsure:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get namespace photos -o yaml
+KUBECONFIG=~/kubeconfig-homelab kubectl -n photos get deployment,networkpolicy -o yaml
+```
+
+Stop if there is a hold, any Deployment is set to zero replicas, or `default-deny` is not `ok`. Stop if an `unexpected` policy grants wider access to the database. A missing or wrong `server-dependencies` or `server-to-cache` is a separate gap: this procedure does not repair it, and the server may stay unready until it is resolved.
+
+### 3. Diff and server-dry-run one policy
+
+```sh
+node apps/photos/src/network-preflight.ts server-to-db "$work/photos.yaml" >"$work/server-to-db.json"
+KUBECONFIG=~/kubeconfig-homelab kubectl diff -f "$work/server-to-db.json"
+KUBECONFIG=~/kubeconfig-homelab kubectl apply --dry-run=server -f "$work/server-to-db.json"
+```
+
+`kubectl diff` exits 1 when there is a difference. The only object must be `photos/server-to-db`, and its result must select `app: immich-db` and allow only `app: immich-server` pods from the same namespace on TCP 5432. Stop if the result would keep any other selector, peer or port.
+
+`apply` keeps fields it never set, such as a selector label added by hand to an `incorrect` policy. In that case `kubectl replace --dry-run=server -f` with the same file previews an exact replacement, and step 4 uses `replace` instead of `apply`.
+
+### 4. Reconcile after authorization
+
+Only once the owner authorizes this change:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -f "$work/server-to-db.json"
+```
+
+Do not restart or scale anything. The server's own retries pick up the path.
+
+### 5. Verify the server and the boundary
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n photos wait --for=condition=Available deployment/immich-server --timeout=10m
+KUBECONFIG=~/kubeconfig-homelab kubectl -n photos exec deployment/immich-server -c immich-server -- node -e 'require("node:net").connect({ host: "immich-db", port: 5432, timeout: 5000 }).on("connect", () => { console.log("connected"); process.exit(0); }).on("timeout", () => process.exit(1)).on("error", () => process.exit(1))'
+KUBECONFIG=~/kubeconfig-homelab kubectl -n photos exec deployment/immich-server -c immich-server -- curl -fsS --max-time 5 http://127.0.0.1:2283/api/server/ping
+KUBECONFIG=~/kubeconfig-homelab kubectl -n photos get networkpolicy,deployment -o json >"$work/live.json"
+node apps/photos/src/network-preflight.ts check "$work/photos.yaml" "$work/live.json"
+```
+
+Then confirm that an unrelated client is still denied. This starts a temporary pod outside `photos` that carries the server's label. It must resolve the database name and reach the Kubernetes API, so that a refused database connection means something:
+
+```sh
+image=$(KUBECONFIG=~/kubeconfig-homelab kubectl -n photos get deployment immich-cache -o 'jsonpath={.spec.template.spec.containers[0].image}')
+KUBECONFIG=~/kubeconfig-homelab kubectl -n default run photos-denial-probe --rm -i --restart=Never --labels=app=immich-server --image="$image" \
+  --override-type=strategic --overrides='{"spec":{"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"runAsGroup":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"photos-denial-probe","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' \
+  --command -- bash -c 'getent hosts immich-db.photos.svc.cluster.local && timeout 5 bash -c "</dev/tcp/kubernetes.default.svc/443" || exit 2; if timeout 5 bash -c "</dev/tcp/immich-db.photos.svc.cluster.local/5432"; then echo reached; exit 1; fi; echo denied'
+```
+
+Only `denied` with exit 0 passes. On `reached`, close access to Photos and review every policy that selects the database. Exit 2 proves nothing. A stopped PostgreSQL also refuses connections, so `denied` counts only if the `connected` command above still succeeds after the probe. Afterwards run `rm -r "$work"`.
+
 ## Test invitation-only sharing
 
 The [Immich sharing guide](https://docs.immich.app/features/sharing/) distinguishes local album invitations from public links. In the pinned v4.0.0 source, [link creation](https://github.com/immich-app/immich/blob/v4.0.0/server/src/repositories/shared-link.repository.ts) inserts into `shared_link`. [Album membership](https://github.com/immich-app/immich/blob/v4.0.0/server/src/schema/tables/album-user.table.ts) uses `album_user`. The [authentication service](https://github.com/immich-app/immich/blob/v4.0.0/server/src/services/auth.service.ts) looks up existing links. Blocking new inserts alone leaves previously issued links in place.

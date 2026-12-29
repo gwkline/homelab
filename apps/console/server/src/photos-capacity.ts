@@ -125,7 +125,10 @@ export const capacityResponse = (
 ) =>
   Effect.gen(function* () {
     if (!(yield* isPhotosOwner(auth, headers, owner))) {
-      return HttpServerResponse.empty({ headers: privateHeaders, status: 403 });
+      return HttpServerResponse.jsonUnsafe(
+        { state: "denied" },
+        { headers: privateHeaders, status: 403 }
+      );
     }
     const raw = yield* source;
     const report = yield* recovery;

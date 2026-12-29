@@ -17,7 +17,7 @@ import {
 import { RpcServer } from "effect/rpc";
 
 const GIB = 1024 ** 3;
-const FRESHNESS_MS = 2 * 60 * 1000;
+export const overviewFreshnessMs = 2 * 60 * 1000;
 const sources = [
   { id: "connectivity", label: "Connectivity and placement" },
   { id: "work-t3", label: "Work T3 capacity" },
@@ -88,7 +88,7 @@ const isFresh = (at: string | null, now: DateTime.Utc) =>
   at !== null &&
   Option.exists(DateTime.make(at), (observed) => {
     const age = DateTime.toEpochMillis(now) - DateTime.toEpochMillis(observed);
-    return age >= 0 && age <= FRESHNESS_MS;
+    return age >= 0 && age <= overviewFreshnessMs;
   });
 
 const refreshProvenance = (
@@ -104,6 +104,15 @@ const refreshProvenance = (
         : source
     ),
   },
+  workT3Capacity:
+    snapshot.workT3Capacity.state === "available" &&
+    !isFresh(snapshot.workT3Capacity.observedAt, now)
+      ? {
+          ...snapshot.workT3Capacity,
+          sharedSsdAvailableBytes: null,
+          state: "partial",
+        }
+      : snapshot.workT3Capacity,
 });
 
 const failedRead = (
@@ -121,7 +130,11 @@ const failedRead = (
         state === "unavailable" && source.observedAt !== null ? "stale" : state,
     })),
   },
-  workT3Capacity: { ...snapshot.workT3Capacity, state },
+  workT3Capacity: {
+    ...snapshot.workT3Capacity,
+    sharedSsdAvailableBytes: null,
+    state,
+  },
 });
 
 export const OverviewEvidenceLive = Layer.effect(
@@ -172,7 +185,13 @@ export const overviewEvidenceRpc = (
     Layer.provide(
       OverviewEvidenceRpcs.toLayer(
         OverviewEvidenceSource.use(({ read }) =>
-          Effect.succeed({ GetOverviewEvidence: () => read })
+          Effect.succeed({
+            GetOverviewEvidence: () =>
+              Effect.map(read, (snapshot) => ({
+                ...snapshot,
+                datasets: snapshot.datasets.filter(({ id }) => id !== "photos"),
+              })),
+          })
         )
       )
     ),

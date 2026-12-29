@@ -4,6 +4,8 @@ import nodePath from "node:path";
 
 import {
   Clock,
+  Config,
+  ConfigProvider,
   Console,
   Context,
   Data,
@@ -11,6 +13,7 @@ import {
   Exit,
   FileSystem,
   Layer,
+  Option,
   Schema,
 } from "effect";
 import { catch as catchEffect } from "effect/Effect";
@@ -21,7 +24,7 @@ import {
   HostDisk,
   normalizeUuid,
 } from "./storage.ts";
-import type { Capacity } from "./storage.ts";
+import type { Capacity, StorageResult } from "./storage.ts";
 
 export const REMINDER_SECONDS = 6 * 3600;
 const messages = {
@@ -33,6 +36,25 @@ const messages = {
     "Photos storage could not be verified. Check the mount before uploading.",
 };
 type Finding = Exclude<keyof typeof messages, "test">;
+
+const summarizeObservation = (
+  root: "root" | "unverified" | null,
+  result: StorageResult
+) => {
+  const findings = new Set<Finding>();
+  if (root !== null) {
+    findings.add(root);
+  }
+  if (result.status !== "ready") {
+    findings.add(result.status === "pressure" ? "pressure" : "unverified");
+  }
+  const volume = "capacity" in result ? result.capacity : null;
+  return {
+    findings:
+      findings.size === 0 ? ["ready" as const] : [...findings].toSorted(),
+    volume,
+  };
+};
 
 export const observe = Effect.fnUntraced(function* observeDisks(
   mount: string,
@@ -47,20 +69,7 @@ export const observe = Effect.fnUntraced(function* observeDisks(
     }
     return stats.available * 10n < stats.blocks ? ("root" as const) : null;
   }).pipe(Effect.orElseSucceed(() => "unverified" as const));
-  const result = yield* evaluate(mount, uuid, 0n);
-  const findings = new Set<Finding>();
-  if (root !== null) {
-    findings.add(root);
-  }
-  if (result.status !== "ready") {
-    findings.add(result.status === "pressure" ? "pressure" : "unverified");
-  }
-  const volume = "capacity" in result ? result.capacity : null;
-  return {
-    findings:
-      findings.size === 0 ? ["ready" as const] : [...findings].toSorted(),
-    volume,
-  };
+  return summarizeObservation(root, yield* evaluate(mount, uuid, 0n));
 });
 
 const writePrivate = Effect.fnUntraced(function* replacePrivateFile(
@@ -171,6 +180,32 @@ const decodeReceipt = Schema.decodeUnknownEffect(
 const encodeReceipt = (findings: readonly Finding[], sent: number) =>
   JSON.stringify({ findings, sent });
 
+const reminderDue = (
+  previous: {
+    readonly findings: readonly string[];
+    readonly sent?: unknown;
+  } | null,
+  findings: readonly Finding[],
+  now: number
+) => {
+  if (
+    previous?.findings.length !== findings.length ||
+    !findings.every((finding, i) => previous.findings[i] === finding)
+  ) {
+    return true;
+  }
+  if (findings.length === 1 && findings[0] === "ready") {
+    return false;
+  }
+  const { sent } = previous;
+  return (
+    typeof sent !== "number" ||
+    !Number.isInteger(sent) ||
+    now < sent ||
+    now - sent >= REMINDER_SECONDS
+  );
+};
+
 export const report = Effect.fnUntraced(function* reportObservation(
   directory: string,
   credential: string,
@@ -189,52 +224,36 @@ export const report = Effect.fnUntraced(function* reportObservation(
   const previous = yield* decodeReceipt(contents).pipe(
     Effect.orElseSucceed(() => null)
   );
-  if (
-    previous?.findings.length === findings.length &&
-    findings.every((finding, i) => previous.findings[i] === finding)
-  ) {
-    const { sent } = previous;
-    if (
-      typeof sent === "number" &&
-      Number.isInteger(sent) &&
-      now >= sent &&
-      now - sent < REMINDER_SECONDS
-    ) {
-      return;
-    }
-    if (findings.length === 1 && findings[0] === "ready") {
-      return;
-    }
+  if (reminderDue(previous, findings, now)) {
+    yield* notify(credential, findings);
+    yield* writePrivate(directory, "last.json", encodeReceipt(findings, now));
   }
-  yield* notify(credential, findings);
-  yield* writePrivate(directory, "last.json", encodeReceipt(findings, now));
 });
 
 const encodeStatus = (findings: readonly Finding[]) =>
   JSON.stringify({ disk_status: findings });
 
+export const monitorConfigLayer = (env?: Record<string, string>) =>
+  ConfigProvider.layer(
+    ConfigProvider.fromEnv({ env, preserveEmptyStrings: true })
+  );
+
 export const runMonitor = Effect.fnUntraced(
-  function* monitorDisk(
-    env: Readonly<Record<string, string | undefined>>,
-    test: boolean
-  ) {
-    if (env.CREDENTIALS_DIRECTORY === undefined) {
-      return yield* new ReportingError();
-    }
-    const credential = nodePath.join(env.CREDENTIALS_DIRECTORY, "notify-url");
+  function* monitorDisk(test: boolean) {
+    const credentials = yield* Config.String("CREDENTIALS_DIRECTORY");
+    const credential = nodePath.join(credentials, "notify-url");
     if (test) {
       yield* notify(credential, ["test"]);
       return 0;
     }
-    const directory = env.STATE_DIRECTORY;
-    if (directory === undefined) {
-      return yield* new ReportingError();
-    }
+    const directory = yield* Config.String("STATE_DIRECTORY");
+    const mount = yield* Config.option(Config.String("MEDIA_MOUNT"));
+    const mediaUuid = yield* Config.option(Config.String("MEDIA_UUID"));
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-    const uuid = normalizeUuid(env.MEDIA_UUID);
+    const uuid = normalizeUuid(Option.getOrUndefined(mediaUuid));
     const { findings, volume } =
-      env.MEDIA_MOUNT !== undefined && uuid !== null
-        ? yield* observe(env.MEDIA_MOUNT, uuid)
+      Option.isSome(mount) && uuid !== null
+        ? yield* observe(mount.value, uuid)
         : { findings: ["unverified" as const], volume: null };
     yield* Console.log(encodeStatus(findings));
     const snapshot = yield* Effect.exit(

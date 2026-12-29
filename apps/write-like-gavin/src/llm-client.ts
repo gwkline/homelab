@@ -16,7 +16,11 @@ export interface ChatMessage {
   content: string;
 }
 
-export const createChatClient = (config: AppConfig) => ({
+export const createChatClient = (
+  config: Pick<AppConfig, "chatBaseUrl" | "timeoutMs"> & {
+    model: string | undefined;
+  }
+) => ({
   // @effect-diagnostics-next-line asyncFunction:off -- native fetch boundary
   complete: async (messages: ChatMessage[]) => {
     const { choices } = await fetchJson(

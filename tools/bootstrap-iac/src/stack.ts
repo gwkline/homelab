@@ -36,9 +36,11 @@ export const sources = {
     tailscaleNamespace: "deploy/tailscale/base/namespace.yaml",
   },
   kustomizations: {
+    certManager: "deploy/cert-manager/base",
     cnpg: "deploy/cnpg/base",
     eso: "deploy/eso/base",
     operatorPolicies: "deploy/operator-policies/base",
+    pluginBarmanCloud: "deploy/plugin-barman-cloud/base",
   },
 } as const;
 
@@ -83,7 +85,8 @@ const operator = (
   cluster: Cluster,
   objects: readonly KubeObject[],
   namespace: string,
-  deployments: readonly string[]
+  deployments: readonly string[],
+  readinessChecks: readonly (readonly string[])[] = []
 ) =>
   Effect.gen(function* applyOperator() {
     const { first, rest } = foundations(objects);
@@ -100,8 +103,11 @@ const operator = (
     return yield* waitFor(
       `${name}-ready`,
       after(cluster, applied),
-      deployments.map((deployment) => rollout(namespace, deployment)),
-      digest(rest)
+      [
+        ...deployments.map((deployment) => rollout(namespace, deployment)),
+        ...readinessChecks,
+      ],
+      digest([rest, readinessChecks])
     );
   });
 
@@ -169,10 +175,39 @@ export const bootstrap = (cluster: Cluster) =>
       ["cnpg-controller-manager"]
     );
 
+    const certManager = yield* operator(
+      "cert-manager",
+      after(cluster, cnpg.ready),
+      yield* kustomize(sources.kustomizations.certManager),
+      "cert-manager",
+      ["cert-manager", "cert-manager-cainjector", "cert-manager-webhook"],
+      [
+        [
+          "wait",
+          "--for=jsonpath={.webhooks[0].clientConfig.caBundle}",
+          "validatingwebhookconfiguration/cert-manager-webhook",
+          "--timeout=180s",
+        ],
+        [
+          "wait",
+          "--for=jsonpath={.webhooks[0].clientConfig.caBundle}",
+          "mutatingwebhookconfiguration/cert-manager-webhook",
+          "--timeout=180s",
+        ],
+      ]
+    );
+    const barmanCloud = yield* operator(
+      "plugin-barman-cloud",
+      after(cluster, certManager.ready),
+      yield* kustomize(sources.kustomizations.pluginBarmanCloud),
+      "cnpg-system",
+      ["barman-cloud"]
+    );
+
     // The operator stays unready until the core set syncs Secret
     // operator-oauth, so nothing here waits on its rollout.
     const tailscaleNamespace = yield* apply(
-      after(cluster, cnpg.ready),
+      after(cluster, barmanCloud.ready),
       yield* manifestFile(sources.files.tailscaleNamespace)
     );
     const tailscaleValues = readValues("deploy/tailscale/values.yaml");

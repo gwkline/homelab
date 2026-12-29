@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BigIntStats } from "node:fs";
-import { stat } from "node:fs/promises";
 import path from "node:path";
-import sqlite, { DatabaseSync } from "node:sqlite";
 
 import {
   Clock,
@@ -11,11 +8,16 @@ import {
   Effect,
   FileSystem,
   Option,
-  Predicate,
   Result,
   Schedule,
   Schema,
 } from "effect";
+
+import { AgentStateIO } from "./agent-state-io.ts";
+import type {
+  AgentStateMetadata,
+  AgentStateOperations,
+} from "./agent-state-io.ts";
 
 // Mirror agent state between the container's home and the data PVC. Saves
 // propagate deletions (a logout stays logged out). SQLite's backup API
@@ -391,18 +393,14 @@ const removeSidecars = (
   );
 
 const fileMetadata = (where: string) =>
-  // @effect-diagnostics-next-line unknownInEffectCatch:off
-  Effect.tryPromise({
-    catch: (cause) => cause,
-    try: () => stat(where, { bigint: true }),
-  });
+  AgentStateIO.pipe(Effect.flatMap((native) => native.stat(where)));
 
-const metadataToken = (info: BigIntStats): string =>
+const metadataToken = (info: AgentStateMetadata): string =>
   [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
 
 const fileToken = (where: string) =>
   fileMetadata(where).pipe(
-    Effect.map((info) => (info.isFile() ? metadataToken(info) : null)),
+    Effect.map((info) => (info.isFile ? metadataToken(info) : null)),
     Effect.orElseSucceed(() => null)
   );
 
@@ -419,15 +417,14 @@ const walToken = Effect.fnUntraced(function* walFingerprint(
   const wal = `${from}-wal`;
   const info = yield* fileMetadata(wal).pipe(
     Effect.catchIf(
-      (cause) =>
-        Predicate.hasProperty(cause, "code") && cause.code === "ENOENT",
+      (cause) => cause.code === "ENOENT",
       () => Effect.succeed(null)
     )
   );
-  if (info === null || (info.isFile() && info.size === 0n)) {
+  if (info === null || (info.isFile && info.size === 0n)) {
     return "";
   }
-  if (!info.isFile() || info.size > MAX_WAL_BYTES) {
+  if (!info.isFile || info.size > MAX_WAL_BYTES) {
     return null;
   }
   const contents = yield* Effect.scoped(
@@ -540,11 +537,6 @@ const rememberBackup = Effect.fnUntraced(function* storeSnapshot(
   ).pipe(Effect.ignore);
 });
 
-const sqliteCode = (cause: unknown): number | undefined =>
-  Predicate.hasProperty(cause, "errcode") && typeof cause.errcode === "number"
-    ? cause.errcode % 256
-    : undefined;
-
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
 const SQLITE_NOTADB = 26;
@@ -552,32 +544,18 @@ const SQLITE_NOTADB = 26;
 const tryBackup = (
   from: string,
   to: string
-): Effect.Effect<boolean, AgentStateError> =>
-  Effect.tryPromise({
-    catch: sqliteCode,
-    // @effect-diagnostics-next-line asyncFunction:off
-    try: async () => {
-      const database = new DatabaseSync(from, { readOnly: true });
-      try {
-        // Probe through the connection: Node's backup can report SQLITE_OK
-        // instead of SQLITE_BUSY on a source locked by a rollback writer.
-        database.prepare("PRAGMA schema_version").get();
-        await sqlite.backup(database, to);
-      } finally {
-        database.close();
-      }
-    },
-  }).pipe(
-    Effect.uninterruptible,
+): Effect.Effect<boolean, AgentStateError, AgentStateOperations> =>
+  AgentStateIO.pipe(
+    Effect.flatMap((native) => native.backup(from, to)),
     Effect.retry({
       schedule: Schedule.spaced(Duration.millis(100)),
       times: 99,
-      while: (code) =>
+      while: ({ code }) =>
         code === SQLITE_BUSY || code === SQLITE_LOCKED || code === 0,
     }),
     Effect.as(true),
     Effect.catchIf(
-      (code) => code === SQLITE_NOTADB,
+      ({ code }) => code === SQLITE_NOTADB,
       () => Effect.succeed(false)
     ),
     Effect.mapError(() => error("sqlite", from, "cannot back up the database"))
@@ -591,7 +569,7 @@ const copyDatabase = (
   from: string,
   to: string,
   cache: ReturnType<typeof cacheSettings> | undefined
-): Effect.Effect<void, AgentStateError> =>
+): Effect.Effect<void, AgentStateError, AgentStateOperations> =>
   Effect.gen(function* run() {
     const record =
       cache === undefined ? undefined : snapshotPath(cache.directory, from, to);
@@ -663,7 +641,7 @@ const syncDatabases = (
   to: string,
   excluded: ReadonlySet<string>,
   removeExtras: boolean
-): Effect.Effect<void, AgentStateError> =>
+): Effect.Effect<void, AgentStateError, AgentStateOperations> =>
   Effect.gen(function* run() {
     const wanted = yield* findDatabases(fs, from, excluded);
     const cache = removeExtras ? cacheSettings() : undefined;
@@ -700,7 +678,7 @@ const syncDirectory = (
   from: string,
   to: string,
   removeExtras: boolean
-): Effect.Effect<void, AgentStateError> =>
+): Effect.Effect<void, AgentStateError, AgentStateOperations> =>
   Effect.gen(function* run() {
     if (!(yield* isSourceDirectory(fs, from))) {
       return;
@@ -739,8 +717,8 @@ const syncDirectory = (
 const runDirectories = (
   directories: (
     directory: AgentStateDirectory
-  ) => Effect.Effect<void, AgentStateError>
-): Effect.Effect<void, AgentStateError> =>
+  ) => Effect.Effect<void, AgentStateError, AgentStateOperations>
+): Effect.Effect<void, AgentStateError, AgentStateOperations> =>
   Effect.gen(function* run() {
     const results = yield* Effect.forEach((directory: AgentStateDirectory) =>
       Effect.result(directories(directory))
@@ -752,7 +730,11 @@ const runDirectories = (
 // where they are because nothing is removed.
 export const agentStateRestore = (
   input: AgentStateTarget
-): Effect.Effect<void, AgentStateError, FileSystem.FileSystem> =>
+): Effect.Effect<
+  void,
+  AgentStateError,
+  FileSystem.FileSystem | AgentStateOperations
+> =>
   Effect.gen(function* run() {
     const target = yield* decodeTarget(input);
     const fs = yield* FileSystem.FileSystem;
@@ -792,7 +774,11 @@ const releaseLock = (
 // in-process semaphore would not serialize them.
 export const agentStateSave = (
   input: AgentStateSave
-): Effect.Effect<void, AgentStateError, FileSystem.FileSystem> =>
+): Effect.Effect<
+  void,
+  AgentStateError,
+  FileSystem.FileSystem | AgentStateOperations
+> =>
   Effect.gen(function* run() {
     const request = yield* decodeSave(input);
     const fs = yield* FileSystem.FileSystem;

@@ -1,0 +1,38 @@
+# Upstream manifest.yaml from v0.16.0, formatted with oxfmt; omit the
+# generated Secret because SIDECAR_IMAGE is a public image reference.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - upstream.yaml
+
+images:
+  - name: ghcr.io/cloudnative-pg/plugin-barman-cloud
+    newTag: v0.16.0
+    digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+
+patches:
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: barman-cloud
+        namespace: cnpg-system
+      spec:
+        template:
+          spec:
+            containers:
+              - name: barman-cloud
+                env:
+                  - name: SIDECAR_IMAGE
+                    value: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+                    valueFrom: null
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 64Mi
+                  limits:
+                    memory: 256Mi
+
+components:
+  - ../../components/labels

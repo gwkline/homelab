@@ -387,6 +387,67 @@ export const runRecoveryDrill = (
     );
 
     yield* runStage(
+      "barman-cloud",
+      Effect.gen(function* barmanStage() {
+        yield* runKubectlChecked(
+          ["apply", "--server-side", "-k", "deploy/cert-manager/base"],
+          repoRoot
+        );
+        for (const kind of [
+          "validatingwebhookconfiguration",
+          "mutatingwebhookconfiguration",
+        ]) {
+          yield* runKubectlChecked(
+            [
+              "wait",
+              "--for=jsonpath={.webhooks[0].clientConfig.caBundle}",
+              `${kind}/cert-manager-webhook`,
+              "--timeout=180s",
+            ],
+            repoRoot
+          );
+        }
+        yield* runKubectlChecked(
+          [
+            "-n",
+            "cert-manager",
+            "rollout",
+            "status",
+            "deploy/cert-manager-webhook",
+            `--timeout=${POD_TIMEOUT}`,
+          ],
+          repoRoot,
+          POD_TIMEOUT_MS
+        );
+        yield* runKubectlChecked(
+          ["apply", "--server-side", "-k", "deploy/plugin-barman-cloud/base"],
+          repoRoot
+        );
+        yield* runKubectlChecked(
+          [
+            "wait",
+            "--for=condition=Established",
+            "crd/objectstores.barmancloud.cnpg.io",
+            "--timeout=180s",
+          ],
+          repoRoot
+        );
+        yield* runKubectlChecked(
+          [
+            "-n",
+            "cnpg-system",
+            "rollout",
+            "status",
+            "deploy/barman-cloud",
+            `--timeout=${POD_TIMEOUT}`,
+          ],
+          repoRoot,
+          POD_TIMEOUT_MS
+        );
+      })
+    );
+
+    yield* runStage(
       "workloads",
       Effect.gen(function* workloadsStage() {
         yield* runKubectlChecked(["apply", "-k", "clusters/home"], repoRoot);
@@ -552,7 +613,11 @@ export const runRecoveryDrill = (
     yield* runStage(
       "smoke",
       Effect.gen(function* smokeStage() {
-        const smokeOutcome = yield* runRebuildCheck("cluster", repoRoot);
+        const smokeOutcome = yield* runRebuildCheck(
+          "cluster",
+          repoRoot,
+          "core"
+        );
         stdout.push(...smokeOutcome.stdout);
         stderr.push(...smokeOutcome.stderr);
         if (smokeOutcome.exitCode !== 0) {

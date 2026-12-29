@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: hermes-desktop-webapp
+  namespace: hermes-desktop
+spec:
+  type: ClusterIP
+  selector:
+    app: hermes-desktop
+  ports:
+    - { name: webapp, port: 9120, targetPort: webapp }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hermes-desktop-api
+  namespace: hermes-desktop
+spec:
+  type: ClusterIP
+  selector:
+    app: hermes-desktop
+  ports:
+    - { name: api, port: 8642, targetPort: api }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hermes-desktop
+  namespace: hermes-desktop
+  annotations:
+    tailscale.com/proxy-group: homelab-ingress
+    tailscale.com/tags: tag:k8s-operator
+spec:
+  defaultBackend:
+    service:
+      name: hermes-desktop-webapp
+      port:
+        number: 9120
+  ingressClassName: tailscale
+  tls:
+    - hosts: [hermes-desktop]

@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "apps/backup-alerts" },
     { "path": "apps/console" },
     { "path": "apps/email-triage" },
     { "path": "apps/work-ssd-headroom" },

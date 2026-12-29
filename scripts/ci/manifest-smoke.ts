@@ -281,7 +281,11 @@ const renderManifests = Effect.fnUntraced(function* renderManifests(
   const root = documents(yield* render("clusters/home/base"));
   let crds = "";
   let crdCount = 0;
-  for (const base of ["deploy/eso/base", "deploy/cnpg/base"]) {
+  for (const base of [
+    "deploy/eso/base",
+    "deploy/cnpg/base",
+    "deploy/plugin-barman-cloud/base",
+  ]) {
     const docs = documents(yield* render(base));
     const kept = docs.filter(
       (doc) => kindOf(doc) === "CustomResourceDefinition"

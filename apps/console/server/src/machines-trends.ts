@@ -118,7 +118,7 @@ export const collectTrendOnce = (
       totalCores += machine.cpuCores;
       totalBytes += machine.memoryBytes;
     }
-    const now = nowSeconds() * 1000;
+    const now = (yield* nowSeconds) * 1000;
     if (cpuResult._tag === "Success" || memoryResult._tag === "Success") {
       yield* Ref.set(refs.initializedRef, true);
     }
@@ -169,19 +169,23 @@ export const forkTrendPoll = (
   refs: TrendRefs,
   publish: Effect.Effect<void>
 ): Effect.Effect<void, never, Scope.Scope> =>
-  collectTrendOnce((promql, window) => {
-    // The window's bounds read the clock BY DESIGN, pinnable for the
-    // archive: a server-side poll asks for "the last six hours"; only
-    // a render is forbidden that read.
-    const endSeconds =
-      Math.floor(nowSeconds() / TREND_STEP_SECONDS) * TREND_STEP_SECONDS;
-    return vm.querySeries({
-      endSeconds,
-      promql,
-      startSeconds: endSeconds - window.hours * 3600 - window.stepSeconds,
-      stepSeconds: window.stepSeconds,
-    });
-  }, refs).pipe(
+  collectTrendOnce(
+    (promql, window) =>
+      Effect.flatMap(nowSeconds, (now) => {
+        // The window's bounds read the clock BY DESIGN, pinnable for the
+        // archive: a server-side poll asks for "the last six hours"; only
+        // a render is forbidden that read.
+        const endSeconds =
+          Math.floor(now / TREND_STEP_SECONDS) * TREND_STEP_SECONDS;
+        return vm.querySeries({
+          endSeconds,
+          promql,
+          startSeconds: endSeconds - window.hours * 3600 - window.stepSeconds,
+          stepSeconds: window.stepSeconds,
+        });
+      }),
+    refs
+  ).pipe(
     Effect.tapError((error) =>
       Effect.logWarning(`usage trend unavailable: ${JSON.stringify(error)}`)
     ),

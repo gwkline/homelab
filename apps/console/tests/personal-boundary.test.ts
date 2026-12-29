@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import {
   CreatePersonalItemRequest,
@@ -260,7 +261,7 @@ describe("personal desk owner", () => {
         ] as const) {
           expect(yield* isPersonalOwner(config, request, owner)).toBe(false);
         }
-      })
+      }).pipe(Effect.provide(NodeFileSystem.layer))
   );
 
   it.effect("denies an ambiguous owner mapping", () =>
@@ -276,6 +277,6 @@ describe("personal desk owner", () => {
           "owner"
         )
       ).toBe(false);
-    })
+    }).pipe(Effect.provide(NodeFileSystem.layer))
   );
 });

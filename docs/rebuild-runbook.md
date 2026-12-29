@@ -23,7 +23,9 @@ Only documented sources; anything else you need is a drill finding (section 6).
 | k3s | [version policy](k3s-upgrade-runbook.md#version-policy) | `tools/host-ops/src/versions.ts` (`K3S_VERSION`, sha256-verified installer) |
 | tailscaled | `1.104.7` | `tools/host-ops/src/versions.ts` (`TAILSCALE_VERSION`, sha256-verified installer) |
 | External Secrets Operator | chart 2.15.0 (vendored render) | `deploy/eso/base/eso.yaml` |
-| CloudNativePG | 1.30.0 | `deploy/cnpg/base` |
+| CloudNativePG | 1.30.2 | `deploy/cnpg/base` |
+| cert-manager | v1.22.0 | `deploy/cert-manager/base` |
+| Barman Cloud plugin | v0.16.0 | `deploy/plugin-barman-cloud/base` |
 | Sigstore policy-controller chart | `0.10.8` | this runbook, `tools/host-ops/src/versions.ts` |
 | Tailscale operator chart | `1.104.7` | this runbook, `tools/host-ops/src/versions.ts`, `deploy/tailscale/values.yaml` |
 
@@ -104,6 +106,8 @@ kubectl wait --for=condition=Established crd/clusters.postgresql.cnpg.io --timeo
 kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
 ```
 
+Install [cert-manager](../deploy/cert-manager/README.md) and the [Barman Cloud plugin](../deploy/plugin-barman-cloud/README.md) before the core set. On the manual rebuild path, apply the operator policies in 3.7 after all their namespaces exist. On an existing cluster, follow the [staged PITR rollout](runbook-postgres-pitr.md#enable-and-verify-wal-archiving) instead of applying the entire core set to enable archiving. When rebuilding production data from the B2 archive, use the recovery procedure and choose a new destination before enabling archive writes; do not initialize an empty primary over an existing archive.
+
 ### 3.5.1 Longhorn replicated storage
 
 Requires `open-iscsi` (`iscsid` active) and `nfs-common` on every node (installed by `bootstrap/bootstrap.sh`; see [deploy/longhorn/README.md](../deploy/longhorn/README.md)). Keeps `local-path` as default and adds `StorageClass/longhorn-replicated` (2 replicas; no disk is used until an operator approves it) plus recurring snapshots/backups:
@@ -165,8 +169,10 @@ kubectl apply -k deploy/operator-policies/base
 ### 3.8 Verify
 
 ```sh
-node tools/host-ops/src/rebuild-check-main.ts --phase cluster
+node tools/host-ops/src/rebuild-check-main.ts --phase cluster --scope core
 ```
+
+Use `--scope core` on a fresh manual rebuild before the NAS schedules are installed. This checks core readiness, not offsite recoverability. Once the NAS schedules are installed and restore evidence is available, rerun with `--scope full` (the default).
 
 It fails on any of these:
 
@@ -174,6 +180,7 @@ It fails on any of these:
 - a `kubectl diff` error, or drift;
 - a node under pressure or off the pinned k3s version (`--phase nodes` runs only the node checks);
 - a live API endpoint not covered by a server address in the rendered NetworkPolicies;
+- in full scope, NAS schedule or running Job deadline drift, or missing, stale, failed or unreadable independent restore evidence (see [NAS backup recovery](runbook-nas-backup-recovery.md));
 - a Deployment or StatefulSet not ready (except the two cases below);
 - policy-controller unavailable;
 - a secret store or ExternalSecret not Ready (the optional `knowledge-search-token` only warns);
@@ -183,7 +190,9 @@ It fails on any of these:
 
 Workloads pinned to a node that has not joined (the `gkline-desktop` ones) and `email-classifier`, which waits for its model, only warn here and fail the manual phase, which also fails any pinned workload that is still not ready after its node joins.
 
-It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `node tools/host-ops/src/rebuild-check-main.ts` (all phases) adds the checks that need the manual steps.
+It also lists live objects the repo doesn't define and reports exact Ingress Service backend and retired UI selector findings as warnings. See the [retired routes review plan](retired-routes-review-plan.md) before acting on any retirement finding.
+
+After 3.10, `node tools/host-ops/src/rebuild-check-main.ts --scope core` adds the checks that need the manual steps. Omit `--scope core` once you also want to require NAS evidence.
 
 ### 3.9 Knowledge
 
@@ -228,7 +237,7 @@ Then `node tools/host-ops/src/rebuild-check-main.ts --phase manual` (the hermes 
 node tools/host-ops/src/recovery-drill-main.ts --from "$DRILL_START"   # prompts for the 1Password token unless OP_SERVICE_ACCOUNT_TOKEN is set
 ```
 
-Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → core set and knowledge → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → `rebuild-check` (`--phase cluster`), then prints per-stage times and total RTO. Any failed stage fails the drill. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
+Runs and times: ESO → namespaces + 1Password token → image policy → CNPG → cert-manager and Barman Cloud → core set and knowledge → Tailscale operator and operator-namespace policies → pods ready → tailnet HTTPS → first deployer success → the core cluster smoke checks, then prints per-stage times and total RTO. Any failed stage fails the drill. NAS offsite schedules are not installed by the core rebuild; check them separately using the [NAS backup recovery runbook](runbook-nas-backup-recovery.md) before claiming NAS recovery. It stops at the cluster phase: 3.10 needs a human, so time it separately as the manual phase.
 
 ## 5. Drill log
 

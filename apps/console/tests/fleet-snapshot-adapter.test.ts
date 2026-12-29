@@ -109,5 +109,6 @@ it.effect(
         snapshot: null,
         status: "unconfigured",
       });
+      expect(yield* readSnapshot("")).toEqual(yield* readSnapshot());
     }).pipe(provideFilesystem)
 );

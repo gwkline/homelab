@@ -73,7 +73,7 @@ Use [shared components](packages/design/src) and [tokens](packages/design/src/to
 
 ## Keep the component choices consistent
 
-Start with the live **Page layouts** section of the design gallery. Try searching the sample Apps collection, clearing a filter and opening the Issues inspector by keyboard. Match the closest composition and reuse its controls.
+Start with the live **Page layouts** section of the design gallery. Open `/gallery` under `npm --prefix apps/console run dev:web`; production builds leave it out unless `VITE_CONSOLE_GALLERY=true`. Try searching the sample Apps collection, clearing a filter and opening the Issues inspector by keyboard. Match the closest composition and reuse its controls.
 
 | Need | Default | Specialized case |
 | --- | --- | --- |
