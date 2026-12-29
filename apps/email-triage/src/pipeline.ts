@@ -111,20 +111,23 @@ const reconcile = (
     if (
       labels.length !== state.pending.length ||
       byId.size !== labels.length ||
-      state.pending.some(
-        ({ id }) => !byId.get(id)?.labels || byId.get(id)?.err !== undefined
-      )
+      state.pending.some(({ id }) => byId.get(id)?.labels === undefined)
     ) {
       return yield* pipelineFailure("readback incomplete");
     }
     const at = yield* isoNow;
     const audit = state.pending.map(({ id, unread }) => {
-      const current = byId.get(id)?.labels ?? [];
+      const current = byId.get(id)?.labels;
+      if (current === null) {
+        return { at, id, status: "absent" as const };
+      }
       return {
         at,
         id,
         status:
-          !current.includes("INBOX") && current.includes("UNREAD") === unread
+          current &&
+          !current.includes("INBOX") &&
+          current.includes("UNREAD") === unread
             ? ("verified" as const)
             : ("uncertain" as const),
       };
@@ -134,7 +137,7 @@ const reconcile = (
       audit: [...state.audit, ...audit],
       pending: [],
     });
-    return audit.every(({ status }) => status === "verified")
+    return audit.every(({ status }) => status !== "uncertain")
       ? ("ok" as const)
       : ("error" as const);
   });
@@ -146,6 +149,7 @@ const clamp = (value: number, fallback: number) =>
 
 const workPage = (
   options: TriageOptions,
+  limit: number,
   store: ReturnType<typeof workerStore>,
   transport: GmailTransportService,
   state: WorkerState,
@@ -155,7 +159,6 @@ const workPage = (
     const classifier = yield* Classifier;
     const { mode } = options;
     const key = cursorKey(mode);
-    const limit = Math.max(1, clamp(options.maxPerRun, 40));
     const cursor = state[key];
     const page = yield* read(transport.listPage(cursor, limit)).pipe(
       Effect.catch((error) =>
@@ -257,10 +260,14 @@ const work = (options: TriageOptions, store: ReturnType<typeof workerStore>) =>
     if (state.binding !== null && state.binding !== binding) {
       return "scope" as const;
     }
+    const limit = clamp(options.maxPerRun, 40);
+    if (limit === 0) {
+      return "ok" as const;
+    }
     if (mode === "write" && state.pending.length > 0) {
       return yield* reconcile(state, transport, store);
     }
-    return yield* workPage(options, store, transport, state, binding);
+    return yield* workPage(options, limit, store, transport, state, binding);
   });
 
 export const runTriage = (options: TriageOptions) =>

@@ -59,7 +59,7 @@ const note = Schema.Struct({
 const auditEntry = Schema.Struct({
   at: Schema.String,
   id: Schema.String,
-  status: Schema.Literals(["attempted", "verified", "uncertain"]),
+  status: Schema.Literals(["attempted", "verified", "uncertain", "absent"]),
 });
 const stateSchema = Schema.Struct({
   audit: Schema.Array(auditEntry),

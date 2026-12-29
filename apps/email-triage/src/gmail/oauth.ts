@@ -299,7 +299,16 @@ export const OAuthGmail = Layer.effect(
               "GET",
               `${MESSAGES_URL}/${encodeURIComponent(id)}?format=minimal&fields=id%2ClabelIds`
             );
-            const row = yield* gmailRest(http, request);
+            const row = yield* gmailRest(http, request).pipe(
+              Effect.catchIf(
+                (error) => error.status === 404,
+                () => Effect.succeed(null)
+              )
+            );
+            if (row === null) {
+              out.push({ id, labels: null });
+              continue;
+            }
             if (
               row.id !== id ||
               !Array.isArray(row.labelIds) ||

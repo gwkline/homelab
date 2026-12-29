@@ -7,13 +7,10 @@ import type { Effect } from "effect";
 
 import type { GmailMessage, TriageError } from "../domain.ts";
 
-// One readback row for verification: either the current label list or a
-// per-id readback error (which is a verification failure, not a
-// transport failure).
+// A missing message is distinct from an empty label list.
 export interface LabelsReadback {
-  readonly err?: string;
   readonly id: string;
-  readonly labels?: readonly string[];
+  readonly labels: readonly string[] | null;
 }
 
 export interface GmailTransportService {

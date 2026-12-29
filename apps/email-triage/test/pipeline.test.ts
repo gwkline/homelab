@@ -89,9 +89,10 @@ const invoke = <E>(
   gmail: Layer.Layer<GmailTransport, E>,
   mode: TriageMode = "write",
   output = (messages: readonly GmailMessage[]) =>
-    batch(...messages.map(({ id }) => score(id)))
+    batch(...messages.map(({ id }) => score(id))),
+  maxPerRun = 500
 ) =>
-  runTriage({ cap: 500, maxPerRun: 500, mode, stateDir }).pipe(
+  runTriage({ cap: 500, maxPerRun, mode, stateDir }).pipe(
     Effect.provide(gmail),
     Effect.provideService(Classifier, {
       classify: (messages) => Effect.sync(() => output(messages)),
@@ -375,7 +376,8 @@ const fixtureEnv = {
 };
 const oauth = (
   account = fixtureEnv.TRIAGE_PERSONAL_ACCOUNT,
-  overrides: Record<string, string> = {}
+  overrides: Record<string, string> = {},
+  respond?: (url: URL) => Response | null
 ) => {
   const calls: { body: string; method: string; url: string }[] = [];
   const http = HttpClient.make((request) =>
@@ -386,7 +388,10 @@ const oauth = (
         method: request.method,
         url: request.url,
       });
-      let response: Response;
+      let response = respond?.(new URL(request.url)) ?? null;
+      if (response !== null) {
+        return HttpClientResponse.fromWeb(request, response);
+      }
       if (request.url.endsWith("/token")) {
         response = Response.json({ access_token: "fixture-access" });
       } else if (request.url.includes("/profile")) {
@@ -422,6 +427,90 @@ const oauth = (
   );
   return { calls, gmail };
 };
+
+it.live(
+  "continues readback and clears a deleted message from a pending batch",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const started = oauth(undefined, {}, (url) => {
+        if (url.pathname.endsWith("/messages")) {
+          return Response.json({
+            messages: [{ id: "deleted" }, { id: "private-id" }],
+          });
+        }
+        if (url.searchParams.get("format") === "minimal") {
+          return new Response(null, { status: 503 });
+        }
+        if (url.pathname.endsWith("/deleted")) {
+          return Response.json({
+            id: "deleted",
+            labelIds: ["INBOX", "UNREAD"],
+            payload: {
+              headers: [{ name: "From", value: "fixture@example.test" }],
+            },
+          });
+        }
+        return null;
+      });
+      expect(yield* invoke(folder, started.gmail)).toBe(1);
+      expect(parse(folder, "worker.json")).toMatchObject({
+        pending: [{ id: "deleted" }, { id: "private-id" }],
+      });
+
+      const paused = oauth();
+      expect(yield* invoke(folder, paused.gmail, "write", undefined, 0)).toBe(
+        0
+      );
+      expect(paused.calls.some(({ url }) => url.includes("/messages"))).toBe(
+        false
+      );
+      expect(parse(folder, "worker.json")).toMatchObject({
+        pending: [{ id: "deleted" }, { id: "private-id" }],
+      });
+
+      const restarted = oauth(undefined, {}, (url) =>
+        url.pathname.endsWith("/deleted") &&
+        url.searchParams.get("format") === "minimal"
+          ? new Response(null, { status: 404 })
+          : null
+      );
+      expect(yield* invoke(folder, restarted.gmail)).toBe(0);
+      expect(
+        restarted.calls
+          .filter(({ url }) => url.includes("/messages/"))
+          .map(({ url }) => new URL(url).pathname.split("/").at(-1))
+      ).toEqual(["deleted", "private-id"]);
+      expect(parse(folder, "worker.json")).toMatchObject({
+        audit: [
+          { id: "deleted", status: "attempted" },
+          { id: "private-id", status: "attempted" },
+          { id: "deleted", status: "absent" },
+          { id: "private-id", status: "verified" },
+        ],
+        pending: [],
+      });
+      restarted.calls.length = 0;
+      expect(yield* invoke(folder, restarted.gmail)).toBe(0);
+      expect(
+        restarted.calls
+          .filter(({ url }) => url.includes("/messages"))
+          .map(({ url }) => new URL(url).pathname)
+      ).toEqual(["/gmail/v1/users/me/messages"]);
+    })
+);
+
+it.live("a zero limit makes no message calls in an approved write run", () =>
+  Effect.gen(function* () {
+    const folder = yield* dir;
+    const { calls, gmail } = oauth();
+    expect(yield* invoke(folder, gmail, "write", undefined, 0)).toBe(0);
+    expect(calls.map(({ url }) => new URL(url).pathname)).toEqual([
+      "/token",
+      "/gmail/v1/users/me/profile",
+    ]);
+  })
+);
 
 it.live(
   "checks the exact approved OAuth grant and live profile before any message call",

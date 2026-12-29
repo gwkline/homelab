@@ -12,7 +12,7 @@ Review the mailbox and grant independently: the account must be exclusively pers
 - Use `TRIAGE_MODE=evaluation` with separate `TRIAGE_PERSONAL_EVALUATION=yes` approval to measure the guard on the same verified personal scope. It is read-only, uses its own cursor, and does not train or export data.
 - After reviewing shadow results, writes require separate operator approval: `TRIAGE_MODE=write` and `TRIAGE_PERSONAL_WRITES=yes`, without `--dry-run`. The job never self-approves or resumes a provider approval prompt. OAuth removes only the `INBOX` label from eligible message IDs; it does not expand threads, delete messages, or change read state.
 
-The guard keeps all protected classes and requires neural-only `archive > 0.90` and `respond < 0.05`. One incomplete, duplicate, invalid, fallback, or degraded score blocks every write in the page. `MAX_PER_RUN` defaults to 40, and both page size and `CAP` are bounded by 50. `CLASSIFIER_URL` must point to the predict endpoint.
+The guard keeps all protected classes and requires neural-only `archive > 0.90` and `respond < 0.05`. One incomplete, duplicate, invalid, fallback, or degraded score blocks every write in the page. `MAX_PER_RUN` defaults to 40, and both page size and `CAP` are bounded by 50. With `MAX_PER_RUN=0`, the worker still verifies scope but does not list, fetch, reconcile, or modify messages. `CLASSIFIER_URL` must point to the predict endpoint.
 
 ## Persistent state and recovery
 
