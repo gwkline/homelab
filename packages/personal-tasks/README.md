@@ -1,6 +1,6 @@
 # Personal tasks
 
-Offline, manual-first task records and step execution for #988. This package does not start anything on import. It is not wired to the Console, a scheduler, a source connector, an account, a model, or a live service.
+Offline, manual-first task records and step execution for #988. The [Console personal API](../../docs/personal-console.md#server-apis) exposes manual task records, leases, verification and recovery; it does not invoke the executor. This package does not start anything on import or connect to a scheduler, source, account, model, or live service.
 
 Run the synthetic recovery demo from the repository root with Node 24:
 

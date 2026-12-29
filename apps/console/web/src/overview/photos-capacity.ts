@@ -29,7 +29,13 @@ const Reading = Schema.Union([
   }),
 ]);
 
-export type PhotosReading = typeof Reading.Type | null;
+const Result = Schema.Union([
+  Reading,
+  Schema.Struct({ state: Schema.Literal("denied") }),
+  Schema.Struct({ state: Schema.Literal("unavailable") }),
+]);
+
+export type PhotosReading = typeof Result.Type | null;
 
 export class PhotosCapacity extends Query.Service<PhotosCapacity>()(
   "overview/PhotosCapacity",
@@ -38,7 +44,7 @@ export class PhotosCapacity extends Query.Service<PhotosCapacity>()(
     persist: false,
     refetchInterval: "1 minute",
     staleTime: "0 seconds",
-    success: Schema.NullOr(Reading),
+    success: Result,
   }
 ) {
   static readonly layer = this.toLayer(
@@ -46,10 +52,15 @@ export class PhotosCapacity extends Query.Service<PhotosCapacity>()(
       HttpClient.HttpClient,
       (client) => () =>
         client.get("/api/photos/capacity").pipe(
-          Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(Reading)),
+          Effect.flatMap((response) =>
+            response.status === 403
+              ? Effect.succeed<typeof Result.Type>({ state: "denied" })
+              : HttpClientResponse.filterStatusOk(response).pipe(
+                  Effect.flatMap(HttpClientResponse.schemaBodyJson(Reading))
+                )
+          ),
           Effect.timeout("5 seconds"),
-          Effect.orElseSucceed(() => null)
+          Effect.orElseSucceed(() => ({ state: "unavailable" as const }))
         )
     )
   ).pipe(Layer.provide(FetchHttpClient.layer));
@@ -63,10 +74,14 @@ const checked = (seconds: number) =>
 
 export const photosPanel = <M>(
   h: Html.H<M>,
-  reading: typeof Reading.Type | null,
+  reading: PhotosReading,
   service: ReturnType<typeof photosService>
 ) => {
-  if (!reading) {
+  if (
+    !reading ||
+    reading.state === "denied" ||
+    reading.state === "unavailable"
+  ) {
     return null;
   }
   const href = immichHref(reading.tailnet);

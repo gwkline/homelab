@@ -7,7 +7,7 @@
 // Transport selection: GMAIL_TRANSPORT=executor (the Mac-side
 // production path; default) or oauth (the in-cluster target).
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Config, Console, Effect, Layer } from "effect";
+import { Cause, Config, Console, Effect, Layer, Option } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import { ClassifierLive } from "./classifier.ts";
@@ -20,12 +20,24 @@ import { runTriage } from "./pipeline.ts";
 
 const DEFAULT_QUERY = "is:unread in:inbox";
 
-const program = Effect.gen(function* main() {
+type TriageMode = "dry-run" | "write";
+
+const resolveTriageMode = (
+  envMode: string | undefined,
+  argv: readonly string[]
+): TriageMode | null => {
+  if (envMode !== undefined && envMode !== "dry-run" && envMode !== "write") {
+    return null;
+  }
+  return argv.includes("--dry-run") ? "dry-run" : (envMode ?? null);
+};
+
+const program = Effect.fnUntraced(function* main(mode: TriageMode) {
   const transport = yield* Config.String("GMAIL_TRANSPORT").pipe(
     Config.withDefault("executor")
   );
   const sinkMode = yield* Config.String("LOG_SINK").pipe(
-    Config.withDefault("file")
+    Config.withDefault("stdout")
   );
   if (sinkMode !== "file" && sinkMode !== "stdout") {
     return yield* pipelineFailure(
@@ -50,7 +62,7 @@ const program = Effect.gen(function* main() {
     degradedStreakEscalate: yield* Config.Number(
       "DEGRADED_STREAK_ESCALATE"
     ).pipe(Config.withDefault(12)),
-    dryRun: process.argv.includes("--dry-run"),
+    dryRun: mode === "dry-run",
     gmailBackoffSeconds: yield* Config.Number("GMAIL_BACKOFF_S").pipe(
       Config.withDefault(45)
     ),
@@ -65,6 +77,7 @@ const program = Effect.gen(function* main() {
     metaPauseSeconds: yield* Config.Number("META_PAUSE_S").pipe(
       Config.withDefault(1.5)
     ),
+    privateArtifacts: sinkMode === "file",
     query: yield* Config.String("QUERY").pipe(
       Config.withDefault(DEFAULT_QUERY)
     ),
@@ -86,36 +99,52 @@ const program = Effect.gen(function* main() {
   return yield* runTriage(options).pipe(Effect.provide(layers));
 });
 
-if (import.meta.main) {
-  program.pipe(
-    Effect.match({
-      onFailure: (error) => {
-        if (error instanceof TriageError) {
-          const where = error.kind === "gmail" ? "gmail" : "pipeline";
-          return {
-            code: 1,
-            line: `TRIAGE FAILED (${where}): ${error.message}`,
-          };
-        }
-        return { code: 1, line: `TRIAGE FAILED: ${String(error)}` };
-      },
-      onSuccess: (code) => ({ code, line: null }),
+const failureClass = (error: unknown) => {
+  if (error instanceof TriageError) {
+    if (error.kind === "gmail") {
+      return error.declined === true ? "write_declined" : "gmail_error";
+    }
+    return "pipeline_error";
+  }
+  return error instanceof Config.ConfigError
+    ? "config_error"
+    : "unexpected_error";
+};
+
+export const runTriageEntry = (
+  argv: readonly string[],
+  run: (mode: TriageMode) => Effect.Effect<number, unknown> = program
+) =>
+  Effect.gen(function* entry() {
+    const envMode = yield* Config.option(Config.String("TRIAGE_MODE"));
+    const mode = resolveTriageMode(Option.getOrUndefined(envMode), argv);
+    if (mode === null) {
+      yield* Console.error("TRIAGE FAILED: invalid_or_missing_mode");
+      return 1;
+    }
+    return yield* run(mode);
+  }).pipe(
+    Effect.matchCauseEffect({
+      onFailure: (cause) =>
+        Console.error(
+          `TRIAGE FAILED: ${failureClass(Option.getOrUndefined(Cause.findErrorOption(cause)))}`
+        ).pipe(Effect.as(1)),
+      onSuccess: Effect.succeed,
     }),
-    Effect.tap(({ code, line }) =>
-      Effect.gen(function* report() {
-        if (line !== null) {
-          yield* Console.error(line);
-        }
-        if (code !== 0) {
-          yield* Console.error(`TRIAGE FAILED: exit ${code}`);
-        }
-      })
+    Effect.tap((code) =>
+      code === 0 ? Effect.void : Console.error(`TRIAGE FAILED: exit ${code}`)
+    )
+  );
+
+if (import.meta.main) {
+  NodeRuntime.runMain(
+    runTriageEntry(process.argv.slice(2)).pipe(
+      Effect.tap((code) =>
+        Effect.sync(() => {
+          process.exitCode = code;
+        })
+      )
     ),
-    Effect.tap(({ code }) =>
-      Effect.sync(() => {
-        process.exitCode = code;
-      })
-    ),
-    NodeRuntime.runMain
+    { disableErrorReporting: true }
   );
 }

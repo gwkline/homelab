@@ -1,5 +1,6 @@
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { overviewEvidenceManifests } from "./overview-evidence-manifests.ts";
 
 const haScheduling = (app: "console" | "console-actions") =>
   ({
@@ -38,6 +39,11 @@ const disruptionBudget = (app: "console" | "console-actions") =>
       unhealthyPodEvictionPolicy: "AlwaysAllow",
     },
   }) as const;
+
+const publisherName = "console-fleet-snapshot-publisher";
+const publisher = { name: publisherName, namespace: "agents" };
+const publisherSubject = { kind: "ServiceAccount", ...publisher };
+const rbac = "rbac.authorization.k8s.io/v1";
 
 export const manifests = {
   "action-admission.yaml": [
@@ -1371,6 +1377,14 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     value: "/secrets-console-auth",
                   },
                   {
+                    name: "CONSOLE_FLEET_SNAPSHOT_PATH",
+                    value: "/var/run/console-fleet/fleet-snapshot.json",
+                  },
+                  {
+                    name: "CONSOLE_OVERVIEW_EVIDENCE_PATH",
+                    value: "/overview-evidence/overview-evidence.json",
+                  },
+                  {
                     name: "CONSOLE_TRUST_TAILNET_LOGIN",
                     value: "true",
                   },
@@ -1532,6 +1546,16 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     name: "console-auth",
                     readOnly: true,
                   },
+                  {
+                    mountPath: "/var/run/console-fleet",
+                    name: "fleet-snapshot",
+                    readOnly: true,
+                  },
+                  {
+                    mountPath: "/overview-evidence",
+                    name: "overview-evidence",
+                    readOnly: true,
+                  },
                 ],
               },
             ],
@@ -1547,6 +1571,17 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
             serviceAccountName: "console",
             ...haScheduling("console"),
             volumes: [
+              {
+                configMap: { name: "console-fleet-snapshot", optional: true },
+                name: "fleet-snapshot",
+              },
+              {
+                configMap: {
+                  name: "console-overview-evidence",
+                  optional: true,
+                },
+                name: "overview-evidence",
+              },
               {
                 name: "console-auth",
                 projected: {
@@ -1646,6 +1681,185 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       },
     },
   ],
+  "fleet-publisher.yaml": [
+    {
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: "console-fleet-snapshot", namespace: "agents" },
+    },
+    {
+      apiVersion: "v1",
+      kind: "ServiceAccount",
+      metadata: publisher,
+    },
+    {
+      apiVersion: rbac,
+      kind: "ClusterRole",
+      metadata: { name: publisherName },
+      rules: [
+        {
+          apiGroups: [""],
+          resources: [
+            "nodes",
+            "pods",
+            "services",
+            "persistentvolumes",
+            "persistentvolumeclaims",
+          ],
+          verbs: ["list"],
+        },
+        {
+          apiGroups: ["apps"],
+          resources: ["deployments", "replicasets", "statefulsets"],
+          verbs: ["list"],
+        },
+        {
+          apiGroups: ["discovery.k8s.io"],
+          resources: ["endpointslices"],
+          verbs: ["list"],
+        },
+        {
+          apiGroups: ["networking.k8s.io"],
+          resources: ["ingresses"],
+          verbs: ["list"],
+        },
+      ],
+    },
+    {
+      apiVersion: rbac,
+      kind: "ClusterRoleBinding",
+      metadata: { name: publisherName },
+      roleRef: {
+        apiGroup: "rbac.authorization.k8s.io",
+        kind: "ClusterRole",
+        name: publisherName,
+      },
+      subjects: [publisherSubject],
+    },
+    {
+      apiVersion: rbac,
+      kind: "Role",
+      metadata: { name: publisherName, namespace: "kube-node-lease" },
+      rules: [
+        {
+          apiGroups: ["coordination.k8s.io"],
+          resources: ["leases"],
+          verbs: ["list"],
+        },
+      ],
+    },
+    {
+      apiVersion: rbac,
+      kind: "RoleBinding",
+      metadata: { name: publisherName, namespace: "kube-node-lease" },
+      roleRef: {
+        apiGroup: "rbac.authorization.k8s.io",
+        kind: "Role",
+        name: publisherName,
+      },
+      subjects: [publisherSubject],
+    },
+    {
+      apiVersion: rbac,
+      kind: "Role",
+      metadata: publisher,
+      rules: [
+        {
+          apiGroups: [""],
+          resourceNames: ["console-fleet-snapshot"],
+          resources: ["configmaps"],
+          verbs: ["patch"],
+        },
+      ],
+    },
+    {
+      apiVersion: rbac,
+      kind: "RoleBinding",
+      metadata: publisher,
+      roleRef: {
+        apiGroup: "rbac.authorization.k8s.io",
+        kind: "Role",
+        name: publisherName,
+      },
+      subjects: [publisherSubject],
+    },
+    {
+      apiVersion: "batch/v1",
+      kind: "CronJob",
+      metadata: publisher,
+      spec: {
+        concurrencyPolicy: "Forbid",
+        failedJobsHistoryLimit: 2,
+        jobTemplate: {
+          spec: {
+            activeDeadlineSeconds: 120,
+            backoffLimit: 0,
+            template: {
+              metadata: { labels: { app: publisherName } },
+              spec: {
+                automountServiceAccountToken: true,
+                containers: [
+                  {
+                    env: [
+                      {
+                        name: "NODE_EXTRA_CA_CERTS",
+                        value:
+                          "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+                      },
+                      { name: "CONSOLE_FLEET_PUBLISHER_ONLY", value: "true" },
+                      {
+                        name: "CONSOLE_FLEET_INVENTORY_PATH",
+                        value:
+                          "/var/run/console-fleet-inventory/inventory.json",
+                      },
+                    ],
+                    image: "ghcr.io/gwkline/homelab/console:latest",
+                    name: "publisher",
+                    resources: {
+                      limits: { memory: "512Mi" },
+                      requests: { cpu: "50m", memory: "128Mi" },
+                    },
+                    securityContext: {
+                      allowPrivilegeEscalation: false,
+                      capabilities: { drop: ["ALL"] },
+                      readOnlyRootFilesystem: true,
+                    },
+                    volumeMounts: [
+                      {
+                        mountPath: "/var/run/console-fleet-inventory",
+                        name: "fleet-inventory",
+                        readOnly: true,
+                      },
+                    ],
+                  },
+                ],
+                enableServiceLinks: false,
+                restartPolicy: "Never",
+                securityContext: {
+                  runAsNonRoot: true,
+                  runAsUser: 1000,
+                  seccompProfile: { type: "RuntimeDefault" },
+                },
+                serviceAccountName: publisherName,
+                volumes: [
+                  {
+                    configMap: {
+                      name: "console-fleet-inventory",
+                      optional: true,
+                    },
+                    name: "fleet-inventory",
+                  },
+                ],
+              },
+            },
+          },
+        },
+        schedule: "*/5 * * * *",
+        startingDeadlineSeconds: 120,
+        successfulJobsHistoryLimit: 1,
+      },
+    },
+  ],
   "kustomization.yaml": [
     kustomization({
       labels: [
@@ -1666,6 +1880,8 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         "actions.yaml",
         "action-rbac.yaml",
         "action-admission.yaml",
+        "fleet-publisher.yaml",
+        "overview-evidence.yaml",
       ],
     }),
   ],
@@ -1790,9 +2006,13 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
           },
         ],
         podSelector: {
-          matchLabels: {
-            app: "console",
-          },
+          matchExpressions: [
+            {
+              key: "app",
+              operator: "In",
+              values: ["console", "console-fleet-snapshot-publisher"],
+            },
+          ],
         },
         policyTypes: ["Egress"],
       },
@@ -1978,6 +2198,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       },
     },
   ],
+  "overview-evidence.yaml": overviewEvidenceManifests,
   "pdb.yaml": [disruptionBudget("console")],
   "rbac.yaml": [
     {

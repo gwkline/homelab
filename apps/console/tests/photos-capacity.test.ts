@@ -5,7 +5,7 @@ import path from "node:path";
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
-import { Headers } from "effect/http";
+import { Headers, HttpServerResponse } from "effect/http";
 import { afterAll, assert } from "vitest";
 
 import {
@@ -118,6 +118,10 @@ it.effect("only a unique configured owner can trigger a read", () =>
     );
     assert.equal(allowed.status, 200);
     assert.equal(allowed.headers["cache-control"], "private, no-store");
+    assert.match(
+      yield* Effect.promise(() => HttpServerResponse.toWeb(allowed).text()),
+      /^\{"state":"unknown",/u
+    );
     writeFileSync(users, "owner=a@example.invalid\nowner=b@example.invalid");
     assert.equal((yield* denied("owner", headers)).status, 403);
   }).pipe(Effect.provide(NodeFileSystem.layer))

@@ -1,6 +1,6 @@
 # email-triage
 
-Deterministic Gmail triage as an Effect app: list the unread inbox, classify each message, apply the auto-archive **guard**, execute exactly one `batchModify` (remove `INBOX`, keep `UNREAD`), verify every write by readback, and log. No LLM in the loop anywhere — this is a port of the three Python scripts in `email-classifier-local` (`triage.py`, `classify.py`, `auto_archive.py`) into the repo as a first-class Effect app, ready to run as an in-cluster CronJob once its image and deploy manifests land.
+Deterministic Gmail triage as an Effect app: list the unread inbox, classify each message, and apply the auto-archive **guard**. In write mode, execute one `batchModify` if any messages qualify (remove `INBOX`, keep `UNREAD`), then verify every write by readback. No LLM in the loop — this is a port of the Python scripts `triage.py`, `classify.py`, and `auto_archive.py` in `email-classifier-local`.
 
 > Authority (Gavin, 2026-11-21, verbatim): _"I want you to take action for super high prob actions. If >.9, you have permission to archive."_
 
@@ -12,18 +12,18 @@ The CronJob image runs a standalone executable compiled with Bun. To build and r
 
 ```sh
 bun run --cwd apps/email-triage build
-apps/email-triage/dist/email-triage [--dry-run]
+apps/email-triage/dist/email-triage --dry-run
 ```
 
 You can also run the TypeScript source for local development:
 
 ```sh
-node --experimental-strip-types apps/email-triage/src/main.ts [--dry-run]
+node --experimental-strip-types apps/email-triage/src/main.ts --dry-run
 ```
 
-`--dry-run` runs the full pipeline through the plan, prints what would be archived plus skip counts, and writes nothing.
+`--dry-run` or `TRIAGE_MODE=dry-run` reads and classifies mail, prints aggregate plan counts, and never changes the mailbox. Guarded writes require `TRIAGE_MODE=write` with no `--dry-run` flag. The flag takes precedence over write mode. An invalid mode, or an absent mode without the flag, exits before contacting Gmail. Use these commands with a live account only after the operator gate below.
 
-Exit codes: `0` for a healthy run, a skipped lock, or graceful degradation; `1` for a write/verification/pipeline failure or the once-per-outage escalation.
+Exit codes: `0` for a healthy run, a skipped lock, or graceful degradation; `1` for a configuration, write, verification, or pipeline failure, or the once-per-outage escalation.
 
 ## Gmail transports
 
@@ -38,14 +38,15 @@ Exit codes: `0` for a healthy run, a skipped lock, or graceful degradation; `1` 
 
 ## Logs and artifacts
 
-`LOG_SINK=file` (default) appends JSONL rows to `EMAIL_CLASSIFIER_LOG` (Mac default `~/git-dev/email-classifier-local/predictions/predictions.jsonl` — the same file the Python pipeline writes). `LOG_SINK=stdout` emits JSON lines to stdout for `kubectl logs` (cluster mode). Snippets are never logged.
+`LOG_SINK=stdout` (default and CronJob mode) emits only aggregate counts and fixed status and failure classes to stdout and stderr. It does not emit senders, subjects, snippets, message IDs, classifier response text, briefing notes, or provider errors. This mode keeps the lock and degradation state, but does not persist message-level run artifacts.
 
-Each run leaves `batch.json`, `classify-output.json`, `plan.json`, `verified.json` and `summary.json` under `RUNS_DIR/triage-<timestamp>/` (default `~/git-dev/email-classifier-local/runs`), plus `triage-state.json` (degradation streak) and `.triage.lock` (single-consumer guard, broken after `LOCK_STALE_S`).
+`LOG_SINK=file` explicitly opts in to the local feedback path. It appends prediction and verified-archive rows to `EMAIL_CLASSIFIER_LOG` (Mac default `~/git-dev/email-classifier-local/predictions/predictions.jsonl`, also used by the Python pipeline) and retains local run artifacts under `RUNS_DIR/triage-<timestamp>/`. They contain private message data. Use file mode only on an approved private path with access and retention limits; don't ship these files to shared logs, Console, or review artifacts. Keep it disabled if there is no approved private sink.
 
 ## Env knobs
 
 | Knob | Default | Meaning |
 | --- | --- | --- |
+| `TRIAGE_MODE` | — | `dry-run` or explicitly authorized `write`; `--dry-run` overrides `write` |
 | `GMAIL_TRANSPORT` | `executor` | `executor` or `oauth` |
 | `EXECUTOR_URL` | `http://executor.agents.svc:8080/mcp` | executor MCP endpoint |
 | `EXECUTOR_TOKEN` | (config.yaml) | executor bearer token |
@@ -63,13 +64,21 @@ Each run leaves `batch.json`, `classify-output.json`, `plan.json`, `verified.jso
 | `GMAIL_BACKOFF_S` | `45` | backoff between Gmail retries (s) |
 | `DEGRADED_STREAK_ESCALATE` | `12` | consecutive degraded runs before the once-per-outage escalation |
 | `LOCK_STALE_S` | `900` | lock staleness break (s) |
-| `LOG_SINK` | `file` | `file` or `stdout` |
+| `LOG_SINK` | `stdout` | Aggregate `stdout` or explicitly private `file` |
 | `EMAIL_CLASSIFIER_LOG` | Mac predictions.jsonl | JSONL log path |
-| `RUNS_DIR` | `~/git-dev/email-classifier-local/runs` | artifacts + state |
+| `RUNS_DIR` | `~/git-dev/email-classifier-local/runs` | lock and state; run artifacts only in file mode |
 
 ## CronJob
 
-The app is shaped like `apps/factory/orchestrator` (a tick that exits): the later deploy PR will run the image built from this directory (`apps/email-triage/Dockerfile`, discovered automatically by CI's image scope) as a k8s CronJob in the `email-agent` namespace with `GMAIL_TRANSPORT=oauth`, `LOG_SINK=stdout` and `CLASSIFIER_URL` pointed at the in-cluster service. Gmail OAuth credentials for that manifest are pre-registered in `docs/secrets-inventory.md` (`gmail-oauth`). A classifier outage or a degraded gate means no writes and a single escalation after 12 consecutive degraded runs; write or verification failures exit 1 so the CronJob surfaces them.
+The standalone base in `deploy/email-triage` defines a CronJob in `agents` using the Executor transport and aggregate stdout logs. It ships with `spec.suspend: true`, `TRIAGE_MODE=dry-run`, and `--dry-run`. Suspension prevents scheduled Jobs; a manually created child Job still inherits the two dry-run settings. Keep the live schedule paused by default.
+
+Future activation is operator-only:
+
+1. Before any live shadow run, verify the target mailbox, account scope and authorization, confirm the pinned image contains the redacted logging code, and ensure no other scheduler or active consumer (including the Mac pipeline) is running. Leave the CronJob suspended and obtain authorization for a one-off shadow Job using the unchanged dry-run template.
+2. Review the aggregate dry-run output, including the guard's qualifying and skip counts. Obtain separate, explicit approval before enabling any writes. Only then, through reviewed deployment changes, set `TRIAGE_MODE=write` and remove `--dry-run`. Resume scheduling only if approved and the CronJob will be the sole consumer.
+3. To pause or roll back, restore suspension and both dry-run settings through Git and have the operator apply the approved change. Suspension does not stop existing Jobs; stop any active write Job and verify that no other consumer is active. This prevents future writes; it does not undo archives already made.
+
+This activation gate is separate from the #984 reconciliation library. A classifier outage still means no mailbox writes and at most one escalation per outage; write or verification failures exit 1.
 
 ## Tests
 

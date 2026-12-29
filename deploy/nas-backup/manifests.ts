@@ -4,6 +4,7 @@ import {
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { nasOverviewEvidenceAccess } from "../console/overview-evidence-manifests.ts";
 import { pvcBackupDocuments } from "./pvc-backups.ts";
 
 // renovate: datasource=docker depName=docker.io/restic/restic
@@ -210,6 +211,7 @@ export const manifests = {
         "netpol.yaml",
         "jobs.yaml",
         "pvc-backups.yaml",
+        "overview-evidence-rbac.yaml",
       ],
     }),
   ],
@@ -251,5 +253,6 @@ export const manifests = {
       },
     },
   ],
+  "overview-evidence-rbac.yaml": nasOverviewEvidenceAccess,
   "pvc-backups.yaml": pvcBackupDocuments(RESTIC_IMAGE),
 } satisfies ManifestBundle;
