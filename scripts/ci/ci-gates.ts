@@ -1038,7 +1038,7 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
   return problems;
 };
 
-const publishCommand = "node scripts/ci/publish.ts";
+const publishCommand = "bun scripts/ci/publish.ts";
 const releaseCommand =
   /cosign\s+(?:sign|attest)\b|imagetools\s+create\b|scripts\/ci\/publish\.ts\b/u;
 
