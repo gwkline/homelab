@@ -605,6 +605,11 @@ export const manifests = {
               operator: "NotIn",
               values: ["true"],
             },
+            {
+              key: "homelab.gwkline.io/backup-alert-delivery",
+              operator: "NotIn",
+              values: ["true"],
+            },
           ],
         },
         policyTypes: ["Egress"],

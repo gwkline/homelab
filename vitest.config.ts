@@ -15,6 +15,7 @@ export default defineConfig({
           name: "ci-scripts",
         },
       },
+      "apps/backup-alerts",
       "apps/email-triage",
       "apps/work-ssd-headroom",
       "apps/hermes/vitest.config.ts",
