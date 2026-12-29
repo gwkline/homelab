@@ -529,6 +529,8 @@ export const manifests = {
                 "console-fleet-snapshot-publisher",
                 "console-overview-evidence",
                 "console-overview-evidence-publisher",
+                "email-triage",
+                "email-triage-health",
                 "executor",
                 "executor-backup",
                 "grafana",
