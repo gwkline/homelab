@@ -19,8 +19,8 @@ const MainLayer = Layer.mergeAll(
 if (isMainModule(import.meta.url)) {
   NodeRuntime.runMain(
     parseRebuildArgs(process.argv.slice(2)).pipe(
-      Effect.flatMap((phase) =>
-        runRebuildCheck(phase, repoRootFrom(import.meta.url))
+      Effect.flatMap(({ phase, scope }) =>
+        runRebuildCheck(phase, repoRootFrom(import.meta.url), scope)
       ),
       Effect.provide(MainLayer),
       Effect.matchEffect({

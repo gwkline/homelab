@@ -47,6 +47,7 @@ import {
   overviewEvidenceRpc,
 } from "./overview-evidence-rpc.ts";
 import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
+import { personalRecordRoutes } from "./personal/record-routes.ts";
 import { personalReminderInboxRoutes } from "./personal/reminder-inbox-route.ts";
 import { personalTravelRoutes } from "./personal/travel-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
@@ -212,6 +213,7 @@ const consoleLayer = (
     ),
     toolRoutes.pipe(Layer.provide(inference)),
     personalRoutes(),
+    personalRecordRoutes,
     personalReminderInboxRoutes,
     modelsRpcLayer(inference)
   ).pipe(

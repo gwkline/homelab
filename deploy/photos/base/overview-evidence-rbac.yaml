@@ -1,0 +1,35 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-overview-evidence
+  namespace: photos
+rules:
+  - apiGroups:
+      - batch
+    resourceNames:
+      - photos-backup
+      - photos-restore-drill
+    resources:
+      - cronjobs
+    verbs:
+      - get
+  - apiGroups:
+      - batch
+    resources:
+      - jobs
+    verbs:
+      - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-overview-evidence
+  namespace: photos
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-overview-evidence
+subjects:
+  - kind: ServiceAccount
+    name: console-overview-evidence
+    namespace: agents

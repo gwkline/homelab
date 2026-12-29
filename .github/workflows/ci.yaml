@@ -164,6 +164,14 @@ jobs:
         with:
           persist-credentials: false
       # Start image work before Node setup and dependency installation.
+      - name: Start Training Postgres in the background
+        if: needs.changes.outputs.console != 'false'
+        run: |
+          (
+            status=0
+            bash apps/console/tests/support/training-postgres.sh start || status=$?
+            echo "$status" > "$RUNNER_TEMP/console-training-pg.status"
+          ) </dev/null > "$RUNNER_TEMP/console-training-pg.log" 2>&1 &
       - name: Start Postgres with pgvector and pg_textsearch in the background
         if: needs.changes.outputs.knowledge_postgres != 'false'
         run: |
@@ -214,7 +222,6 @@ jobs:
         env:
           CONSOLE_WEB_BUILT: "1"
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
-
       # apps/console is deliberately not an npm workspace (the
       # symlinked-link resolution broke on these runners), so the perf
       # command runs from the app directory, resolving the hoisted
@@ -223,6 +230,45 @@ jobs:
         if: needs.changes.outputs.console != 'false'
         working-directory: apps/console
         run: npm run perf
+
+      - name: Prepare disposable Training databases
+        if: needs.changes.outputs.console != 'false'
+        run: |
+          for ((attempt = 0; attempt < 120; attempt += 1)); do
+            if [[ -s "$RUNNER_TEMP/console-training-pg.status" ]]; then
+              break
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/console-training-pg.log"
+          test "$(cat "$RUNNER_TEMP/console-training-pg.status")" = 0
+          bash apps/console/tests/support/training-postgres.sh prepare
+      - name: Training production integration
+        if: needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_TRAINING_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/training_integration
+        run: npm --prefix apps/console test -- tests/training-live.test.ts
+      - name: Training browser fixtures
+        if: needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_TRAINING_ENABLED: "false"
+        run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts --grep-invert 'aggregate outcomes show a matched window'
+      - name: Training browser against seeded Postgres
+        if: needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_TRAINING_ENABLED: "true"
+          CONSOLE_TRAINING_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/training_browser
+        run: |
+          node apps/console/tests/support/seed-training.ts
+          npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts --grep 'aggregate outcomes show a matched window' --output "$RUNNER_TEMP/console-training-results"
+      - name: Upload synthetic Training screenshots
+        if: needs.changes.outputs.console != 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: console-training-screenshots
+          path: ${{ runner.temp }}/console-training-results/**/training-*.png
+          if-no-files-found: error
+
       - name: Wait for Postgres readiness
         if: needs.changes.outputs.knowledge_postgres != 'false'
         run: node scripts/ci/knowledge-pg.ts
