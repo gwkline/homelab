@@ -488,5 +488,92 @@ layer(RenderFixtures, renderFixtureOptions)(
         }),
       60_000
     );
+
+    test.effect(
+      "fails the NAS Job without retrying its saved snapshot after a retention lock",
+      () =>
+        Effect.gen(function* () {
+          const objects = (yield* renderApps(options)).flat();
+          const job = resource(objects, nas);
+          const { args, command } = containerFor(job, "restic");
+          expect(command).toEqual(["/bin/sh", "-c"]);
+          expect(job.spec).toMatchObject({
+            jobTemplate: {
+              spec: {
+                backoffLimit: 2,
+                podFailurePolicy: {
+                  rules: [
+                    {
+                      action: "FailJob",
+                      onExitCodes: {
+                        containerName: "restic",
+                        operator: "In",
+                        values: [42],
+                      },
+                    },
+                  ],
+                },
+                template: { spec: { restartPolicy: "Never" } },
+              },
+            },
+          });
+          const run = (backupExit: number, forgetExit: number) => {
+            const result = spawnSync(
+              command[0],
+              [
+                ...command.slice(1),
+                `
+restic() {
+  printf '%s\\n' "$*" >&2
+  case "$1" in
+    backup) return "$BACKUP_EXIT" ;;
+    forget)
+      if [ "$FORGET_EXIT" -ne 0 ]; then echo "repository is already locked" >&2; fi
+      return "$FORGET_EXIT" ;;
+    *) exit 99 ;;
+  esac
+}
+${args[0]}`,
+              ],
+              {
+                encoding: "utf-8",
+                env: {
+                  BACKUP_EXIT: String(backupExit),
+                  FORGET_EXIT: String(forgetExit),
+                },
+                timeout: 5000,
+              }
+            );
+            expect(result.error).toBeUndefined();
+            return result;
+          };
+          const upload =
+            "backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1";
+          const forget = "forget --keep-within 90d --verbose=1";
+          const success = run(0, 0);
+          expect(success.status).toBe(0);
+          expect(success.stdout.trim()).toBe("NAS snapshot saved");
+          expect(success.stderr.trim().split("\n")).toEqual([upload, forget]);
+          const locked = run(0, 11);
+          expect(locked.status).toBe(42);
+          expect(locked.stdout.trim()).toBe("NAS snapshot saved");
+          expect(locked.stderr.trim().split("\n")).toEqual([
+            upload,
+            forget,
+            "repository is already locked",
+            "NAS snapshot saved, but retention failed (restic exit 11)",
+          ]);
+          for (const status of [10, 42]) {
+            const failed = run(status, 0);
+            expect(failed.status).toBe(1);
+            expect(failed.stdout).toBe("");
+            expect(failed.stderr.trim().split("\n")).toEqual([
+              upload,
+              `NAS backup failed (restic exit ${status})`,
+            ]);
+          }
+        }),
+      60_000
+    );
   }
 );
