@@ -1,5 +1,6 @@
 import type { PaletteCommand } from "@homelab/design/CommandPalette";
 
+import { galleryEnabled } from "../gallery/enabled.ts";
 import { AppRoute } from "../registry/routes.ts";
 
 type MachineIndex = readonly { readonly name: string }[] | undefined;
@@ -90,7 +91,9 @@ export const commandListOf = (
       title: "Photos",
     },
     { id: "route:machines", section: "Navigate", title: "Machines" },
-    { id: "route:gallery", section: "Navigate", title: "Design Gallery" },
+    ...(galleryEnabled
+      ? [{ id: "route:gallery", section: "Navigate", title: "Design Gallery" }]
+      : []),
     {
       id: "route:workloads",
       keywords: ["workloads", "deployments"],

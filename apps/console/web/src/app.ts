@@ -7,6 +7,7 @@ import { Html } from "effect/ui/html";
 
 import { AppMessage } from "./app-message.ts";
 import { readStream } from "./data/reading.ts";
+import { galleryEnabled } from "./gallery/enabled.ts";
 import { LazyActionControls } from "./lazy-action-controls.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
 import { WatchPods } from "./pods/queries.ts";
@@ -258,6 +259,9 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     return h.children.detail({
       fallback: () => h.p.attr("role", "status").children("Opening machine…"),
     });
+  }
+  if (model.route._tag === "Gallery" && !galleryEnabled) {
+    return MissingPage(h, openRecoverySearch);
   }
   if (isStandaloneRoute(model.route)) {
     return StandalonePage(h, model.route);
