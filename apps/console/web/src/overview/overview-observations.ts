@@ -1,7 +1,9 @@
+import type { CredentialSync } from "@homelab/api/external-secrets";
 import type { JobsWatch } from "@homelab/api/jobs";
 import type { MachinesWatch } from "@homelab/api/machines";
 import type { WorkloadsWatch } from "@homelab/api/workloads";
 
+import { credentialSourceState } from "../credentials/credential-sync.ts";
 import type { EnvelopeLike, Reading } from "../data/reading.ts";
 import { healthOf } from "./overview-health.ts";
 import type { SourceState } from "./overview-summary.ts";
@@ -12,6 +14,7 @@ export interface OverviewReadings {
   readonly machines: Reading<MachinesWatch>;
   readonly workloads: Reading<WorkloadsWatch>;
   readonly batch: Reading<JobsWatch>;
+  readonly credentials: Reading<CredentialSync>;
   readonly photos: PhotosReading;
 }
 
@@ -53,7 +56,7 @@ const photosState = (photos: PhotosReading) => {
 };
 
 export const watchEvidence = (
-  { batch, machines, photos, workloads }: OverviewReadings,
+  { batch, credentials, machines, photos, workloads }: OverviewReadings,
   collapsedNodes: ReadonlySet<string> | undefined
 ) => {
   const states = {
@@ -79,6 +82,12 @@ export const watchEvidence = (
       label: "Automations",
       lastGoodAt: batch.asOf,
       state: states.automations,
+    },
+    {
+      id: "credential sync",
+      label: "Credential sync",
+      lastGoodAt: credentials.asOf,
+      state: credentialSourceState(credentials),
     },
     {
       id: "photos",

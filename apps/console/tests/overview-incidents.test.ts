@@ -6,16 +6,10 @@ import { expect } from "vitest";
 import { OverviewEvidenceFixture } from "../server/src/overview-evidence-fixture.ts";
 import { OverviewEvidenceSource } from "../server/src/overview-evidence-rpc.ts";
 import { reduceOverviewIncidents } from "../web/src/overview/overview-incidents.ts";
+import { idleReadings as readings } from "./overview-credentials.fixture.ts";
 import { notReadyDesktop } from "./overview-machine-reading.fixture.ts";
 
 const now = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-01-02T00:00:00Z"));
-const waiting = { asOf: null, data: null, state: "connecting" } as const;
-const readings = {
-  batch: waiting,
-  machines: waiting,
-  photos: null,
-  workloads: waiting,
-};
 const fixture = OverviewEvidenceSource.use(({ read }) => read).pipe(
   Effect.provide(OverviewEvidenceFixture)
 );

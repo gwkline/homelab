@@ -12,19 +12,21 @@ import {
   workloadActions,
 } from "../action-choices.ts";
 import { ActionQueries, CanExecuteActions } from "../can-execute-actions.ts";
+import { CredentialSyncQueries } from "../credentials/credential-sync-queries.ts";
 import { readQuery, readStream } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { NamespacesClientLive } from "../namespaces/namespaces-client.ts";
 import { WatchNamespaces } from "../namespaces/queries.ts";
-import { PodsQueries, WatchPods } from "../pods/queries.ts";
+import { PodsQueries } from "../pods/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
 import {
   WatchWorkloads,
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import { commandListOf, routeOfCommand } from "./command-index.ts";
+import { navQueries } from "./nav-queries.ts";
 import { showIssuesInNav } from "./workspace-state.ts";
 
 const availableWorkloadActions = (
@@ -78,7 +80,7 @@ const Palette = Html.component({
     },
     machines: { args: () => ({}), query: WatchMachines },
     namespaces: { args: () => ({}), query: WatchNamespaces },
-    pods: { args: () => ({}), query: WatchPods },
+    ...navQueries,
     workloads: {
       args: ({ queries }) =>
         readQuery(queries.actionAccess).data === true ? {} : undefined,
@@ -135,7 +137,11 @@ const Palette = Html.component({
           ]
         : [];
     const commands = [
-      ...(showIssuesInNav(h.props.route, pods)
+      ...(showIssuesInNav(
+        h.props.route,
+        pods,
+        readStream(h.queries.credentials)
+      )
         ? pages
         : pages.filter((page) => page.id !== "route:issues")),
       ...actions.map((action) => ({
@@ -163,6 +169,7 @@ const Palette = Html.component({
 
 export const CommandPaletteLive = Component.provide(Palette, [
   ActionQueries,
+  CredentialSyncQueries,
   PodsQueries,
   WatchBatch.layer.pipe(Layer.provide(JobsClientLive)),
   WatchNamespaces.layer.pipe(Layer.provide(NamespacesClientLive)),

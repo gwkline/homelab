@@ -6,6 +6,7 @@ import { DateTime, Layer, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
+import { CredentialSyncQueries } from "../credentials/credential-sync-queries.ts";
 import { readQuery, readStream } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
@@ -100,7 +101,13 @@ const Overview = OverviewDef.make({
       : Option.getOrNull(AsyncResult.value(h.queries.photos));
     const evidence = readQuery(h.queries.evidence);
     const view = reduceOverviewIncidents(
-      { batch, machines, photos, workloads },
+      {
+        batch,
+        credentials: readStream(h.queries.credentials),
+        machines,
+        photos,
+        workloads,
+      },
       evidence.data,
       DateTime.toEpochMillis(DateTime.nowUnsafe()),
       { evidenceDown: evidence.state === "down" }
@@ -139,6 +146,7 @@ const Overview = OverviewDef.make({
 export const OverviewPageLive = Overview.pipe(
   Component.provide(
     Layer.mergeAll(
+      CredentialSyncQueries,
       MachineQueries,
       OverviewEvidenceQueries,
       PhotosCapacity.layer,

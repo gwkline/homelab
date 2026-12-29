@@ -6,16 +6,15 @@ import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { AppMessage } from "./app-message.ts";
-import { readStream } from "./data/reading.ts";
 import { galleryEnabled } from "./gallery/enabled.ts";
 import { LazyActionControls } from "./lazy-action-controls.ts";
 import { MachineSavedFilter } from "./machines/saved-filter-decode.ts";
-import { WatchPods } from "./pods/queries.ts";
 import { childrenOf, navEntries } from "./registry/index.ts";
 import { AppRoute } from "./registry/routes.ts";
 import { CommandPaletteLazy } from "./shell/command-palette-lazy.ts";
 import { lazyFallback } from "./shell/lazy-fallback.ts";
 import { MissingPage } from "./shell/missing-page.ts";
+import { navEntriesFor, navQueries } from "./shell/nav-queries.ts";
 import {
   afterScheduledFocus,
   focusPaletteInput,
@@ -30,7 +29,6 @@ import {
   isChatRoute,
   panelRouteOf,
   sameRoute,
-  showIssuesInNav,
   selectWorkspaceLayout,
 } from "./shell/workspace-state.ts";
 import {
@@ -120,15 +118,13 @@ const AppDef = Html.component({
     initialTheme: ThemeKind,
     route: AppRoute,
   }),
-  queries: { pods: { args: () => ({}), query: WatchPods } },
+  queries: navQueries,
   reads: { theme: Theme },
 });
 const Sidebar = AppDef.fragment(
   (h, route: AppRoute, panelRoute: AppRoute, expanded: boolean) =>
     ShellSidebar(h, {
-      entries: showIssuesInNav(panelRoute, readStream(h.queries.pods))
-        ? navEntries
-        : navEntries.filter((entry) => entry.label !== "Issues"),
+      entries: navEntriesFor(navEntries, panelRoute, h.queries),
       expanded,
       onClose: closeMobileMenu,
       onNavigate: sidebarNavigate,

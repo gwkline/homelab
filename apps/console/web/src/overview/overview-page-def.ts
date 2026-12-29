@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { WatchCredentialSync } from "../credentials/credential-sync-queries.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { WatchMachines } from "../machines/queries.ts";
 import { WatchWorkloads } from "../workloads/workloads-queries.ts";
@@ -34,6 +35,7 @@ export const OverviewDef = Html.component({
   props: Schema.Struct({ title: Schema.String }),
   queries: {
     batch: { args: () => ({}), query: WatchBatch },
+    credentials: { args: () => ({}), query: WatchCredentialSync },
     evidence: { args: () => ({}), query: GetOverviewEvidence },
     machines: { args: () => ({}), query: WatchMachines },
     photos: {

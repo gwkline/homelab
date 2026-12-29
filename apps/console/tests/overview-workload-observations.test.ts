@@ -3,11 +3,13 @@ import { DateTime } from "effect";
 import { expect, it } from "vitest";
 
 import { reduceOverviewIncidents } from "../web/src/overview/overview-incidents.ts";
+import { syncedCredentials } from "./overview-credentials.fixture.ts";
 
 const now = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-01-02T00:00:00Z"));
 const waiting = { asOf: null, data: null, state: "connecting" } as const;
 const readings = {
   batch: waiting,
+  credentials: syncedCredentials,
   machines: waiting,
   photos: null,
   workloads: waiting,

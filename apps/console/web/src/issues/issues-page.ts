@@ -1,11 +1,19 @@
+import type { CredentialSync } from "@homelab/api/external-secrets";
 import type { PodsWatch } from "@homelab/api/machines";
 import { PageHeader } from "@homelab/design/PageHeader";
 import { PageLayout } from "@homelab/design/PageLayout";
 import { Component, Command, Router } from "effect/ui";
 
+import {
+  controllerSummaryOf,
+  credentialIncidentOf,
+  credentialSyncId,
+} from "../credentials/credential-sync.ts";
+import type { Reading } from "../data/reading.ts";
 import { readStream } from "../data/reading.ts";
 import { localTimestamp } from "../data/time.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { CredentialInspector, CredentialRow } from "./credential-issue.ts";
 import { IssueInspector, issueId } from "./issue-inspector.ts";
 import type { IssueReason, PodIssue } from "./issues-data.ts";
 import {
@@ -55,92 +63,170 @@ const ReasonCounts = Page.fragment(
   }
 );
 
+const InstanceList = Page.fragment(
+  (h, visible: readonly PodIssue[], selected: PodIssue | undefined) =>
+    visible.length === 0
+      ? null
+      : h.ul
+          .class("issues-list")
+          .attrs({ "aria-label": "Affected instances" })
+          .children(
+            ...visible.map((issue) =>
+              h.li.key(issueId(issue)).children(
+                h.button
+                  .class("issues-row")
+                  .attrs({
+                    "aria-pressed": issue === selected ? "true" : "false",
+                    id: `issue-${issueId(issue)}`,
+                    type: "button",
+                  })
+                  .on("click", {
+                    _tag: "Inspect",
+                    selected: issueId(issue),
+                  })
+                  .children(
+                    h.span
+                      .class("issue-name")
+                      .children(
+                        h.strong.children(issue.pod.name),
+                        h.span.children(issue.pod.namespace)
+                      ),
+                    h.span.children(issueSummaryOf(issue))
+                  )
+              )
+            )
+          )
+);
+
+const visibleIssues = (
+  issues: readonly PodIssue[],
+  search: Extract<AppRoute, { _tag: "Issues" }>["search"]
+) => {
+  const scoped = issues.filter((issue) =>
+    matchesPodIssue(issue, {
+      filter: search.filter ?? "",
+      namespace: search.namespace,
+      status: search.status,
+    })
+  );
+  const visible = scoped
+    .filter((issue) => !search.reason || reasonOf(issue) === search.reason)
+    .toSorted(
+      (a, b) =>
+        reasons.indexOf(reasonOf(a)) - reasons.indexOf(reasonOf(b)) ||
+        a.pod.name.localeCompare(b.pod.name) ||
+        a.pod.namespace.localeCompare(b.pod.namespace)
+    );
+  return { scoped, visible };
+};
+
+// What to say in place of the instance list before any instance is observed.
+const unobserved = (reading: Reading<PodsWatch>) => {
+  const denied = reading.data?.status === "permission-denied";
+  return { denied, down: denied || reading.state === "down" };
+};
+
+const Unobserved = Page.fragment((h, reading: Reading<PodsWatch>) => {
+  const { denied, down } = unobserved(reading);
+  return down
+    ? h.div
+        .attrs({ role: "alert" })
+        .children(
+          denied
+            ? "No access to instance data. "
+            : "Instance data is unavailable. ",
+          h.a.attrs({ href: globalThis.location.href }).children("Retry")
+        )
+    : h.p.attrs({ role: "status" }).children("Checking instances…");
+});
+
+const InstanceNotice = Page.fragment((h, watch: PodsWatch, live: boolean) => {
+  if (live || !watch.lastUpdatedAt) {
+    return null;
+  }
+  const paused =
+    watch.status === "permission-denied"
+      ? "No access to instance data"
+      : "Instance updates paused";
+  return h.p
+    .class("issues-notice")
+    .attrs({ role: "status" })
+    .children(
+      `${paused} · Last known at ${localTimestamp(watch.lastUpdatedAt)}`
+    );
+});
+
+// A transport failure keeps the last instances but they are no longer live.
+const observationOf = (reading: Reading<PodsWatch>) => {
+  const observed = reading.data?.lastUpdatedAt ? reading.data : null;
+  const watch: PodsWatch = observed ?? {
+    lastUpdatedAt: null,
+    pods: [],
+    since: null,
+    status: "reconnecting" as const,
+  };
+  return {
+    live: watch.status === "live" && reading.state !== "down",
+    observed,
+    watch,
+  };
+};
+
 const Issues = Page.fragment(
-  (h, watch: PodsWatch, route: Extract<AppRoute, { _tag: "Issues" }>) => {
+  (
+    h,
+    reading: Reading<PodsWatch>,
+    credentials: Reading<CredentialSync>,
+    controller: ReturnType<typeof controllerSummaryOf>,
+    route: Extract<AppRoute, { _tag: "Issues" }>
+  ) => {
+    const { live, observed, watch } = observationOf(reading);
     const { search } = route;
     const issues = podIssuesOf(watch.pods);
-    const scoped = issues.filter((issue) =>
-      matchesPodIssue(issue, {
-        filter: search.filter ?? "",
-        namespace: search.namespace,
-        status: search.status,
-      })
-    );
-    const visible = scoped
-      .filter((issue) => !search.reason || reasonOf(issue) === search.reason)
-      .toSorted(
-        (a, b) =>
-          reasons.indexOf(reasonOf(a)) - reasons.indexOf(reasonOf(b)) ||
-          a.pod.name.localeCompare(b.pod.name) ||
-          a.pod.namespace.localeCompare(b.pod.namespace)
-      );
+    const { scoped, visible } = visibleIssues(issues, search);
     const selected = visible.find(
       (issue) => issueId(issue) === search.selected
     );
     const namespaces = [
       ...new Set(watch.pods.map((pod) => pod.namespace)),
     ].toSorted();
-    const live = watch.status === "live";
-    const paused =
-      watch.status === "permission-denied"
-        ? "No access to instance data"
-        : "Instance updates paused";
+    const credentialSelected = search.selected === credentialSyncId;
+    const credential = credentialSelected
+      ? credentialIncidentOf(credentials)
+      : null;
     return PageLayout(h, {
-      body: h.div.class("issue-queue").children(
-        search.selected && !selected
-          ? h.p
-              .attrs({ role: "status" })
-              .children("The selected instance is no longer in this list.")
-          : null,
-        scoped.length ? ReasonCounts(h, scoped, search.reason) : null,
-        visible.length === 0
-          ? h.p
-              .attrs({ role: "status" })
-              .children(emptyMessage(issues.length, live))
-          : h.ul
-              .class("issues-list")
-              .attrs({ "aria-label": "Affected instances" })
-              .children(
-                ...visible.map((issue) =>
-                  h.li.key(issueId(issue)).children(
-                    h.button
-                      .class("issues-row")
-                      .attrs({
-                        "aria-pressed": issue === selected ? "true" : "false",
-                        id: `issue-${issueId(issue)}`,
-                        type: "button",
-                      })
-                      .on("click", {
-                        _tag: "Inspect",
-                        selected: issueId(issue),
-                      })
-                      .children(
-                        h.span
-                          .class("issue-name")
-                          .children(
-                            h.strong.children(issue.pod.name),
-                            h.span.children(issue.pod.namespace)
-                          ),
-                        h.span.children(issueSummaryOf(issue))
-                      )
-                  )
-                )
-              )
-      ),
+      body: h.div
+        .class("issue-queue")
+        .children(
+          CredentialRow(h, credentials, credentialSelected),
+          search.selected && !selected && !credentialSelected
+            ? h.p
+                .attrs({ role: "status" })
+                .children("The selected instance is no longer in this list.")
+            : null,
+          scoped.length ? ReasonCounts(h, scoped, search.reason) : null,
+          observed === null ? Unobserved(h, reading) : null,
+          observed && !visible.length
+            ? h.p
+                .attrs({ role: "status" })
+                .children(emptyMessage(issues.length, live))
+            : null,
+          InstanceList(h, visible, selected)
+        ),
       layout: "inspector",
-      notice: live
-        ? null
-        : h.p
-            .class("issues-notice")
-            .attrs({ role: "status" })
-            .children(
-              `${paused} · Last known at ${localTimestamp(watch.lastUpdatedAt)}`
-            ),
-      status: h.span
-        .class("issue-count")
-        .attrs({ role: "status" })
-        .children(`${visible.length} ${live ? "affected" : "at last check"}`),
-      supporting: selected ? IssueInspector(h, selected) : null,
+      notice: InstanceNotice(h, watch, live),
+      status:
+        observed === null
+          ? null
+          : h.span
+              .class("issue-count")
+              .attrs({ role: "status" })
+              .children(
+                `${visible.length} ${live ? "affected" : "at last check"}`
+              ),
+      supporting: credential
+        ? CredentialInspector(h, credential, controller)
+        : selected && IssueInspector(h, selected),
       title: "Issues",
       toolbar: IssuesFilters(h, { namespaces, route }),
     });
@@ -181,33 +267,26 @@ const IssuesPage = Page.make({
   },
   view: (h) => {
     const reading = readStream(h.queries.pods);
-    if (!reading.data?.lastUpdatedAt) {
-      const denied = reading.data?.status === "permission-denied";
+    const credentials = readStream(h.queries.credentials);
+    // Instance data is not a precondition for reporting a credential incident.
+    if (!reading.data?.lastUpdatedAt && !credentialIncidentOf(credentials)) {
       return h.section
         .class("page")
         .children(
           PageHeader(h, { title: "Issues" }),
           h.children.savedViews(),
-          denied || reading.state === "down"
-            ? h.div
-                .attrs({ role: "alert" })
-                .children(
-                  denied
-                    ? "No access to instance data. "
-                    : "Instance data is unavailable. ",
-                  h.a
-                    .attrs({ href: globalThis.location.href })
-                    .children("Retry")
-                )
-            : h.p.attrs({ role: "status" }).children("Checking instances…")
+          CredentialRow(h, credentials, false),
+          Unobserved(h, reading)
         );
     }
-    const watch =
-      reading.state === "down"
-        ? { ...reading.data, status: "reconnecting" as const }
-        : reading.data;
+    const workloads = readStream(h.queries.workloads);
+    const controller = controllerSummaryOf(
+      workloads.state !== "down" && workloads.data?.deploymentStatus === "live"
+        ? workloads.data.deployments
+        : null
+    );
     return h.props.route._tag === "Issues"
-      ? Issues(h, watch, h.props.route)
+      ? Issues(h, reading, credentials, controller, h.props.route)
       : h.span.children();
   },
 });

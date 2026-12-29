@@ -20,7 +20,28 @@ const ExternalSecretsWatch = Schema.Struct({
 });
 export type ExternalSecretsWatch = typeof ExternalSecretsWatch.Type;
 
+// Counts only, so the browser never receives resource or store identifiers.
+const CredentialSync = Schema.Struct({
+  failing: Schema.Int,
+  lastSuccessAt: Schema.NullOr(Schema.String),
+  lastUpdatedAt: Schema.NullOr(Schema.String),
+  observed: Schema.Int,
+  reasons: Schema.Array(
+    Schema.Struct({
+      count: Schema.Int,
+      reason: ExternalSecretHealth.fields.reason,
+    })
+  ),
+  status: WatchStatus,
+  unknown: Schema.Int,
+});
+export type CredentialSync = typeof CredentialSync.Type;
+
 export const ExternalSecretsRpcs = RpcGroup.make(
+  Rpc.make("WatchCredentialSync", {
+    stream: true,
+    success: CredentialSync,
+  }),
   Rpc.make("WatchExternalSecrets", {
     stream: true,
     success: ExternalSecretsWatch,

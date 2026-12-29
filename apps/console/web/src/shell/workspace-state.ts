@@ -1,5 +1,7 @@
+import type { CredentialSync } from "@homelab/api/external-secrets";
 import type { PodsWatch } from "@homelab/api/machines";
 
+import { hasCredentialIncident } from "../credentials/credential-sync.ts";
 import type { Reading } from "../data/reading.ts";
 import { issueKindsOf } from "../issues/issues-data.ts";
 import { AppRoute } from "../registry/routes.ts";
@@ -34,8 +36,13 @@ export const panelLocationOf = (
 export const panelRouteOf = (route: AppRoute, previous?: AppRoute): AppRoute =>
   isChatRoute(route) ? (previous ?? AppRoute.Overview({})) : route;
 
-export const showIssuesInNav = (route: AppRoute, reading: Reading<PodsWatch>) =>
+export const showIssuesInNav = (
+  route: AppRoute,
+  reading: Reading<PodsWatch>,
+  credentials?: Reading<CredentialSync>
+) =>
   route._tag === "Issues" ||
+  (credentials !== undefined && hasCredentialIncident(credentials)) ||
   (reading.data !== null &&
     reading.data.lastUpdatedAt !== null &&
     reading.data.pods.some((pod) => issueKindsOf(pod).length > 0));

@@ -3,8 +3,10 @@ import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { savedViewsChild } from "../collection-saved-views/component.ts";
+import { WatchCredentialSync } from "../credentials/credential-sync-queries.ts";
 import { WatchPods } from "../pods/queries.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { WatchWorkloads } from "../workloads/workloads-queries.ts";
 import { reasons } from "./issues-data.ts";
 
 export const IssuesPageDef = Html.component({
@@ -30,5 +32,9 @@ export const IssuesPageDef = Html.component({
   model: Schema.Struct({ version: Schema.Finite }),
   name: "PodIssuesPage",
   props: Schema.Struct({ route: AppRoute }),
-  queries: { pods: { args: () => ({}), query: WatchPods } },
+  queries: {
+    credentials: { args: () => ({}), query: WatchCredentialSync },
+    pods: { args: () => ({}), query: WatchPods },
+    workloads: { args: () => ({}), query: WatchWorkloads },
+  },
 });

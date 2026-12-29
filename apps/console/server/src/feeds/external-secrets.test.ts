@@ -3,9 +3,9 @@ import { kubernetesError } from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { assert } from "vitest";
+import { assert, it as test } from "vitest";
 
-import { ExternalSecretsState } from "./external-secrets.ts";
+import { credentialSyncOf, ExternalSecretsState } from "./external-secrets.ts";
 
 const metadata = { name: "onepassword", namespace: "agents", uid: "fixture" };
 
@@ -66,3 +66,33 @@ it.effect("both Secret sync sources recover when reader RBAC is granted", () =>
     assert.equal(recovered.stores.rows[0]?.name, metadata.name);
   })
 );
+
+test("the credential sync aggregate carries counts without identifiers", () => {
+  const aggregate = credentialSyncOf({
+    secrets: {
+      lastUpdatedAt: "2026-12-02T00:00:00.000Z",
+      rows: (["failed", "ready"] as const).map((condition) => ({
+        condition,
+        lastSync: "2026-12-01T00:00:00.000Z",
+        name: `synthetic-${condition}`,
+        namespace: "synthetic",
+        reason: condition === "failed" ? "SecretSyncedError" : null,
+        refreshInterval: "1h",
+        refreshPolicy: "Periodic",
+        store: null,
+        uid: condition,
+      })),
+      status: "live",
+    },
+    stores: { lastUpdatedAt: null, rows: [], status: "live" },
+  });
+  assert.deepEqual(aggregate, {
+    failing: 1,
+    lastSuccessAt: "2026-12-01T00:00:00.000Z",
+    lastUpdatedAt: "2026-12-02T00:00:00.000Z",
+    observed: 2,
+    reasons: [{ count: 1, reason: "SecretSyncedError" }],
+    status: "live",
+    unknown: 0,
+  });
+});

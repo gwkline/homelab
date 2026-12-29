@@ -1,6 +1,9 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { ExternalSecretsRpcs } from "@homelab/api/external-secrets";
-import type { ExternalSecretsWatch } from "@homelab/api/external-secrets";
+import type {
+  CredentialSync,
+  ExternalSecretsWatch,
+} from "@homelab/api/external-secrets";
 import type { WatchStatus } from "@homelab/api/live";
 import { isPermanent } from "@homelab/k8s/errors";
 import type { KubernetesError, ResourceEvent } from "@homelab/k8s/errors";
@@ -129,9 +132,32 @@ export class ExternalSecretsState extends Context.Service<
   );
 }
 
-const handlers = ExternalSecretsRpcs.toLayerHandler(
-  "WatchExternalSecrets",
-  Effect.map(ExternalSecretsState, (state) => () => state.changes)
+export const credentialSyncOf = ({
+  secrets: { lastUpdatedAt, rows, status },
+}: ExternalSecretsWatch): CredentialSync => {
+  const failing = rows.filter((row) => row.condition === "failed");
+  return {
+    failing: failing.length,
+    lastSuccessAt:
+      failing
+        .flatMap((row) => (row.lastSync ? [row.lastSync] : []))
+        .toSorted()
+        .at(-1) ?? null,
+    lastUpdatedAt,
+    observed: rows.length,
+    reasons: [...Map.groupBy(failing, (row) => row.reason)].map(
+      ([reason, group]) => ({ count: group.length, reason })
+    ),
+    status,
+    unknown: rows.filter((row) => row.condition === "unknown").length,
+  };
+};
+
+const handlers = ExternalSecretsRpcs.toLayer(
+  Effect.map(ExternalSecretsState, (state) => ({
+    WatchCredentialSync: () => state.changes.pipe(Stream.map(credentialSyncOf)),
+    WatchExternalSecrets: () => state.changes,
+  }))
 );
 
 type Boundary = Layer.Layer<

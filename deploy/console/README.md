@@ -36,6 +36,19 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
+## Credential sync incident
+
+Overview and Issues count ExternalSecret Ready conditions from the Console's existing read-only watch. One incident covers every failing resource; it is not a count of broken applications, and a ready sync controller does not clear it. Stale, denied or unreported evidence is never shown as recovered.
+
+After rollout, compare the incident's failing and observed counts with the Ready conditions. The command prints counts only:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get externalsecrets.external-secrets.io -A -o json \
+  | jq '[.items[] | ([.status.conditions[]? | select(.type == "Ready") | .status][0] // "Unknown")] | group_by(.) | map({ready: .[0], count: length})'
+```
+
+`False` matches failing, `Unknown` matches status not reported, and the total matches observed. With no `False` or `Unknown` and a live watch, the incident is gone.
+
 ## Machines fleet publisher
 
 After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.
