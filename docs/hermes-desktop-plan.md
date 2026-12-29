@@ -43,6 +43,8 @@ Budget root capacity for the pinned image and runtime/log overhead, state capaci
 
 ## Handoffs
 
+Use the [Phase 2 SSD and staged deployment runbook](runbook-hermes-desktop-ssd.md) for host preparation and the [Phase 3 cutover runbook](runbook-hermes-desktop-cutover.md) for migration, backup, and rollback.
+
 **Namespace:** Stage the candidate in its dedicated `hermes-desktop` namespace with a [namespace-restricted 1Password store](secrets-inventory.md#planned-hermes-desktop-credentials). The existing `agents/hermes` deployment and shared store remain unchanged until a reviewed cutover.
 
 - **Before the Phase 2 trial:** Gavin and Homelabby verify the NICs, phone path, disks and capacity, approve the disk and maintenance plan, and inventory both profiles' credential references and laptop-only exclusions. Gavin creates/approves vault items; together they verify Secret resolution without displaying values. Homelabby prepares the mount, reviews server-side dry-run output, and adopts existing resources where applicable rather than starting a duplicate gateway. Keep the current deployment and PVC intact until adoption is approved.

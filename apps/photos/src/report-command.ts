@@ -1,39 +1,37 @@
-import { realpathSync } from "node:fs";
-import { pathToFileURL } from "node:url";
-
+import type { NodeServices } from "@effect/platform-node";
 import { Console, Data, Effect } from "effect";
+import type { Command } from "effect/cli";
 
-export const isReportMain = (url: string) =>
-  process.argv[1] !== undefined &&
-  pathToFileURL(realpathSync(process.argv[1])).href === url;
+import { run, setExitCode } from "./cli.ts";
 
-export const runReportCommand = <A, E>(
-  parse: (argv: string[]) => A | undefined,
-  run: (args: A) => Effect.Effect<void, E>,
-  usage: string,
+export class ReportUnavailable extends Data.TaggedError("ReportUnavailable") {}
+
+const invalidUsage = (usage: string) =>
+  `usage: ${usage}\nerror: invalid arguments`;
+
+export const reportUsageError = (usage: string) =>
+  Console.error(invalidUsage(usage)).pipe(Effect.andThen(setExitCode(2)));
+
+export const reportOutcome = <R>(
+  program: Effect.Effect<void, ReportUnavailable, R>,
   unavailable: Effect.Effect<void>
 ) =>
-  Effect.runPromise(
-    Effect.try({
-      catch: () => 2,
-      try: () => parse(process.argv.slice(2)),
-    }).pipe(
-      Effect.matchEffect({
-        onFailure: () =>
-          Console.error(`usage: ${usage}\nerror: invalid arguments`).pipe(
-            Effect.as(2)
-          ),
-        onSuccess: (args) =>
-          args === undefined
-            ? Console.log(`usage: ${usage}`).pipe(Effect.as(0))
-            : run(args).pipe(
-                Effect.matchEffect({
-                  onFailure: () => unavailable.pipe(Effect.as(1)),
-                  onSuccess: () => Effect.succeed(0),
-                })
-              ),
-      })
+  program.pipe(
+    Effect.catchTag("ReportUnavailable", () =>
+      unavailable.pipe(Effect.andThen(setExitCode(1)))
     )
   );
 
-export class ReportUnavailable extends Data.TaggedError("ReportUnavailable") {}
+export const runReportCommand = <Name extends string, I, C, E>(
+  command: Command.Command<Name, I, C, E, NodeServices.NodeServices>,
+  usage: string,
+  options?: {
+    readonly builtInHelp?: boolean;
+    readonly prepareArgs: (args: readonly string[]) => readonly string[];
+  }
+) =>
+  run(command, {
+    ...options,
+    help: `usage: ${usage}`,
+    invalid: invalidUsage(usage),
+  });

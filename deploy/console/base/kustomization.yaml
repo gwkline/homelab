@@ -17,6 +17,7 @@ resources:
   - action-rbac.yaml
   - action-admission.yaml
   - fleet-publisher.yaml
+  - overview-evidence.yaml
 
 components:
   - ../../components/labels

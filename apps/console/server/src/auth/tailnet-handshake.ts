@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Effect, FileSystem, Layer } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { callerAuth, tailnetCallerFrom } from "./caller.ts";
@@ -9,8 +9,10 @@ import { callerAuth, tailnetCallerFrom } from "./caller.ts";
 // accidentally turn a second upgrade route into an unauthenticated RPC path.
 // Ordinary HTTP routes (including health and static assets) are unaffected.
 export const tailnetHandshakeAuth = Layer.unwrap(
-  Effect.map(callerAuth, (auth) =>
-    HttpRouter.use((router) =>
+  Effect.gen(function* () {
+    const auth = yield* callerAuth;
+    const fs = yield* FileSystem.FileSystem;
+    return HttpRouter.use((router) =>
       router.addGlobalMiddleware((next) =>
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
@@ -23,6 +25,7 @@ export const tailnetHandshakeAuth = Layer.unwrap(
             return yield* next;
           }
           return yield* tailnetCallerFrom(auth, request.headers).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
             Effect.flatMap(() => next),
             Effect.catchTag("Unauthorized", () =>
               Effect.succeed(
@@ -32,6 +35,6 @@ export const tailnetHandshakeAuth = Layer.unwrap(
           );
         })
       )
-    )
-  )
+    );
+  })
 );

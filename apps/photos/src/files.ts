@@ -4,14 +4,22 @@ import { constants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import Path from "node:path";
 
-import { Data, Effect, Predicate, Result, Stream } from "effect";
+import {
+  Context,
+  Data,
+  Effect,
+  Layer,
+  Predicate,
+  Result,
+  Stream,
+} from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 export class Unreadable extends Data.TaggedError("Unreadable")<{
   readonly missing?: boolean;
 }> {}
 
-export const fileIO = <A>(operation: () => Promise<A>) =>
+const fileIO = <A>(operation: () => Promise<A>) =>
   Effect.tryPromise({
     catch: (cause) =>
       new Unreadable({
@@ -20,6 +28,65 @@ export const fileIO = <A>(operation: () => Promise<A>) =>
       }),
     try: operation,
   });
+
+type RawPath = string | Buffer;
+export type RawFileInfo = Pick<
+  BigIntStats,
+  | "ctimeNs"
+  | "dev"
+  | "ino"
+  | "isDirectory"
+  | "isFile"
+  | "mode"
+  | "mtimeNs"
+  | "size"
+>;
+
+interface RawFileHandle {
+  readonly close: Effect.Effect<void, Unreadable>;
+  readonly read: (buffer: Buffer) => Effect.Effect<number, Unreadable>;
+  readonly readText: Effect.Effect<string, Unreadable>;
+  readonly stat: Effect.Effect<RawFileInfo, Unreadable>;
+}
+
+export interface RawFileOperations {
+  readonly lstat: (path: RawPath) => Effect.Effect<RawFileInfo, Unreadable>;
+  readonly openRead: (
+    path: RawPath
+  ) => Effect.Effect<RawFileHandle, Unreadable>;
+  readonly readdir: (
+    path: RawPath
+  ) => Effect.Effect<readonly Buffer[], Unreadable>;
+  readonly realpath: (path: string) => Effect.Effect<string, Unreadable>;
+}
+
+export const RawFiles = Context.Service<RawFileOperations>(
+  "homelab/photos/RawFiles"
+);
+
+export const RawFilesLive = Layer.succeed(RawFiles, {
+  lstat: (path) => fileIO(() => lstat(path, { bigint: true })),
+  openRead: (path) =>
+    fileIO(() =>
+      open(
+        path,
+        // oxlint-disable-next-line no-bitwise -- POSIX open flags are a bitmask.
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+      )
+    ).pipe(
+      Effect.map((file) => ({
+        close: fileIO(() => file.close()),
+        read: (buffer: Buffer) =>
+          fileIO(() => file.read(buffer)).pipe(
+            Effect.map(({ bytesRead }) => bytesRead)
+          ),
+        readText: fileIO(() => file.readFile("utf-8")),
+        stat: fileIO(() => file.stat({ bigint: true })),
+      }))
+    ),
+  readdir: (path) => fileIO(() => readdir(path, { encoding: "buffer" })),
+  realpath: (path) => fileIO(() => realpath(path)),
+});
 
 // Keep raw POSIX names for sorting, opening and hashing recovery paths.
 export const entryPath = (folder: string | Buffer, name: Buffer) =>
@@ -35,28 +102,28 @@ export const inputPath = (path: string) =>
   `${Path.isAbsolute(path) ? Path.sep : ""}${cleanPath(path)}` || ".";
 
 export const fileInfo = (path: string | Buffer) =>
-  fileIO(() => lstat(path, { bigint: true }));
+  RawFiles.use((files) => files.lstat(path));
 
-const sameObject = (a: BigIntStats, b: BigIntStats) =>
+const sameObject = (a: RawFileInfo, b: RawFileInfo) =>
   a.dev === b.dev && a.ino === b.ino;
 
-const unchanged = (before: BigIntStats, after: BigIntStats) =>
+const unchanged = (before: RawFileInfo, after: RawFileInfo) =>
   sameObject(before, after) &&
   before.mode === after.mode &&
   before.size === after.size &&
   before.mtimeNs === after.mtimeNs &&
   before.ctimeNs === after.ctimeNs;
 
-export const identity = (info: BigIntStats) => `${info.dev}:${info.ino}`;
+export const identity = (info: RawFileInfo) => `${info.dev}:${info.ino}`;
 
 export const readDirectory = Effect.fnUntraced(function* readDirectory(
   path: string | Buffer,
-  before: BigIntStats
+  before: RawFileInfo
 ) {
   if (!before.isDirectory() || !unchanged(before, yield* fileInfo(path))) {
     return yield* new Unreadable({});
   }
-  const names = yield* fileIO(() => readdir(path, { encoding: "buffer" }));
+  const names = yield* RawFiles.use((files) => files.readdir(path));
   if (!unchanged(before, yield* fileInfo(path))) {
     return yield* new Unreadable({});
   }
@@ -113,37 +180,27 @@ export const placeholder = (path: Buffer, ext: string) =>
 
 const withStableFile = <A>(
   path: string | Buffer,
-  before: BigIntStats,
-  read: (file: Awaited<ReturnType<typeof open>>) => Effect.Effect<A, Unreadable>
+  before: RawFileInfo,
+  read: (file: RawFileHandle) => Effect.Effect<A, Unreadable>
 ) =>
   Effect.scoped(
     Effect.gen(function* readStableFile() {
       const file = yield* Effect.acquireRelease(
-        fileIO(() =>
-          open(
-            path,
-            // oxlint-disable-next-line no-bitwise -- POSIX open flags are a bitmask.
-            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-          )
-        ),
-        (handle) => Effect.ignore(fileIO(() => handle.close()))
+        RawFiles.use((files) => files.openRead(path)),
+        (handle) => Effect.ignore(handle.close)
       );
-      if (
-        !unchanged(before, yield* fileIO(() => file.stat({ bigint: true })))
-      ) {
+      if (!unchanged(before, yield* file.stat)) {
         return yield* new Unreadable({});
       }
       const content = yield* read(file);
-      if (
-        !unchanged(before, yield* fileIO(() => file.stat({ bigint: true })))
-      ) {
+      if (!unchanged(before, yield* file.stat)) {
         return yield* new Unreadable({});
       }
       return content;
     })
   );
 
-export const fingerprint = (path: string | Buffer, before: BigIntStats) =>
+export const fingerprint = (path: string | Buffer, before: RawFileInfo) =>
   withStableFile(
     path,
     before,
@@ -152,7 +209,7 @@ export const fingerprint = (path: string | Buffer, before: BigIntStats) =>
       const block = Buffer.allocUnsafe(1024 * 1024);
       let size = 0n;
       while (true) {
-        const { bytesRead } = yield* fileIO(() => file.read(block));
+        const bytesRead = yield* file.read(block);
         if (bytesRead === 0) {
           break;
         }
@@ -166,24 +223,27 @@ export const fingerprint = (path: string | Buffer, before: BigIntStats) =>
     })
   );
 
-export const checkReadable = (path: Buffer, before: BigIntStats) =>
+export const checkReadable = (path: Buffer, before: RawFileInfo) =>
   withStableFile(
     path,
     before,
     Effect.fnUntraced(function* readByte(file) {
-      const { bytesRead } = yield* fileIO(() => file.read(Buffer.alloc(1)));
+      const bytesRead = yield* file.read(Buffer.alloc(1));
       if (bytesRead !== 1) {
         return yield* new Unreadable({});
       }
     })
   );
 
-export const readReference = (path: string, before: BigIntStats) =>
-  withStableFile(path, before, (file) => fileIO(() => file.readFile("utf-8")));
+export const readReference = (path: string, before: RawFileInfo) =>
+  withStableFile(path, before, (file) => file.readText);
 
-export const existingPath = (path: string) => fileIO(() => realpath(path));
+export const existingPath = (path: string) =>
+  RawFiles.use((files) => files.realpath(path));
 
-export const outputPath = (path: string): Effect.Effect<string, Unreadable> =>
+export const outputPath = (
+  path: string
+): Effect.Effect<string, Unreadable, RawFileOperations> =>
   Effect.gen(function* resolveOutput() {
     const resolved = yield* Effect.result(existingPath(path));
     if (Result.isSuccess(resolved)) {
@@ -207,13 +267,13 @@ export const isWithin = (path: string, parent: string) => {
 };
 
 export interface ExportRoot {
-  readonly info: BigIntStats;
+  readonly info: RawFileInfo;
   readonly path: string;
 }
 
 export const exportRoot = Effect.fnUntraced(function* exportRoot(
   path: string
-): Effect.fn.Return<ExportRoot, Unreadable> {
+): Effect.fn.Return<ExportRoot, Unreadable, RawFileOperations> {
   const info = yield* fileInfo(path);
   if (!info.isDirectory()) {
     return yield* new Unreadable({});

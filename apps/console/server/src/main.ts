@@ -10,6 +10,7 @@ import { Config, Effect, Layer, Logger } from "effect";
 
 import { actionExecutor } from "./action-server.ts";
 import { publishFromKubernetes } from "./fleet-publication.ts";
+import { runOverviewEvidencePublisher } from "./overview-evidence-publisher.ts";
 import { OverviewEvidenceLive } from "./overview-evidence-rpc.ts";
 import { consoleServer } from "./server.ts";
 
@@ -19,37 +20,41 @@ import { consoleServer } from "./server.ts";
 // scrapes them, and NodeRuntime's signal handling — SIGTERM interrupts
 // the launch fiber, the scope closes, and the HTTP layer ends its
 // connections gracefully.
-const serve = Layer.launch(
-  Layer.provide(
-    Layer.unwrap(
-      Effect.map(
-        Config.Boolean("CONSOLE_ACTION_EXECUTOR_ONLY").pipe(
-          Config.withDefault(false)
-        ),
-        (executor) =>
-          executor
-            ? actionExecutor
-            : consoleServer(
-                KubernetesLive,
-                VictoriaMetricsLive,
-                OverviewEvidenceLive
-              )
-      )
-    ),
-    Layer.mergeAll(Logger.layer([Logger.consoleJson]), TelemetryLive)
-  )
-);
-
 NodeRuntime.runMain(
   Effect.gen(function* () {
-    const publish = yield* Config.Boolean("CONSOLE_FLEET_PUBLISHER_ONLY").pipe(
-      Config.withDefault(false)
-    );
-    if (publish) {
+    const publishOverview = yield* Config.Boolean(
+      "CONSOLE_OVERVIEW_PUBLISH_ONLY"
+    ).pipe(Config.withDefault(false));
+    if (publishOverview) {
+      return yield* runOverviewEvidencePublisher;
+    }
+    const publishFleet = yield* Config.Boolean(
+      "CONSOLE_FLEET_PUBLISHER_ONLY"
+    ).pipe(Config.withDefault(false));
+    if (publishFleet) {
       return yield* publishFromKubernetes.pipe(
         Effect.provide(NodeFileSystem.layer)
       );
     }
-    return yield* serve;
+    return yield* Layer.launch(
+      Layer.provide(
+        Layer.unwrap(
+          Effect.map(
+            Config.Boolean("CONSOLE_ACTION_EXECUTOR_ONLY").pipe(
+              Config.withDefault(false)
+            ),
+            (executor) =>
+              executor
+                ? actionExecutor
+                : consoleServer(
+                    KubernetesLive,
+                    VictoriaMetricsLive,
+                    OverviewEvidenceLive
+                  )
+          )
+        ),
+        Layer.mergeAll(Logger.layer([Logger.consoleJson]), TelemetryLive)
+      )
+    );
   })
 );

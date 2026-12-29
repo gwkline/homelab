@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { BigIntStats } from "node:fs";
 import Path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -7,6 +6,7 @@ import { Effect, FileSystem, Schema } from "effect";
 import { Argument, Command } from "effect/cli";
 
 import { isMain, print, printStatus, run } from "./cli.ts";
+import type { RawFileInfo, RawFileOperations } from "./files.ts";
 import {
   entryPath,
   existingPath,
@@ -17,6 +17,7 @@ import {
   isWithin,
   outputPath,
   placeholder,
+  RawFilesLive,
   readDirectory,
   readReference,
   Unreadable,
@@ -24,19 +25,19 @@ import {
 
 const tree = Effect.fnUntraced(function* tree(
   root: string,
-  before: BigIntStats
+  before: RawFileInfo
 ) {
   const digest = createHash("sha256");
   let files = 0;
   let bytes = 0n;
   const visit = (
     folder: Buffer,
-    info: BigIntStats,
+    info: RawFileInfo,
     prefix: Buffer
   ): Effect.Effect<
     void,
     Effect.Error<ReturnType<typeof placeholder>>,
-    Effect.Services<ReturnType<typeof placeholder>>
+    RawFileOperations | Effect.Services<ReturnType<typeof placeholder>>
   > =>
     Effect.gen(function* visitDirectory() {
       const names = yield* readDirectory(folder, info);
@@ -173,7 +174,8 @@ const command = Command.make(
 ).pipe(
   Command.withDescription(
     "Record or verify a static Photos recovery set without the original server."
-  )
+  ),
+  Command.provide(RawFilesLive)
 );
 
 if (isMain(import.meta.url, import.meta.main)) {

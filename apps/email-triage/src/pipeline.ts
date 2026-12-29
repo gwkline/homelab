@@ -67,7 +67,7 @@ export interface TriageOptions {
   readonly cap: number;
   /** consecutive degraded runs before the once-per-outage escalation. */
   readonly degradedStreakEscalate: number;
-  /** stop after the plan; no writes, no logging, no state save. */
+  /** stop after the plan without mailbox writes. */
   readonly dryRun: boolean;
   /** backoff seconds between Gmail retries. */
   readonly gmailBackoffSeconds: number;
@@ -81,6 +81,8 @@ export interface TriageOptions {
   readonly metaBatch: number;
   /** pause seconds between metadata batches. */
   readonly metaPauseSeconds: number;
+  /** keep message-level run artifacts only on an approved private path. */
+  readonly privateArtifacts: boolean;
   /** Gmail query for the unread inbox. */
   readonly query: string;
   /** where run artifacts and triage-state.json live. */
@@ -111,7 +113,13 @@ const parseJson = (text: string): unknown => {
 const skipCountsOf = (rows: readonly PlanRow[]): Record<string, number> => {
   const counts: Record<string, number> = {};
   for (const row of rows) {
-    const reason = row.reason ?? "?";
+    const reason =
+      row.reason?.startsWith("flagged:") === true &&
+      row.reason !== "flagged:respond" &&
+      row.reason !== "flagged:mark-read" &&
+      row.reason !== "flagged:None"
+        ? "flagged:other"
+        : (row.reason ?? "?");
     counts[reason] = (counts[reason] ?? 0) + 1;
   }
   return counts;
@@ -142,14 +150,16 @@ export const runTriage = (options: TriageOptions) =>
     const nowIso = Effect.gen(function* nowIso() {
       return localIsoSeconds(yield* Clock.currentTimeMillis);
     });
-    const writeArtifact = (path: string, content: string) =>
-      fs
-        .writeFileString(path, content)
-        .pipe(
-          Effect.mapError((error) =>
-            pipelineFailure(`cannot write ${path}: ${error._tag}`)
-          )
-        );
+    const writeArtifact = (path: string, content: unknown) =>
+      options.privateArtifacts
+        ? fs
+            .writeFileString(path, artifactText(content))
+            .pipe(
+              Effect.mapError((error) =>
+                pipelineFailure(`cannot write ${path}: ${error._tag}`)
+              )
+            )
+        : Effect.void;
 
     // ------------------------------------------------------ state + lock
 
@@ -275,12 +285,15 @@ export const runTriage = (options: TriageOptions) =>
             return yield* error;
           }
           if (attempt >= options.gmailRetries) {
+            yield* Console.error(
+              `${what} failed: retry_exhausted attempts=${attempt}`
+            );
             return yield* gmailFailure(
-              `${what} failed after ${options.gmailRetries} attempts: ${error.message.slice(0, 140)}`
+              `${what} failed after ${attempt} attempts`
             );
           }
           yield* Console.log(
-            `${what} attempt ${attempt} failed (${error.message.slice(0, 80)}); ` +
+            `${what} attempt ${attempt} failed (gmail_error); ` +
               `backing off ${options.gmailBackoffSeconds}s`
           );
           yield* Effect.sleep(
@@ -322,9 +335,7 @@ export const runTriage = (options: TriageOptions) =>
     // graceful degradation: no writes, streak escalates once per outage.
     // The Python driver updates this state even on a dry run: it is a
     // health signal, not a write.
-    const degradedPhase = (
-      reason: string
-    ): Effect.Effect<number, TriageError> =>
+    const degradedPhase = (): Effect.Effect<number, TriageError> =>
       Effect.gen(function* degradedRun() {
         let state = yield* loadState();
         state = {
@@ -341,7 +352,7 @@ export const runTriage = (options: TriageOptions) =>
         }
         yield* saveState(state);
         yield* Console.log(
-          `TRIAGE degraded (${reason}); no writes. streak=${state.degraded_streak}`
+          `TRIAGE degraded (classifier_degraded); no writes. streak=${state.degraded_streak}`
         );
         if (escalate) {
           yield* Console.log(
@@ -387,18 +398,9 @@ export const runTriage = (options: TriageOptions) =>
         const rows = dedupeById(plan.qualifying);
         yield* Console.log(
           `TRIAGE dry-run: listed=${listed} scored=${scored} ` +
-            `gate=${plan.gate} model=${plan.model_version} ` +
-            `qualifying=${rows.length} skips=${jsonText(skipCounts)}`
+            `gate=${plan.gate} qualifying=${rows.length} ` +
+            `has_note=${plan.briefing_note !== null} skips=${jsonText(skipCounts)}`
         );
-        for (const row of rows) {
-          yield* Console.log(
-            `  would archive: ${jsonText(row.from.slice(0, 44))} ` +
-              `${jsonText(row.subject.slice(0, 58))} p_archive=${row.p_archive}`
-          );
-        }
-        if (plan.briefing_note !== null) {
-          yield* Console.log(`  note: ${plan.briefing_note}`);
-        }
         return 0;
       });
 
@@ -426,21 +428,21 @@ export const runTriage = (options: TriageOptions) =>
         for (const id of archiveIds) {
           const readback = labelsById.get(id);
           if (readback === undefined) {
-            broken.push({ id, problem: "readback missing" });
+            broken.push({ id, problem: "readback_missing" });
             continue;
           }
           if (readback.err !== undefined) {
-            broken.push({ id, problem: `readback error: ${readback.err}` });
+            broken.push({ id, problem: "readback_error" });
             continue;
           }
           const labels = readback.labels ?? [];
           if (labels.includes("INBOX")) {
-            broken.push({ id, problem: "INBOX still present after write" });
+            broken.push({ id, problem: "inbox_present" });
             continue;
           }
           const original = originals.get(id) ?? [];
           if (original.includes("UNREAD") && !labels.includes("UNREAD")) {
-            broken.push({ id, problem: "UNREAD lost" });
+            broken.push({ id, problem: "unread_lost" });
             continue;
           }
           verified.push(id);
@@ -502,10 +504,7 @@ export const runTriage = (options: TriageOptions) =>
               verified: true,
             });
           }
-          yield* writeArtifact(
-            `${runDir}/verified.json`,
-            artifactText(verifiedRows)
-          );
+          yield* writeArtifact(`${runDir}/verified.json`, verifiedRows);
           if (verifiedRows.length > 0) {
             const logRows: readonly LogRow[] = yield* autoArchiveLogRows(
               verifiedRows,
@@ -529,15 +528,20 @@ export const runTriage = (options: TriageOptions) =>
           ts: yield* nowIso,
           verification_failures: broken,
         };
-        yield* writeArtifact(`${runDir}/summary.json`, artifactText(summary));
+        yield* writeArtifact(`${runDir}/summary.json`, summary);
         yield* Console.log(
           `TRIAGE ok: listed=${entries.length} scored=${scored} ` +
-            `archived=${archived.length} gate=${plan.gate} ` +
-            `model=${plan.model_version} skips=${jsonText(skipCounts)}`
+            `archived=${archived.length} gate=${plan.gate} skips=${jsonText(skipCounts)}`
         );
         if (broken.length > 0) {
-          yield* Console.log(
-            `TRIAGE VERIFICATION FAILURES: ${jsonText(broken).slice(0, 400)}`
+          const counts: Partial<
+            Record<VerificationFailure["problem"], number>
+          > = {};
+          for (const { problem } of broken) {
+            counts[problem] = (counts[problem] ?? 0) + 1;
+          }
+          yield* Console.error(
+            `TRIAGE VERIFICATION FAILURES: count=${broken.length} classes=${jsonText(counts)}`
           );
           return 1;
         }
@@ -571,37 +575,33 @@ export const runTriage = (options: TriageOptions) =>
         }
       }
 
-      yield* fs
-        .makeDirectory(runDir, { recursive: true })
-        .pipe(
-          Effect.mapError((error) =>
-            pipelineFailure(`cannot create run dir ${runDir}: ${error._tag}`)
-          )
-        );
-      yield* writeArtifact(`${runDir}/batch.json`, artifactText(entries));
+      if (options.privateArtifacts) {
+        yield* fs
+          .makeDirectory(runDir, { recursive: true })
+          .pipe(
+            Effect.mapError((error) =>
+              pipelineFailure(`cannot create run dir ${runDir}: ${error._tag}`)
+            )
+          );
+        yield* writeArtifact(`${runDir}/batch.json`, entries);
+      }
 
       if (entries.length === 0) {
-        yield* Console.log(
-          `TRIAGE ok: inbox clear for q='${options.query}' (0 messages)`
-        );
+        yield* Console.log("TRIAGE ok: listed=0");
         return 0;
       }
 
       const classifyOutput: ClassifyOutput =
         yield* classifier.classify(entries);
-      yield* writeArtifact(
-        `${runDir}/classify-output.json`,
-        artifactText(classifyOutput)
-      );
+      yield* writeArtifact(`${runDir}/classify-output.json`, classifyOutput);
 
       // graceful degradation: no writes, streak escalates once per outage
       if (classifyOutput.ok !== true || classifyOutput.degraded === true) {
-        const reason = classifyOutput.reason ?? "degraded";
-        return yield* degradedPhase(reason);
+        return yield* degradedPhase();
       }
 
       const plan: Plan = guardPlan(classifyOutput, options.cap);
-      yield* writeArtifact(`${runDir}/plan.json`, artifactText(plan));
+      yield* writeArtifact(`${runDir}/plan.json`, plan);
       const { escalate, state } = yield* applyGateState(plan.gate);
 
       const scored = classifyOutput.predictions.filter(

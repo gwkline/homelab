@@ -128,7 +128,7 @@ export const collectUsageOnce = (
     yield* Ref.set(refs.usageRef, usage);
     yield* Ref.set(refs.usageIssuesRef, issues);
     yield* Ref.set(refs.usageUnavailableRef, false);
-    yield* Ref.set(refs.usageUpdateRef, nowIso());
+    yield* Ref.set(refs.usageUpdateRef, yield* nowIso);
   });
 
 // The poll's cadence, jittered so a page refresh that restarts many

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
@@ -41,6 +42,7 @@ it.effect(
       );
       const app = HttpRouter.toWebHandler(
         toolRoutes.pipe(
+          HttpRouter.provideRequest(NodeFileSystem.layer),
           Layer.provide(Layer.succeed(ModelInference, inference)),
           Layer.provide(Layer.succeed(ConfigProvider.ConfigProvider, env))
         )
