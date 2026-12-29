@@ -4,7 +4,7 @@ import { once } from "node:events";
 import type { ReleaseChange } from "@homelab/api/training";
 import { DEFAULT_PG_CONFIG } from "@homelab/pg/config";
 import { layer } from "@homelab/pg/live";
-import { Postgres } from "@homelab/pg/postgres";
+import type { Postgres } from "@homelab/pg/postgres";
 import { ConfigProvider, Effect, Redacted } from "effect";
 import { expect, it } from "vitest";
 
@@ -20,8 +20,11 @@ import {
   requestedReleases,
   restoreRollbackJournal,
   rollback,
-  testOutcomes,
 } from "./support/training-outcomes.ts";
+import {
+  publishTrainingRun,
+  writeTrainingArtifacts,
+} from "./support/training-run.ts";
 import { syntheticServing } from "./support/training-serving.ts";
 // slop: Vitest entry explicitly opts into a disposable database.
 const database = process.env.CONSOLE_TRAINING_TEST_DATABASE_URL;
@@ -81,99 +84,8 @@ it.skipIf(!database)(
         );
       // slop: fixture timestamps are relative to the production system clock.
       const completedAt = Date.now() - 1000;
-      const createdAt = completedAt - 10 * 24 * 60 * 60 * 1000;
-      const baseArtifact = {
-        createdAt,
-        datasetDigest: `sha256:${"a".repeat(64)}`,
-        gitSha: "b".repeat(40),
-        metrics: {},
-        registryNamespace: "personal-models/email-classifier",
-        specDigest: `sha256:${"c".repeat(64)}`,
-        stageStartedAt: createdAt + 2,
-        taskId: "email-classifier",
-      };
-      const current = {
-        ...baseArtifact,
-        artifactId: "current",
-        modelVersion: "mock-v1",
-        parentArtifactId: null,
-        stage: "promote",
-      };
-      const candidate = {
-        ...baseArtifact,
-        artifactId: "candidate",
-        createdAt: createdAt + 1,
-        modelVersion: "mock-v2",
-        parentArtifactId: "current",
-        stage: "canary",
-      };
       const publish = (at: number, matchedEligibleCount: number) =>
-        db(
-          Effect.gen(function* () {
-            const { sql } = yield* Postgres;
-            const side = (lineage: typeof current | typeof candidate) => ({
-              ...testOutcomes,
-              artifactId: lineage.artifactId,
-              lineage,
-              matchedEligibleCount,
-              missingScores: 0,
-              modelVersion: lineage.modelVersion,
-            });
-            const gate = {
-              count: 65,
-              interval: { count: 65, estimate: 0.96, lower: 0.9, upper: 0.99 },
-              metric: "respond-recall",
-              minLowerBound: 0.8,
-              minSamples: 30,
-              status: "passed",
-            };
-            const run = {
-              candidateVersion: candidate.modelVersion,
-              completedAt: at,
-              coverage: {
-                confirmedCount: 65,
-                coverageRate: 65 / 70,
-                eligiblePredictions: 70,
-                pendingCount: 5,
-                proxyCount: 10,
-              },
-              currentVersion: current.modelVersion,
-              frozenGates: [{ ...gate, kind: "frozen" }],
-              horizonDays: 7,
-              lineage: { candidate, current },
-              lossAvailable: false,
-              manualCorrectionsConsumed: 2,
-              mode: "live",
-              outcomes: testOutcomes,
-              privatePath: "/private/synthetic",
-              rollingGates: [{ ...gate, kind: "rolling" }],
-              runId: "test-run",
-              schemaVersion: 1,
-              shadowComparison: {
-                blockReasons: [],
-                candidate: side(candidate),
-                current: side(current),
-                leakageChecked: true,
-                leakageDetected: false,
-                matchedEligibleCount,
-                pairedBaseline: {
-                  count: 65,
-                  lowerDelta: -0.02,
-                  metric: "respond-recall",
-                  minDelta: -0.05,
-                  passed: true,
-                },
-                promotionEligible: true,
-                window: { from: at - 10_000, horizonDays: 7, through: at },
-              },
-              subject: "private-synthetic-subject",
-              taskId: "email-classifier",
-            };
-            yield* sql`INSERT INTO model_reconciliation_runs (run_id, task_id, completed_at, mode, data)
-          VALUES ('test-run', 'email-classifier', ${at}, 'live', ${encode(run)}::jsonb)
-          ON CONFLICT (run_id) DO UPDATE SET data = EXCLUDED.data, completed_at = EXCLUDED.completed_at`;
-          })
-        );
+        db(publishTrainingRun(completedAt, at, matchedEligibleCount));
       const read = Effect.flatMap(TrainingSource, (source) => source.read);
       const change = (request: ReleaseChange = promote) =>
         Effect.flatMap(TrainingSource, (source) =>
@@ -181,7 +93,7 @@ it.skipIf(!database)(
         );
       expect((await production(read))._tag).toBe("empty");
       const denied = new URL(database);
-      denied.username = "model_factory_console_reader";
+      denied.username = "training_test_denied";
       expect((await production(read, denied.toString()))._tag).toBe(
         "permission-denied"
       );
@@ -190,14 +102,7 @@ it.skipIf(!database)(
       expect((await production(read, unreachable.toString()))._tag).toBe(
         "unreachable"
       );
-      await db(
-        Effect.gen(function* () {
-          const { sql } = yield* Postgres;
-          for (const data of [current, candidate]) {
-            yield* sql`INSERT INTO model_artifacts (id, data) VALUES (${data.artifactId}, ${encode(data)}::jsonb)`;
-          }
-        })
-      );
+      await db(writeTrainingArtifacts(completedAt));
       await publish(completedAt - 48 * 60 * 60 * 1000, 65);
       expect(await production(change())).toBe("stale-evidence");
       await publish(completedAt, 5);
