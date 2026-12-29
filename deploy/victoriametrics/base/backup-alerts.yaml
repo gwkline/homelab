@@ -320,76 +320,6 @@ data:
               )
             annotations:
               summary: "{{ $labels.namespace }}/{{ $labels.cronjob }} failed since its last success"
-  email-triage.yaml: >
-    groups:
-      - interval: 1m
-        name: email-triage
-        rules:
-          - alert: EmailTriageNeverRun
-            annotations:
-              summary: Email triage has never recorded an attempt
-            expr: count(((time() -
-              kube_cronjob_created{namespace="agents",cronjob="email-triage"} >
-              7200) and on () (up{job="email-triage-health"} == 1) and on ()
-              (email_triage_health_state{state="missing"} == 1)) and on ()
-              (kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}
-              == 0)) > 0
-          - alert: EmailTriageStale
-            annotations:
-              summary: Email triage has no recent successful run or attempt
-            expr: count((((time() - email_triage_last_attempt_seconds > 7200) or (time() -
-              email_triage_last_success_seconds > 7200 and
-              (email_triage_last_success_seconds > 0)) or
-              ((email_triage_last_success_seconds == 0) and on () (time() -
-              kube_cronjob_created{namespace="agents",cronjob="email-triage"} >
-              7200))) and on () (up{job="email-triage-health"} == 1) and on ()
-              (email_triage_health_state{state="valid"} == 1)) and on ()
-              (kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}
-              == 0)) > 0
-          - alert: EmailTriageMonitorUnavailable
-            annotations:
-              summary: Email triage schedule or aggregate monitoring is unavailable
-            expr: count(((kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}
-              == 0) and on () ((up{job="email-triage-health"} == 0) or
-              absent(up{job="email-triage-health"}) or
-              absent(email_triage_health_state) or
-              ((email_triage_health_state{state="invalid"} == 1) and on ()
-              (up{job="email-triage-health"} == 1)))) or
-              absent(kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}))
-              > 0
-            for: 5m
-          - alert: EmailTriageAuth
-            annotations:
-              summary: Email triage reported an authentication failure
-            expr: count(((email_triage_outcome{outcome="auth"} == 1) and on ()
-              (up{job="email-triage-health"} == 1) and on ()
-              (email_triage_health_state{state="valid"} == 1)) and on ()
-              (kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}
-              == 0)) > 0
-          - alert: EmailTriageScope
-            annotations:
-              summary: Email triage could not verify personal-only scope
-            expr: count(((email_triage_outcome{outcome="scope"} == 1) and on ()
-              (up{job="email-triage-health"} == 1) and on ()
-              (email_triage_health_state{state="valid"} == 1)) and on ()
-              (kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}
-              == 0)) > 0
-          - alert: EmailTriageDegraded
-            annotations:
-              summary: Email triage reported degraded operation
-            expr: count(((email_triage_outcome{outcome="degraded"} == 1) and on ()
-              (up{job="email-triage-health"} == 1) and on ()
-              (email_triage_health_state{state="valid"} == 1)) and on ()
-              (kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}
-              == 0)) > 0
-          - alert: EmailTriageError
-            annotations:
-              summary: Email triage reported a run error
-            expr: count(((email_triage_outcome{outcome="error"} == 1) and on ()
-              (up{job="email-triage-health"} == 1) and on ()
-              (email_triage_health_state{state="valid"} == 1)) and on ()
-              (kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"}
-              == 0)) > 0
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -411,7 +341,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - args:
-            - -rule=/rules/*.yaml
+            - -rule=/rules/*/*.yaml
             - -configCheckInterval=1m
             - -datasource.url=http://victoriametrics.agents.svc:8428
             - -remoteRead.url=http://victoriametrics.agents.svc:8428
@@ -435,8 +365,11 @@ spec:
             runAsNonRoot: true
             runAsUser: 65534
           volumeMounts:
-            - mountPath: /rules
+            - mountPath: /rules/backup
               name: rules
+              readOnly: true
+            - mountPath: /rules/email-triage
+              name: email-triage-rules
               readOnly: true
       securityContext:
         seccompProfile:
@@ -445,3 +378,7 @@ spec:
         - configMap:
             name: backup-alert-rules
           name: rules
+        - configMap:
+            name: email-triage-alert-rules
+            optional: true
+          name: email-triage-rules

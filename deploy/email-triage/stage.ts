@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import { stringify } from "yaml";
 
+import { emailTriageAlerts } from "../victoriametrics/email-triage-alerts.ts";
 import {
   legacyTriageImage,
   manifests,
@@ -84,6 +85,12 @@ export const stageEmailTriage = (
     ...claims,
     ...manifests["netpol.yaml"],
     ...manifests["health.yaml"],
+    {
+      apiVersion: "v1",
+      data: { "email-triage.yaml": stringify({ groups: [emailTriageAlerts] }) },
+      kind: "ConfigMap",
+      metadata: { name: "email-triage-alert-rules", namespace: "agents" },
+    },
     cronJob,
   ]
     .map((document) => stringify(document))

@@ -266,6 +266,7 @@ it("stages only triage objects after verifying the exact image and commit", () =
     ["Deployment", "email-triage-health"],
     ["Service", "email-triage-health"],
     ["NetworkPolicy", "email-triage-health"],
+    ["ConfigMap", "email-triage-alert-rules"],
     ["CronJob", "email-triage"],
   ]);
   expect(objects.at(-1)).toMatchObject({
@@ -370,25 +371,58 @@ const health = {
   version: 1,
 };
 
-it("loads the independent alert group in both blackhole and approved receiver modes", () => {
-  const [config] = metrics["backup-alerts.yaml"];
+it("loads triage rules only from the staged ConfigMap in both notifier modes", () => {
+  const config = parseObjects(stageEmailTriage(image, revision, vi.fn())).find(
+    ({ kind, metadata }) =>
+      kind === "ConfigMap" && metadata.name === "email-triage-alert-rules"
+  );
   expect(parse(config.data["email-triage.yaml"])).toStrictEqual({
     groups: [emailTriageAlerts],
   });
-  const getArgs = (path: string) =>
-    render(path).find(
+  for (const [path, notifier] of [
+    ["clusters/home", "-notifier.blackhole"],
+    ["deploy/victoriametrics/notify", "-notifier.url=http://127.0.0.1:9093"],
+  ] as const) {
+    const objects = render(path);
+    const configMaps = objects.filter(({ kind }) => kind === "ConfigMap");
+    expect(
+      configMaps.some(({ metadata }) => metadata.name === config.metadata.name)
+    ).toBe(false);
+    expect(JSON.stringify(configMaps)).not.toMatch(
+      /EmailTriage(?:MonitorUnavailable|NeverRun|Stale|Auth|Scope|Degraded|Error)/u
+    );
+    const evaluator = objects.find(
       ({ kind, metadata }) =>
         kind === "Deployment" && metadata.name === "backup-alerts"
-    ).spec.template.spec.containers[0].args;
-  expect(getArgs("deploy/victoriametrics/base")).toEqual(
-    expect.arrayContaining(["-rule=/rules/*.yaml", "-notifier.blackhole"])
-  );
-  expect(getArgs("deploy/victoriametrics/notify")).toEqual(
-    expect.arrayContaining([
-      "-rule=/rules/*.yaml",
-      "-notifier.url=http://127.0.0.1:9093",
-    ])
-  );
+    ).spec.template.spec;
+    expect(evaluator).toMatchObject({
+      containers: expect.arrayContaining([
+        expect.objectContaining({
+          args: expect.arrayContaining([
+            "-rule=/rules/*/*.yaml",
+            "-configCheckInterval=1m",
+            notifier,
+          ]),
+          name: "vmalert",
+          volumeMounts: expect.arrayContaining([
+            { mountPath: "/rules/backup", name: "rules", readOnly: true },
+            {
+              mountPath: "/rules/email-triage",
+              name: "email-triage-rules",
+              readOnly: true,
+            },
+          ]),
+        }),
+      ]),
+      volumes: expect.arrayContaining([
+        { configMap: { name: "backup-alert-rules" }, name: "rules" },
+        {
+          configMap: { name: config.metadata.name, optional: true },
+          name: "email-triage-rules",
+        },
+      ]),
+    });
+  }
   for (const { expr } of emailTriageAlerts.rules) {
     expect(expr).toContain(
       'kube_cronjob_spec_suspend{namespace="agents",cronjob="email-triage"} == 0'

@@ -1,5 +1,3 @@
-import { stringify } from "yaml";
-
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 import {
@@ -12,7 +10,6 @@ import {
   photosBackupSchedules,
   staleScheduleForMinutes,
 } from "./backup-schedules.ts";
-import { emailTriageAlerts } from "./email-triage-alerts.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -103,10 +100,7 @@ export const manifests = {
   "backup-alerts.yaml": [
     {
       apiVersion: "v1",
-      data: {
-        "backup.yaml": backupRules,
-        "email-triage.yaml": stringify({ groups: [emailTriageAlerts] }),
-      },
+      data: { "backup.yaml": backupRules },
       kind: "ConfigMap",
       metadata: { name: "backup-alert-rules", namespace: "agents" },
     },
@@ -125,7 +119,7 @@ export const manifests = {
             containers: [
               {
                 args: [
-                  "-rule=/rules/*.yaml",
+                  "-rule=/rules/*/*.yaml",
                   "-configCheckInterval=1m",
                   `-datasource.url=${metricsUrl}`,
                   `-remoteRead.url=${metricsUrl}`,
@@ -147,13 +141,22 @@ export const manifests = {
                   runAsUser: 65_534,
                 },
                 volumeMounts: [
-                  { mountPath: "/rules", name: "rules", readOnly: true },
+                  { mountPath: "/rules/backup", name: "rules", readOnly: true },
+                  {
+                    mountPath: "/rules/email-triage",
+                    name: "email-triage-rules",
+                    readOnly: true,
+                  },
                 ],
               },
             ],
             securityContext: { seccompProfile: { type: "RuntimeDefault" } },
             volumes: [
               { configMap: { name: "backup-alert-rules" }, name: "rules" },
+              {
+                configMap: { name: "email-triage-alert-rules", optional: true },
+                name: "email-triage-rules",
+              },
             ],
           },
         },
