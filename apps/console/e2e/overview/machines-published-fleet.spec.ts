@@ -63,6 +63,16 @@ for (const width of [390, 1280]) {
       await expect(row.getByText(/3\.5 cores \/ 1\.2/u)).toBeVisible();
       await expect(row.getByText(/Stops .+/u)).toBeVisible();
       await expect(row.getByText(/unknown/iu)).toHaveCount(0);
+      if (width === 1280) {
+        const overflowing = await page
+          .locator(".machines-wide :is(th, td)")
+          .evaluateAll((cells) =>
+            cells
+              .filter((cell) => cell.scrollWidth > cell.clientWidth)
+              .map((cell) => cell.textContent)
+          );
+        expect(overflowing).toEqual([]);
+      }
       await page.screenshot({
         fullPage: true,
         path: info.outputPath(`published-list-${width}.png`),

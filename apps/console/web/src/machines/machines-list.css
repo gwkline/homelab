@@ -138,6 +138,10 @@
 }
 .machines-wide .meter {
   min-width: 0;
+  flex-wrap: wrap;
+}
+.machines-wide .meter-value {
+  margin-inline-start: auto;
 }
 .machines-wide .meter-value,
 .machines-narrow .meter-value {
