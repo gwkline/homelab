@@ -612,6 +612,199 @@ it.live(
 );
 
 it.live(
+  "scores verified overlaps once and advances using only older summaries",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const known = { ...thread("private-known", 2400), messageCount: 2 };
+      const unseen = { ...thread("private-unseen", 2250), messageCount: 3 };
+      const boundary = thread("private-boundary", 2100);
+      const scored: string[][] = [];
+      const output = (messages: readonly GmailMessage[]) => {
+        scored.push(messages.map(({ id }) => id));
+        return batch(...messages.map(({ id }) => score(id)));
+      };
+      for (const [before, rows, cursor] of [
+        [
+          null,
+          [
+            known,
+            thread("private-second", 2300),
+            thread("private-third", 2200),
+            boundary,
+          ],
+          "2101:scan",
+        ],
+        [
+          2101,
+          [known, unseen, boundary, thread("private-older", 1900)],
+          "1901:scan",
+        ],
+        [1901, [known, unseen, thread("private-tail", 1800)], null],
+      ] as const) {
+        const { gmail, queries } = scopedExecutor({
+          search: () => ({ threads: rows }),
+        });
+        expect(yield* invoke(folder, gmail, "dry-run", output, 4)).toBe(0);
+        expect(queries).toHaveLength(1);
+        if (before === null) {
+          expect(queries[0]).not.toContain("before:");
+        } else {
+          expect(queries[0]).toContain(`before:${before}`);
+        }
+        expect(parse(folder, "worker.json")).toMatchObject({
+          dryCursor: cursor,
+        });
+        expect(parse(folder, "health.json")).toMatchObject({ outcome: "ok" });
+      }
+      expect(scored).toEqual([
+        [
+          "private-known",
+          "private-second",
+          "private-third",
+          "private-boundary",
+        ],
+        ["private-unseen", "private-older"],
+        ["private-tail"],
+      ]);
+      const { gmail, queries } = scopedExecutor({
+        env: { TRIAGE_PERSONAL_EVALUATION: "yes" },
+        search: () => ({ threads: [known] }),
+      });
+      expect(yield* invoke(folder, gmail, "evaluation", output, 4)).toBe(0);
+      expect(queries[0]).not.toContain("before:");
+      expect(scored.at(-1)).toEqual(["private-known"]);
+      expect(parse(folder, "worker.json")).toMatchObject({
+        dryScored: scored.slice(0, 3).flat(),
+        evaluationScored: ["private-known"],
+      });
+      expect((yield* TestConsole.logLines).join("\n")).not.toMatch(
+        /private-|personal@example\.test/u
+      );
+    }).pipe(Effect.provide(TestConsole.layer))
+);
+
+it.live(
+  "reports a full overlap page as degraded and restarts without clearing dedupe",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const known = { ...thread("private-known", 2200), messageCount: 2 };
+      const overlap = { ...thread("private-overlap", 2100), messageCount: 2 };
+      const seed = scopedExecutor({
+        search: () => ({ threads: [known, thread("private-seed", 2000)] }),
+      });
+      expect(yield* invoke(folder, seed.gmail, "dry-run", undefined, 2)).toBe(
+        0
+      );
+      const page = scopedExecutor({
+        search: () => ({ threads: [known, overlap] }),
+      });
+      expect(
+        yield* invoke(folder, page.gmail, "dry-run", () => batch(), 2)
+      ).toBe(1);
+      expect(parse(folder, "worker.json")).toMatchObject({
+        dryCursor: "2001:scan",
+        dryScored: ["private-known", "private-seed"],
+      });
+      expect(yield* invoke(folder, page.gmail, "dry-run", undefined, 2)).toBe(
+        1
+      );
+      expect(page.queries).toHaveLength(2);
+      expect(page.queries.every((code) => code.includes("before:2001"))).toBe(
+        true
+      );
+      expect(parse(folder, "worker.json")).toMatchObject({
+        dryCursor: null,
+        dryScored: ["private-known", "private-seed", "private-overlap"],
+      });
+      expect(parse(folder, "health.json")).toMatchObject({
+        outcome: "degraded",
+      });
+      expect(yield* TestConsole.logLines).toContain(
+        encodeFixture({
+          backlogRemaining: true,
+          event: "triage_summary_coverage",
+          multiMessage: 2,
+          previouslyScored: 1,
+          returned: 2,
+          scored: 1,
+          skipped: 0,
+        })
+      );
+      const restart = scopedExecutor({ search: () => ({ threads: [known] }) });
+      expect(
+        yield* invoke(
+          folder,
+          restart.gmail,
+          "dry-run",
+          () => {
+            throw new Error("must not rescore after restarting");
+          },
+          2
+        )
+      ).toBe(0);
+      expect(restart.queries[0]).not.toContain("before:");
+    }).pipe(Effect.provide(TestConsole.layer))
+);
+
+it.live(
+  "retains the checkpoint when overlap pages violate ordering, identity or row validation",
+  () =>
+    Effect.gen(function* () {
+      const folder = yield* dir;
+      const overlap = { ...thread("private-overlap", 2200), messageCount: 2 };
+      const older = thread("private-older", 1900);
+      const seed = scopedExecutor({
+        search: () => ({ threads: [overlap, thread("private-seed", 2000)] }),
+      });
+      expect(yield* invoke(folder, seed.gmail, "dry-run", undefined, 2)).toBe(
+        0
+      );
+      for (const [threads, outcome] of [
+        [[{ ...overlap, messageCount: 1 }, older], "error"],
+        [[older, overlap], "error"],
+        [[overlap, { ...older, messageCount: 0 }], "error"],
+        [[overlap, { ...older, messageId: overlap.messageId }], "error"],
+        [
+          [
+            { ...overlap, account: executorEnv.TRIAGE_PERSONAL_ACCOUNT_ID },
+            older,
+          ],
+          "scope",
+        ],
+      ] as const) {
+        const { gmail, queries } = scopedExecutor({
+          search: () => ({ threads }),
+        });
+        const classified: GmailMessage[] = [];
+        expect(
+          yield* invoke(
+            folder,
+            gmail,
+            "dry-run",
+            (messages) => {
+              classified.push(...messages);
+              return batch(...messages.map(({ id }) => score(id)));
+            },
+            2
+          )
+        ).toBe(1);
+        expect(classified).toEqual([]);
+        expect(queries).toHaveLength(outcome === "scope" ? 1 : 2);
+        expect(queries.every((code) => code.includes("before:2001"))).toBe(
+          true
+        );
+        expect(parse(folder, "health.json")).toMatchObject({ outcome });
+        expect(parse(folder, "worker.json")).toMatchObject({
+          dryCursor: "2001:scan",
+          dryScored: ["private-overlap", "private-seed"],
+        });
+      }
+    })
+);
+
+it.live(
   "counts ineligible summaries without scoring and rejects malformed search responses",
   () =>
     Effect.gen(function* () {

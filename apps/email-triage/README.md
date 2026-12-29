@@ -28,6 +28,8 @@ Set `TRIAGE_HEALTH_DIR` to publish aggregate health separately from private stat
 
 Executor verifies that every returned thread names the approved email. It scores only the latest summary per thread, and only when that message is unread and in INBOX. It never expands a thread or claims to cover older messages within it. It stores per-mode dedupe and an overlapping `before:` checkpoint so a busy first page cannot starve older pages. A fully scored page with a working cursor is healthy even while catch-up continues. Each summary page logs aggregate counts of returned, scored, previously scored, multi-message, and skipped summaries, plus whether backlog remains. A saturated timestamp still reports `degraded` for the rest of that scan. A short page ends the scan and resets its cursor; dedupe survives the reset.
 
+An older message can match `before:` while its multi-message thread's latest summary is newer. The worker can score that summary if eligible and unseen, but only genuinely older results can anchor the next checkpoint. A full page of overlaps has no safe checkpoint: the worker reports `degraded` with backlog remaining and starts the next sweep from the top, retaining dedupe. A single-message summary outside the bound still fails closed.
+
 ## Tests
 
 `npm test -w apps/email-triage` runs the recorded guard parity fixtures, synthetic worker and transport tests, and the read-only export CLI tests. Do not run worker tests against real mail.
