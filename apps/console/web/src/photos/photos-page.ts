@@ -43,7 +43,7 @@ const neighbors = (
 };
 
 export const PhotosPageLive = PhotosPage.make({
-  init: () => ({ failed: false, viewer: null }),
+  init: () => ({ denied: false, failed: false, viewer: null }),
   subscriptions: ({ model }) =>
     model.viewer === null
       ? []
@@ -63,6 +63,8 @@ export const PhotosPageLive = PhotosPage.make({
           ]),
         ],
   update: {
+    AccessDenied: ($) =>
+      $.evolve({ denied: true, failed: false, viewer: null }),
     ClosedViewer: ($) => $.evolve({ failed: false, viewer: null }),
     FailedFavorite: ($) => $.evolve({ failed: true }),
     LoadedMore: ($) => $.loadMore("assets"),
@@ -96,7 +98,13 @@ export const PhotosPageLive = PhotosPage.make({
       return asset === undefined
         ? $.model
         : $.evolve({ failed: false }).run(
-            SetFavorite.make({ favorite: !asset.favorite, id: asset.id })
+            SetFavorite.make({ favorite: !asset.favorite, id: asset.id }).pipe(
+              Command.match({
+                onFailure: (denied) =>
+                  denied ? Message.AccessDenied() : Message.FailedFavorite(),
+                onSuccess: (message) => message,
+              })
+            )
           );
     },
     ToggledFavorites: ($) =>
@@ -112,16 +120,19 @@ export const PhotosPageLive = PhotosPage.make({
         }).pipe(Command.asNoop)
       ),
   },
-  view: (h, { failed, viewer }) => {
+  view: (h, { denied, failed, viewer }) => {
     const items = loadedAssets(h.queries.assets);
     const around = viewer === null ? null : neighbors(items, viewer);
     const status = AsyncResult.value(h.queries.status);
-    const link = immichHref(
-      Option.getOrUndefined(Option.map(status, ({ tailnet }) => tailnet))
-    );
-    const album = h.props.route.search.album
-      ? AsyncResult.value(h.queries.album)
-      : Option.none();
+    const link = denied
+      ? null
+      : immichHref(
+          Option.getOrUndefined(Option.map(status, ({ tailnet }) => tailnet))
+        );
+    const album =
+      !denied && h.props.route.search.album
+        ? AsyncResult.value(h.queries.album)
+        : Option.none();
     return PageLayout(h, {
       actions: link
         ? h.a
@@ -130,9 +141,9 @@ export const PhotosPageLive = PhotosPage.make({
             .children("Open Immich")
         : undefined,
       body: h.div.class("photos").children(
-        Body(h),
+        Body(h, denied),
         Viewer(h, {
-          asset: viewer?.asset ?? null,
+          asset: denied ? null : (viewer?.asset ?? null),
           failed,
           hasNext: around !== null && items[around.next] !== undefined,
           hasPrevious: around !== null && items[around.previous] !== undefined,
