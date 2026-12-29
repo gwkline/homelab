@@ -8,6 +8,8 @@ const page = (name: string) =>
 export const makeViteConfig = (): UserConfig => ({
   build: {
     manifest: true,
+    // Browsers that run the console support modulepreload natively.
+    modulePreload: { polyfill: false },
     outDir: "dist",
     rolldownOptions: {
       input: {
@@ -36,6 +38,13 @@ export const makeViteConfig = (): UserConfig => ({
         entryFileNames: "assets/[hash].js",
       },
     },
+  },
+  // Vite only folds env keys that exist, and the gallery must fold to drop out.
+  define: {
+    "import.meta.env.VITE_CONSOLE_GALLERY": JSON.stringify(
+      // slop: this is the build entry point reading its own flag
+      process.env.VITE_CONSOLE_GALLERY ?? ""
+    ),
   },
   root: "web",
   server: {
