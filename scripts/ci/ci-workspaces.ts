@@ -856,6 +856,8 @@ const e2eInputs = [
       "deploy/console/base/rbac.yaml",
       "packages/api",
       "packages/domain",
+      "packages/personal-tasks",
+      "packages/personal-tracker",
       "packages/telemetry",
       "packages/victoriametrics",
       ".dockerignore",

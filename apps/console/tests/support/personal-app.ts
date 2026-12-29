@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -52,6 +52,11 @@ export const temporaryDirectory = Effect.acquireRelease(
 export const app = (
   config: Readonly<Record<string, string>> = {},
   store?: PersonalStore
+) => personalApp(personalRoutes(store), config);
+
+export const personalApp = (
+  routes: ReturnType<typeof personalRoutes>,
+  config: Readonly<Record<string, string>> = {}
 ) =>
   Effect.gen(function* () {
     const authDir = yield* temporaryDirectory;
@@ -71,7 +76,7 @@ export const app = (
       Context.add(Logger.CurrentLoggers, new Set([logger]))
     );
     const handler = HttpRouter.toWebHandler(
-      personalRoutes(store).pipe(
+      routes.pipe(
         HttpRouter.provideRequest(NodeFileSystem.layer),
         Layer.provide(Layer.succeed(ConfigProvider.ConfigProvider, env))
       )
@@ -141,4 +146,45 @@ export const spyStore = () => ({
   lifetimeNotice: "Synthetic test store.",
   list: vi.fn(() => Effect.die(new Error(sentinel))),
   update: vi.fn(() => Effect.die(new Error(sentinel))),
+});
+
+export const expectOwnerGate = Effect.fnUntraced(function* (
+  open: (
+    settings?: Readonly<Record<string, string>>
+  ) => ReturnType<typeof personalApp>,
+  feature: "tasks" | "tracker",
+  operations: readonly (readonly [string, RequestInit])[]
+) {
+  const directory = yield* temporaryDirectory;
+  const file = path.join(directory, "desk.json");
+  const disabled = yield* open({
+    ...fileSettings(file),
+    CONSOLE_PERSONAL_ENABLED: "false",
+  });
+  const unconfigured = yield* open(fileSettings(""));
+  const defaults = yield* open();
+  const configured = yield* open(fileSettings(file));
+  for (const [route, init] of operations) {
+    for (const unavailable of [disabled, unconfigured, defaults]) {
+      yield* expectProblem(
+        yield* unavailable.request(route, init),
+        503,
+        "unavailable"
+      );
+    }
+    for (const login of [other, null]) {
+      yield* expectProblem(
+        yield* configured.request(route, init, login),
+        403,
+        "unavailable"
+      );
+    }
+    yield* expectProblem(
+      yield* configured.request(route, init, owner, "cross-site"),
+      403,
+      "unavailable"
+    );
+  }
+  expect(existsSync(`${file}.${feature}.json`)).toBe(false);
+  expect(configured.observedLogs).not.toHaveBeenCalled();
 });

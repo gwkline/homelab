@@ -23,6 +23,8 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "@homelab/k8s",
     "@homelab/loki",
     "@homelab/model-factory",
+    "@homelab/personal-tasks",
+    "@homelab/personal-tracker",
     "@homelab/pg",
     "@homelab/telemetry",
     "@homelab/victoriametrics",

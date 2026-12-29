@@ -9,6 +9,8 @@ COPY packages/domain/package.json packages/domain/
 COPY packages/k8s/package.json packages/k8s/
 COPY packages/pg/package.json packages/pg/
 COPY models/factory/package.json models/factory/
+COPY packages/personal-tasks/package.json packages/personal-tasks/
+COPY packages/personal-tracker/package.json packages/personal-tracker/
 COPY packages/telemetry/package.json packages/telemetry/
 COPY packages/victoriametrics/package.json packages/victoriametrics/
 RUN --mount=type=bind,from=bun,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
@@ -21,6 +23,8 @@ COPY packages/domain/ packages/domain/
 COPY packages/k8s/ packages/k8s/
 COPY packages/pg/ packages/pg/
 COPY models/factory/src/ models/factory/src/
+COPY packages/personal-tasks/src/ packages/personal-tasks/src/
+COPY packages/personal-tracker/src/ packages/personal-tracker/src/
 COPY packages/telemetry/ packages/telemetry/
 COPY packages/victoriametrics/ packages/victoriametrics/
 COPY apps/console/ apps/console/
