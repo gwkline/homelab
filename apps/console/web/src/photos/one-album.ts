@@ -8,6 +8,7 @@ import { load } from "./photos-load.ts";
 export class OneAlbum extends Query.Service<OneAlbum>()("photos/OneAlbum", {
   args: { id: Schema.String },
   error: PhotosProblem,
+  idleTimeToLive: "0 seconds",
   persist: false,
   staleTime: "1 minute",
   success: AlbumDetail,

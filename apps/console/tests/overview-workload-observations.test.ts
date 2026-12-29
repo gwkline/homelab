@@ -13,6 +13,26 @@ const readings = {
   workloads: waiting,
 };
 
+it.each([
+  [null, "waiting"],
+  [{ state: "denied" }, "denied"],
+  [{ state: "unavailable" }, "unavailable"],
+  [{ state: "unknown" }, "unavailable"],
+  [{ observedAt: 1, state: "stale" }, "stale"],
+  [
+    {
+      availableBytes: 10,
+      capacityBytes: 20,
+      observedAt: 1,
+      state: "available",
+    },
+    "live",
+  ],
+] as const)("reports Photos evidence %j as %s", (photos, state) => {
+  const view = reduceOverviewIncidents({ ...readings, photos }, null, now);
+  expect(view.freshness.find(({ id }) => id === "photos")?.state).toBe(state);
+});
+
 const observedAt = "2026-01-02T00:00:00.000Z";
 const deployment = {
   conditions: [],

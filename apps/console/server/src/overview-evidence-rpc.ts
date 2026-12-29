@@ -172,7 +172,13 @@ export const overviewEvidenceRpc = (
     Layer.provide(
       OverviewEvidenceRpcs.toLayer(
         OverviewEvidenceSource.use(({ read }) =>
-          Effect.succeed({ GetOverviewEvidence: () => read })
+          Effect.succeed({
+            GetOverviewEvidence: () =>
+              Effect.map(read, (snapshot) => ({
+                ...snapshot,
+                datasets: snapshot.datasets.filter(({ id }) => id !== "photos"),
+              })),
+          })
         )
       )
     ),
