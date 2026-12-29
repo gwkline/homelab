@@ -28,10 +28,12 @@ The worker alone mounts its private state and audit at `/var/lib/triage`. The co
    On the single-node target with local-path only and no Longhorn CSI, explicitly choose this command **instead**:
 
    ```sh
-   node deploy/email-triage/stage.ts "$TRIAGE_IMAGE" "$TRIAGE_RELEASE_SHA" --local-path > "$stage_dir/triage.yaml"
+   node deploy/email-triage/stage.ts "$TRIAGE_IMAGE" "$TRIAGE_RELEASE_SHA" --local-path --node "$TRIAGE_NODE" > "$stage_dir/triage.yaml"
    ```
 
-   The local variant uses two private RWO claims backed by the dedicated `email-triage-local` Retain/WaitForFirstConsumer class. The exporter binds the aggregate claim on the sole eligible node; the worker must also use that claim, which co-locates both pods. Confirm the local-path provisioner handles the dedicated class and that only one node is eligible. Local storage does not survive loss of that node or disk; it adds no CSI driver or backup. Choose storage before provisioning. Never try to switch bound claims by reapplying the other variant or deleting a claim.
+   Set `TRIAGE_NODE` privately to the exact `kubernetes.io/hostname` label value of the operator-approved node. Confirm the value identifies exactly one eligible node and keep it out of the repository and shared logs. Both the worker and exporter are pinned to that node. The local variant uses two private RWO claims backed by the dedicated `email-triage-local` Retain/WaitForFirstConsumer class; confirm the provisioner handles that class. Local storage does not survive loss of that node or disk; it adds no CSI driver or backup. Choose storage before provisioning. Never try to switch bound claims by reapplying the other variant or deleting a claim.
+
+   A new local-path volume root may be world-writable. Before the first worker run, ensure private records are written only in a nested, worker-owned directory with mode `0700` and state files with mode `0600`. Verify ownership and modes without printing state; do not activate a worker release that writes private records directly at the volume root or cannot preserve these modes.
 
    Stop if staging fails. Before any rollout, review the staged names and diff, and run a scoped server-side dry-run:
 
@@ -59,6 +61,8 @@ The worker alone mounts its private state and audit at `/var/lib/triage`. The co
    ```
 
 The evaluator reads suspension independently from kube-state-metrics, not the worker. After two hours without a first record, an active schedule is never-run; after two hours without a recent attempt or success, it is stale. A missing schedule sample raises the monitor alert even if the aggregate scrape is also down; this is unknown schedule status, not intentional suspension. An active schedule with an unreadable aggregate or unavailable scrape also raises the monitor alert. A clearance means the condition stopped firing, not necessarily that the worker succeeded: check for suspension, sensor loss, or a fresh `ok` result.
+
+An `error` outcome must persist for 15 minutes before it alerts, so a provisional error during scoring does not page. Auth, scope, and degraded outcomes do not have this delay.
 
 ## Rollback
 

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import { selectImages } from "./image-scope.ts";
 const image =
   "ghcr.io/gwkline/homelab/email-triage@sha256:1172ff09b48a872622afd8176f1447466bdcd9e33d3922f74856aaef956912d7";
 const revision = "a332f242418a9a0ec2a03b95453d624db764d9f6";
+const localNode = "fixture-storage-1.test";
 
 const parseObjects = (source: string) =>
   parseAllDocuments(source).map((document) => document.toJSON());
@@ -298,7 +299,7 @@ it("stages only triage objects after verifying the exact image and commit", () =
 it("opts into retained single-node local storage without exposing private state to the exporter", () => {
   const verify = vi.fn();
   const objects = parseObjects(
-    stageEmailTriage(image, revision, verify, "local-path")
+    stageEmailTriage(image, revision, verify, "local-path", localNode)
   );
   expect(verify).toHaveBeenCalledExactlyOnceWith(image, revision);
   const [storage, state, aggregate] = objects;
@@ -319,10 +320,80 @@ it("opts into retained single-node local storage without exposing private state 
   const defaultObjects = parseObjects(
     stageEmailTriage(image, revision, vi.fn())
   );
+  for (const bundle of [objects, defaultObjects]) {
+    const cronJob = bundle.at(-1);
+    const deployment = bundle.find(({ kind }) => kind === "Deployment");
+    for (const pod of [
+      cronJob.spec.jobTemplate.spec.template.spec,
+      deployment.spec.template.spec,
+    ]) {
+      if (bundle === objects) {
+        expect(pod.nodeSelector).toStrictEqual({
+          "kubernetes.io/hostname": localNode,
+        });
+        delete pod.nodeSelector;
+      } else {
+        expect(pod).not.toHaveProperty("nodeSelector");
+      }
+    }
+  }
   expect(objects.slice(3)).toStrictEqual(defaultObjects.slice(3));
   expect(() =>
-    stageEmailTriage(legacyTriageImage, revision, verify, "local-path")
+    stageEmailTriage(
+      legacyTriageImage,
+      revision,
+      verify,
+      "local-path",
+      localNode
+    )
   ).toThrow("digest only");
+});
+
+it.each([
+  undefined,
+  "",
+  "placeholder",
+  "your-node",
+  "node.example.com",
+  "UPPERCASE",
+  "node_1",
+  "node..test",
+  "-node",
+  "node\n",
+  "a".repeat(64),
+])(
+  "rejects an invalid local-path hostname before signature verification: %s",
+  (node) => {
+    const verify = vi.fn();
+    expect(() =>
+      stageEmailTriage(image, revision, verify, "local-path", node)
+    ).toThrow("valid, non-placeholder hostname");
+    expect(verify).not.toHaveBeenCalled();
+  }
+);
+
+it("rejects host selection for default storage", () => {
+  const verify = vi.fn();
+  expect(() =>
+    stageEmailTriage(image, revision, verify, "longhorn", localNode)
+  ).toThrow("--node is only supported with --local-path");
+  expect(verify).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["--local-path"],
+  ["--local-path", "--node"],
+  ["--node", localNode],
+  ["--shadow", "--node", localNode],
+])("rejects invalid CLI node options: %j", (...args) => {
+  const result = spawnSync(
+    process.execPath,
+    ["deploy/email-triage/stage.ts", image, revision, ...args],
+    { encoding: "utf-8" }
+  );
+  expect(result.status).toBe(1);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("--local-path --node <hostname>");
 });
 
 it("activates only an existing signed suspended shadow CronJob and stages suspension for rollback", () => {
@@ -444,6 +515,52 @@ it("exports only allowlisted aggregate timestamps and outcomes", () => {
   expect(renderTriageMetrics(() => JSON.stringify(health), now)).toBe(
     'email_triage_health_state{state="valid"} 1\nemail_triage_last_attempt_seconds 1767226200\nemail_triage_last_success_seconds 0\nemail_triage_outcome{outcome="scope"} 1\n'
   );
+});
+
+const finished = "2026-01-01T00:10:05Z";
+const earlier = "2026-01-01T00:09:59Z";
+
+it("exports a successful run that completed after its attempt started", () => {
+  expect(
+    renderTriageMetrics(
+      () =>
+        JSON.stringify({ ...health, lastSuccessAt: finished, outcome: "ok" }),
+      now
+    )
+  ).toBe(
+    'email_triage_health_state{state="valid"} 1\nemail_triage_last_attempt_seconds 1767226200\nemail_triage_last_success_seconds 1767226205\nemail_triage_outcome{outcome="ok"} 1\n'
+  );
+});
+
+it.each(["auth", "scope", "degraded", "error"])(
+  "retains the previous success for %s",
+  (outcome) => {
+    expect(
+      renderTriageMetrics(
+        () => JSON.stringify({ ...health, lastSuccessAt: earlier, outcome }),
+        now
+      )
+    ).toContain("email_triage_last_success_seconds 1767226199\n");
+  }
+);
+
+it.each([
+  { lastSuccessAt: null, outcome: "ok" },
+  { lastSuccessAt: earlier, outcome: "ok" },
+  { lastSuccessAt: finished, outcome: "error" },
+  { lastSuccessAt: "2026-01-01T00:12:00Z", outcome: "ok" },
+])("rejects inconsistent or future completion: %j", (fields) => {
+  expect(
+    renderTriageMetrics(() => JSON.stringify({ ...health, ...fields }), now)
+  ).toBe('email_triage_health_state{state="invalid"} 1\n');
+});
+
+it("delays provisional errors but not auth, scope or degraded outcomes", () => {
+  const [auth, scope, degraded, error] = emailTriageAlerts.rules.slice(-4);
+  for (const immediate of [auth, scope, degraded]) {
+    expect(immediate).not.toHaveProperty("for");
+  }
+  expect(error).toMatchObject({ alert: "EmailTriageError", for: "15m" });
 });
 
 it("distinguishes a never-written record from corrupt, unreadable and future records without leaking details", () => {

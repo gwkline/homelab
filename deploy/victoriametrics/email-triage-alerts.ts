@@ -53,6 +53,9 @@ export const emailTriageAlerts = {
       "Email triage could not verify personal-only scope"
     ),
     outcome("Degraded", "degraded", "Email triage reported degraded operation"),
-    outcome("Error", "error", "Email triage reported a run error"),
+    {
+      ...outcome("Error", "error", "Email triage reported a run error"),
+      for: "15m",
+    },
   ],
 };

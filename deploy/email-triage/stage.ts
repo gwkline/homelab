@@ -11,6 +11,31 @@ import {
 
 const imagePrefix = `${triageImageRepository}@sha256:`;
 const placeholder = /^(?<pattern>.{1,8})\k<pattern>+$/u;
+const hostname =
+  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/u;
+const placeholderNode =
+  /(?:^|[.-])(?:example|placeholder|localhost|changeme|replace-me|your-node|your-hostname|triage-node)(?:[.-]|$)/u;
+
+const localNodeSelector = (storage: string, node: string | undefined) => {
+  if (storage !== "local-path") {
+    if (node !== undefined) {
+      throw new Error("--node is only supported with --local-path.");
+    }
+    return {};
+  }
+  if (
+    !node ||
+    node.length > 63 ||
+    node !== node.trim() ||
+    !hostname.test(node) ||
+    placeholderNode.test(node)
+  ) {
+    throw new Error(
+      "--local-path requires --node with a valid, non-placeholder hostname label."
+    );
+  }
+  return { nodeSelector: { "kubernetes.io/hostname": node } };
+};
 
 const verifyPublish = (image: string, revision: string) => {
   execFileSync("cosign", [
@@ -54,9 +79,12 @@ export const stageEmailTriage = (
   image: string,
   revision: string,
   verify = verifyPublish,
-  storage: "longhorn" | "local-path" = "longhorn"
+  storage: "longhorn" | "local-path" = "longhorn",
+  node?: string
 ) => {
+  const placement = localNodeSelector(storage, node);
   const cronJob = approvedCronJob(image, revision, verify);
+  Object.assign(cronJob.spec.jobTemplate.spec.template.spec, placement);
   const [replicated] = manifests["storageclass.yaml"];
   const className = "email-triage-local";
   const local = {
@@ -84,7 +112,20 @@ export const stageEmailTriage = (
     isLocal ? local : replicated,
     ...claims,
     ...manifests["netpol.yaml"],
-    ...manifests["health.yaml"],
+    ...manifests["health.yaml"].map((resource) =>
+      "spec" in resource && "template" in resource.spec
+        ? {
+            ...resource,
+            spec: {
+              ...resource.spec,
+              template: {
+                ...resource.spec.template,
+                spec: { ...resource.spec.template.spec, ...placement },
+              },
+            },
+          }
+        : resource
+    ),
     {
       apiVersion: "v1",
       data: { "email-triage.yaml": stringify({ groups: [emailTriageAlerts] }) },
@@ -120,11 +161,15 @@ export const stageShadowActivation = (
 };
 
 if (import.meta.main) {
-  const [image = "", revision = "", option, ...extra] = process.argv.slice(2);
+  const [image = "", revision = "", option, nodeFlag, node, ...extra] =
+    process.argv.slice(2);
   try {
     if (
       extra.length > 0 ||
-      (option && option !== "--local-path" && option !== "--shadow")
+      (option === "--local-path"
+        ? nodeFlag !== "--node"
+        : nodeFlag !== undefined ||
+          (option !== undefined && option !== "--shadow"))
     ) {
       throw new Error("Unrecognized staging option.");
     }
@@ -135,12 +180,13 @@ if (import.meta.main) {
             image,
             revision,
             verifyPublish,
-            option === "--local-path" ? "local-path" : "longhorn"
+            option === "--local-path" ? "local-path" : "longhorn",
+            node
           )
     );
   } catch {
     process.stderr.write(
-      "Could not stage email-triage: require a non-legacy digest signed by main CI for the approved release commit.\n"
+      "Could not stage email-triage: require a non-legacy digest signed by main CI for the approved release commit. Use --local-path --node <hostname> for local storage, --shadow for activation, or no option for default staging.\n"
     );
     process.exitCode = 1;
   }

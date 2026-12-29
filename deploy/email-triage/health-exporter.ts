@@ -29,9 +29,8 @@ const decode = (source: string) => {
     Number.isFinite(success) &&
     success >= 0 &&
     attempt > 0 &&
-    success <= attempt &&
     outcome &&
-    (outcome !== "ok" || success > 0)
+    (outcome === "ok" ? success >= attempt : success <= attempt)
     ? { attempt, outcome, success }
     : null;
 };
@@ -55,7 +54,7 @@ export const renderTriageMetrics = (read = readHealth, now = Date.now()) => {
     const source = read();
     const health =
       Buffer.byteLength(source) <= maxBytes ? decode(source) : null;
-    if (health && health.attempt <= now) {
+    if (health && health.attempt <= now && health.success <= now) {
       return [
         'email_triage_health_state{state="valid"} 1',
         `email_triage_last_attempt_seconds ${health.attempt / 1000}`,
