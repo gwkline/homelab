@@ -4,6 +4,7 @@ export const backupEvaluationMinutes = 1;
 export const staleScheduleForMinutes = 15;
 
 export const backupSchedules = [
+  ["agents", "executor-backup", 36 * 3600],
   ["database", "pg-backup", 36 * 3600],
   ["database", "pg-restore-drill", 36 * 3600],
   ["backup", "nas-backup", 8 * 86_400],

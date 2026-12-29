@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import YAML from "yaml";
 
+import { manifests as executor } from "../../deploy/executor/manifests.ts";
 import { manifests as knowledge } from "../../deploy/knowledge/manifests.ts";
 import { manifests as loki } from "../../deploy/loki/manifests.ts";
 import { manifests as nas } from "../../deploy/nas-backup/manifests.ts";
@@ -139,6 +140,7 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
     rules.indexOf("- alert: BackupScheduleStale")
   );
   for (const cron of [
+    ...executor["backup-cronjob.yaml"],
     ...postgres["backup.yaml"],
     ...nas["jobs.yaml"],
     ...nas["pvc-backups.yaml"],
@@ -156,6 +158,39 @@ it("alerts on every scheduled backup and drill, without alerting on the suspende
       }
     }
   }
+});
+
+it("covers the daily executor backup at 36 hours and considers its failed jobs", () => {
+  const [config, evaluator] = metrics["backup-alerts.yaml"];
+  const rules = config.data["backup.yaml"];
+  expect(executor["backup-cronjob.yaml"][0]).toMatchObject({
+    kind: "CronJob",
+    metadata: { name: "executor-backup", namespace: "agents" },
+    spec: { schedule: "17 3 * * *" },
+  });
+  expect(YAML.parse(rules)).toMatchObject({
+    groups: [
+      {
+        rules: expect.arrayContaining([
+          expect.objectContaining({
+            alert: "BackupScheduleStale",
+            expr: expect.stringMatching(
+              /kube_cronjob_status_last_successful_time\{namespace="agents",cronjob="executor-backup"\}.* > 129600/su
+            ),
+          }),
+          expect.objectContaining({
+            alert: "LatestBackupJobFailed",
+            expr: expect.stringMatching(
+              /owner_name=~"[^"]*\bexecutor-backup\b[^"]*".*kube_cronjob_status_last_successful_time\{namespace=~"[^"]*\bagents\b[^"]*"\}/su
+            ),
+          }),
+        ]),
+      },
+    ],
+  });
+  expect(evaluator.spec.template.spec.containers[0].args).toContain(
+    "-notifier.blackhole"
+  );
 });
 
 it("backs up PVCs read-only and verifies the remote repository without PVC access", () => {

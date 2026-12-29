@@ -51,6 +51,7 @@ const stale = "BackupScheduleStale";
 const failed = "LatestBackupJobFailed";
 const missing = "backup/nas-restore-drill";
 const failure = "database/pg-backup";
+const executor = "agents/executor-backup";
 
 it("reads relative evidence from the invoking directory when npm runs inside the workspace", () => {
   const original = mkdtempSync(path.join(tmpdir(), "backup-preflight-"));
@@ -153,6 +154,56 @@ it("relays one sanitized missing-schedule incident when a required schedule disa
   expect((await post(alerts, 1)).ok).toBe(true);
   expect(sent).toEqual([
     "Backup schedules missing or overdue. Check CronJob presence and last successful run: backup/nas-restore-drill.",
+  ]);
+});
+
+it("relays the required executor backup as missing and clears it once it returns", async () => {
+  const { post, sent } = await fixture();
+  expect(
+    preflight({ schedules: { [executor]: "missing" } }).expectedSchedules[
+      executor
+    ]
+  ).toBe("fail");
+  const firing = [alert(stale, executor)];
+  expect((await post(firing)).ok).toBe(true);
+  expect((await post(firing)).ok).toBe(true);
+  const recovered = [alert(stale, executor, start)];
+  expect((await post(recovered)).ok).toBe(true);
+  expect((await post(recovered)).ok).toBe(true);
+  expect(
+    preflight({ schedules: { [executor]: "active" } }).expectedSchedules[
+      executor
+    ]
+  ).toBe("pass");
+  expect(sent).toEqual([
+    `Backup schedules missing or overdue. Check CronJob presence and last successful run: ${executor}.`,
+    `Backup alert cleared: BackupScheduleStale (${executor}).`,
+  ]);
+});
+
+it("suppresses executor backup stale notifications during a metrics source outage", async () => {
+  const { post, sent } = await fixture();
+  expect(
+    (await post([alert(stale, executor), alert("BackupMetricsSourceDown", "")]))
+      .ok
+  ).toBe(true);
+  expect((await post([alert(stale, executor)])).ok).toBe(true);
+  expect(sent).toEqual([
+    "Backup schedule metrics unavailable. Check kube-state-metrics and its scrape.",
+  ]);
+});
+
+it("relays a failed executor backup and sends one recovery after a successful job", async () => {
+  const { post, sent } = await fixture();
+  const firing = [alert(failed, executor)];
+  expect((await post(firing)).ok).toBe(true);
+  expect((await post(firing)).ok).toBe(true);
+  const recovered = [alert(failed, executor, start)];
+  expect((await post(recovered)).ok).toBe(true);
+  expect((await post(recovered)).ok).toBe(true);
+  expect(sent).toEqual([
+    `Backup jobs failed since their last success. Inspect the latest Jobs: ${executor}.`,
+    `Backup alert cleared: LatestBackupJobFailed (${executor}).`,
   ]);
 });
 
