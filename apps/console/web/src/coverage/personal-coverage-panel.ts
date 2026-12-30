@@ -21,22 +21,24 @@ export const personalCoveragePanel = <M>(
       h.div
         .class("panel-header")
         .children(h.h2.class("panel-title").children("Personal coverage")),
-      h.p.children(
-        "Partial: only the reviewed personal workloads are collected. Maintenance safety is unknown. Checked ",
-        h.time
-          .attr("datetime", coverage.observedAt)
-          .children(localTimestamp(coverage.observedAt))
-      ),
-      h.ul.children(
-        ...coverage.workloads.map(
-          ({ desired, name, namespace, ready, state }) =>
-            h.li
-              .key(`${namespace}/${name}`)
-              .children(
-                `${namespace}/${name} · `,
-                StatusBadge(h, states[state].kind, states[state].label),
-                state !== "unknown" && ` · ${ready} of ${desired} ready`
-              )
+      h.div.class("panel-body").children(
+        h.p.children(
+          "Partial: only the reviewed personal workloads are collected. Maintenance safety is unknown. Checked ",
+          h.time
+            .attr("datetime", coverage.observedAt)
+            .children(localTimestamp(coverage.observedAt))
+        ),
+        h.ul.children(
+          ...coverage.workloads.map(
+            ({ desired, name, namespace, ready, state }) =>
+              h.li
+                .key(`${namespace}/${name}`)
+                .children(
+                  `${namespace}/${name} · `,
+                  StatusBadge(h, states[state].kind, states[state].label),
+                  state !== "unknown" && ` · ${ready} of ${desired} ready`
+                )
+          )
         )
       )
     );
