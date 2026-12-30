@@ -104,7 +104,7 @@ export const checkKustomizeLayout = (
     if (
       file === "deploy/hermes/trial/desktop/kustomization.yaml" ||
       file === "deploy/victoriametrics/notify/kustomization.yaml" ||
-      /^deploy\/console\/trial(?:\/(?:egress-opt-in|photos))?\/kustomization\.yaml$/u.test(
+      /^deploy\/console\/trial(?:\/(?:egress-opt-in|personal|photos))?\/kustomization\.yaml$/u.test(
         file
       )
     ) {
