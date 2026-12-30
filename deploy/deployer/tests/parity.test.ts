@@ -523,6 +523,85 @@ for (const [scenario, time, expected] of [
 
 const workFixtureTime = Date.parse("2026-01-01T09:00:00Z");
 
+for (const [scenario, message] of [
+  ["off", undefined],
+  ["held", /fixture-hold.*fixture cutover/u],
+  ["malformed", /invalid deployer\.homelab\/hermes-legacy-hold annotation/u],
+] as const) {
+  test(`legacy Hermes deploy hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(trace, /"kustomize","deploy\/hermes\/base"/u);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
+      const diff = /"diff"[^\n]+hermes/u;
+      const reconcile = /"reconcile","regular"[^\n]+hermes/u;
+      const sync = /"rollout","status","statefulset\/hermes"/u;
+      const pass = /"patch","configmap"[^\n]+legacyHermes[^\n]+held/u;
+      if (message) {
+        assert.match(stdout, /holding agents\/statefulset\/hermes:/u);
+        assert.match(stdout, message);
+        assert.doesNotMatch(trace, diff);
+        assert.doesNotMatch(trace, reconcile);
+        assert.doesNotMatch(trace, sync);
+        assert.match(trace, pass);
+      } else {
+        assert.doesNotMatch(stdout, /holding/u);
+        assert.match(trace, diff);
+        assert.match(trace, reconcile);
+        assert.match(trace, sync);
+        assert.doesNotMatch(trace, pass);
+      }
+    });
+  });
+}
+
+test("deployer does not apply if the hold cannot be read", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-queue-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "hermes-deploy-queue-denied",
+    "deploy",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, /cannot read deployer controls; applying nothing/u);
+    assert.doesNotMatch(trace, /"clone"|"diff"|"reconcile"/u);
+  });
+});
+
+for (const [scenario, allowed] of [
+  ["hermes-rollback-held", false],
+  ["other-rollback-held", true],
+] as const) {
+  test(`legacy Hermes rollback hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "rollback-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(tmp, scenario, "rollback", t.signal).then(
+      ({ status, stderr, trace }) => {
+        assert.equal(status, allowed ? 0 : 1, stderr);
+        if (allowed) {
+          assert.match(trace, /"apply"/u);
+          assert.match(trace, /"patch","configmap"[^\n]+applied/u);
+        } else {
+          assert.doesNotMatch(trace, /"apply"|"rollout"|"delete"/u);
+          assert.match(
+            trace,
+            /"patch","configmap"[^\n]+failed[^\n]+Legacy Hermes is held/u
+          );
+        }
+      }
+    );
+  });
+}
+
 for (const [scenario, expected] of [
   ["unchanged", "healthy"],
   ["image", "deferred"],

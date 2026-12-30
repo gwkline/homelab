@@ -1,6 +1,11 @@
 import { DateTime, Effect } from "effect";
 
 import {
+  hermesHoldAnnotation,
+  hermesNamespace,
+  hermesStatefulSet,
+} from "./hermes-hold.ts";
+import {
   check,
   command,
   confirmedRollbackPatch,
@@ -380,6 +385,20 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
     );
   }
   const [namespace = "", workload = ""] = target.stdout.trim().split(/\s+/u);
+  if (namespace === hermesNamespace && workload === hermesStatefulSet) {
+    const held = yield* jqValue(
+      ["-r", `(.metadata.annotations["${hermesHoldAnnotation}"] // "") != ""`],
+      queue
+    );
+    if (held === "true") {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "Legacy Hermes is held for cutover. Follow the Hermes desktop cutover runbook to release it."
+      );
+    }
+  }
   const gated = namespace === workNamespace && workload === workStatefulSet;
   let approval: Effect.Success<ReturnType<typeof claimWorkWindow>>;
   const authorizeWorkMutation = Effect.gen(function* authorizeWorkMutation() {

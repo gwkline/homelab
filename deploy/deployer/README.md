@@ -4,7 +4,7 @@ Continuous delivery for this repo's workloads. A CronJob in `agents` runs [the E
 
 ## Each pass
 
-A tick starts with `git ls-remote`, which does not count against the GitHub API limit, and compares HEAD with the last check, recorded in the `deployer.homelab/pass` annotation on `agents/deployer-rollback`. A full pass runs when HEAD or a rollback outcome changed, when the Work maintenance approval annotation changes or its window opens, and otherwise:
+A tick starts with `git ls-remote`, which does not count against the GitHub API limit, and compares HEAD with the last check, recorded in the `deployer.homelab/pass` annotation on `agents/deployer-rollback`. A full pass runs when HEAD or a rollback outcome changed, when the Work maintenance approval annotation changes or its window opens, when the legacy Hermes hold annotation changes, and otherwise:
 
 | Last check of this HEAD | Next full pass |
 | --- | --- |
@@ -25,6 +25,8 @@ Normal passes take 30–50s. The 210s Job deadline leaves room for a slow rollou
 The personal `agents/t3code-desktop` StatefulSet is a separate batch. The deployer processes everything else first and submits desktop updates only from 03:00 inclusive to 06:00 exclusive in `America/New_York`, including daylight saving time. Outside that window the live desktop revision and sync history are left alone. The next in-window pass uses the newest eligible revision, not a queue of skipped releases. The window does not check for active T3 sessions or cover direct applies, manual rollbacks, or Kubernetes rescheduling.
 
 The single-replica `work/statefulset/work-t3code` runs in its own batch after the regular and desktop batches. It compares the normalized live pod template to a server-side dry run of the pinned, selected manifest. An unchanged template skips apply and field-ownership retirement; a changed or unreadable live template needs an open, operator-approved window. The deployer and rollback worker share the same one-shot approval and explicit break-glass procedure. The pass record distinguishes `deferred`, `reconciled` and `healthy`; a failed startup never promotes rollout history. This does not infer session activity or gate direct Kubernetes mutations. See the [Work maintenance runbook](../../docs/runbook-work-t3code-maintenance.md).
+
+For the [Hermes desktop cutover](../../docs/runbook-hermes-desktop-cutover.md), an operator can set `deployer.homelab/hermes-legacy-hold` on `agents/configmap/deployer-rollback` to JSON with a nonblank `id` and `reason`. Any non-empty value holds exactly `agents/statefulset/hermes` out of regular deploys and blocks its Console rollback requests; malformed values also hold and log a warning. A full pass that skips Hermes records `legacyHermes: "held"`. Without the annotation (or with an empty value), normal reconciliation resumes. If the ConfigMap cannot be read, the deployer applies nothing: it cannot distinguish a missing hold from an unreadable one. The hold does not scale Hermes or protect it from direct applies.
 
 The Console's Apps detail shows the Git revision that last changed each workload and when that rollout was confirmed. The deployer records the two most recent distinct healthy pod templates on the workload itself; a failed rollout does not replace the last known-good template. History starts after an updated deployer runs, and a workload recreated with a new identity starts with no history.
 
@@ -53,6 +55,8 @@ The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would 
 Before applying the Bun cutover, wait for `ci` and `e2e` to be green on `main`, save the currently applied render, and record the actual ops image digest used by each CronJob's last successful pod. Apply the new image digest and commands together: the old image lacks the Bun executables, and the new image lacks the Node.js bundles. Suspend both CronJobs and let existing Jobs finish before applying the updated base; restore their prior suspension settings afterward.
 
 To activate the Work gate, pin **both** CronJobs to the signed ops image built from green `main` with the gate (the existing pins do not pick up code changes), then follow the same suspend, drain and `kubectl apply -k deploy/deployer/base` procedure. An old binary on either CronJob would bypass the gate.
+
+Before using the legacy Hermes hold, pin **both** CronJobs to a signed ops image containing the hold and manually apply `deploy/deployer/base` using the same suspend-and-drain procedure. Do not revert either CronJob to an older image while relying on the hold.
 
 ## Kill switch
 

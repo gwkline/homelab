@@ -9,7 +9,32 @@ Gavin approves one coordinated maintenance window; Homelabby operates the hosts 
 Before stopping the laptop, verify its actual Photon receiving profile, loopback listener, allowed users and home destination with Gavin. Expect `default` and no `homelab:photon`. Record the original profile, routing and launch settings privately for rollback. Stop if anything differs from the reviewed plan; do not assume that a different receiving profile preserves routing.
 
 1. On the laptop, find the actual root Hermes home for default and confirm the homelab profile location. Inventory both profiles' sessions, memory, skills, scripts, cron IDs and schedules, model/adapter settings, and additional SQLite databases. Also inventory the **running** `agents/hermes-0` gateway (StatefulSet `agents/hermes`): which adapters and jobs it owns, clients using the private Console API (`hermes-api.agents.svc.cluster.local:8642`), skills-sync status and ownership, and the bound retained 20 Gi PVC `data-hermes-0`. Record current replica, routing and launch settings and assign one owner per adapter and job. Reconcile any cluster-only state needed on the desktop separately; do not assume it is in the laptop copy or import it over the laptop state.
-2. In the approved window, record each job's prior enabled state and last/next execution. Pause migrated jobs and their host schedules on both legacy gateways, stop ingress to them and drain active chats, jobs and writes. Stop the laptop gateway and disable its auto-start temporarily. Homelabby coordinates with the deployer operator to set `agents/hermes` to zero replicas through an approved deployment change and prevent reconciliation from restoring it during the cutover. Wait for `hermes-0` to terminate before starting the desktop gateway; if the old gateway cannot stay stopped, abort. Do not delete or repurpose `data-hermes-0`. Stop the staged desktop gateway before touching its claim and confirm no remaining writer and no trial backup Jobs.
+2. In the approved window, record each job's prior enabled state and last/next execution. Pause migrated jobs and their host schedules on both legacy gateways, stop ingress to them and drain active chats, jobs and writes. Stop the laptop gateway and disable its auto-start temporarily. Stop the staged desktop gateway before touching its claim and confirm no remaining writer and no trial backup Jobs. Homelabby and the deployer operator hold and stop cluster Hermes:
+
+   - Verify **both** CronJobs are pinned to a signed ops image with hold support via the [manual deployer update](../deploy/deployer/README.md#applied-by-hand). Record their suspension settings, suspend both, and wait for active Jobs to finish. Resolve any pending legacy Hermes rollback request before continuing. Check that `data-hermes-0` is bound and the StatefulSet retains claims when scaled.
+   - Set the hold and read back the exact value before scaling. Use the approved cutover ID in place of `hermes-desktop-cutover`.
+
+     ```sh
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents annotate configmap deployer-rollback \
+       'deployer.homelab/hermes-legacy-hold={"id":"hermes-desktop-cutover","reason":"Hermes desktop cutover"}' --overwrite
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap deployer-rollback \
+       -o 'jsonpath={.metadata.annotations.deployer\.homelab/hermes-legacy-hold}'
+     ```
+
+     Once the readback matches, scale to zero:
+
+     ```sh
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale statefulset/hermes --replicas=0
+     ```
+
+   - Wait for `hermes-0` to terminate, verify `data-hermes-0` is still bound, and restore the CronJobs' prior suspension settings. Observe a successful full deployer pass with `holding agents/statefulset/hermes` in its log and `legacyHermes: "held"` in the pass record. If no full pass is due, request one using the [deployer runbook](../deploy/deployer/README.md#each-pass). Recheck that `hermes-0` is absent and `spec.replicas` is still `0`:
+
+     ```sh
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get statefulset/hermes -o 'jsonpath={.spec.replicas}'
+     ```
+
+   - Abort before starting the desktop gateway if any check fails. Leave the hold in place while the desktop gateway owns the workload; do not apply the legacy StatefulSet directly or delete or repurpose `data-hermes-0`.
+
 3. Before copying, run the check below against the root home and all additional discovered SQLite files. Perform the same check on the incoming copy and the final SSD after the copy, before starting either gateway. Use a SQLite client that supports the installed DB version; a missing file, busy database or any result other than `ok` is a stop condition.
 
 ```sh
@@ -99,5 +124,13 @@ Cutover is complete only when both profiles, tailnet auth, Desktop, Photon and D
 If any gate fails or the owner orders rollback:
 
 1. Stop traffic and revoke the trial route per the SSD runbook. Pause and drain trial crons and backup Jobs, disconnect trial adapters and the bridge, then stop the desktop gateway and confirm it has no writer. Preserve a SQLite-consistent final cluster snapshot and note every session and cron slot since cutover. Reconcile required deltas offline into a fresh writable laptop copy; never blindly overwrite the read-only fallback.
-2. Restore the recorded ownership and connection settings so the legacy gateways will not compete for any adapter, token or job. Homelabby restores the approved deployment settings for `agents/hermes` with its original replica count and retained `data-hermes-0`. Verify `hermes-0` readiness, skills-sync and the authenticated Console API through the original private Service after restoring the consumer configuration. Do not import desktop changes onto the retained PVC without separate reconciliation.
+2. Restore the recorded ownership and connection settings so the legacy gateways will not compete for any adapter, token or job. After confirming the desktop gateway is stopped, Homelabby and the deployer operator suspend both CronJobs and drain their Jobs again. Check the original `data-hermes-0` is bound and there is no pending legacy Hermes rollback request. Restore the approved legacy deployment settings, scale back to `replicas: 1`, then remove the hold:
+
+   ```sh
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale statefulset/hermes --replicas=1 &&
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents annotate configmap deployer-rollback deployer.homelab/hermes-legacy-hold-
+   ```
+
+   Verify the annotation is absent and restore the CronJobs' prior suspension settings. Check the next full deployer pass reconciles Hermes normally and leaves `spec.replicas` at `1`. Verify `hermes-0` readiness, skills-sync and the authenticated Console API through the original private Service after restoring the consumer configuration. Do not import desktop changes onto the retained PVC without separate reconciliation.
+
 3. With the desktop adapter and sidecar confirmed stopped, repoint Desktop and Photon to the recorded laptop endpoints. Restore the laptop's original Photon profile, credential references, allowlist and home channel privately; restart its original gateway/adapter supervisor. Leave Photon unbound on the cluster: omit its Secret selection and remove all four Photon env bindings from any later trial start. Run both doctors and verify client and adapter round trips, including an approved Photon inbound and reply on the restored laptop profile with no duplicate consumer. Resume only previously enabled jobs on their recorded owner at future slots. Keep trial crons paused; record ownership and the first execution, and retain the SSD, NAS and offsite recovery points for review.

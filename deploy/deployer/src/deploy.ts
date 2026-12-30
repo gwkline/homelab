@@ -15,6 +15,12 @@ import { FileSystem } from "effect/FileSystem";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
+  hermesNamespace,
+  hermesStatefulSet,
+  isLegacyHermes,
+  parseHermesHold,
+} from "./hermes-hold.ts";
+import {
   check,
   command,
   deployerObjects,
@@ -792,10 +798,18 @@ const fullPass = (work: string, pass: PassState) =>
       .slice(index)
       .filter((commit) => green.has(commit))
       .map((commit) => `sha-${short(commit)}`);
+    const hold = parseHermesHold(pass.hermesHold);
+    const regularBatch = hold
+      ? regular.filter((object) => !isLegacyHermes(object))
+      : regular;
+    if (hold) {
+      yield* out(`holding ${hermesNamespace}/${hermesStatefulSet}: ${hold}\n`);
+      pass.legacyHermes = "held";
+    }
     const pending =
-      regular.length === 0
+      regularBatch.length === 0
         ? []
-        : yield* applyBatch(regular, candidates, sha, work, cwd);
+        : yield* applyBatch(regularBatch, candidates, sha, work, cwd);
     const desktopResult = yield* Effect.result(
       Effect.gen(function* deployDesktop() {
         if (desktop.length === 0) {
@@ -863,9 +877,12 @@ const fullPass = (work: string, pass: PassState) =>
 export const deployProgram = (work = "/tmp/deployer") =>
   Effect.gen(function* guardedDeploy() {
     const head = yield* remoteHead;
-    const { previous, rollback, window } = yield* passState;
+    const { previous, hermesHold, rollback, window } = yield* passState;
     const now = yield* DateTime.now;
-    if (previous && skipPass(previous, head, rollback, now, window)) {
+    if (
+      previous &&
+      skipPass(previous, head, rollback, now, window, hermesHold)
+    ) {
       yield* out(
         `main @ ${short(head)}: last check ${previous.status}; not due again yet\n`
       );
@@ -878,6 +895,7 @@ export const deployProgram = (work = "/tmp/deployer") =>
     const pass: PassState = {
       checked: at,
       head,
+      ...(hermesHold === undefined ? {} : { hermesHold }),
       ...(previous?.remaining === undefined
         ? {}
         : { remaining: previous.remaining }),

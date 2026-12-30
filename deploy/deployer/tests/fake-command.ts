@@ -25,6 +25,7 @@ export const commits = [
 ];
 const workWindow = "deployer.homelab/work-t3code-maintenance-window";
 const workConsumed = "deployer.homelab/work-t3code-maintenance-consumed";
+const hermesHold = "deployer.homelab/hermes-legacy-hold";
 const workApproval = (scenario: string) => {
   const window = JSON.stringify({
     ...(scenario.endsWith("-break-glass")
@@ -184,7 +185,16 @@ export const fakeCommand = (
   const id = "aaaa0000-1111-2222-3333-444444444444";
   const workDeploy = scenario.startsWith("work-deploy-");
   const workRollback = scenario.startsWith("work-rollback-");
-  const stateful = workRollback || scenario.startsWith("stateful");
+  const hermesDeploy = scenario.startsWith("hermes-deploy-");
+  const hermesRollback = scenario === "hermes-rollback-held";
+  let hold: string | undefined;
+  if (scenario.endsWith("-held")) {
+    hold = JSON.stringify({ id: "fixture-hold", reason: "fixture cutover" });
+  } else if (scenario.endsWith("-malformed")) {
+    hold = "{";
+  }
+  const stateful =
+    workRollback || hermesRollback || scenario.startsWith("stateful");
   const kind = stateful ? "StatefulSet" : "Deployment";
   const revision = "deployer.homelab/revision";
   const history = "deployer.homelab/history";
@@ -195,7 +205,7 @@ export const fakeCommand = (
     kind,
     metadata: workRollback
       ? { namespace: "work", name: "work-t3code" }
-      : { namespace: "agents", name: "app" },
+      : { namespace: "agents", name: hermesRollback ? "hermes" : "app" },
     spec: { replicas: 3 },
   };
   const template = (name: string) => ({
@@ -353,6 +363,10 @@ export const fakeCommand = (
             stdout(
               `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
             );
+          } else if (resource === "deploy/hermes/base" && hermesDeploy) {
+            stdout(
+              `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: hermes\n  namespace: agents\nspec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+            );
           } else if (
             resource === "deploy/t3code-desktop/base" &&
             (scenario.startsWith("desktop-") || workDeploy)
@@ -439,9 +453,15 @@ export const fakeCommand = (
           } else if (resource === "configmap" && (workDeploy || workRollback)) {
             json(queueFixture);
           } else if (resource === "configmap") {
+            if (scenario === "hermes-deploy-queue-denied") {
+              stop(1, "fixture: queue unreadable\n");
+            }
             const app = {
               namespace: "agents",
-              name: scenario === "rollback-ineligible" ? "console" : "app",
+              name:
+                scenario === "rollback-ineligible"
+                  ? "console"
+                  : shape.metadata.name,
               kind,
               uid: "app-uid",
             };
@@ -454,7 +474,12 @@ export const fakeCommand = (
               },
             };
             json({
-              metadata: { resourceVersion: "12" },
+              metadata: {
+                resourceVersion: "12",
+                ...(hold === undefined
+                  ? {}
+                  : { annotations: { [hermesHold]: hold } }),
+              },
               data: {
                 request:
                   scenario === "no-request" ? "null" : JSON.stringify(request),
