@@ -611,6 +611,9 @@ const consoleSetupName = "Install Chromium and build Console web assets";
 const galleryName = "Console Gallery keyboard and axe";
 const galleryRun =
   "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts";
+const executorHealthName = "Console Executor health browser fixtures";
+const executorHealthRun =
+  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/executor-health.spec.ts";
 const postgresReadyName = "Wait for Postgres readiness";
 const knowledgePostgresName = "Run Knowledge suites against Postgres";
 const knowledgePostgresRun = "npm run test:pg -w apps/knowledge";
@@ -776,6 +779,19 @@ const consolePerfStepMatches = (step: Step | undefined) =>
   requiredE2eStep(step, "npm run perf", consoleScope, "apps/console") &&
   !Object.hasOwn(step?.env ?? {}, "VITE_CONSOLE_GALLERY");
 
+const e2eExecutorHealthProblems = (
+  step: Step | undefined,
+  check: readonly Step[]
+) =>
+  step?.name === executorHealthName &&
+  requiredE2eStep(step, executorHealthRun, consoleScope) &&
+  step.env?.CONSOLE_WEB_BUILT === "1" &&
+  !check.some((candidate) => candidate.name === executorHealthName)
+    ? []
+    : [
+        `${executorHealthName} must run after the gallery and reuse the web build in e2e, not check`,
+      ];
+
 const e2eSuiteProblems = (workflow: Workflow) => {
   const browserSteps = workflow.jobs?.[e2eJob]?.steps ?? [];
   const check = workflow.jobs?.check?.steps ?? [];
@@ -810,11 +826,12 @@ const e2eSuiteProblems = (workflow: Workflow) => {
       `${galleryName} must run after scoped Chromium installation and reuse the web build in e2e, not check`
     );
   }
+  const trainingStart = galleryIndex + 2;
   const perfIndex = afterSetup.findIndex(
     (step) => step.name === consolePerfName
   );
   if (
-    perfIndex !== galleryIndex + 1 + e2eTrainingSteps.length ||
+    perfIndex !== trainingStart + e2eTrainingSteps.length ||
     !consolePerfStepMatches(afterSetup[perfIndex]) ||
     check.some((step) => step.name === consolePerfName)
   ) {
@@ -824,8 +841,9 @@ const e2eSuiteProblems = (workflow: Workflow) => {
   }
   return [
     ...problems,
+    ...e2eExecutorHealthProblems(afterSetup[galleryIndex + 1], check),
     ...e2ePrefetchProblems(browserSteps),
-    ...e2eTrainingProblems(afterSetup.slice(galleryIndex + 1, perfIndex)),
+    ...e2eTrainingProblems(afterSetup.slice(trainingStart, perfIndex)),
     ...e2eRuntimeProblems(afterSetup.slice(perfIndex + 1)),
   ];
 };

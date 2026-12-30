@@ -1385,6 +1385,10 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     value: "/overview-evidence/overview-evidence.json",
                   },
                   {
+                    name: "CONSOLE_EXECUTOR_HEALTH_ENABLED",
+                    value: "false",
+                  },
+                  {
                     name: "CONSOLE_TRUST_TAILNET_LOGIN",
                     value: "true",
                   },

@@ -5,6 +5,7 @@ import { PageLayout } from "@homelab/design/PageLayout";
 import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import { AppRoute } from "../registry/routes.ts";
 import { PersonalClientLive, PersonalRequest } from "./personal-client.ts";
 import { emptyDraft, Message, Model } from "./personal-model.ts";
 import type { DeskReading } from "./personal-model.ts";
@@ -106,6 +107,11 @@ const PersonalPageComponent = Html.component({
           .class("personal-scope")
           .children(
             h.p.children("Manual desk · no external feeds"),
+            h.p.children(
+              h.a
+                .attr("href", AppRoute.Executor.href())
+                .children("Executor integrations")
+            ),
             reading.desk === null
               ? null
               : h.p.children(reading.desk.lifetimeNotice)
