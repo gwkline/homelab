@@ -16,8 +16,29 @@ const artifact = fileURLToPath(
 );
 const script = "egress-canary.mjs";
 const run = promisify(execFile);
-const runCanary = (targets: string) =>
-  run(execPath, [artifact], { env: { TARGETS: targets }, timeout: 10_000 });
+const firewallSettleClock = `
+  import assert from "node:assert/strict";
+
+  const setTimeout = globalThis.setTimeout;
+  let settleTimers = 0;
+  globalThis.setTimeout = (callback, delay, ...args) => {
+    if (delay !== 5000) return setTimeout(callback, delay, ...args);
+    settleTimers += 1;
+    return setTimeout(callback, 0, ...args);
+  };
+  process.once("exit", () => {
+    assert.equal(settleTimers, 1, "expected one 5000ms firewall-settle timer");
+  });
+`;
+const fastSettle = [
+  "--import",
+  `data:text/javascript,${encodeURIComponent(firewallSettleClock)}`,
+];
+const runCanary = (targets: string, nodeArgs: readonly string[] = []) =>
+  run(execPath, [...nodeArgs, artifact], {
+    env: { TARGETS: targets },
+    timeout: 10_000,
+  });
 
 interface Resource {
   readonly kind: string;
@@ -152,19 +173,18 @@ const close = async (server: Server) => {
   await closed;
 };
 
-// The canary waits 5 seconds before probing, so both cases run at once.
-it("fails when a TCP target is reachable and succeeds when it is refused", async () => {
+it("schedules the default 5s settle delay and fails on reachable TCP but succeeds on refusal", async () => {
   const open = await listen();
   try {
     const refused = await listen();
     await close(refused.server);
     await Promise.all([
-      expect(runCanary(open.target)).rejects.toMatchObject({
+      expect(runCanary(open.target, fastSettle)).rejects.toMatchObject({
         code: 1,
         stderr: "",
         stdout: `egress-canary: reachable under default-deny: ${open.target}\n`,
       }),
-      expect(runCanary(refused.target)).resolves.toMatchObject({
+      expect(runCanary(refused.target, fastSettle)).resolves.toMatchObject({
         stderr: "",
         stdout: `egress-canary: blocked ${refused.target}\n`,
       }),

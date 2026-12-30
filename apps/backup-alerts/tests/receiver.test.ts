@@ -142,6 +142,38 @@ const fixture = async ({ enabled = true, status = 204 } = {}) => {
   };
 };
 
+it.each([
+  ["Auth", "Email triage reported an authentication failure."],
+  ["Degraded", "Email triage reported degraded operation."],
+  ["Error", "Email triage reported a run error."],
+  [
+    "MonitorUnavailable",
+    "Email triage schedule or aggregate monitoring is unavailable.",
+  ],
+  ["NeverRun", "Email triage has never recorded an attempt."],
+  ["Scope", "Email triage could not verify personal-only scope."],
+  ["Stale", "Email triage has no recent successful run or attempt."],
+])(
+  "delivers one sanitized triage %s incident and explicit clearance through the approved receiver",
+  async (reason, expected) => {
+    const { post, sent } = await fixture();
+    const name = `EmailTriage${reason}`;
+    expect((await post([alert(name, "private/mailbox")])).ok).toBe(true);
+    expect((await post([alert(name, "private/changed")])).ok).toBe(true);
+    expect((await post([alert(name, "private/mailbox", start)])).ok).toBe(true);
+    expect(sent).toStrictEqual([
+      expected,
+      `Email triage alert cleared: ${name}. Check schedule and monitoring status before assuming recovery.`,
+    ]);
+  }
+);
+
+it("does not deliver triage alerts when the approved route is disabled", async () => {
+  const { post, sent } = await fixture({ enabled: false });
+  await post([alert("EmailTriageAuth", "private/mailbox")]);
+  expect(sent).toStrictEqual([]);
+});
+
 it("relays one sanitized missing-schedule incident when a required schedule disappears", async () => {
   const { post, sent } = await fixture();
   const present = new Set(backupSchedules.map(([ns, name]) => `${ns}/${name}`));

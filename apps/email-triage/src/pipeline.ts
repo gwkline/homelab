@@ -1,628 +1,355 @@
-// Deterministic Gmail triage: classify inbox -> guarded auto-archive.
-// A port of email-classifier-local/predictions/triage.py.
-//
-// Composes the pipeline pieces with NO LLM in the loop:
-//
-//   Gmail transport    -> unread-inbox batch (ids + metadata)
-//   classifier         -> action predictions
-//   guard plan          -> Gavin's 2026-11-21 authority, all guards
-//   ONE batchModify    -> removeLabelIds ["INBOX"] ONLY, UNREAD kept
-//   per-id readback    -> verification BEFORE any log row
-//   log sink           -> prediction-log rows for the retrain loop
-//
-// Graceful paths (classifier degraded, no qualifying mail, empty inbox,
-// a skipped lock) are NOT failures and exit 0. Write, verification and
-// pipeline errors ARE failures (exit 1 -> cron failure ping). A
-// classifier outage escalates ONCE after DEGRADED_STREAK_ESCALATE
-// consecutive degraded runs, then stays quiet until recovery.
-//
-// Single-consumer lock: two concurrent Gmail consumers trip quota 403s,
-// so .triage.lock refuses overlapping runs and breaks a lock older than
-// LOCK_STALE_S. Run artifacts land in RUNS_DIR/triage-<ts>/, state in
-// RUNS_DIR/triage-state.json.
-import {
-  Clock,
-  Console,
-  Duration,
-  Effect,
-  Exit,
-  FileSystem,
-  Option,
-} from "effect";
+import { Clock, Console, Effect, Exit, Schema } from "effect";
 
 import { Classifier } from "./classifier.ts";
-import type {
-  ClassifyOutput,
-  GmailMessage,
-  LogRow,
-  Plan,
-  PlanRow,
-  RunState,
-  RunSummary,
-  TriageError,
-  VerifiedRow,
-  VerificationFailure,
-} from "./domain.ts";
-import {
-  gmailFailure,
-  initialRunState,
-  localIsoSeconds,
-  pipelineFailure,
-  runStamp,
-} from "./domain.ts";
+import { PredictionRow, pipelineFailure, TriageError } from "./domain.ts";
+import type { ClassifyOutput, GmailMessage } from "./domain.ts";
 import { GmailTransport } from "./gmail/transport.ts";
-import type { LabelsReadback } from "./gmail/transport.ts";
-import {
-  autoArchiveLogRows,
-  isPredictionRow,
-  plan as guardPlan,
-} from "./guard.ts";
-import { LogSink } from "./log.ts";
+import type { GmailTransportService, MessagePage } from "./gmail/transport.ts";
+import { DEFAULT_CAP, NEURAL_PREFIX, plan } from "./guard.ts";
+import { logSummaryCoverage } from "./log.ts";
+import { acquireLease, releaseLease, workerStore } from "./state.ts";
+import type { Health, WorkerState } from "./state.ts";
 
-// Gates under which auto-archive may proceed.
-const OK_GATES: ReadonlySet<string> = new Set(["neural", "mixed"]);
+export type TriageMode = Parameters<GmailTransportService["verify"]>[0];
 
 export interface TriageOptions {
-  /** max auto-archives per run (the guard's cap). */
   readonly cap: number;
-  /** consecutive degraded runs before the once-per-outage escalation. */
-  readonly degradedStreakEscalate: number;
-  /** stop after the plan without mailbox writes. */
-  readonly dryRun: boolean;
-  /** backoff seconds between Gmail retries. */
-  readonly gmailBackoffSeconds: number;
-  /** attempts for each Gmail step. */
-  readonly gmailRetries: number;
-  /** a lock older than this many seconds is broken. */
-  readonly lockStaleSeconds: number;
-  /** messages classified per run. */
+  readonly healthDir?: string;
   readonly maxPerRun: number;
-  /** executor/REST gets per batched call. */
-  readonly metaBatch: number;
-  /** pause seconds between metadata batches. */
-  readonly metaPauseSeconds: number;
-  /** keep message-level run artifacts only on an approved private path. */
-  readonly privateArtifacts: boolean;
-  /** Gmail query for the unread inbox. */
-  readonly query: string;
-  /** where run artifacts and triage-state.json live. */
-  readonly runsDir: string;
+  readonly mode: TriageMode;
+  readonly stateDir: string;
 }
 
-const LOCK_FILE = ".triage.lock";
-const STATE_FILE = "triage-state.json";
+const isoNow = Clock.currentTimeMillis.pipe(
+  Effect.map((millis) => new Date(millis).toISOString())
+);
+const auth = (error: unknown) =>
+  error instanceof TriageError && error.auth === true;
+const scope = (error: unknown) =>
+  error instanceof TriageError && error.scope === true;
+const failureOutcome = (error: unknown): Health["outcome"] => {
+  if (auth(error)) {
+    return "auth";
+  }
+  return scope(error) ? "scope" : "error";
+};
+const badRequest = (error: unknown) =>
+  error instanceof TriageError && error.status === 400;
 
-// ------------------------------------------------------------- artifacts
+const read = <A>(attempt: Effect.Effect<A, TriageError>) => {
+  const bounded = attempt.pipe(
+    Effect.timeout("90 seconds"),
+    Effect.mapError((error) =>
+      error instanceof TriageError ? error : pipelineFailure("provider timeout")
+    )
+  );
+  return bounded.pipe(
+    Effect.catchTag("TriageError", (error) =>
+      Effect.gen(function* retryRead() {
+        if (auth(error) || scope(error) || badRequest(error)) {
+          return yield* Effect.fail(error);
+        }
+        yield* Effect.sleep("500 millis");
+        return yield* bounded;
+      })
+    )
+  );
+};
 
-// Pure JSON encoders: hoisted out of Effect code so a malformed value can
-// never throw mid-gen, the same boundary extractLogs-style parsers use.
-const artifactText = (value: unknown): string =>
-  `${JSON.stringify(value, null, 1)}`;
+const decodePrediction = Schema.decodeUnknownOption(PredictionRow);
+const probability = (value: number | undefined) =>
+  value !== undefined && Number.isFinite(value) && value >= 0 && value <= 1;
+const validPrediction = (row: PredictionRow) =>
+  row.failed === false &&
+  row.degraded !== true &&
+  (row.predicted === "archive" ||
+    row.predicted === "respond" ||
+    row.predicted === "mark-read") &&
+  row.model_version?.startsWith(NEURAL_PREFIX) === true &&
+  probability(row.probabilities?.archive) &&
+  probability(row.probabilities?.respond) &&
+  Object.values(row.probabilities ?? {}).every(probability);
 
-const jsonText = (value: unknown): string => JSON.stringify(value);
-
-// State files are written by this app; parse outside Effect code.
-const parseJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
+const fullBatch = (
+  messages: readonly GmailMessage[],
+  scores: ClassifyOutput
+) => {
+  if (
+    !scores.ok ||
+    scores.degraded === true ||
+    !scores.model_version?.startsWith(NEURAL_PREFIX) ||
+    scores.count !== messages.length ||
+    scores.predictions.length !== messages.length
+  ) {
     return null;
   }
-};
-
-const skipCountsOf = (rows: readonly PlanRow[]): Record<string, number> => {
-  const counts: Record<string, number> = {};
-  for (const row of rows) {
-    const reason =
-      row.reason?.startsWith("flagged:") === true &&
-      row.reason !== "flagged:respond" &&
-      row.reason !== "flagged:mark-read" &&
-      row.reason !== "flagged:None"
-        ? "flagged:other"
-        : (row.reason ?? "?");
-    counts[reason] = (counts[reason] ?? 0) + 1;
-  }
-  return counts;
-};
-
-const dedupeById = (rows: readonly PlanRow[]): readonly PlanRow[] => {
-  const seen = new Set<string>();
-  const out: PlanRow[] = [];
-  for (const row of rows) {
-    if (seen.has(row.id)) {
-      continue;
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  const rows: PredictionRow[] = [];
+  for (const untrusted of scores.predictions) {
+    const parsed = decodePrediction(untrusted);
+    if (parsed._tag !== "Some") {
+      return null;
     }
-    seen.add(row.id);
-    out.push(row);
+    const row = parsed.value;
+    const message = byId.get(row.id ?? "");
+    if (!message || !validPrediction(row)) {
+      return null;
+    }
+    byId.delete(message.id);
+    rows.push({ ...row, ...message });
   }
-  return out;
+  return rows;
 };
+
+const cursorKey = (mode: TriageMode) => {
+  if (mode === "evaluation") {
+    return "evaluationCursor";
+  }
+  return mode === "write" ? "writeCursor" : "dryCursor";
+};
+
+const reconcile = (
+  state: WorkerState,
+  transport: GmailTransportService,
+  store: ReturnType<typeof workerStore>
+) =>
+  Effect.gen(function* reconcileWrite() {
+    const labels = yield* read(
+      transport.labelsFor(state.pending.map(({ id }) => id))
+    );
+    const byId = new Map(labels.map((row) => [row.id, row]));
+    if (
+      labels.length !== state.pending.length ||
+      byId.size !== labels.length ||
+      state.pending.some(({ id }) => byId.get(id)?.labels === undefined)
+    ) {
+      return yield* pipelineFailure("readback incomplete");
+    }
+    const at = yield* isoNow;
+    const audit = state.pending.map(({ id, unread }) => {
+      const current = byId.get(id)?.labels;
+      if (current === null) {
+        return { at, id, status: "absent" as const };
+      }
+      return {
+        at,
+        id,
+        status:
+          current &&
+          !current.includes("INBOX") &&
+          current.includes("UNREAD") === unread
+            ? ("verified" as const)
+            : ("uncertain" as const),
+      };
+    });
+    yield* store.save({
+      ...state,
+      audit: [...state.audit, ...audit],
+      pending: [],
+    });
+    return audit.every(({ status }) => status !== "uncertain")
+      ? ("ok" as const)
+      : ("error" as const);
+  });
+
+const clamp = (value: number, fallback: number) =>
+  Number.isFinite(value)
+    ? Math.max(0, Math.min(DEFAULT_CAP, Math.trunc(value)))
+    : fallback;
+
+const selection = (state: WorkerState, mode: TriageMode, page: MessagePage) => {
+  if (mode === "write") {
+    const attempted = new Set(state.audit.map(({ id }) => id));
+    return {
+      ids: page.ids.filter((id) => !attempted.has(id)),
+      remember: (next: WorkerState) => next,
+    };
+  }
+  if (!page.dedupe) {
+    return { ids: page.ids, remember: (next: WorkerState) => next };
+  }
+  const key = mode === "evaluation" ? "evaluationScored" : "dryScored";
+  const seen = new Set(state[key]);
+  const ids = page.ids.filter((id) => !seen.has(id));
+  return {
+    ids,
+    remember: (next: WorkerState) => ({ ...next, [key]: [...seen, ...ids] }),
+  };
+};
+
+const saveDegraded = (
+  page: MessagePage,
+  store: ReturnType<typeof workerStore>,
+  next: WorkerState
+) =>
+  (page.dedupe ? Effect.void : store.save(next)).pipe(
+    Effect.as("degraded" as const)
+  );
+
+const workPage = (
+  options: TriageOptions,
+  limit: number,
+  store: ReturnType<typeof workerStore>,
+  transport: GmailTransportService,
+  state: WorkerState,
+  binding: string
+) =>
+  Effect.gen(function* processPage() {
+    const classifier = yield* Classifier;
+    const { mode } = options;
+    const key = cursorKey(mode);
+    const cursor = state[key];
+    const page = yield* read(transport.listPage(cursor, limit)).pipe(
+      Effect.catch((error) =>
+        cursor !== null && badRequest(error)
+          ? Effect.succeed(null)
+          : Effect.fail(error)
+      )
+    );
+    if (page === null) {
+      yield* store.save({ ...state, [key]: null });
+      return "error" as const;
+    }
+    if (
+      page.ids.length > limit ||
+      new Set(page.ids).size !== page.ids.length ||
+      page.ids.includes("") ||
+      (page.next !== null && (page.next === "" || page.next === cursor))
+    ) {
+      yield* logSummaryCoverage(page, 0, 0);
+      return "degraded" as const;
+    }
+    const next = { ...state, binding, [key]: page.next };
+    const { ids, remember } = selection(state, mode, page);
+    const previouslyScored = page.ids.length - ids.length;
+    const coverage = page.incomplete ? ("degraded" as const) : ("ok" as const);
+    if (ids.length === 0) {
+      yield* logSummaryCoverage(page, previouslyScored, 0);
+      yield* store.save(next);
+      return coverage;
+    }
+    const messages = yield* read(transport.metadata(ids)).pipe(
+      Effect.tapError(() => logSummaryCoverage(page, previouslyScored, 0))
+    );
+    const messageById = new Map(
+      messages.map((message) => [message.id, message])
+    );
+    if (
+      messages.length !== ids.length ||
+      messageById.size !== ids.length ||
+      !ids.every((id) => messageById.has(id))
+    ) {
+      yield* logSummaryCoverage(page, previouslyScored, 0);
+      return yield* saveDegraded(page, store, next);
+    }
+    const scores = yield* classifier.classify(messages).pipe(
+      Effect.timeout("120 seconds"),
+      Effect.orElseSucceed(() => null)
+    );
+    const predictions = scores === null ? null : fullBatch(messages, scores);
+    if (!predictions || scores === null) {
+      yield* logSummaryCoverage(page, previouslyScored, 0);
+      return yield* saveDegraded(page, store, next);
+    }
+    yield* logSummaryCoverage(page, previouslyScored, predictions.length);
+    const guarded = plan(
+      { ...scores, predictions },
+      clamp(options.cap, DEFAULT_CAP)
+    );
+    const pending = guarded.qualifying.flatMap(({ id }) => {
+      const labels = messageById.get(id)?.labelIds ?? [];
+      return labels.includes("INBOX") && labels.includes("UNREAD")
+        ? [{ id, unread: true }]
+        : [];
+    });
+    yield* Console.log(
+      `TRIAGE mode=${mode} processed=${ids.length} eligible=${pending.length}`
+    );
+    if (mode !== "write" || pending.length === 0) {
+      yield* store.save(remember(next));
+      return coverage;
+    }
+    const at = yield* isoNow;
+    const inFlight: WorkerState = {
+      ...next,
+      audit: [
+        ...next.audit,
+        ...pending.map(({ id }) => ({ at, id, status: "attempted" as const })),
+      ],
+      pending,
+    };
+    yield* store.save(inFlight);
+    const result = yield* transport
+      .batchModify(pending.map(({ id }) => id))
+      .pipe(Effect.timeout("45 seconds"), Effect.result);
+    if (result._tag === "Failure" && auth(result.failure)) {
+      return "auth" as const;
+    }
+    return yield* reconcile(inFlight, transport, store);
+  });
+
+const work = (options: TriageOptions, store: ReturnType<typeof workerStore>) =>
+  Effect.gen(function* verifiedWork() {
+    const transport = yield* GmailTransport;
+    const { mode } = options;
+    const binding = yield* read(transport.verify(mode)).pipe(
+      Effect.catchTag("TriageError", (error) =>
+        auth(error) ? Effect.fail(error) : Effect.succeed(null)
+      )
+    );
+    if (!binding || (mode === "write" && !transport.canWrite)) {
+      return "scope" as const;
+    }
+    const state = yield* store.state;
+    if (state.binding !== null && state.binding !== binding) {
+      return "scope" as const;
+    }
+    const limit = clamp(options.maxPerRun, 40);
+    if (limit === 0) {
+      return "ok" as const;
+    }
+    if (mode === "write" && state.pending.length > 0) {
+      return yield* reconcile(state, transport, store);
+    }
+    return yield* workPage(options, limit, store, transport, state, binding);
+  });
 
 export const runTriage = (options: TriageOptions) =>
-  Effect.gen(function* triage() {
-    const fs = yield* FileSystem.FileSystem;
-    const transport = yield* GmailTransport;
-    const classifier = yield* Classifier;
-    const sink = yield* LogSink;
-
-    const lockPath = `${options.runsDir}/${LOCK_FILE}`;
-    const statePath = `${options.runsDir}/${STATE_FILE}`;
-    const nowIso = Effect.gen(function* nowIso() {
-      return localIsoSeconds(yield* Clock.currentTimeMillis);
-    });
-    const writeArtifact = (path: string, content: unknown) =>
-      options.privateArtifacts
-        ? fs
-            .writeFileString(path, artifactText(content))
-            .pipe(
-              Effect.mapError((error) =>
-                pipelineFailure(`cannot write ${path}: ${error._tag}`)
-              )
-            )
-        : Effect.void;
-
-    // ------------------------------------------------------ state + lock
-
-    const loadState = (): Effect.Effect<RunState> =>
-      Effect.gen(function* loadStateFile() {
-        const text = yield* fs
-          .readFileString(statePath)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (text === null) {
-          return initialRunState;
+  Effect.acquireUseRelease(
+    acquireLease(options.stateDir),
+    (fd) =>
+      Effect.gen(function* runWithLease() {
+        if (fd === null) {
+          return 0;
         }
-        const parsed = parseJson(text);
-        if (
-          typeof parsed !== "object" ||
-          parsed === null ||
-          Array.isArray(parsed)
-        ) {
-          return initialRunState;
-        }
-        const record = parsed as Record<string, unknown>;
-        return {
-          degraded_streak:
-            typeof record.degraded_streak === "number"
-              ? record.degraded_streak
-              : 0,
-          escalated: record.escalated === true,
-          last_gate:
-            typeof record.last_gate === "string" ? record.last_gate : null,
-          last_run:
-            typeof record.last_run === "string" ? record.last_run : null,
-        };
-      });
-
-    const saveState = (state: RunState) =>
-      Effect.gen(function* saveStateFile() {
-        const tmp = `${options.runsDir}/triage-state.tmp`;
-        yield* fs
-          .writeFileString(tmp, artifactText(state))
-          .pipe(
-            Effect.mapError((error) =>
-              pipelineFailure(`cannot write state: ${error._tag}`)
-            )
-          );
-        yield* fs
-          .rename(tmp, statePath)
-          .pipe(
-            Effect.mapError((error) =>
-              pipelineFailure(`cannot replace state: ${error._tag}`)
-            )
-          );
-      });
-
-    // O_EXCL-style create: writeFileString with flag "wx" fails when the
-    // lock exists. A lock older than lockStaleSeconds is broken; a fresh
-    // one means another consumer is mid-run.
-    const acquireLock = () =>
-      Effect.gen(function* acquireLockFile() {
-        const { pid } = process;
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const created = yield* fs
-            .writeFileString(lockPath, `${pid} ${yield* nowIso}`, {
-              flag: "wx",
-            })
-            .pipe(Effect.exit);
-          if (Exit.isSuccess(created)) {
-            return true;
-          }
-          const info = yield* fs.stat(lockPath).pipe(Effect.exit);
-          if (Exit.isFailure(info)) {
-            // the lock vanished between create and stat: retry the create
-            continue;
-          }
-          const now = yield* Clock.currentTimeMillis;
-          const modified = Option.getOrUndefined(info.value.mtime);
-          const modifiedMs =
-            modified instanceof Date ? modified.getTime() : now;
-          const ageSeconds = (now - modifiedMs) / 1000;
-          if (ageSeconds > options.lockStaleSeconds) {
-            yield* fs.remove(lockPath).pipe(Effect.ignore);
-            continue;
-          }
-          return false;
-        }
-        return false;
-      });
-
-    const releaseLock = fs.remove(lockPath).pipe(Effect.ignore);
-
-    yield* fs
-      .makeDirectory(options.runsDir, { recursive: true })
-      .pipe(
-        Effect.mapError((error) =>
-          pipelineFailure(
-            `cannot create runs dir ${options.runsDir}: ${error._tag}`
-          )
-        )
-      );
-    const acquired = yield* acquireLock();
-    if (!acquired) {
-      yield* Console.log("TRIAGE skipped: previous run still active");
-      return 0;
-    }
-
-    // ---------------------------------------------------- gmail stepping
-
-    // One Gmail step with quota-flake retries. A declined write (mismatched
-    // elicitation echo) is never retried.
-    const gmailStep = <A>(
-      what: string,
-      call: Effect.Effect<A, TriageError>
-    ): Effect.Effect<A, TriageError> =>
-      Effect.gen(function* step() {
-        for (let attempt = 1; ; attempt += 1) {
-          const outcome = yield* Effect.match(call, {
-            onFailure: (error) => ({ error, ok: false as const }),
-            onSuccess: (value) => ({ ok: true as const, value }),
-          });
-          if (outcome.ok) {
-            return outcome.value;
-          }
-          const { error } = outcome;
-          if (error.declined === true) {
-            return yield* error;
-          }
-          if (attempt >= options.gmailRetries) {
-            yield* Console.error(
-              `${what} failed: retry_exhausted attempts=${attempt}`
-            );
-            return yield* gmailFailure(
-              `${what} failed after ${attempt} attempts`
-            );
-          }
-          yield* Console.log(
-            `${what} attempt ${attempt} failed (gmail_error); ` +
-              `backing off ${options.gmailBackoffSeconds}s`
-          );
-          yield* Effect.sleep(
-            Duration.millis(options.gmailBackoffSeconds * 1000)
-          );
-        }
-      });
-
-    // metadata/verification readback in batches with a pause between
-    // chunks — the pacing that keeps two consumers off the quota edge.
-    const batchedRead = (
-      ids: readonly string[],
-      read: (
-        chunk: readonly string[]
-      ) => Effect.Effect<readonly LabelsReadback[], TriageError>,
-      what: string
-    ): Effect.Effect<readonly LabelsReadback[], TriageError> =>
-      Effect.gen(function* batched() {
-        const out: LabelsReadback[] = [];
-        for (let index = 0; index < ids.length; index += options.metaBatch) {
-          const chunk = ids.slice(index, index + options.metaBatch);
-          out.push(
-            ...(yield* gmailStep(
-              `${what} batch ${Math.floor(index / options.metaBatch) + 1}`,
-              read(chunk)
-            ))
-          );
-          if (index + options.metaBatch < ids.length) {
-            yield* Effect.sleep(
-              Duration.millis(options.metaPauseSeconds * 1000)
-            );
-          }
-        }
-        return out;
-      });
-
-    // The per-run phases, each small enough to read on one screen.
-
-    // graceful degradation: no writes, streak escalates once per outage.
-    // The Python driver updates this state even on a dry run: it is a
-    // health signal, not a write.
-    const degradedPhase = (): Effect.Effect<number, TriageError> =>
-      Effect.gen(function* degradedRun() {
-        let state = yield* loadState();
-        state = {
-          ...state,
-          degraded_streak: state.degraded_streak + 1,
-          last_gate: "degraded",
-          last_run: yield* nowIso,
-        };
-        const escalate =
-          state.degraded_streak >= options.degradedStreakEscalate &&
-          !state.escalated;
-        if (escalate) {
-          state = { ...state, escalated: true };
-        }
-        yield* saveState(state);
-        yield* Console.log(
-          `TRIAGE degraded (classifier_degraded); no writes. streak=${state.degraded_streak}`
+        const store = workerStore(options.stateDir, options.healthDir);
+        const lastSuccessAt = (yield* store.health)?.lastSuccessAt ?? null;
+        const lastAttemptAt = yield* isoNow;
+        yield* store.saveHealth({
+          lastAttemptAt,
+          lastSuccessAt,
+          outcome: "error",
+          version: 1,
+        });
+        const result = yield* work(options, store).pipe(
+          Effect.timeout("10 minutes"),
+          Effect.catch((error) => Effect.succeed(failureOutcome(error))),
+          Effect.exit
         );
-        if (escalate) {
-          yield* Console.log(
-            `TRIAGE ESCALATION: classifier degraded for ${state.degraded_streak} consecutive runs - needs attention`
-          );
-          return 1;
-        }
-        return 0;
-      });
-
-    // The day-level gate folds into the streak state; a dry run never
-    // saves it.
-    const applyGateState = (
-      gate: string
-    ): Effect.Effect<{ escalate: boolean; state: RunState }, TriageError> =>
-      Effect.gen(function* gateState() {
-        const healthy = OK_GATES.has(gate);
-        let state = yield* loadState();
-        state = healthy
-          ? { ...state, degraded_streak: 0, escalated: false }
-          : { ...state, degraded_streak: state.degraded_streak + 1 };
-        state = { ...state, last_gate: gate, last_run: yield* nowIso };
-        const escalate =
-          !healthy &&
-          state.degraded_streak >= options.degradedStreakEscalate &&
-          !state.escalated;
-        if (escalate) {
-          state = { ...state, escalated: true };
-        }
-        if (!options.dryRun) {
-          yield* saveState(state);
-        }
-        return { escalate, state };
-      });
-
-    const dryRunPhase = (
-      listed: number,
-      plan: Plan,
-      scored: number,
-      skipCounts: Record<string, number>
-    ): Effect.Effect<number, TriageError> =>
-      Effect.gen(function* dryRun() {
-        const rows = dedupeById(plan.qualifying);
-        yield* Console.log(
-          `TRIAGE dry-run: listed=${listed} scored=${scored} ` +
-            `gate=${plan.gate} qualifying=${rows.length} ` +
-            `has_note=${plan.briefing_note !== null} skips=${jsonText(skipCounts)}`
-        );
-        return 0;
-      });
-
-    // Per-id readback verification: INBOX gone AND UNREAD preserved
-    // against the message's original labels. A 204 batch response is not
-    // verification.
-    const verifyArchives = (
-      archiveIds: readonly string[],
-      originals: ReadonlyMap<string, readonly string[]>
-    ): Effect.Effect<
-      { broken: readonly VerificationFailure[]; verified: readonly string[] },
-      TriageError
-    > =>
-      Effect.gen(function* verify() {
-        const readbacks = yield* batchedRead(
-          archiveIds,
-          (chunk) => transport.labelsFor(chunk),
-          "verify"
-        );
-        const labelsById = new Map(
-          readbacks.map((row) => [row.id, row] as const)
-        );
-        const verified: string[] = [];
-        const broken: VerificationFailure[] = [];
-        for (const id of archiveIds) {
-          const readback = labelsById.get(id);
-          if (readback === undefined) {
-            broken.push({ id, problem: "readback_missing" });
-            continue;
-          }
-          if (readback.err !== undefined) {
-            broken.push({ id, problem: "readback_error" });
-            continue;
-          }
-          const labels = readback.labels ?? [];
-          if (labels.includes("INBOX")) {
-            broken.push({ id, problem: "inbox_present" });
-            continue;
-          }
-          const original = originals.get(id) ?? [];
-          if (original.includes("UNREAD") && !labels.includes("UNREAD")) {
-            broken.push({ id, problem: "unread_lost" });
-            continue;
-          }
-          verified.push(id);
-        }
-        return { broken, verified };
-      });
-
-    // The write phase: ONE batchModify, verification BEFORE any log row,
-    // then the run summary. Verification failures exit 1; so does the
-    // once-per-outage escalation.
-    const archivePhase = (
-      classifyOutput: ClassifyOutput,
-      entries: readonly GmailMessage[],
-      plan: Plan,
-      runDir: string,
-      scored: number,
-      skipCounts: Record<string, number>,
-      escalate: boolean,
-      state: RunState
-    ): Effect.Effect<number, TriageError> =>
-      Effect.gen(function* archive() {
-        // refuse any plan whose write form is not exactly INBOX removal
-        if (
-          plan.write.removeLabelIds.length !== 1 ||
-          plan.write.removeLabelIds[0] !== "INBOX"
-        ) {
-          return yield* pipelineFailure(
-            `plan write form unexpected (${jsonText(plan.write)}); refusing to execute`
-          );
-        }
-        const rows = dedupeById(plan.qualifying);
-        let archived: readonly string[] = [];
-        let broken: readonly VerificationFailure[] = [];
-        if (rows.length > 0) {
-          const archiveIds = rows.map((row) => row.id);
-          yield* gmailStep("batchModify", transport.batchModify(archiveIds));
-          const originals = new Map(
-            entries.map((entry) => [entry.id, entry.labelIds] as const)
-          );
-          const verdict = yield* verifyArchives(archiveIds, originals);
-          ({ broken, verified: archived } = verdict);
-
-          const confidenceById = new Map<string, number | null>();
-          for (const row of classifyOutput.predictions) {
-            if (isPredictionRow(row) && row.id !== undefined) {
-              confidenceById.set(row.id, row.confidence ?? null);
-            }
-          }
-          const rowById = new Map(rows.map((row) => [row.id, row] as const));
-          const verifiedRows: VerifiedRow[] = [];
-          for (const id of archived) {
-            const row = rowById.get(id);
-            if (row === undefined) {
-              continue;
-            }
-            verifiedRows.push({
-              ...row,
-              confidence: confidenceById.get(id) ?? null,
-              verified: true,
-            });
-          }
-          yield* writeArtifact(`${runDir}/verified.json`, verifiedRows);
-          if (verifiedRows.length > 0) {
-            const logRows: readonly LogRow[] = yield* autoArchiveLogRows(
-              verifiedRows,
-              yield* nowIso
-            ).pipe(
-              Effect.mapError((refusal) => pipelineFailure(refusal.message))
-            );
-            yield* sink.append(logRows);
-          }
-        }
-
-        const summary: RunSummary = {
-          archived: archived.length,
-          gate: plan.gate,
-          listed: entries.length,
-          model_version: plan.model_version,
-          query: options.query,
-          run_dir: runDir,
-          scored,
-          skipped: skipCounts,
-          ts: yield* nowIso,
-          verification_failures: broken,
-        };
-        yield* writeArtifact(`${runDir}/summary.json`, summary);
-        yield* Console.log(
-          `TRIAGE ok: listed=${entries.length} scored=${scored} ` +
-            `archived=${archived.length} gate=${plan.gate} skips=${jsonText(skipCounts)}`
-        );
-        if (broken.length > 0) {
-          const counts: Partial<
-            Record<VerificationFailure["problem"], number>
-          > = {};
-          for (const { problem } of broken) {
-            counts[problem] = (counts[problem] ?? 0) + 1;
-          }
-          yield* Console.error(
-            `TRIAGE VERIFICATION FAILURES: count=${broken.length} classes=${jsonText(counts)}`
-          );
-          return 1;
-        }
-        if (escalate) {
-          yield* Console.log(
-            `TRIAGE ESCALATION: classifier gate=${plan.gate} for ${state.degraded_streak} consecutive runs - needs attention`
-          );
-          return 1;
-        }
-        return 0;
-      });
-
-    const orchestrate = Effect.gen(function* orchestrate() {
-      const startedAt = yield* Clock.currentTimeMillis;
-      const runDir = `${options.runsDir}/triage-${runStamp(startedAt)}`;
-
-      const ids = yield* gmailStep(
-        "gmail list",
-        transport.listIds(options.query, options.maxPerRun)
-      );
-      const entries: GmailMessage[] = [];
-      for (let index = 0; index < ids.length; index += options.metaBatch) {
-        const chunk = ids.slice(index, index + options.metaBatch);
-        const batch = yield* gmailStep(
-          `gmail meta batch ${Math.floor(index / options.metaBatch) + 1}`,
-          transport.metadata(chunk)
-        );
-        entries.push(...batch);
-        if (index + options.metaBatch < ids.length) {
-          yield* Effect.sleep(Duration.millis(options.metaPauseSeconds * 1000));
-        }
-      }
-
-      if (options.privateArtifacts) {
-        yield* fs
-          .makeDirectory(runDir, { recursive: true })
-          .pipe(
-            Effect.mapError((error) =>
-              pipelineFailure(`cannot create run dir ${runDir}: ${error._tag}`)
-            )
-          );
-        yield* writeArtifact(`${runDir}/batch.json`, entries);
-      }
-
-      if (entries.length === 0) {
-        yield* Console.log("TRIAGE ok: listed=0");
-        return 0;
-      }
-
-      const classifyOutput: ClassifyOutput =
-        yield* classifier.classify(entries);
-      yield* writeArtifact(`${runDir}/classify-output.json`, classifyOutput);
-
-      // graceful degradation: no writes, streak escalates once per outage
-      if (classifyOutput.ok !== true || classifyOutput.degraded === true) {
-        return yield* degradedPhase();
-      }
-
-      const plan: Plan = guardPlan(classifyOutput, options.cap);
-      yield* writeArtifact(`${runDir}/plan.json`, plan);
-      const { escalate, state } = yield* applyGateState(plan.gate);
-
-      const scored = classifyOutput.predictions.filter(
-        (row) => isPredictionRow(row) && row.failed !== true
-      ).length;
-      const skipCounts = skipCountsOf(plan.skipped);
-
-      if (options.dryRun) {
-        return yield* dryRunPhase(entries.length, plan, scored, skipCounts);
-      }
-      return yield* archivePhase(
-        classifyOutput,
-        entries,
-        plan,
-        runDir,
-        scored,
-        skipCounts,
-        escalate,
-        state
-      );
-    });
-
-    return yield* orchestrate.pipe(Effect.ensuring(releaseLock));
-  });
+        const outcome: Health["outcome"] = Exit.isSuccess(result)
+          ? result.value
+          : "error";
+        yield* store.saveHealth({
+          lastAttemptAt,
+          lastSuccessAt:
+            outcome === "ok" && options.mode !== "evaluation"
+              ? yield* isoNow
+              : lastSuccessAt,
+          outcome,
+          version: 1,
+        });
+        yield* Console.log(`TRIAGE outcome=${outcome}`);
+        return outcome === "ok" ? 0 : 1;
+      }),
+    releaseLease
+  );
