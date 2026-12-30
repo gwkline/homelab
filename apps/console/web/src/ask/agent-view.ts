@@ -39,7 +39,7 @@ export const agentView = (
   h: Html.H<typeof messages.Type>,
   profile: Profile,
   state: AgentState,
-  history: Reading<HistoryResult>,
+  history: Reading<HistoryResult | null>,
   picker: ReturnType<typeof ChatPicker>,
   online: boolean | null,
   expanded: boolean

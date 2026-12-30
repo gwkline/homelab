@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { Conversation } from "@homelab/api/hermes-agent";
 import { expect, it } from "vitest";
 
 import {
@@ -25,7 +26,7 @@ it("shows loading, not the previous history, while another saved session connect
     turns: [{ answer: "Other reply", question: "Other question" }],
   } as const;
   const active = { ...other, profile };
-  const resolved = (conversation: typeof active | typeof other) =>
+  const resolved = (conversation: Conversation) =>
     readAgentConversation(profile, state, {
       ...reading,
       data: { ...conversation, conversation },

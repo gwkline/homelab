@@ -57,7 +57,7 @@ export const latestConversation = (
 export const readAgentConversation = (
   profile: Profile,
   { conversation, sessionId }: AgentState,
-  history: Reading<HistoryResult>
+  history: Reading<HistoryResult | null>
 ): Reading<Conversation> => {
   const snapshot =
     conversation?.profile === profile && conversation.sessionId === sessionId
