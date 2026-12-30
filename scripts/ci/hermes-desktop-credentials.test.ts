@@ -138,16 +138,27 @@ it("does not select either Discord bot and writes separate scoped profile files"
 
     const scoped = run({
       DEFAULT_GITHUB_TOKEN: "fixture-default",
+      DEFAULT_PHOTON_ALLOWED_USERS: "fixture-allowed-user",
+      DEFAULT_PHOTON_HOME_CHANNEL: "fixture-home",
+      DEFAULT_PHOTON_PROJECT_ID: "fixture-photon",
+      DEFAULT_PHOTON_PROJECT_SECRET: "fixture-photon-secret",
       DISCORD_BOT_TOKEN: "fixture-homelabby-bot",
       HOMELAB_GITHUB_TOKEN: "fixture-homelab",
-      HOMELAB_PHOTON_PROJECT_ID: "fixture-photon",
     });
     expect(scoped.status).toBe(0);
     expect(profile("default")).toBe(
-      "GITHUB_TOKEN='fixture-default'\nGH_TOKEN='fixture-default'\n"
+      [
+        "GITHUB_TOKEN='fixture-default'",
+        "PHOTON_PROJECT_ID='fixture-photon'",
+        "PHOTON_PROJECT_SECRET='fixture-photon-secret'",
+        "PHOTON_ALLOWED_USERS='fixture-allowed-user'",
+        "PHOTON_HOME_CHANNEL='fixture-home'",
+        "GH_TOKEN='fixture-default'",
+        "",
+      ].join("\n")
     );
     expect(profile("homelab")).toBe(
-      "GITHUB_TOKEN='fixture-homelab'\nPHOTON_PROJECT_ID='fixture-photon'\nGH_TOKEN='fixture-homelab'\n"
+      "GITHUB_TOKEN='fixture-homelab'\nGH_TOKEN='fixture-homelab'\n"
     );
 
     expect(run({ DEFAULT_GITHUB_TOKEN: "invalid\nfixture" })).toMatchObject({
