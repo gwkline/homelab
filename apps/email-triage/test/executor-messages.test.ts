@@ -493,6 +493,43 @@ it.effect(
     })
 );
 
+it.effect(
+  "scores invisible Unicode snippets in shadow but skips them in write mode",
+  () =>
+    Effect.gen(function* () {
+      const f = fixture(yield* folder);
+      f.snippets.set("next-line", "\u0085");
+      f.snippets.set("zero-width", "\u200B");
+      f.snippets.set("joiner", "\u2060");
+      f.snippets.set("mixed", "\u0085 \u200B\u2060");
+      f.snippets.set("allow", "\u200Bprivate-snippet\u2060");
+      f.list.page = (token) =>
+        token === "older"
+          ? { messages: [message("allow")] }
+          : {
+              messages: ["next-line", "zero-width", "joiner", "mixed"].map(
+                message
+              ),
+              nextPageToken: "older",
+            };
+      expect(yield* f.realClassifier).toBe(0);
+      expect(f.classifierTexts.map((body) => JSON.parse(body).snippet)).toEqual(
+        ["\u0085", "\u200B", "\u2060", "\u0085 \u200B\u2060"]
+      );
+      expect(yield* f.run("write", 4)).toBe(0);
+      expect(f.calls.some(({ name }) => name === "modify")).toBe(false);
+      expect((yield* TestConsole.logLines).join("\n")).toContain(
+        '"missingSnippet":4'
+      );
+      expect(yield* f.run("write", 4)).toBe(0);
+      expect(
+        f.calls
+          .filter(({ name }) => name === "modify")
+          .map(({ args }) => args.input.body?.ids)
+      ).toEqual([["allow"]]);
+    })
+);
+
 it.effect("refreshes the singleton canary after profile reverification", () =>
   Effect.gen(function* () {
     const dir = yield* folder;

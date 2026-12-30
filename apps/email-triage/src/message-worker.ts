@@ -103,6 +103,7 @@ const completeBatch = (
 };
 
 const protectedLabel = new Set(["STARRED", "SENT", "DRAFT", "SPAM", "TRASH"]);
+const snippetText = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
 const eligibleLabels = (row: MessageLabels) =>
   row.labelIds.includes("INBOX") && row.labelIds.includes("UNREAD");
 const sameLabels = (left: readonly string[], right: readonly string[]) =>
@@ -243,7 +244,7 @@ const selectMessages = (
         row.labelIds.some((label) => protectedLabel.has(label))
       ) {
         counts.skipped.labels += 1;
-      } else if (writes && row.snippet.trim().length === 0) {
+      } else if (writes && !snippetText.test(row.snippet)) {
         counts.skipped.missingSnippet += 1;
       } else if (held[row.id] === fingerprint(row)) {
         counts.skipped.unchanged += 1;
