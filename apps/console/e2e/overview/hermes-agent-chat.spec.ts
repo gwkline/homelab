@@ -71,11 +71,9 @@ for (const width of [390, 1440]) {
     const requests: ReturnType<typeof sendRequest>[] = [];
     await page.route(`${url}${agentPath}/send`, async (route) => {
       const request = sendRequest(route.request().postDataJSON());
-      if (requests.push(request) === 2) {
-        await route.continue();
-      } else {
-        await route.fulfill({ status: 400 });
-      }
+      await (requests.push(request) === 2
+        ? route.continue()
+        : route.fulfill({ status: 400 }));
     });
     await openChat(page, url, width);
     await selectDefault(page);
