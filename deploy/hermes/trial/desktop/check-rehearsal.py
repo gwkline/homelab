@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 CODEX_PROVIDER = "openai-codex"
+CODEX_ENDPOINT = "https://chatgpt.com/backend-api/codex"
 EMPTY_SETTINGS = (None, False, "", [], {})
 MODEL_SECTIONS = {"model", "auxiliary", "compression"}
 ENDPOINT_SETTINGS = {"base_url", "api_base", "endpoint", "url"}
@@ -90,24 +91,28 @@ def check_subscription_field(key, value):
         raise ValueError("provider must be openai-codex")
 
 
-def check_config_values(value, model_routing=False, root=True):
+def check_config_values(value, model_routing=False, path=()):
     if isinstance(value, dict):
         for key, child in value.items():
             normalized = normalize_key(key)
+            child_path = (*path, key)
             if "fallback" in normalized and child not in EMPTY_SETTINGS:
                 raise ValueError("fallback providers and models are not allowed")
             check_subscription_field(normalized, child)
-            if (
+            if child_path == ("model", "base_url"):
+                if child not in (CODEX_ENDPOINT, f"{CODEX_ENDPOINT}/"):
+                    raise ValueError("model endpoint overrides are not allowed")
+            elif (
                 (model_routing and normalized in ENDPOINT_SETTINGS
-                 or root and normalized in {"base_url", "api_base"})
+                 or not path and normalized in {"base_url", "api_base"})
                 and child not in EMPTY_SETTINGS
             ):
                 raise ValueError("model endpoint overrides are not allowed")
             check_config_values(key)
-            check_config_values(child, model_routing or (root and normalized in MODEL_SECTIONS), False)
+            check_config_values(child, model_routing or (not path and normalized in MODEL_SECTIONS), child_path)
     elif isinstance(value, list):
-        for item in value:
-            check_config_values(item, model_routing, False)
+        for index, item in enumerate(value):
+            check_config_values(item, model_routing, (*path, index))
     elif isinstance(value, str):
         if PAID_HOST.search(value):
             raise ValueError("paid provider endpoints are not allowed")

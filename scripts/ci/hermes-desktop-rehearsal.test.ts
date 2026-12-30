@@ -152,6 +152,19 @@ it("allows distinct profile auth stores and paused jobs in either job store", ()
   expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
 });
 
+it.each(["", "/"])(
+  "allows the official Codex model endpoint (%j)",
+  (suffix) => {
+    write(path.join(homelab, "config.yaml"), {
+      model: {
+        base_url: `https://chatgpt.com/backend-api/codex${suffix}`,
+        ...config.model,
+      },
+    });
+    expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+  }
+);
+
 it.each([
   [
     { model: { provider: "openrouter" } },
@@ -197,6 +210,19 @@ it.each([
   ],
   [
     { model: { ...config.model, base_url: "https://openrouter.ai/api/v1" } },
+    "model endpoint overrides are not allowed",
+  ],
+  [
+    { model: { ...config.model, base_url: "https://api.openai.com/v1" } },
+    "model endpoint overrides are not allowed",
+  ],
+  [
+    {
+      model: {
+        ...config.model,
+        base_url: "https://chatgpt.com/backend-api/codex?fixture",
+      },
+    },
     "model endpoint overrides are not allowed",
   ],
   [
