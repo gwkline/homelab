@@ -108,6 +108,11 @@ it("allows the supported subscription grant fallback without copying a store", (
   expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
 });
 
+it("rejects an extra profile that could bypass rehearsal checks", () => {
+  mkdirSync(path.join(state, "profiles", "extra"));
+  rejectRehearsal("profiles: only the homelab profile is allowed");
+});
+
 it("allows distinct profile auth stores and paused jobs in either job store", () => {
   write(path.join(homelab, "auth.json"), homelabAuth);
   mkdirSync(path.join(homelab, "cron"));

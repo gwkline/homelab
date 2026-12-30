@@ -169,8 +169,14 @@ def check_profile(profile, directory, optional_auth=False):
 def main():
     state = Path(sys.argv[1])
     check_directory("default", state)
-    check_directory("profiles", state / "profiles")
-    homelab = state / "profiles" / "homelab"
+    profiles = state / "profiles"
+    check_directory("profiles", profiles)
+    try:
+        if any(entry.name != "homelab" for entry in profiles.iterdir()):
+            raise SystemExit("profiles: only the homelab profile is allowed")
+    except OSError:
+        raise SystemExit("profiles: cannot inspect profile entries") from None
+    homelab = profiles / "homelab"
     check_directory("homelab", homelab)
     default_auth = check_profile("default", state)
     if default_auth == check_profile("homelab", homelab, optional_auth=True):
