@@ -454,7 +454,23 @@ export const fakeCommand = (
             json(queueFixture);
           } else if (resource === "configmap") {
             if (scenario === "hermes-deploy-queue-denied") {
-              stop(1, "fixture: queue unreadable\n");
+              stop(
+                1,
+                'Error from server (Forbidden): configmaps "deployer-rollback" is forbidden\n'
+              );
+            }
+            if (scenario === "hermes-deploy-queue-timeout") {
+              stop(1, "error: context deadline exceeded\n");
+            }
+            if (scenario === "hermes-deploy-queue-invalid-json") {
+              stdout("{");
+              break;
+            }
+            if (scenario === "hermes-deploy-queue-missing") {
+              stop(
+                1,
+                'Error from server (NotFound): configmaps "deployer-rollback" not found\n'
+              );
             }
             const app = {
               namespace: "agents",
@@ -624,6 +640,12 @@ export const fakeCommand = (
         }
         case "patch": {
           if (resource === "configmap" && args.includes("agents")) {
+            if (scenario === "hermes-deploy-queue-missing") {
+              stop(
+                1,
+                'Error from server (NotFound): configmaps "deployer-rollback" not found\n'
+              );
+            }
             if (flag("-p").includes(workConsumed)) {
               if (scenario.endsWith("-conflict")) {
                 stop(1, "fixture: conflicting claim\n");

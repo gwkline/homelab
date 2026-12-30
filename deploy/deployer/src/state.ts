@@ -77,20 +77,24 @@ export const stateKubeOptions = (
 
 export const passState = Effect.gen(function* readPassState() {
   const options = yield* stateKubeOptions(process.env);
-  const { exitCode, stdout } = yield* readWorkQueue(options);
+  const { exitCode, stderr, stdout } = yield* readWorkQueue(options);
   const queue = exitCode === 0 ? decodeQueue(stdout) : undefined;
-  if (queue?._tag !== "Some") {
+  const missing =
+    exitCode !== 0 &&
+    stderr.trim() ===
+      'Error from server (NotFound): configmaps "deployer-rollback" not found';
+  if (queue?._tag !== "Some" && !missing) {
     return yield* fail("cannot read deployer controls; applying nothing");
   }
-  const { value } = queue;
+  const value = queue?._tag === "Some" ? queue.value : undefined;
   const previous = Schema.decodeUnknownOption(StateJson)(
-    value.metadata.annotations?.[annotation]
+    value?.metadata.annotations?.[annotation]
   );
   return {
-    hermesHold: value.metadata.annotations?.[hermesHoldAnnotation],
+    hermesHold: value?.metadata.annotations?.[hermesHoldAnnotation],
     previous: previous._tag === "Some" ? previous.value : undefined,
-    rollback: value.data?.outcome ?? "",
-    window: value.metadata.annotations?.[windowAnnotation],
+    rollback: value?.data?.outcome ?? "",
+    window: value?.metadata.annotations?.[windowAnnotation],
   };
 });
 

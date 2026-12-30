@@ -525,6 +525,7 @@ const workFixtureTime = Date.parse("2026-01-01T09:00:00Z");
 
 for (const [scenario, message] of [
   ["off", undefined],
+  ["queue-missing", undefined],
   ["held", /fixture-hold.*fixture cutover/u],
   ["malformed", /invalid deployer\.homelab\/hermes-legacy-hold annotation/u],
 ] as const) {
@@ -562,20 +563,22 @@ for (const [scenario, message] of [
   });
 }
 
-test("deployer does not apply if the hold cannot be read", (t) => {
-  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-queue-"));
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
-  return runInProcess(
-    tmp,
-    "hermes-deploy-queue-denied",
-    "deploy",
-    t.signal
-  ).then(({ status, stderr, trace }) => {
-    assert.equal(status, 1, stderr);
-    assert.match(stderr, /cannot read deployer controls; applying nothing/u);
-    assert.doesNotMatch(trace, /"clone"|"diff"|"reconcile"/u);
+for (const scenario of ["denied", "timeout", "invalid-json"]) {
+  test(`deployer does not apply if the hold cannot be read: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-queue-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-queue-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.match(stderr, /cannot read deployer controls; applying nothing/u);
+      assert.doesNotMatch(trace, /"clone"|"diff"|"reconcile"/u);
+    });
   });
-});
+}
 
 for (const [scenario, allowed] of [
   ["hermes-rollback-held", false],
