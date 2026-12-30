@@ -12,7 +12,6 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
 }) => {
   await page.goto(`${console.url}/services`);
   await expect(page.getByRole("heading", { name: "Network" })).toBeVisible();
-  await page.getByText("Filter", { exact: true }).click();
   await expect(page.getByRole("table", { name: "Services" })).toBeVisible();
   await expect(
     page.getByRole("columnheader", { name: /Addresses|Ports/u })
@@ -33,6 +32,7 @@ test("service inventory is namespace-aware, searchable, sortable and scoped to o
   ).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/sort=namespace/u);
+  await page.getByText("Filter", { exact: true }).click();
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("agents");

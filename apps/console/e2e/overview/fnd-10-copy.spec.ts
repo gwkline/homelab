@@ -117,7 +117,11 @@ test("FND-10 copies the machine identifier on its detail page", async ({
     });
   });
   await page.goto(`${console.url}/machines/agent-2`);
-  const button = page.getByRole("button", { name: "Copy machine name" });
+  await page.getByText("Technical details", { exact: true }).press("Enter");
+  const button = page.getByRole("button", {
+    exact: true,
+    name: "Copy Machine name",
+  });
   await button.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();

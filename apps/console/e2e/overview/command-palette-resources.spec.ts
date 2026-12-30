@@ -11,6 +11,9 @@ test("global search indexes the live namespace inventory, including namespaces w
   const input = page.getByRole("combobox", { name: "Search commands" });
   await expect(input).toBeFocused();
   await input.fill("empty-fixture");
+  await expect(
+    page.getByRole("option", { name: "Namespace: empty-fixture" })
+  ).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/namespaces\/empty-fixture$/u);

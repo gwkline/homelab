@@ -135,7 +135,9 @@ for (const outcome of ["applied", "failed"] as const) {
     await screenshot("pause-confirmation");
     await pause.getByRole("button", { name: "Pause deployer" }).click();
     await expect(page.getByText("Paused · No sync in progress")).toBeVisible();
-    await page.getByRole("link", { exact: true, name: target.name }).click();
+    await page
+      .getByRole("link", { exact: true, name: "Knowledge Embedder" })
+      .click();
     await expect(page.getByText(revision, { exact: true })).toBeVisible();
     await expect(page.locator(`time[datetime="${syncedAt}"]`)).toBeVisible();
     await screenshot("app-status");

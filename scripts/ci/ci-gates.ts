@@ -286,8 +286,12 @@ const changesScopeFlags = ["console", "knowledge_postgres", "photos_runtime"];
 const changesScopeCondition = (flag: string) =>
   `needs.changes.outputs.${flag} != 'false'`;
 const e2eJob = "e2e";
-const e2eCondition = changesScopeFlags.map(changesScopeCondition).join(" || ");
-const e2eInstall = `${frozenInstall} \${{ needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}`;
+const pullRequestScope = "github.event_name == 'pull_request'";
+const e2eCondition = [
+  pullRequestScope,
+  ...changesScopeFlags.map(changesScopeCondition),
+].join(" || ");
+const e2eInstall = `${frozenInstall} \${{ github.event_name != 'pull_request' && needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}`;
 const coreJobs = ["check", "tests"];
 const checkScopeRun = [
   `${installPinnedTools} &`,
@@ -607,7 +611,21 @@ const photosPrefetchName = "Prefetch pinned Photos images";
 const postgresScope = changesScopeCondition("knowledge_postgres");
 const photosRuntimeScope = changesScopeCondition("photos_runtime");
 const consoleScope = changesScopeCondition("console");
+const overviewScope = `${pullRequestScope} || ${consoleScope}`;
 const consoleSetupName = "Install Chromium and build Console web assets";
+const overviewName = "Console Overview browser regressions";
+const overviewRun = [
+  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts",
+  ...[
+    "command-palette-resources",
+    "command-palette",
+    "deployer",
+    "fnd-10-copy",
+    "pods",
+    "services",
+    "vis-07",
+  ].map((name) => `apps/console/e2e/overview/${name}.spec.ts`),
+].join(" ");
 const galleryName = "Console Gallery keyboard and axe";
 const galleryRun =
   "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts";
@@ -787,7 +805,7 @@ const e2eSuiteProblems = (workflow: Workflow) => {
   );
   const setup = browserSteps[checkIndex];
   if (
-    !requiredE2eStep(setup, consoleSetupRun, consoleScope) ||
+    !requiredE2eStep(setup, consoleSetupRun, overviewScope) ||
     setup?.env?.VITE_CONSOLE_GALLERY !== "true" ||
     browserSteps.filter((step) => step.run?.includes(chromiumInstall))
       .length !== 1
@@ -797,12 +815,26 @@ const e2eSuiteProblems = (workflow: Workflow) => {
     );
   }
   const afterSetup = browserSteps.slice(checkIndex + 1);
+  const overviewIndex = afterSetup.findIndex(
+    (step) => step.name === overviewName
+  );
+  const overview = afterSetup[overviewIndex];
+  if (
+    !requiredE2eStep(overview, overviewRun, overviewScope) ||
+    overview?.env?.CONSOLE_WEB_BUILT !== "1" ||
+    check.some((step) => step.name === overviewName)
+  ) {
+    problems.push(
+      `${overviewName} must run the seven Overview specs on every PR and reuse the web build in e2e, not check`
+    );
+  }
   const galleryIndex = afterSetup.findIndex(
     (step) => step.name === galleryName
   );
   const gallery = afterSetup[galleryIndex];
   if (
     !requiredE2eStep(gallery, galleryRun, consoleScope) ||
+    overviewIndex >= galleryIndex ||
     gallery?.env?.CONSOLE_WEB_BUILT !== "1" ||
     check.some((step) => step.name === galleryName)
   ) {
@@ -2032,6 +2064,7 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
       [postgresStartName, "e2e must run scoped Start Postgres"],
       [photosPrefetchName, "e2e must run scoped Prefetch pinned Photos images"],
       [consoleSetupName, "e2e must install headless Chromium once"],
+      [overviewName, overviewName],
       [galleryName, galleryName],
       [consolePerfName, "Console production gate must run"],
       ...e2eTrainingSteps.map(({ name }) => [name, name] as const),
@@ -2079,6 +2112,14 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
   delete stepOf(missingWebBuilt, e2eJob, (step) => step.name === galleryName)
     .env?.CONSOLE_WEB_BUILT;
   fixtures.push([missingWebBuilt, galleryName]);
+  const scopedOverview = structuredClone(workflow);
+  stepOf(scopedOverview, e2eJob, (step) => step.name === overviewName).if =
+    consoleScope;
+  fixtures.push([scopedOverview, overviewName]);
+  const incompleteOverview = structuredClone(workflow);
+  stepOf(incompleteOverview, e2eJob, (step) => step.name === overviewName).run =
+    overviewRun.replace(" apps/console/e2e/overview/vis-07.spec.ts", "");
+  fixtures.push([incompleteOverview, overviewName]);
   for (const { name } of e2eTrainingSteps.slice(2, 4)) {
     const copy = structuredClone(workflow);
     delete stepOf(copy, e2eJob, (step) => step.name === name).env

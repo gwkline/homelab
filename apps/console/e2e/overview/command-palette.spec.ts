@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
+
 import { AxeBuilder } from "@axe-core/playwright";
+import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
@@ -150,6 +153,33 @@ test("route and palette modules load on first use instead of at shell startup", 
   console,
   page,
 }) => {
+  const manifestText = await readFile(
+    new URL("../../web/dist/.vite/manifest.json", import.meta.url),
+    "utf8"
+  );
+  const manifest = Option.getOrThrow(
+    Schema.decodeUnknownOption(
+      Schema.fromJsonString(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            file: Schema.String,
+            isDynamicEntry: Schema.optional(Schema.Boolean),
+          })
+        )
+      )
+    )(manifestText)
+  );
+  const chunk = (source: string) => {
+    const entry = manifest[source];
+    expect(entry, source).toBeDefined();
+    expect(entry?.isDynamicEntry, source).toBe(true);
+    return `/${entry?.file}`;
+  };
+  const palette = chunk("src/shell/command-palette.ts");
+  const machines = chunk("src/machines/machines-page.ts");
+  const machine = chunk("src/machines/machine-page.ts");
+
   const scripts: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
@@ -160,21 +190,15 @@ test("route and palette modules load on first use instead of at shell startup", 
 
   await page.goto(console.url);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  expect(scripts.some((url) => /machines-page|machine-page/u.test(url))).toBe(
-    false
-  );
-  expect(
-    scripts.some((url) => /command-palette-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(false);
+  expect(scripts).not.toContain(machines);
+  expect(scripts).not.toContain(machine);
+  expect(scripts).not.toContain(palette);
 
   await page.getByRole("button", { name: /Search/u }).click();
   await expect(
     page.getByRole("dialog", { name: "Command palette" })
   ).toBeVisible();
-  expect(
-    scripts.some((url) => /command-palette-[A-Za-z0-9_-]+\.js$/u.test(url)),
-    scripts.join("\n")
-  ).toBe(true);
+  expect(scripts).toContain(palette);
   await page.keyboard.press("Escape");
 
   await page
@@ -182,18 +206,12 @@ test("route and palette modules load on first use instead of at shell startup", 
     .getByRole("link", { exact: true, name: "Machines" })
     .click();
   await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
-  expect(
-    scripts.some((url) => /machines-page-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(true);
-  expect(
-    scripts.some((url) => /machine-page-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(false);
+  expect(scripts).toContain(machines);
+  expect(scripts).not.toContain(machine);
 
   await page.getByRole("link", { name: "agent-2" }).click();
   await expect(page.getByRole("heading", { name: "agent-2" })).toBeVisible();
-  expect(
-    scripts.some((url) => /machine-page-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(true);
+  expect(scripts).toContain(machine);
 });
 
 test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible", async ({
@@ -215,7 +233,8 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(13);
+  await expect(links).toHaveCount(14);
+  await expect(links.getByText("Training", { exact: true })).toBeVisible();
   await expect(
     page
       .locator("#console-navigation")
