@@ -1,208 +1,158 @@
-import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { ConfigProvider, DateTime, Effect, FileSystem, Layer } from "effect";
-import { TestClock } from "effect/testing";
+import { Effect } from "effect";
 import { expect } from "vitest";
 
-import { readFleetSnapshot } from "../server/src/fleet-snapshot.ts";
+import { emptyOverviewEvidence } from "../server/src/overview-evidence-rpc.ts";
 import {
-  emptyOverviewEvidence,
-  OverviewEvidenceLive,
-  OverviewEvidenceSource,
-} from "../server/src/overview-evidence-rpc.ts";
+  accepted,
+  at,
+  later,
+  readFiles,
+  rejected,
+  written,
+} from "./support/personal-files.ts";
+import type { Written } from "./support/personal-files.ts";
 
-const env = (values: Record<string, string>) =>
-  ConfigProvider.layer(ConfigProvider.fromUnknown(values));
-
-const at = "2026-12-30T12:00:00.000Z";
-const coverage = { observedAt: at, scope: "personal", workloads: [] };
-const fleet = {
-  generatedAt: at,
-  hosts: [],
-  maxAgeSeconds: 900,
-  schemaVersion: "1",
+const untagged = {
+  fleet: {
+    generatedAt: at,
+    hosts: [],
+    maxAgeSeconds: 900,
+    schemaVersion: "1",
+  },
+  overview: {
+    ...emptyOverviewEvidence(at),
+    datasets: emptyOverviewEvidence(at).datasets.map((dataset) => ({
+      ...dataset,
+      backup: { ...dataset.backup, note: "Collected from the whole cluster." },
+    })),
+  },
 };
 
-const marker = "2026-12-30T11:59:00.000Z";
-const marked = emptyOverviewEvidence(at).datasets.map((dataset) =>
-  dataset.id === "executor"
-    ? {
-        ...dataset,
-        backup: { ...dataset.backup, lastCompletedAt: marker },
-      }
-    : dataset
+it.effect.each([
+  undefined,
+  "",
+  " ",
+  "true",
+  "0",
+  "off",
+  "no",
+  "FALSE",
+  "False",
+  " false ",
+  "false\n",
+  "unclear",
+])("rejects untagged snapshots with restriction %j", (restriction) =>
+  Effect.gen(function* () {
+    expect(yield* readFiles(untagged, restriction)).toEqual(rejected);
+  })
 );
 
-const published = (value: object) => JSON.stringify(value);
-
-const readBoth = (
-  tag: object,
-  restriction: string | undefined,
-  overviewOnly: object = {}
-) =>
+it.effect("reads untagged snapshots only with restriction false", () =>
   Effect.gen(function* () {
-    yield* TestClock.setTime(DateTime.makeUnsafe(at).epochMilliseconds);
-    const fs = yield* FileSystem.FileSystem;
-    const dir = yield* fs.makeTempDirectoryScoped();
-    const empty = emptyOverviewEvidence(at);
-    yield* fs.writeFileString(
-      `${dir}/overview.json`,
-      published({
-        ...empty,
-        ...tag,
-        datasets: marked,
-        ...overviewOnly,
-      })
-    );
-    yield* fs.writeFileString(
-      `${dir}/fleet.json`,
-      published({ ...fleet, ...tag })
-    );
-    const config = env({
-      CONSOLE_FLEET_SNAPSHOT_PATH: `${dir}/fleet.json`,
-      CONSOLE_OVERVIEW_EVIDENCE_PATH: `${dir}/overview.json`,
-      ...(restriction !== undefined && {
-        CONSOLE_PERSONAL_EVIDENCE_ONLY: restriction,
-      }),
-    });
-    const overview = yield* OverviewEvidenceSource.use(({ read }) => read).pipe(
-      Effect.provide(OverviewEvidenceLive.pipe(Layer.provide(config)))
-    );
-    const snapshot = yield* readFleetSnapshot.pipe(Effect.provide(config));
-    return {
-      fleet: snapshot.status,
-      read: overview.datasets.some(
-        ({ backup }) => backup.lastCompletedAt === marker
-      ),
-    };
-  }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer));
-
-const rejected = { fleet: "malformed", read: false };
-const accepted = { fleet: "ok", read: true };
-
-it.effect.each([
-  { expected: rejected, restriction: "true", tag: {} },
-  { expected: rejected, restriction: "unclear", tag: {} },
-  {
-    expected: rejected,
-    restriction: "true",
-    tag: { coverage: { ...coverage, scope: "work" } },
-  },
-  { expected: accepted, restriction: "true", tag: { coverage } },
-  { expected: rejected, restriction: undefined, tag: {} },
-  { expected: rejected, restriction: "", tag: {} },
-  { expected: accepted, restriction: "false", tag: {} },
-  { expected: accepted, restriction: undefined, tag: { coverage } },
-])(
-  "reads a fresh snapshot with restriction $restriction and $tag",
-  ({ expected, restriction, tag }) =>
-    Effect.gen(function* () {
-      expect(yield* readBoth(tag, restriction)).toEqual(expected);
-    })
+    expect(yield* readFiles(untagged, "false")).toEqual(accepted);
+  })
 );
 
-const workload = {
-  desired: 1,
-  name: "hermes",
-  namespace: "agents",
-  observedAt: at,
-  ready: 1,
-  state: "ready",
-};
-const covering = (...listed: object[]) => ({
-  coverage: { ...coverage, workloads: listed },
-});
-
 it.effect.each([
-  {
-    name: "a work workload",
-    tag: covering({ ...workload, namespace: "work" }),
-  },
-  { name: "an unlisted name", tag: covering({ ...workload, name: "ledger" }) },
-  {
-    name: "a mixed list",
-    tag: covering(workload, { ...workload, namespace: "work" }),
-  },
-  { name: "a repeated workload", tag: covering(workload, workload) },
-  {
-    name: "text as a time",
-    tag: { coverage: { ...coverage, observedAt: "ledger 2026" } },
-  },
-])("rejects personal-tagged snapshots with $name", ({ tag }) =>
+  [],
+  ["t3code"],
+  ["pg-backup"],
+  ["nas-backup-verify"],
+  ["executor-backup", "nas-restore-drill"],
+])("reads what the publishers write when %j cannot be read", (failed) =>
   Effect.gen(function* () {
-    for (const restriction of ["true", "false"]) {
-      expect(yield* readBoth(tag, restriction)).toEqual(rejected);
+    const files = yield* written(...failed);
+    for (const restriction of [undefined, "false"]) {
+      expect(yield* readFiles(files, restriction)).toEqual(accepted);
     }
   })
 );
 
-const base = emptyOverviewEvidence(at);
-const [nas, ...others] = marked;
+type Overview = Written["overview"];
+type Workload = NonNullable<Overview["coverage"]>["workloads"][number];
 
-it.effect.each([
-  {
-    name: "a deferred work workload",
-    part: {
-      deploy: {
-        ...base.deploy,
-        deferredWorkloads: [
-          { name: "ledger", namespace: "work", reason: "held" },
-        ],
-      },
-    },
+const covered = <A extends { coverage?: Overview["coverage"] }>(
+  snapshot: A,
+  change: (workloads: readonly Workload[]) => readonly object[]
+) => ({
+  ...snapshot,
+  coverage: {
+    ...snapshot.coverage,
+    workloads: change(snapshot.coverage?.workloads ?? []),
   },
-  {
-    name: "a node condition",
-    part: {
-      connectivity: {
-        ...base.connectivity,
-        nodeConditions: [
-          { lastSeenAt: at, node: "ledger", ready: true, reason: null },
-        ],
-      },
-    },
-  },
-  {
-    name: "a work volume claim",
-    part: {
-      workT3Capacity: {
-        ...base.workT3Capacity,
-        colocatedPvcClaims: ["work/ledger"],
-      },
-    },
-  },
-  {
-    name: "a free-text backup note",
-    part: {
-      datasets: [
-        { ...nas, backup: { ...nas?.backup, note: "work/ledger" } },
-        ...others,
-      ],
-    },
-  },
-  {
-    name: "a renamed dataset",
-    part: { datasets: [{ ...nas, label: "work/ledger" }, ...others] },
-  },
-  {
-    name: "a renamed source",
-    part: {
-      provenance: {
-        generatedAt: at,
-        sources: [
-          {
-            id: "backups",
-            label: "work/ledger",
-            observedAt: null,
-            status: "live",
-          },
-        ],
-      },
-    },
-  },
-])("rejects a personal-tagged Overview carrying $name", ({ part }) =>
+});
+const first = (change: object) => (workloads: readonly Workload[]) =>
+  workloads.map((workload, index) =>
+    index === 0 ? { ...workload, ...change } : workload
+  );
+
+it.effect.each<{
+  name: string;
+  change: (workloads: readonly Workload[]) => readonly object[];
+}>([
+  { change: first({ namespace: "work" }), name: "a work namespace" },
+  { change: first({ name: "ledger" }), name: "an unlisted name" },
+  { change: (all) => [...all, ...all.slice(0, 1)], name: "a repeat" },
+  { change: (all) => all.slice(1), name: "a missing workload" },
+  { change: (all) => all.toReversed(), name: "another order" },
+  { change: first({ state: "degraded" }), name: "a healthy count degraded" },
+  { change: first({ ready: 0 }), name: "no replicas ready" },
+  { change: first({ ready: null }), name: "ready without a count" },
+  { change: first({ desired: null }), name: "no desired count" },
+  { change: first({ observedAt: null }), name: "counts never observed" },
+  { change: first({ observedAt: later(-1) }), name: "another observation" },
+  { change: first({ extra: "work/ledger" }), name: "an unknown field" },
+])("rejects personal coverage with $name", ({ change }) =>
   Effect.gen(function* () {
-    const { read } = yield* readBoth({ coverage }, "true", part);
-    expect(read).toBe(false);
+    const { fleet, overview } = yield* written();
+    expect(
+      yield* readFiles(
+        {
+          fleet: covered(fleet, change),
+          overview: covered(overview, change),
+        },
+        "false"
+      )
+    ).toEqual(rejected);
+  })
+);
+
+it.effect.each<{ name: string; change: object }>([
+  { change: { maxAgeSeconds: 86_400 }, name: "a day-long limit" },
+  { change: { maxAgeSeconds: 901 }, name: "a longer limit" },
+  { change: { maxAgeSeconds: 60 }, name: "a shorter limit" },
+  { change: { generatedAt: later(-1) }, name: "a second publication time" },
+  { change: { generatedAt: "2026-12-30T12:00:00Z" }, name: "another format" },
+])("rejects a personal Fleet with $name", ({ change }) =>
+  Effect.gen(function* () {
+    const { fleet, overview } = yield* written();
+    const read = yield* readFiles(
+      { fleet: { ...fleet, ...change }, overview },
+      "false"
+    );
+    expect(read.fleet).toBe("malformed");
+  })
+);
+
+it.effect("expires a personal Fleet after 900 seconds", () =>
+  Effect.gen(function* () {
+    const files = yield* written();
+    expect((yield* readFiles(files, "true", later(900))).fleet).toBe("ok");
+    expect((yield* readFiles(files, "true", later(901))).fleet).toBe("stale");
+    expect(
+      (yield* readFiles(
+        { ...files, fleet: { ...files.fleet, maxAgeSeconds: 86_400 } },
+        "true",
+        later(7200)
+      )).fleet
+    ).toBe("malformed");
+  })
+);
+
+it.effect("rejects snapshots published in the future", () =>
+  Effect.gen(function* () {
+    const files = yield* written();
+    expect(yield* readFiles(files, "true", later(-3600))).toEqual(rejected);
   })
 );

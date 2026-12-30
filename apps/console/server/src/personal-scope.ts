@@ -36,6 +36,9 @@ export const personalWorkloads = [
   { name: "t3code", namespace: "agents", resource: "statefulsets" },
 ] as const;
 
+// How long a personal Fleet snapshot stays current.
+export const personalMaxAgeSeconds = 900;
+
 export const personalNotes = {
   noDrill: "No automated restore drill.",
   outsideScope: "Not collected: outside the personal scope.",
@@ -44,10 +47,11 @@ export const personalNotes = {
 } as const;
 
 // Evidence ConfigMaps can still hold a payload collected from the whole cluster,
-// so only an explicit false reads one.
-export const personalEvidenceOnly = Config.Boolean(
+// so only the exact string "false" reads one.
+export const personalEvidenceOnly = Config.String(
   "CONSOLE_PERSONAL_EVIDENCE_ONLY"
 ).pipe(
+  Config.map((value) => value !== "false"),
   Config.withDefault(true),
   Effect.orElseSucceed(() => true)
 );

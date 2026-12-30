@@ -1,5 +1,8 @@
 import type { FleetSnapshotResponse } from "@homelab/api/machines";
-import { evaluateFleetSnapshot } from "@homelab/domain/machine-fleet";
+import {
+  evaluateFleetSnapshot,
+  MachineFleetSnapshot,
+} from "@homelab/domain/machine-fleet";
 import {
   Clock,
   Config,
@@ -11,13 +14,15 @@ import {
   Schema,
 } from "effect";
 
-import { isPersonalCoverage } from "./personal-evidence.ts";
+import { isPersonalFleet } from "./personal-evidence.ts";
 import { personalEvidenceOnly } from "./personal-scope.ts";
 
 const snapshotPath = Config.String("CONSOLE_FLEET_SNAPSHOT_PATH").pipe(
   Config.option
 );
 const decodeJson = Schema.decodeResult(Schema.fromJsonString(Schema.Unknown));
+
+const decodeSnapshot = Schema.decodeUnknownEffect(MachineFleetSnapshot);
 
 const localPath = (path: string) =>
   path.startsWith("/") &&
@@ -81,8 +86,14 @@ export const readFleetSnapshot = Effect.gen(function* () {
   if (evaluated.status === "malformed") {
     return malformed;
   }
-  const { coverage } = evaluated.snapshot;
-  if (coverage ? !isPersonalCoverage(coverage) : yield* personalEvidenceOnly) {
+  // Checked as published: expiry rewrites the workload states.
+  const file = yield* Effect.orDie(decodeSnapshot(parsed.success));
+  const { coverage } = file;
+  if (
+    coverage
+      ? !isPersonalFleet({ ...file, coverage }, now)
+      : yield* personalEvidenceOnly
+  ) {
     return {
       ...malformed,
       message: "The published fleet snapshot is not personal-scoped.",

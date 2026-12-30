@@ -88,6 +88,12 @@ const decodeEvidence = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OverviewEvidence)
 );
 
+// A tagged payload is decoded again so that no unknown field rides along.
+const decodeExactEvidence = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OverviewEvidence),
+  { onExcessProperty: "error" }
+);
+
 const isFresh = (at: string | null, now: DateTime.Utc) =>
   at !== null &&
   Option.exists(DateTime.make(at), (observed) => {
@@ -162,17 +168,26 @@ export const OverviewEvidenceLive = Layer.effect(
         if (Option.isNone(path)) {
           return emptyOverviewEvidence(generatedAt);
         }
+        const unscoped = { _tag: "UnscopedEvidence" } as const;
         return yield* fs.readFileString(path.value).pipe(
-          Effect.flatMap(decodeEvidence),
-          Effect.filterOrFail(
-            (snapshot) =>
-              snapshot.coverage
-                ? isPersonalOverview(
-                    snapshot,
-                    emptyOverviewEvidence(generatedAt)
-                  )
-                : !personalOnly,
-            () => ({ _tag: "UnscopedEvidence" }) as const
+          Effect.flatMap((contents) =>
+            Effect.flatMap(decodeEvidence(contents), (snapshot) => {
+              if (!snapshot.coverage) {
+                return personalOnly
+                  ? Effect.fail(unscoped)
+                  : Effect.succeed(snapshot);
+              }
+              return Effect.filterOrFail(
+                decodeExactEvidence(contents),
+                (exact) =>
+                  isPersonalOverview(
+                    exact,
+                    emptyOverviewEvidence(generatedAt),
+                    DateTime.toEpochMillis(now)
+                  ),
+                () => unscoped
+              );
+            })
           ),
           Effect.tap((snapshot) => Ref.set(lastGood, snapshot)),
           Effect.map((snapshot) => refreshProvenance(snapshot, now)),

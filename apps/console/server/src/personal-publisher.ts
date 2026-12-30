@@ -15,7 +15,7 @@ import { emptyOverviewEvidence } from "./overview-evidence-rpc.ts";
 import { iso } from "./overview-evidence-time.ts";
 import { collectPersonalBackups } from "./personal-backups.ts";
 import type { Reader } from "./personal-backups.ts";
-import { personalWorkloads } from "./personal-scope.ts";
+import { personalMaxAgeSeconds, personalWorkloads } from "./personal-scope.ts";
 
 const workloadStatus = Schema.Struct({
   metadata: Schema.Struct({ generation: Schema.optionalKey(Schema.Int) }),
@@ -129,7 +129,7 @@ export const collectPersonalFleet = (input: Reader) =>
       coverage: yield* collectCoverage(input, now),
       generatedAt: iso(now),
       hosts: [],
-      maxAgeSeconds: 900,
+      maxAgeSeconds: personalMaxAgeSeconds,
       schemaVersion: "1",
     } satisfies MachineFleetSnapshot;
   });

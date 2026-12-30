@@ -1,109 +1,254 @@
-import type { OverviewEvidence } from "@homelab/api/overview-evidence";
-import type { PersonalCoverage } from "@homelab/domain/personal-coverage";
+import type {
+  OverviewDataset,
+  OverviewEvidence,
+  OverviewEvidenceSourceStatus,
+} from "@homelab/api/overview-evidence";
+import type {
+  PersonalCoverage,
+  PersonalWorkload,
+} from "@homelab/domain/personal-coverage";
 import { Equal } from "effect";
 
 import { runNotes } from "./overview-evidence-run-status.ts";
 import { epoch, iso } from "./overview-evidence-time.ts";
 import {
   personalBackups,
+  personalMaxAgeSeconds,
   personalNotes,
   personalWorkloads,
 } from "./personal-scope.ts";
 
-// A payload's own scope tag proves nothing about what it carries, so everything
-// a reader passes on is checked against what a personal publisher can write.
+// A payload's own scope tag proves nothing about what it carries, so a reader
+// accepts only what a personal publisher could have written.
 
-const workloadKey = ({
-  name,
-  namespace,
-}: {
-  readonly name: string;
-  readonly namespace: string;
-}) => `${namespace}/${name}`;
-const allowedWorkloads = new Set(personalWorkloads.map(workloadKey));
-const allowedNotes = new Set<string | null>([
-  null,
-  ...Object.values(runNotes),
-  ...Object.values(personalNotes),
-]);
+const clockSkewMs = 60_000;
+const hourMs = 3_600_000;
 
 // Anything but the publisher's own format could be free text a date parser
 // happens to accept.
-const isTime = (value: string | null) => {
-  if (value === null) {
-    return true;
-  }
+const isTime = (value: string) => {
   const ms = epoch(value);
   return Number.isFinite(ms) && iso(ms) === value;
 };
 
-const unique = (values: readonly string[]) =>
-  new Set(values).size === values.length;
-
-export const isPersonalCoverage = ({
-  observedAt,
-  workloads,
-}: PersonalCoverage) =>
-  isTime(observedAt) &&
-  unique(workloads.map(workloadKey)) &&
-  workloads.every(
-    (workload) =>
-      allowedWorkloads.has(workloadKey(workload)) && isTime(workload.observedAt)
-  );
-
-const isPersonalDataset = (
-  dataset: OverviewEvidence["datasets"][number],
-  blank: OverviewEvidence["datasets"][number]
+const isPublishedWorkload = (
+  { desired, observedAt, ready, state }: PersonalWorkload,
+  publishedAt: string
 ) => {
-  const { backup, cadenceHours, id, label, restore, scope } = dataset;
-  if (label !== blank.label || scope !== blank.scope) {
+  if (observedAt === null) {
+    return desired === null && ready === null && state === "unknown";
+  }
+  if (observedAt !== publishedAt || desired === null) {
     return false;
   }
-  if (!(allowedNotes.has(backup.note) && allowedNotes.has(restore.note))) {
-    return false;
+  if (ready === null) {
+    return state === "unknown";
   }
-  const schedule = personalBackups.find((entry) => entry.id === id);
-  if (schedule === undefined) {
+  return state === (desired > 0 && ready >= desired ? "ready" : "degraded");
+};
+
+const isPersonalCoverage = (
+  { observedAt, workloads }: PersonalCoverage,
+  now: number
+) =>
+  isTime(observedAt) &&
+  epoch(observedAt) - now <= clockSkewMs &&
+  workloads.length === personalWorkloads.length &&
+  personalWorkloads.every(({ name, namespace }, index) => {
+    const workload = workloads[index];
     return (
-      cadenceHours === null &&
-      backup.state === "unavailable" &&
-      backup.lastCompletedAt === null &&
-      restore.state === "unavailable" &&
-      restore.lastVerifiedAt === null
+      workload?.name === name &&
+      workload.namespace === namespace &&
+      isPublishedWorkload(workload, observedAt)
     );
+  });
+
+type RunState = OverviewDataset["backup"]["state"];
+
+const timedNote = (state: RunState, inWindow: boolean) => {
+  if (state === "ok") {
+    return inWindow ? null : undefined;
   }
+  if (state === "overdue") {
+    return inWindow ? undefined : runNotes.overdue;
+  }
+  if (state === "unavailable") {
+    return inWindow ? personalNotes.unconfirmed : undefined;
+  }
+  return state === "suspended-template" ? runNotes.suspended : undefined;
+};
+
+const untimedNote = (state: RunState) => {
+  if (state === "never") {
+    return runNotes.waiting;
+  }
+  if (state === "overdue") {
+    return runNotes.overdue;
+  }
+  if (state === "unavailable") {
+    return runNotes.unavailable;
+  }
+  return state === "suspended-template" ? runNotes.suspended : undefined;
+};
+
+// The one note a named schedule's status can produce for a state, or undefined
+// where it cannot produce the state at all.
+const runNote = (
+  state: RunState,
+  at: string | null,
+  hours: number,
+  publishedAt: string
+) => {
+  if (at === null) {
+    return untimedNote(state);
+  }
+  const age = epoch(publishedAt) - epoch(at);
+  if (!isTime(at) || age < 0) {
+    return;
+  }
+  return timedNote(state, age <= hours * hourMs);
+};
+
+type Schedule = (typeof personalBackups)[number];
+
+const isPublishedBackup = (
+  { lastCompletedAt, note, state }: OverviewDataset["backup"],
+  { backup, verify }: Schedule,
+  publishedAt: string
+) => {
+  const expected = runNote(state, lastCompletedAt, backup.hours, publishedAt);
   return (
-    (cadenceHours === null || cadenceHours === schedule.backup.hours) &&
-    isTime(backup.lastCompletedAt) &&
-    isTime(restore.lastVerifiedAt)
+    expected !== undefined &&
+    (note === expected ||
+      (verify !== null && note === personalNotes.unverified))
   );
 };
 
+const isPublishedRestore = (
+  { lastVerifiedAt, note, state }: OverviewDataset["restore"],
+  { restore }: Schedule,
+  publishedAt: string
+) => {
+  if (restore === null) {
+    return (
+      state === "disabled" &&
+      lastVerifiedAt === null &&
+      note === personalNotes.noDrill
+    );
+  }
+  return (
+    note ===
+    runNote(
+      state === "verified" ? "ok" : state,
+      lastVerifiedAt,
+      restore.hours,
+      publishedAt
+    )
+  );
+};
+
+const isPublishedDataset = (
+  dataset: OverviewDataset,
+  blank: OverviewDataset,
+  publishedAt: string
+) => {
+  const schedule = personalBackups.find(({ id }) => id === blank.id);
+  if (schedule === undefined) {
+    const note = personalNotes.outsideScope;
+    return Equal.equals(dataset, {
+      ...blank,
+      backup: { ...blank.backup, note },
+      restore: { ...blank.restore, note },
+    });
+  }
+  return (
+    dataset.id === blank.id &&
+    dataset.label === blank.label &&
+    dataset.scope === blank.scope &&
+    dataset.cadenceHours === schedule.backup.hours &&
+    isPublishedBackup(dataset.backup, schedule, publishedAt) &&
+    isPublishedRestore(dataset.restore, schedule, publishedAt)
+  );
+};
+
+// Only the backup source is collected. It reports a failure only when a
+// required schedule could not be read, which leaves that run unavailable.
+const isPublishedSources = (
+  sources: readonly OverviewEvidenceSourceStatus[],
+  blank: readonly OverviewEvidenceSourceStatus[],
+  datasets: readonly OverviewDataset[],
+  publishedAt: string
+) =>
+  sources.length === blank.length &&
+  blank.every((expected, index) => {
+    const source = sources[index];
+    if (expected.id !== "backups") {
+      return Equal.equals(source, expected);
+    }
+    if (
+      source === undefined ||
+      source.id !== expected.id ||
+      source.label !== expected.label
+    ) {
+      return false;
+    }
+    if (source.status === "live") {
+      return source.observedAt === publishedAt;
+    }
+    return (
+      source.status !== "stale" &&
+      source.observedAt === null &&
+      datasets.some(
+        ({ backup, id, restore }) =>
+          personalBackups.some((entry) => entry.id === id && !entry.optional) &&
+          [backup.note, restore.note].includes(runNotes.unavailable)
+      )
+    );
+  });
+
 export const isPersonalOverview = (
   snapshot: OverviewEvidence,
-  blank: OverviewEvidence
+  blank: OverviewEvidence,
+  now: number
 ) => {
   const { connectivity, coverage, datasets, deploy, provenance } = snapshot;
   return (
     coverage !== undefined &&
-    isPersonalCoverage(coverage) &&
+    isPersonalCoverage(coverage, now) &&
+    provenance.generatedAt === coverage.observedAt &&
     // Personal publishers collect none of these.
     Equal.equals(connectivity, blank.connectivity) &&
     Equal.equals(deploy, blank.deploy) &&
     Equal.equals(snapshot.workT3Capacity, blank.workT3Capacity) &&
-    unique(datasets.map(({ id }) => id)) &&
-    datasets.every((dataset) => {
-      const match = blank.datasets.find(({ id }) => id === dataset.id);
-      return match !== undefined && isPersonalDataset(dataset, match);
+    datasets.length === blank.datasets.length &&
+    blank.datasets.every((expected, index) => {
+      const dataset = datasets[index];
+      return (
+        dataset !== undefined &&
+        isPublishedDataset(dataset, expected, coverage.observedAt)
+      );
     }) &&
-    isTime(provenance.generatedAt) &&
-    unique(provenance.sources.map(({ id }) => id)) &&
-    provenance.sources.every(
-      ({ id, label, observedAt }) =>
-        isTime(observedAt) &&
-        blank.provenance.sources.some(
-          (source) => source.id === id && source.label === label
-        )
+    isPublishedSources(
+      provenance.sources,
+      blank.provenance.sources,
+      datasets,
+      coverage.observedAt
     )
   );
 };
+
+export const isPersonalFleet = (
+  {
+    coverage,
+    generatedAt,
+    maxAgeSeconds,
+  }: {
+    readonly coverage: PersonalCoverage;
+    readonly generatedAt: string;
+    readonly maxAgeSeconds: number;
+  },
+  now: number
+) =>
+  maxAgeSeconds === personalMaxAgeSeconds &&
+  generatedAt === coverage.observedAt &&
+  isPersonalCoverage(coverage, now);
