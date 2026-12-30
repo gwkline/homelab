@@ -22,7 +22,7 @@ const metadata = Schema.Struct({
       Schema.Struct({ name: Schema.String, value: Schema.String })
     ),
   }),
-  snippet: Schema.String,
+  snippet: Schema.optionalKey(Schema.String),
 });
 const profile = Schema.Struct({ emailAddress: identifier });
 
@@ -108,7 +108,7 @@ const metadataFrom = (row: typeof metadata.Type): MessageMetadata | null => {
     from: sender,
     id: row.id,
     labelIds: row.labelIds,
-    snippet: row.snippet,
+    snippet: row.snippet ?? "",
     subject: subject[0]?.value ?? "",
     threadId: row.threadId,
   };

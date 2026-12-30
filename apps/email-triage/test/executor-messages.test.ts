@@ -84,6 +84,7 @@ const fixture = (dir: string) => {
   const calls: { args: Arguments; name: string }[] = [];
   const leaves = new Map<string, readonly string[]>();
   const metadataReads: string[] = [];
+  const snippets = new Map<string, unknown>();
   const classifierTexts: string[] = [];
   const inference = { active: 0, peak: 0 };
   const state = {
@@ -162,7 +163,7 @@ const fixture = (dir: string) => {
             { name: "Subject", value: "private-subject" },
           ],
         },
-        snippet: "private-snippet",
+        snippet: snippets.has(id) ? snippets.get(id) : "private-snippet",
       };
     }),
     gmailUsersMessagesList: wrap("list", ({ query }) =>
@@ -294,6 +295,7 @@ const fixture = (dir: string) => {
     metadataReads,
     realClassifier,
     run,
+    snippets,
     state,
   };
 };
@@ -363,6 +365,29 @@ it.effect(
       expect((yield* TestConsole.logLines).join("\n")).toContain('"respond":2');
       expect(f.calls.some(({ name }) => name === "modify")).toBe(false);
     })
+);
+
+it.effect("scores a message with no snippet without stalling the scan", () =>
+  Effect.gen(function* () {
+    const f = fixture(yield* folder);
+    f.snippets.set("allow", undefined);
+    expect(yield* f.realClassifier).toBe(0);
+    expect(f.classifierTexts.map((body) => JSON.parse(body).snippet)).toEqual([
+      "",
+      "private-snippet",
+    ]);
+  })
+);
+
+it.effect("rejects present non-string snippets", () =>
+  Effect.gen(function* () {
+    const f = fixture(yield* folder);
+    for (const snippet of [null, 42, {}]) {
+      f.snippets.set("allow", snippet);
+      expect(yield* f.realClassifier).toBe(1);
+    }
+    expect(f.classifierTexts).toEqual([]);
+  })
 );
 
 it.effect(
