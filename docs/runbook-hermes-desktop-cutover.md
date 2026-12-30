@@ -2,7 +2,7 @@
 
 Gavin approves one coordinated maintenance window; Homelabby operates the hosts and cluster. Merging the staged trial does not activate it. Follow the [SSD runbook](runbook-hermes-desktop-ssd.md) to verify the desktop SSD and trial and the [credentials checklist](hermes-desktop-secrets.md) to resolve approved 1Password items without displaying values. Do not blanket-apply the trial. Use no Console UI, no public route, and no iMessage/BlueBubbles bridge.
 
-**Before the window:** The [Console actions egress policy](../deploy/console/base/actions.yaml) permits TCP `8642` only to `app: hermes` pods in `agents`. Gavin must approve a separate Console egress-policy PR, and Homelabby must apply and verify it before repointing `console-actions`. The rule must allow only `app: hermes-desktop` in namespace `hermes-desktop` on TCP `8642` and preserve the legacy path for rollback. Until the new rule is live, do not repoint Console or proceed with the gateway handoff.
+**Before the window:** The [Console actions egress policy](../deploy/console/base/actions.yaml) permits TCP `8642` to `app: hermes-desktop` pods in namespace `hermes-desktop` and retains the route to `app: hermes` pods in `agents` for rollback. Gavin must approve the separate Console egress-policy PR, and Homelabby must apply and verify the policy before repointing `console-actions`. Until the new rule is live, do not repoint Console or proceed with the gateway handoff.
 
 ## 1. Freeze and copy both profiles
 
