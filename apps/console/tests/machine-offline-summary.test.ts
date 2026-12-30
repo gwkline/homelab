@@ -164,3 +164,27 @@ it.effect("omits unmeasured signals instead of listing them as unknown", () =>
     assert.strictEqual(storageOf(host)[0]?.value, "Not measured");
   })
 );
+
+it.effect("qualifies every claim drawn from an unverified assessment", () =>
+  Effect.sync(() => {
+    const [host] = published().hosts;
+    assert(host !== undefined);
+    const quorum = host.offlineImpact.quorumImpact;
+    const dropped = (value: MachineFleetHost) =>
+      offlineSummary(value, [value], null);
+    for (const [status, label] of [
+      ["quorum-loss", "Quorum loss"],
+      ["single-server-risk", "Single-server risk"],
+    ] as const) {
+      assert.strictEqual(
+        dropped(clear(host, { quorumImpact: { ...quorum, status } })),
+        `${label} (unverified)`
+      );
+    }
+    assert.strictEqual(
+      dropped(withImpact(host, ["a"])),
+      "Stops a (unverified)"
+    );
+    assert.strictEqual(dropped(withImpact(host, [])), "Not verified");
+  })
+);

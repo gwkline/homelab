@@ -141,5 +141,9 @@ it.each([
       votingServersTotal: 3,
     });
     expect(quorum?.summary).toContain(summary);
+    const host = result.snapshot?.hosts[0];
+    expect.assert(host !== undefined);
+    const dropped = simulateOfflineImpact(host, [host], null).quorumImpact;
+    expect(dropped.summary).toBe(quorum?.summary);
   }
 );

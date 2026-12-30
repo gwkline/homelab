@@ -1,5 +1,6 @@
 import { DateTime, Option, Result, Schema } from "effect";
 
+import { unverifiedQuorum } from "./machine-quorum.ts";
 import type { Machine } from "./machine.ts";
 
 const macAddress =
@@ -161,22 +162,6 @@ const expired = (timestamp: string, maxAgeSeconds: number, nowMs: number) =>
   maxAgeSeconds * 1000;
 
 type OfflineImpact = typeof OfflineImpact.Type;
-
-const unverifiedQuorum = (
-  published: OfflineImpact["quorumImpact"]
-): OfflineImpact["quorumImpact"] => {
-  const knownRisk =
-    published.status === "quorum-loss" ||
-    published.status === "single-server-risk";
-  return {
-    ...published,
-    status: knownRisk ? published.status : "unknown",
-    summary: knownRisk
-      ? `Published assessment: ${published.summary} Quorum for current conditions has not been verified.`
-      : "Quorum for current conditions has not been verified.",
-    votingServersRemaining: "unknown",
-  };
-};
 
 const withoutExpiredClaims = (
   host: MachineFleetHost,

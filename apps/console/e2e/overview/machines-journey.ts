@@ -11,7 +11,13 @@ const fixtureWriter = fileURLToPath(
 );
 export const writeFixture = (
   path: string,
-  state: "fresh" | "expired" | "lapsed" | "retained"
+  state:
+    | "fresh"
+    | "expired"
+    | "lapsed"
+    | "lapsed-quorum-loss"
+    | "lapsed-single-server-risk"
+    | "retained"
 ) =>
   execFileSync(process.execPath, [
     "--experimental-strip-types",
