@@ -5,12 +5,18 @@ import { Query } from "effect/ui";
 
 import { agentQuerySettings, agentRequest } from "./agent-request.ts";
 
+const HistoryResult = Schema.Struct({
+  ...HistoryRequest.fields,
+  conversation: Schema.NullOr(Conversation),
+});
+export type HistoryResult = typeof HistoryResult.Type;
+
 export class AgentHistory extends Query.Service<AgentHistory>()(
   "ask/AgentHistory",
   {
     ...agentQuerySettings,
     args: { session: Schema.NullOr(HistoryRequest) },
-    success: Schema.NullOr(Conversation),
+    success: Schema.NullOr(HistoryResult),
   }
 ) {
   static readonly layer = this.toLayer(
@@ -30,7 +36,8 @@ export class AgentHistory extends Query.Service<AgentHistory>()(
                 Effect.catchIf(
                   (status) => status === 404,
                   () => Effect.succeed(null)
-                )
+                ),
+                Effect.map((conversation) => ({ ...session, conversation }))
               )
     )
   );

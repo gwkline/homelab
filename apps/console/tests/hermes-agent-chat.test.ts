@@ -9,8 +9,54 @@ import {
   initialAgentState,
   latestConversation,
   prepareSend,
+  readAgentConversation,
+  resolveRejectedDraft,
   selectedAgent,
 } from "../web/src/ask/agent-state.ts";
+
+it("shows loading, not the previous history, while another saved session connects", () => {
+  const profile = "homelab";
+  const sessionId = randomUUID();
+  const state = initialAgentState(sessionId);
+  const reading = { asOf: null, state: "live" } as const;
+  const other = {
+    profile: "default",
+    sessionId,
+    turns: [{ answer: "Other reply", question: "Other question" }],
+  } as const;
+  const active = { ...other, profile };
+  const resolved = (conversation: typeof active | typeof other) =>
+    readAgentConversation(profile, state, {
+      ...reading,
+      data: { ...conversation, conversation },
+    });
+  expect(resolved(other)).toMatchObject({ data: null, state: "connecting" });
+  expect(resolved({ ...active, sessionId: randomUUID() })).toMatchObject({
+    data: null,
+    state: "connecting",
+  });
+  expect(resolved(active)).toMatchObject({ data: active, state: "live" });
+});
+
+it("keeps the first send visible through old null history but respects a current not-found result", () => {
+  const profile = "default";
+  const sessionId = randomUUID();
+  const conversation = { profile, sessionId, turns: [] } as const;
+  const state = { ...initialAgentState(sessionId), conversation };
+  const reading = { asOf: null, state: "live" } as const;
+  expect(
+    readAgentConversation(profile, state, { ...reading, data: null })
+  ).toMatchObject({
+    data: conversation,
+    state: "connecting",
+  });
+  expect(
+    readAgentConversation(profile, state, {
+      ...reading,
+      data: { profile, sessionId, conversation: null },
+    })
+  ).toMatchObject({ data: null, state: "live" });
+});
 
 it("keeps a send snapshot until the matching history catches up, then shows appended turns", () => {
   const snapshot = {
@@ -122,4 +168,33 @@ it("restores a rejected draft, accepts a correction with a fresh key, and allows
   expect(
     finishSend(changeAgentDraft(sent, "Next draft"), requestId, 400).draft
   ).toBe("Next draft");
+});
+
+it("keeps both drafts on a slow rejection until the owner chooses which to keep", () => {
+  const original = { ...initialAgentState(null), draft: "  First draft  " };
+  const requestId = randomUUID();
+  const sent = prepareSend(original, "default", false, () => requestId);
+  const rejected = finishSend(
+    changeAgentDraft(sent, "Next draft"),
+    requestId,
+    400
+  );
+  expect(rejected).toMatchObject({
+    draft: "Next draft",
+    pending: null,
+    rejectedDraft: original.draft,
+  });
+  expect(prepareSend(rejected, "default", false, randomUUID)).toBe(rejected);
+  const restored = resolveRejectedDraft(rejected, true);
+  expect(restored).toMatchObject({
+    draft: original.draft,
+    rejectedDraft: null,
+  });
+  expect(canSendAgentDraft(restored)).toBe(false);
+  const dismissed = resolveRejectedDraft(rejected, false);
+  expect(dismissed).toMatchObject({ draft: "Next draft", rejectedDraft: null });
+  expect(canSendAgentDraft(dismissed)).toBe(true);
+  expect(resolveRejectedDraft(changeAgentDraft(rejected, ""), true)).toEqual(
+    restored
+  );
 });

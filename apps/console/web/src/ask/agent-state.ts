@@ -7,6 +7,9 @@ import {
 import type { Profiles } from "@homelab/api/hermes-agent";
 import { Schema } from "effect";
 
+import type { Reading } from "../data/reading.ts";
+import type { HistoryResult } from "./agent-history.ts";
+
 const Pending = Schema.Struct({
   draft: Schema.String,
   input: SendRequest,
@@ -17,6 +20,7 @@ export const AgentState = Schema.Struct({
   conversation: Schema.NullOr(Conversation),
   draft: Schema.String,
   pending: Schema.NullOr(Pending),
+  rejectedDraft: Schema.NullOr(Schema.String),
   rejectedText: Schema.NullOr(Schema.String),
   sessionId: Schema.NullOr(HistoryRequest.fields.sessionId),
 });
@@ -28,6 +32,7 @@ export const initialAgentState = (saved: string | null): AgentState => ({
   conversation: null,
   draft: "",
   pending: null,
+  rejectedDraft: null,
   rejectedText: null,
   sessionId: isSessionId(saved) ? saved : null,
 });
@@ -49,18 +54,58 @@ export const latestConversation = (
     ? history
     : snapshot;
 
+export const readAgentConversation = (
+  profile: Profile,
+  { conversation, sessionId }: AgentState,
+  history: Reading<HistoryResult>
+): Reading<Conversation> => {
+  const snapshot =
+    conversation?.profile === profile && conversation.sessionId === sessionId
+      ? conversation
+      : null;
+  const result = history.data;
+  if (result?.profile !== profile || result.sessionId !== sessionId) {
+    return {
+      ...history,
+      data: snapshot,
+      state: history.state === "down" ? "down" : "connecting",
+    };
+  }
+  return {
+    ...history,
+    data:
+      history.state === "live" && result.conversation === null
+        ? null
+        : latestConversation(snapshot, result.conversation),
+  };
+};
+
 export const changeAgentDraft = (state: AgentState, draft: string) => ({
   ...state,
   draft,
-  rejectedText: draft.trim() ? state.rejectedText : null,
+  rejectedText: draft.trim() || state.rejectedDraft ? state.rejectedText : null,
 });
+
+export const resolveRejectedDraft = (state: AgentState, restore: boolean) =>
+  state.rejectedDraft === null
+    ? state
+    : {
+        ...state,
+        draft: restore ? state.rejectedDraft : state.draft,
+        rejectedDraft: null,
+        rejectedText: restore ? state.rejectedText : null,
+      };
 
 export const canSendAgentDraft = ({
   draft,
   pending,
+  rejectedDraft,
   rejectedText,
 }: AgentState) =>
-  pending === null && draft.trim() !== "" && draft.trim() !== rejectedText;
+  pending === null &&
+  rejectedDraft === null &&
+  draft.trim() !== "" &&
+  draft.trim() !== rejectedText;
 
 export const prepareSend = (
   state: AgentState,
@@ -112,12 +157,17 @@ export const finishSend = (
       sessionId: result.sessionId,
     };
   }
+  const nextDraft = state.draft.trim();
   return result >= 500
     ? { ...state, pending: { ...state.pending, phase: "retry" } }
     : {
         ...state,
-        draft: state.draft.trim() ? state.draft : state.pending.draft,
+        draft: nextDraft ? state.draft : state.pending.draft,
         pending: null,
+        rejectedDraft:
+          nextDraft && nextDraft !== state.pending.input.text
+            ? state.pending.draft
+            : null,
         rejectedText: state.pending.input.text,
       };
 };

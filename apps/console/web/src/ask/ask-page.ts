@@ -20,6 +20,7 @@ import {
   initialAgentState,
   parseProfile,
   prepareSend,
+  resolveRejectedDraft,
   selectedAgent,
 } from "./agent-state.ts";
 import { agentView } from "./agent-view.ts";
@@ -143,6 +144,13 @@ const Page = Html.component({
         SaveAgentChoice.make({ value: profile ?? "" }).pipe(Command.asNoop)
       );
     },
+    RejectedDraftResolved: ($, { profile, restore }) =>
+      $.evolve({
+        agents: {
+          ...$.model.agents,
+          [profile]: resolveRejectedDraft($.model.agents[profile], restore),
+        },
+      }),
     Submit: ($, { model, prompt, retry, source }) => {
       const { draft, exchanges } = $.model;
       const last = exchanges.at(-1);

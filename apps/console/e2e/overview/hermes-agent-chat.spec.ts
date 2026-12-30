@@ -1,6 +1,7 @@
 import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
 
+import { registerHermesDelayTests } from "./hermes-agent-chat-delays.ts";
 import {
   openChat,
   openSecondChat,
@@ -26,6 +27,7 @@ const decodeSession = Schema.decodeUnknownOption(
 );
 
 for (const width of [390, 1440]) {
+  registerHermesDelayTests(width);
   test(`Hermes shows turns appended from a second tab after sending at ${width}px`, async ({
     context,
     hermesAgentConsole: { url },

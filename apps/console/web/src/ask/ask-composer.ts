@@ -18,6 +18,7 @@ export const messages = UiSchema.TaggedEnum({
   DraftChanged: { profile: Schema.optional(Profile), value: Schema.String },
   Finished: { result: AskResult },
   ModelPicked: { value: Schema.String },
+  RejectedDraftResolved: { profile: Profile, restore: Schema.Boolean },
   Submit: {
     model: AskInput.fields.model,
     prompt: Schema.optional(Schema.String),

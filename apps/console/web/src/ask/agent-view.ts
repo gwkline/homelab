@@ -4,7 +4,8 @@ import { PageHeader } from "@homelab/design/PageHeader";
 import type { Html } from "effect/ui/html";
 
 import type { Reading } from "../data/reading.ts";
-import { canSendAgentDraft, latestConversation } from "./agent-state.ts";
+import type { HistoryResult } from "./agent-history.ts";
+import { canSendAgentDraft, readAgentConversation } from "./agent-state.ts";
 import type { AgentState } from "./agent-state.ts";
 import { AskComposer, messages } from "./ask-composer.ts";
 import type { ChatPicker } from "./ask-composer.ts";
@@ -12,7 +13,7 @@ import { followQuestion } from "./ask-local-view.ts";
 
 const availability = (
   sessionId: string | null,
-  history: Reading<Conversation | null>,
+  history: Reading<Conversation>,
   online: boolean | null
 ) => {
   if (online === null) {
@@ -38,18 +39,15 @@ export const agentView = (
   h: Html.H<typeof messages.Type>,
   profile: Profile,
   state: AgentState,
-  history: Reading<Conversation | null>,
+  history: Reading<HistoryResult>,
   picker: ReturnType<typeof ChatPicker>,
   online: boolean | null,
   expanded: boolean
 ) => {
-  const conversation =
-    history.state === "live" && history.data === null
-      ? null
-      : latestConversation(state.conversation, history.data);
-  const turns = conversation?.turns ?? [];
-  const { pending, rejectedText, sessionId } = state;
-  const status = availability(sessionId, history, online);
+  const active = readAgentConversation(profile, state, history);
+  const turns = active.data?.turns ?? [];
+  const { pending, rejectedDraft, rejectedText, sessionId } = state;
+  const status = availability(sessionId, active, online);
   const ready = status === "Available";
   return h.div.class("ask-page").children(
     PageHeader(h, {
@@ -84,10 +82,34 @@ export const agentView = (
     ),
     h.div.class("ask-footer").children(
       pending && h.p.attr("role", "status").children(sendStatus[pending.phase]),
-      rejectedText !== null &&
-        h.p
-          .attr("role", "status")
-          .children("This message was rejected. Edit or clear your draft."),
+      rejectedDraft !== null
+        ? h.div.children(
+            h.p
+              .attr("role", "status")
+              .children(
+                "Your earlier message was rejected. Restore it to replace your current draft, or dismiss it to keep your current draft."
+              ),
+            Button(h, {
+              label: "Restore rejected draft",
+              onClick: messages.RejectedDraftResolved({
+                profile,
+                restore: true,
+              }),
+              variant: "secondary",
+            }),
+            Button(h, {
+              label: "Dismiss rejected draft",
+              onClick: messages.RejectedDraftResolved({
+                profile,
+                restore: false,
+              }),
+              variant: "secondary",
+            })
+          )
+        : rejectedText !== null &&
+            h.p
+              .attr("role", "status")
+              .children("This message was rejected. Edit or clear your draft."),
       pending?.phase === "retry" &&
         Button(h, {
           disabled: !ready,
