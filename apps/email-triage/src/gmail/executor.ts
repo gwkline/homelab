@@ -234,6 +234,9 @@ const authCode = (value: unknown) =>
 
 const executionFailure = (error: unknown) => {
   const { code, kind, status } = isRecord(error) ? error : {};
+  const httpCode = typeof code === "number" && code >= 400 && code < 600;
+  const httpStatus = typeof status === "number" ? status : undefined;
+  const responseStatus = httpStatus ?? (httpCode ? code : undefined);
   return gmailFailure("executor execution failed", {
     auth:
       status === 401 ||
@@ -241,7 +244,9 @@ const executionFailure = (error: unknown) => {
       code === 401 ||
       code === 403 ||
       authCode(code) ||
-      authCode(kind),
+      authCode(kind) ||
+      authCode(status),
+    ...(responseStatus === undefined ? {} : { status: responseStatus }),
   });
 };
 
@@ -313,6 +318,32 @@ const logsFromResult = (
     }
     return logs;
   });
+
+const completedRow = (result: JsonObject | null) => {
+  const execution = result?.execution;
+  if (!isRecord(execution)) {
+    return Effect.fail(executionFailure(result?.error ?? result));
+  }
+  if (
+    result?.status !== "completed" ||
+    result.truncated === true ||
+    execution.ok !== true ||
+    execution.truncated === true
+  ) {
+    return Effect.fail(executionFailure(execution.error));
+  }
+  const { logs } = execution;
+  const row =
+    Array.isArray(logs) && logs.length === 1 && typeof logs[0] === "string"
+      ? parseObject(logs[0])
+      : null;
+  if (!row) {
+    return Effect.fail(failure("executor invalid output"));
+  }
+  return "error" in row
+    ? Effect.fail(executionFailure(row.error))
+    : Effect.succeed(row);
+};
 
 const executorSession = Effect.fnUntraced(function* executorSession(
   http: HttpClient.HttpClient,
@@ -448,7 +479,38 @@ const executorSession = Effect.fnUntraced(function* executorSession(
     );
 
   yield* handshake();
-  return { callRaw, runCode };
+  const runCompleted = (code: string) =>
+    Effect.gen(function* completed() {
+      const response = yield* callRaw("execute", { code });
+      if ("error" in response) {
+        return yield* executionFailure(response.error);
+      }
+      const { result: envelope } = response;
+      if (
+        !isRecord(envelope) ||
+        !Array.isArray(envelope.content) ||
+        envelope.content.length !== 1
+      ) {
+        return yield* failure("executor invalid content");
+      }
+      const [item] = envelope.content;
+      const result =
+        isRecord(item) && typeof item.text === "string"
+          ? parseObject(item.text)
+          : null;
+      if (envelope.isError === true) {
+        const execution = result?.execution;
+        return yield* executionFailure(
+          isRecord(execution) ? execution.error : (result?.error ?? result)
+        );
+      }
+      const row = yield* completedRow(result);
+      if (!("value" in row)) {
+        return yield* failure("executor missing output");
+      }
+      return row.value;
+    });
+  return { callRaw, runCode, runCompleted };
 });
 
 // The standalone export keeps its existing token discovery. The worker
@@ -770,21 +832,63 @@ const unsupported = Effect.fail(
   failure("executor Gmail operation unavailable")
 );
 
+export const executorMailbox = Effect.gen(function* executorMailbox() {
+  const http = yield* HttpClient.HttpClient;
+  const url = executorUrl(
+    yield* Config.String("EXECUTOR_URL").pipe(
+      Config.withDefault(DEFAULT_EXECUTOR_URL)
+    )
+  );
+  const token = yield* configured("EXECUTOR_TOKEN");
+  const email = yield* configured("TRIAGE_PERSONAL_ACCOUNT");
+  const account = yield* configured("TRIAGE_PERSONAL_ACCOUNT_ID");
+  const personalOnly = yield* configured("TRIAGE_PERSONAL_ONLY");
+  const verify = () =>
+    Effect.gen(function* verifyScope() {
+      if (
+        url === null ||
+        !nonempty(token) ||
+        !nonempty(email) ||
+        !nonempty(account) ||
+        personalOnly !== "true"
+      ) {
+        return null;
+      }
+      const context = yield* getScope(http, url.origin, "/api/context", token);
+      const organization = context?.organization;
+      if (
+        !nonempty(organization) ||
+        organization === "." ||
+        organization === ".."
+      ) {
+        return null;
+      }
+      const inventory = yield* getScope(
+        http,
+        url.origin,
+        `/api/organizations/${encodeURIComponent(organization)}/inventory`,
+        token
+      );
+      if (!hasMailLink(inventory, account, email)) {
+        return null;
+      }
+      return {
+        account,
+        binding: bindingFor(url.origin, organization, account, email),
+        connect: executorSession(http, url.href, token),
+        email,
+      };
+    });
+  return verify;
+});
+
 export const ExecutorGmail = Layer.effect(
   GmailTransport,
   Effect.gen(function* buildExecutorGmail() {
-    const http = yield* HttpClient.HttpClient;
-    const url = executorUrl(
-      yield* Config.String("EXECUTOR_URL").pipe(
-        Config.withDefault(DEFAULT_EXECUTOR_URL)
-      )
-    );
-    const token = yield* configured("EXECUTOR_TOKEN");
-    const email = yield* configured("TRIAGE_PERSONAL_ACCOUNT");
-    const account = yield* configured("TRIAGE_PERSONAL_ACCOUNT_ID");
-    const personalOnly = yield* configured("TRIAGE_PERSONAL_ONLY");
+    const verifyMailbox = yield* executorMailbox;
     const evaluation = yield* configured("TRIAGE_PERSONAL_EVALUATION");
-    const verified = yield* Ref.make(false);
+    const verified =
+      yield* Ref.make<Effect.Success<ReturnType<typeof verifyMailbox>>>(null);
     const session = yield* Ref.make<Effect.Success<
       ReturnType<typeof executorSession>
     > | null>(null);
@@ -792,53 +896,26 @@ export const ExecutorGmail = Layer.effect(
 
     const verify: GmailTransportService["verify"] = (mode) =>
       Effect.gen(function* verifyScope() {
-        yield* Ref.set(verified, false);
+        yield* Ref.set(verified, null);
         yield* Ref.set(session, null);
         yield* Ref.set(summaries, new Map());
         if (
           mode === "write" ||
-          (mode === "evaluation" && evaluation !== "yes") ||
-          url === null ||
-          !nonempty(token) ||
-          !nonempty(email) ||
-          !nonempty(account) ||
-          personalOnly !== "true"
+          (mode === "evaluation" && evaluation !== "yes")
         ) {
           return null;
         }
-        const context = yield* getScope(
-          http,
-          url.origin,
-          "/api/context",
-          token
-        );
-        const organization = context?.organization;
-        if (
-          !nonempty(organization) ||
-          organization === "." ||
-          organization === ".."
-        ) {
-          return null;
-        }
-        const inventory = yield* getScope(
-          http,
-          url.origin,
-          `/api/organizations/${encodeURIComponent(organization)}/inventory`,
-          token
-        );
-        if (!hasMailLink(inventory, account, email)) {
-          return null;
-        }
-        yield* Ref.set(verified, true);
-        return bindingFor(url.origin, organization, account, email);
+        const mailbox = yield* verifyMailbox();
+        yield* Ref.set(verified, mailbox);
+        return mailbox?.binding ?? null;
       });
 
     const listPage: GmailTransportService["listPage"] = (cursor, limit) =>
       Effect.gen(function* listExecutorPage() {
         yield* Ref.set(summaries, new Map());
+        const mailbox = yield* Ref.get(verified);
         if (
-          url === null ||
-          !(yield* Ref.get(verified)) ||
+          mailbox === null ||
           !Number.isInteger(limit) ||
           limit < 1 ||
           limit > DEFAULT_CAP
@@ -853,23 +930,21 @@ export const ExecutorGmail = Layer.effect(
         if (before !== null && !Number.isSafeInteger(before)) {
           return yield* failure("executor Gmail invalid cursor");
         }
-        const connected =
-          (yield* Ref.get(session)) ??
-          (yield* executorSession(http, url.href, token));
+        const connected = (yield* Ref.get(session)) ?? (yield* mailbox.connect);
         yield* Ref.set(session, connected);
         const query =
           before === null
             ? "is:unread in:inbox"
             : `is:unread in:inbox before:${before}`;
         const logs = yield* connected.runCode(
-          searchCode(account, query, limit)
+          searchCode(mailbox.account, query, limit)
         );
         const result = pageFromSearch(
           logs,
           limit,
           before,
           match?.groups?.status === "partial",
-          email
+          mailbox.email
         );
         if (result === "scope") {
           return yield* gmailFailure(

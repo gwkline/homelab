@@ -30,6 +30,16 @@ Executor verifies that every returned thread names the approved email. It scores
 
 An older message can match `before:` while its multi-message thread's latest summary is newer. The worker can score that summary if eligible and unseen, but only genuinely older results can anchor the next checkpoint. A full page of overlaps has no safe checkpoint: the worker reports `degraded` with backlog remaining and starts the next sweep from the top, retaining dedupe. A single-message summary outside the bound still fails closed.
 
+## Opt-in per-message Executor worker
+
+`GMAIL_TRANSPORT=executor-messages` uses the same verified, exclusively personal Executor OAuth binding but reads individual messages through the raw Gmail API. The default `executor` transport remains read-only. The message worker never expands threads or uses thread summaries as write evidence.
+
+- **Shadow:** set `TRIAGE_MODE=dry-run`, pass `--dry-run`, and leave `TRIAGE_PERSONAL_WRITES` unset. Use `MAX_PER_RUN=16` and `CAP=1` for a canary. Shadow reports what would qualify but never writes.
+- **Active:** only after separate operator approval, set `TRIAGE_MODE=write` and `TRIAGE_PERSONAL_WRITES=yes`, and remove `--dry-run`. Use `CAP=1` for the write canary (the message worker's default) and raise it to `50` only after review. Deferred messages stay in INBOX and are reconsidered on a later sweep.
+- **Recovery and rollback:** the private `executor-messages.json` journal uses the same lease and volume as `worker.json`, without changing the old document or its cursors. Preserve both files. A return to summary-only Executor shadow is read-only; it does not reconcile message writes or erase their history. To reconcile an interrupted write, an approved message write-mode run only reads back the pending messages and never reissues the mutation. A missing message or unexpected labels are audited privately and fail that run. Do not clear history to retry a message.
+
+The worker follows Gmail page tokens and starts another sweep from the newest mail when a sweep ends. An explicit expired token or a token cycle degrades the run and restarts the next sweep from the top without erasing the journal. Mailbox changes can shift Gmail's pages; a sweep is not a mailbox snapshot. Unchanged holds are not sent back to the classifier; changed metadata or labels are reconsidered. Held-message fingerprints and attempted IDs are private. Shared completion logs contain only aggregate counts. Gmail batch modify has no conditional label precondition; the worker checks labels immediately before and after writing, but cannot lock out concurrent mailbox changes.
+
 ## Tests
 
 `npm test -w apps/email-triage` runs the recorded guard parity fixtures, synthetic worker and transport tests, and the read-only export CLI tests. Do not run worker tests against real mail.
