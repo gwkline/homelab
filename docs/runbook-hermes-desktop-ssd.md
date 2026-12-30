@@ -137,17 +137,27 @@ The pod mounts two read-only, in-memory `.env` files; restart the Deployment aft
 
 ## 4. Admit, then activate only the reviewed subset
 
-Run from the repository root on the operator laptop. Confirm ESO CRDs, the shared `homelab-ingress` ProxyGroup and its private tailnet policy are already available. Use Mike Farah `yq` v4 for local selection; keep generated manifests out of Git. The full server dry-run requires the namespace to **already exist**: a dry-run Namespace is not persisted. In the approved window, adopt the namespace if present or apply just the Namespace first.
+Run from the repository root on the operator laptop. Confirm the ESO CRDs, Tailscale operator, and private tailnet policy are already available. Use Mike Farah `yq` v4 for local selection; keep generated manifests out of Git. The full server dry-run requires the namespace to **already exist**: a dry-run Namespace is not persisted. In the approved window, adopt the namespace if present or apply just the Namespace first.
+
+Use `deploy/hermes/trial/desktop` with the shared `homelab-ingress` ProxyGroup. If that ProxyGroup is not present, opt in to `deploy/hermes/trial/desktop-standalone-ingress` instead. This uses a dedicated operator proxy for the same private HTTPS endpoint. Choose one directory for the entire procedure so the NetworkPolicy admits the proxy for the chosen Ingress. Neither directory is enabled by the home cluster or the deployer.
 
 ```sh
+trial_dir=deploy/hermes/trial/desktop
+# If homelab-ingress is absent: trial_dir=deploy/hermes/trial/desktop-standalone-ingress
 KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f deploy/hermes/trial/desktop/namespace.yaml
-KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side --dry-run=server -k deploy/hermes/trial/desktop
+KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side --dry-run=server -k "$trial_dir"
 ```
 
 Stop if admission fails or a same-named resource exists and is not the reviewed trial resource. Dry-run does not bind storage, fetch credentials, schedule a pod or publish a route. Check existing PV/PVC ownership before applying storage. Never blanket-apply the full trial: that requests unapproved adapter and backup credentials and publishes Ingress before readiness has been checked.
 
 ```sh
-KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f deploy/hermes/trial/desktop/netpol.yaml
+(
+  set -e
+  set -o pipefail
+  KUBECONFIG=~/kubeconfig-homelab kubectl kustomize "$trial_dir" |
+    yq 'select(.kind == "NetworkPolicy" and (.metadata.name == "default-deny" or .metadata.name == "hermes-desktop-gateway"))' |
+    KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f -
+)
 KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f deploy/hermes/trial/desktop/storage.yaml
 KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop get pvc hermes-desktop-state
 ```
@@ -158,11 +168,11 @@ Stop unless the claim is Bound to `hermes-desktop-state` and the PV's path and n
 (
   set -e
   set -o pipefail
-  KUBECONFIG=~/kubeconfig-homelab kubectl kustomize deploy/hermes/trial/desktop |
+  KUBECONFIG=~/kubeconfig-homelab kubectl kustomize "$trial_dir" |
     yq 'select(.kind == "ClusterSecretStore" or (.kind == "ExternalSecret" and .metadata.name == "hermes-webapp"))' |
     KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f -
   KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop wait --for=condition=Ready externalsecret/hermes-webapp --timeout=120s
-  KUBECONFIG=~/kubeconfig-homelab kubectl kustomize deploy/hermes/trial/desktop |
+  KUBECONFIG=~/kubeconfig-homelab kubectl kustomize "$trial_dir" |
     yq 'select(.kind == "ConfigMap" or .kind == "Service" or .kind == "Deployment")' |
     KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f -
   KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop rollout status deployment/hermes-desktop --timeout=240s
@@ -175,7 +185,7 @@ Before publishing the route, verify exactly one ready pod on the target node, si
 (
   set -e
   set -o pipefail
-  KUBECONFIG=~/kubeconfig-homelab kubectl kustomize deploy/hermes/trial/desktop |
+  KUBECONFIG=~/kubeconfig-homelab kubectl kustomize "$trial_dir" |
     yq 'select(.kind == "Ingress")' |
     KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f -
 )
@@ -185,7 +195,7 @@ Confirm tailnet HTTPS and signed-out denial. Session-token auth has no interacti
 
 ## 5. Roll back
 
-Before import, delete the trial Ingress (keep the ProxyGroup annotation intact so cleanup runs), then delete the trial Deployment and wait for its pods to terminate. Leave the old gateway, PVC, and shared resources alone. Do not delete the trial namespace or storage in bulk.
+Before import, delete the trial Ingress (if using the shared ProxyGroup, keep its annotation intact so cleanup runs), then delete the trial Deployment and wait for its pods to terminate. Leave the old gateway, PVC, and shared resources alone. Do not delete the trial namespace or storage in bulk.
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop delete ingress hermes-desktop --ignore-not-found --wait=true --timeout=180s

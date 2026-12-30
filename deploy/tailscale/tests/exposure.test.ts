@@ -317,7 +317,7 @@ it("enforces the Tailnet exposure contract for valid and invalid fixtures", () =
 });
 
 it.live(
-  "offline renders of clusters/home and Console trials pass Tailnet exposure rules",
+  "offline renders of clusters/home and trials pass Tailnet exposure rules",
   () =>
     Effect.gen(function* verifyRenderedExposure() {
       const targets = [
@@ -325,6 +325,7 @@ it.live(
         "deploy/console/trial",
         "deploy/console/trial/egress-opt-in",
         "deploy/console/trial/photos",
+        "deploy/hermes/trial/desktop-standalone-ingress",
       ];
       for (const target of targets) {
         const docs = yield* renderKustomize(target);
