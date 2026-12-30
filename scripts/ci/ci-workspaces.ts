@@ -1042,6 +1042,9 @@ const runScoped = Effect.fnUntraced(function* runScoped(
   const projects: string[] = [];
   const native: string[] = [];
   for (const workspace of selected.success) {
+    if (workspace === "apps/photos" && options.env.CI_PHOTOS === "true") {
+      continue;
+    }
     if (workspace === "deploy/deployer") {
       // Its Node tests run in validate via scripts/verify.sh.
       continue;
