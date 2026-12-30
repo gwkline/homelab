@@ -14,6 +14,40 @@
   gap: var(--s4);
 }
 
+.photos-operations {
+  display: grid;
+  gap: var(--s2);
+}
+
+.photos-operations h2 {
+  font-size: var(--text-lg);
+}
+
+.photos-operations :is(h2, h3, h4, p) {
+  margin: 0;
+}
+
+.photos-operations :is(h3, h4, p) {
+  font-size: var(--text-sm);
+}
+
+.photos-operation-fields,
+.photos-recovery-copies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s6);
+}
+
+.photos-operation-fields h3,
+.photos-recovery-copies h4 {
+  margin-block-end: var(--s1);
+}
+
+.photos-recovery-copies > p {
+  flex-basis: 100%;
+  color: var(--fg-muted);
+}
+
 .photos-results > .button {
   justify-self: center;
 }

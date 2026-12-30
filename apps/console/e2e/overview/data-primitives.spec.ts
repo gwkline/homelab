@@ -1,7 +1,10 @@
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { testOperations } from "./photos-operations-cases.ts";
 import { primitiveInventory } from "./primitive-inventory.ts";
+
+testOperations();
 
 const dataStateApplicability = [
   {

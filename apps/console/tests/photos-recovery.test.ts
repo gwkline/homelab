@@ -32,6 +32,7 @@ it("keeps older passes separate from failures and measures age from the snapshot
       retest: true,
       tested: 100,
     },
+    observedAt: now,
     offsite: {
       backupFailed: false,
       drillFailed: false,
@@ -46,7 +47,10 @@ it("keeps older passes separate from failures and measures age from the snapshot
 });
 it("rejects inconsistent and future reports and expires old observations", () => {
   const raw = JSON.stringify(record);
-  assert.deepEqual(recoveryFrom(raw, now + 901), { state: "stale" });
+  assert.deepEqual(recoveryFrom(raw, now + 901), {
+    observedAt: now,
+    state: "stale",
+  });
   assert.deepEqual(recoveryFrom(raw, now - 1), { state: "unknown" });
   for (const recent of [
     [pass, failure],
