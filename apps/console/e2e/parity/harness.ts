@@ -36,7 +36,7 @@ export const startConsole = (
   ingressesDenied = false,
   knowledgeState: "available" | "denied" | "unconfigured" = "available",
   modelsOffline = false,
-  fleetSnapshotPath?: string
+  options: { fleetSnapshotPath?: string; hermesAgents?: boolean } = {}
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -67,12 +67,14 @@ export const startConsole = (
             : "false",
           CONSOLE_FIXTURE_PODS_DENIED: podsDenied ? "true" : "false",
           CONSOLE_FIXTURE_SERVICES_DENIED: servicesDenied ? "true" : "false",
+          CONSOLE_HERMES_AGENTS_ENABLED: String(options.hermesAgents === true),
+          CONSOLE_HERMES_AGENTS_OWNER: "fixture",
           CONSOLE_PORT: "0",
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
-          ...(fleetSnapshotPath === undefined
+          ...(options.fleetSnapshotPath === undefined
             ? {}
-            : { CONSOLE_FLEET_SNAPSHOT_PATH: fleetSnapshotPath }),
+            : { CONSOLE_FLEET_SNAPSHOT_PATH: options.fleetSnapshotPath }),
           ...(storageState === undefined
             ? {}
             : { CONSOLE_FIXTURE_STORAGE_STATE: storageState }),
@@ -172,6 +174,25 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
+  hermesAgentConsole: async ({ browserName: _browserName }, use) => {
+    const server = await startConsole(
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      "available",
+      false,
+      { hermesAgents: true }
+    );
+    await use(server);
+    await server.close();
+  },
   ingressesDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(
