@@ -1,6 +1,6 @@
 import { NodeRuntime } from "@effect/platform-node";
 import type { MachineFleetSnapshot } from "@homelab/domain/machine-fleet";
-import { Clock, Effect } from "effect";
+import { Clock, DateTime, Effect } from "effect";
 
 import { writePublishedFleetSnapshot } from "../../server/src/fleet-publication.ts";
 import {
@@ -48,12 +48,30 @@ const retainingQuorum = (
   return { ...snapshot, hosts };
 };
 
+// Only a partial publisher leaves an assessment older than its snapshot, so this
+// skips the serializer, which would evaluate it before the console does.
+const lapsing = (snapshot: MachineFleetSnapshot, assessedAt: number) =>
+  JSON.stringify({
+    ...snapshot,
+    hosts: snapshot.hosts.map((host) =>
+      host.id === "agent-3"
+        ? {
+            ...host,
+            offlineImpact: {
+              ...host.offlineImpact,
+              assessedAt: DateTime.formatIso(DateTime.makeUnsafe(assessedAt)),
+            },
+          }
+        : host
+    ),
+  });
+
 NodeRuntime.runMain(
   Effect.gen(function* () {
     const [filename, state] = process.argv.slice(2);
     if (
       filename === undefined ||
-      !["fresh", "expired", "retained"].includes(state ?? "")
+      !["fresh", "expired", "lapsed", "retained"].includes(state ?? "")
     ) {
       return yield* Effect.fail(
         "Expected an output filename and the fixture state."
@@ -70,10 +88,12 @@ NodeRuntime.runMain(
     );
     yield* writePublishedFleetSnapshot(
       filename,
-      serializeFleetSnapshot(
-        state === "retained" ? retainingQuorum(snapshot) : snapshot,
-        observedAt
-      )
+      state === "lapsed"
+        ? lapsing(retainingQuorum(snapshot), now - 901_000)
+        : serializeFleetSnapshot(
+            state === "retained" ? retainingQuorum(snapshot) : snapshot,
+            observedAt
+          )
     );
   })
 );

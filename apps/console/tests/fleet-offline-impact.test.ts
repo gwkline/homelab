@@ -1,5 +1,9 @@
 import { it } from "@effect/vitest";
-import { simulateOfflineImpact } from "@homelab/domain/machine-fleet";
+import {
+  evaluateFleetSnapshot,
+  simulateOfflineImpact,
+} from "@homelab/domain/machine-fleet";
+import { DateTime } from "effect";
 import { expect } from "vitest";
 
 import { projectFleetSnapshot } from "../server/src/fleet-publisher.ts";
@@ -99,3 +103,43 @@ it("warns of a workload interruption when another copy has not been scheduled", 
     expect.objectContaining({ kind: "workload", name: "mirror (demo)" })
   );
 });
+
+it.each([
+  ["safe", "unknown", "Quorum for current conditions"],
+  ["unknown", "unknown", "Quorum for current conditions"],
+  ["single-server-risk", "single-server-risk", "Published assessment: "],
+  ["quorum-loss", "quorum-loss", "Published assessment: "],
+] as const)(
+  "stops vouching for an expired %s quorum assessment in a fresh snapshot",
+  (published, status, summary) => {
+    const snapshot = projectFleetSnapshot(fixture, undefined, now);
+    const later = now + (snapshot.maxAgeSeconds + 1) * 1000;
+    const result = evaluateFleetSnapshot(
+      {
+        ...snapshot,
+        generatedAt: DateTime.formatIso(DateTime.makeUnsafe(later)),
+        hosts: snapshot.hosts.map((host) => ({
+          ...host,
+          offlineImpact: {
+            ...host.offlineImpact,
+            quorumImpact: {
+              status: published,
+              summary: "Two of three voters remain.",
+              votingServersRemaining: 2,
+              votingServersTotal: 3,
+            },
+          },
+        })),
+      },
+      later
+    );
+    expect(result.status).toBe("ok");
+    const quorum = result.snapshot?.hosts[0]?.offlineImpact.quorumImpact;
+    expect(quorum).toMatchObject({
+      status,
+      votingServersRemaining: "unknown",
+      votingServersTotal: 3,
+    });
+    expect(quorum?.summary).toContain(summary);
+  }
+);
