@@ -1,58 +1,26 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { expect } from "playwright/test";
 import type { Page } from "playwright/test";
 
-import { emptyOverviewEvidence } from "../../server/src/overview-evidence-rpc.ts";
 import { startConsole, test } from "../parity/harness.ts";
 
+const fixtureWriter = fileURLToPath(
+  new URL("../../tests/support/write-personal-fixture.ts", import.meta.url)
+);
 const publish = (
   files: { readonly fleet: string; readonly overview: string },
   tag: "legacy" | "personal"
-) => {
-  const at = new Date().toISOString();
-  const coverage =
-    tag === "personal"
-      ? {
-          coverage: {
-            observedAt: at,
-            scope: "personal",
-            workloads: [
-              {
-                desired: 1,
-                name: "hermes",
-                namespace: "agents",
-                observedAt: at,
-                ready: 1,
-                state: "ready",
-              },
-              {
-                desired: null,
-                name: "t3code",
-                namespace: "agents",
-                observedAt: null,
-                ready: null,
-                state: "unknown",
-              },
-            ],
-          },
-        }
-      : {};
-  writeFileSync(
-    files.overview,
-    JSON.stringify({ ...emptyOverviewEvidence(at), ...coverage })
-  );
-  writeFileSync(
+) =>
+  execFileSync(process.execPath, [
+    "--experimental-strip-types",
+    fixtureWriter,
     files.fleet,
-    JSON.stringify({
-      generatedAt: at,
-      hosts: [],
-      maxAgeSeconds: 900,
-      schemaVersion: "1",
-      ...coverage,
-    })
-  );
-};
+    files.overview,
+    tag,
+  ]);
 
 const fits = async (page: Page) =>
   expect(
