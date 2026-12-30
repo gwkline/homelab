@@ -3,6 +3,10 @@ import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
 import "./machine-fleet.css";
 
+// Re-exported for the list, whose imports other fleet columns also edit.
+export { FleetNotice } from "./fleet-snapshot-evidence.ts";
+export type { FleetEvidence } from "./fleet-snapshot-evidence.ts";
+
 type PublishedNumber = MachineFleetHost["compute"]["requestedCpuCores"];
 
 const roles = {

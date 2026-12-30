@@ -17,6 +17,7 @@ import {
 } from "effect";
 import { RpcServer } from "effect/rpc";
 
+import { isPersonalOverview } from "./personal-evidence.ts";
 import { personalEvidenceOnly } from "./personal-scope.ts";
 
 const GIB = 1024 ** 3;
@@ -164,7 +165,13 @@ export const OverviewEvidenceLive = Layer.effect(
         return yield* fs.readFileString(path.value).pipe(
           Effect.flatMap(decodeEvidence),
           Effect.filterOrFail(
-            (snapshot) => !personalOnly || snapshot.coverage !== undefined,
+            (snapshot) =>
+              snapshot.coverage
+                ? isPersonalOverview(
+                    snapshot,
+                    emptyOverviewEvidence(generatedAt)
+                  )
+                : !personalOnly,
             () => ({ _tag: "UnscopedEvidence" }) as const
           ),
           Effect.tap((snapshot) => Ref.set(lastGood, snapshot)),

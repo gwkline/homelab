@@ -14,7 +14,7 @@ import {
 } from "./overview-evidence-run-status.ts";
 import type { Run } from "./overview-evidence-run-status.ts";
 import { epoch, iso } from "./overview-evidence-time.ts";
-import { personalBackups } from "./personal-scope.ts";
+import { personalBackups, personalNotes } from "./personal-scope.ts";
 
 export type Reader = Pick<EvidenceInputs, "get">;
 
@@ -62,7 +62,7 @@ const readRun = (
             run: unconfirmed
               ? {
                   at: run.at,
-                  note: "The latest scheduled run has no recorded success.",
+                  note: personalNotes.unconfirmed,
                   state: "unavailable",
                 }
               : run,
@@ -70,8 +70,6 @@ const readRun = (
         },
       })
     );
-
-const outsideScope = "Not collected: outside the personal scope.";
 
 export const collectPersonalBackups = (input: Reader, now: number) =>
   Effect.forEach(
@@ -82,8 +80,8 @@ export const collectPersonalBackups = (input: Reader, now: number) =>
         if (scope === undefined) {
           const dataset: OverviewDataset = {
             ...base,
-            backup: { ...base.backup, note: outsideScope },
-            restore: { ...base.restore, note: outsideScope },
+            backup: { ...base.backup, note: personalNotes.outsideScope },
+            restore: { ...base.restore, note: personalNotes.outsideScope },
           };
           return { dataset, failures: [] };
         }
@@ -96,16 +94,13 @@ export const collectPersonalBackups = (input: Reader, now: number) =>
         const restore = scope.restore
           ? yield* read(scope.restore.name, scope.restore.hours)
           : null;
-        const restored =
-          restore?.run ?? disabled("No automated restore drill.");
+        const restored = restore?.run ?? disabled(personalNotes.noDrill);
         const verified = verify === null || verify.run.state === "ok";
         const dataset: OverviewDataset = {
           ...base,
           backup: {
             lastCompletedAt: backup.run.at,
-            note: verified
-              ? backup.run.note
-              : "Repository verification is not confirmed.",
+            note: verified ? backup.run.note : personalNotes.unverified,
             state: backup.run.state,
           },
           cadenceHours: scope.backup.hours,

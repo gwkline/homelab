@@ -36,11 +36,18 @@ export const personalWorkloads = [
   { name: "t3code", namespace: "agents", resource: "statefulsets" },
 ] as const;
 
-// Set on the Console server: its evidence ConfigMaps can still hold a payload
-// collected from the whole cluster. An unreadable value keeps the restriction.
+export const personalNotes = {
+  noDrill: "No automated restore drill.",
+  outsideScope: "Not collected: outside the personal scope.",
+  unconfirmed: "The latest scheduled run has no recorded success.",
+  unverified: "Repository verification is not confirmed.",
+} as const;
+
+// Evidence ConfigMaps can still hold a payload collected from the whole cluster,
+// so only an explicit false reads one.
 export const personalEvidenceOnly = Config.Boolean(
   "CONSOLE_PERSONAL_EVIDENCE_ONLY"
 ).pipe(
-  Config.withDefault(false),
+  Config.withDefault(true),
   Effect.orElseSucceed(() => true)
 );

@@ -27,9 +27,10 @@ const encodeEvidence = Schema.encodeEffect(
 const withConfig = (path?: string) =>
   Layer.succeed(
     ConfigProvider.ConfigProvider,
-    ConfigProvider.fromEnvRecord(
-      path === undefined ? {} : { CONSOLE_OVERVIEW_EVIDENCE_PATH: path }
-    )
+    ConfigProvider.fromEnvRecord({
+      CONSOLE_PERSONAL_EVIDENCE_ONLY: "false",
+      ...(path !== undefined && { CONSOLE_OVERVIEW_EVIDENCE_PATH: path }),
+    })
   );
 const waiting = { asOf: null, data: null, state: "connecting" } as const;
 const readings = {

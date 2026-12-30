@@ -44,7 +44,7 @@ The Overview and Fleet publisher modes collect nothing unless `CONSOLE_PUBLISH_S
 
 The publishers only `get` named objects and patch their own ConfigMap. They read no Jobs, so backup state comes from each CronJob's status: a scheduled run with no recorded success shows as unavailable. The Fleet snapshot lists no hosts, so Console assesses no machine and never reports maintenance as safe. Work, Photos, connectivity, deployment and capacity evidence stay unknown.
 
-The two ConfigMaps are the ones the cluster-wide collectors wrote, so they can still hold such a payload. The Console Deployment sets `CONSOLE_PERSONAL_EVIDENCE_ONLY`, and it then rejects any snapshot without `coverage.scope: "personal"`, however fresh: Overview evidence reads as unavailable and the Fleet snapshot as malformed.
+The two ConfigMaps are the ones the cluster-wide collectors wrote, so they can still hold such a payload. Console therefore rejects any snapshot without `coverage.scope: "personal"`, however fresh: Overview evidence reads as unavailable and the Fleet snapshot as malformed. The tag alone is not trusted. A tagged snapshot is rejected too if it names a workload outside the allowlist, or carries anything a personal publisher does not write. Only `CONSOLE_PERSONAL_EVIDENCE_ONLY=false` accepts untagged snapshots; the Deployment pins it to `true`.
 
 The scope limits what these two CronJobs collect and which published snapshots Console accepts. It does not limit the Console server's own live views, which Overview and Machines also read through the server's cluster-wide account.
 

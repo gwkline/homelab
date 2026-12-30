@@ -37,6 +37,8 @@ export const devFixtureConfig = Config.all({
 
 const fleetSnapshotPath = "CONSOLE_FLEET_SNAPSHOT_PATH";
 const fleetSnapshotDefaults = ConfigProvider.fromUnknown({
+  // The checked-in fixtures are synthetic and predate the personal scope.
+  CONSOLE_PERSONAL_EVIDENCE_ONLY: "false",
   [fleetSnapshotPath]: fileURLToPath(
     new URL("../../fixtures/fleet-snapshot.json", import.meta.url)
   ),

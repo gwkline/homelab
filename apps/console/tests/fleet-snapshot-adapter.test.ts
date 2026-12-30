@@ -19,11 +19,12 @@ const readSnapshot = (snapshotPath?: string) =>
     Effect.provide(
       Layer.mergeAll(
         ConfigProvider.layer(
-          ConfigProvider.fromUnknown(
-            snapshotPath === undefined
-              ? {}
-              : { CONSOLE_FLEET_SNAPSHOT_PATH: snapshotPath }
-          )
+          ConfigProvider.fromUnknown({
+            CONSOLE_PERSONAL_EVIDENCE_ONLY: "false",
+            ...(snapshotPath !== undefined && {
+              CONSOLE_FLEET_SNAPSHOT_PATH: snapshotPath,
+            }),
+          })
         ),
         Layer.succeed(Clock.Clock, pinnedClock(now))
       )

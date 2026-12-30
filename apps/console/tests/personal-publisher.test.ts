@@ -9,7 +9,14 @@ import type {
   InputFailure,
   publishConfigMap,
 } from "../server/src/overview-evidence-inputs.ts";
-import { refreshProvenance } from "../server/src/overview-evidence-rpc.ts";
+import {
+  emptyOverviewEvidence,
+  refreshProvenance,
+} from "../server/src/overview-evidence-rpc.ts";
+import {
+  isPersonalCoverage,
+  isPersonalOverview,
+} from "../server/src/personal-evidence.ts";
 import {
   collectPersonalFleet,
   collectPersonalOverview,
@@ -195,4 +202,17 @@ it.effect("gives Machines no host inventory to assess", () =>
       ).status
     ).toBe("malformed");
   })
+);
+
+it.effect.each([undefined, "denied", "unavailable"] as const)(
+  "the readers accept what the publishers write when reads are %s",
+  (failure) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(now);
+      const overview = yield* collectPersonalOverview(spy(failure).input);
+      const fleet = yield* collectPersonalFleet(spy(failure).input);
+      const blank = emptyOverviewEvidence("2026-12-30T12:00:00.000Z");
+      expect(isPersonalOverview(overview, blank)).toBe(true);
+      expect(fleet.coverage && isPersonalCoverage(fleet.coverage)).toBe(true);
+    })
 );

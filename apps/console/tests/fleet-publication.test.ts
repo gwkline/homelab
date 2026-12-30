@@ -23,7 +23,12 @@ const inventoryJson = JSON.stringify(syntheticInventory);
 const provide = (at: number, config: Record<string, string>) =>
   Effect.provide(
     Layer.mergeAll(
-      ConfigProvider.layer(ConfigProvider.fromUnknown(config)),
+      ConfigProvider.layer(
+        ConfigProvider.fromUnknown({
+          CONSOLE_PERSONAL_EVIDENCE_ONLY: "false",
+          ...config,
+        })
+      ),
       Layer.succeed(Clock.Clock, pinnedClock(new Date(at).toISOString())),
       NodeFileSystem.layer
     )
