@@ -207,10 +207,10 @@ it.each(["state", "status"])(
   "only accepts completed jobs that have no active flags (%s)",
   (field) => {
     const jobs = path.join(homelab, "jobs.json");
-    write(jobs, { jobs: [{ [field]: "completed", enabled: false }] });
+    write(jobs, { jobs: [{ enabled: false, [field]: "completed" }] });
     expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
 
-    write(jobs, { jobs: [{ [field]: "completed", enabled: true }] });
+    write(jobs, { jobs: [{ enabled: true, [field]: "completed" }] });
     rejectRehearsal(
       "homelab/jobs.json: cron jobs must be explicitly paused or disabled"
     );
