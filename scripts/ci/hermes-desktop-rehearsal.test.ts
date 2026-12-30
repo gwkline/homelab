@@ -165,6 +165,14 @@ it.each(["", "/"])(
   }
 );
 
+it("allows KittenTTS as the local speech provider", () => {
+  write(path.join(homelab, "config.yaml"), {
+    ...config,
+    tts: { provider: "kittentts" },
+  });
+  expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+});
+
 it.each([
   [
     { model: { provider: "openrouter" } },
@@ -206,6 +214,15 @@ it.each([
   ],
   [
     { ...config, auxiliary: { vision_provider: "openrouter" } },
+    "provider must be openai-codex",
+  ],
+  [{ ...config, tts: { provider: "openai" } }, "provider must be openai-codex"],
+  [
+    { ...config, tts: { provider: "elevenlabs" } },
+    "provider must be openai-codex",
+  ],
+  [
+    { ...config, auxiliary: { tts: { provider: "kittentts" } } },
     "provider must be openai-codex",
   ],
   [

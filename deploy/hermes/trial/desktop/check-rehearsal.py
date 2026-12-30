@@ -98,7 +98,8 @@ def check_config_values(value, model_routing=False, path=()):
             child_path = (*path, key)
             if "fallback" in normalized and child not in EMPTY_SETTINGS:
                 raise ValueError("fallback providers and models are not allowed")
-            check_subscription_field(normalized, child)
+            if (child_path, child) != (("tts", "provider"), "kittentts"):
+                check_subscription_field(normalized, child)
             if child_path == ("model", "base_url"):
                 if child not in (CODEX_ENDPOINT, f"{CODEX_ENDPOINT}/"):
                     raise ValueError("model endpoint overrides are not allowed")
