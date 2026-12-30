@@ -110,6 +110,17 @@ jobs:
           VERIFY_PERSONAL_SKILLS: ${{ steps.scope.outputs.verify_personal_skills }}
           VERIFY_TS_SLOP: "false"
         run: |
+          run_lint() {
+            ./node_modules/.bin/oxlint . || return "$?"
+            node scripts/ci/ts-slop.ts &
+            slop_pid=$!
+            ./node_modules/.bin/knip --workspace apps/console --workspace packages/api --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics --workspace packages/fixtures &
+            knip_pid=$!
+            lint_status=0
+            wait "$slop_pid" || lint_status=$?
+            wait "$knip_pid" || lint_status=$?
+            return "$lint_status"
+          }
           run_typecheck() {
             if [[ "$CI_WORKSPACES" != '[]' ]]; then
               # Restored outputs may be newer than this checkout; still compare input contents.
@@ -125,7 +136,7 @@ jobs:
             fi
           }
           pids=()
-          npm run lint & pids+=("$!")
+          run_lint & pids+=("$!")
           npx oxfmt --check . & pids+=("$!")
           run_typecheck & pids+=("$!")
           run_validation & pids+=("$!")

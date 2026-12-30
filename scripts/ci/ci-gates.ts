@@ -483,7 +483,7 @@ const renovateStepProblems = (steps: readonly Step[]) => {
 
 const checkStepName = "Lint, format, typecheck, and verify";
 const checkRunProblem =
-  "check must run lint, format, typecheck, and validation in parallel and fail on any error";
+  "check must run lint, format, typecheck, and validation in parallel, run TS-slop and Knip in parallel after Oxlint, and fail on any error";
 const checkScopeOrderProblem =
   "check must install pinned tools after bun install and before verify.sh";
 const checkCacheProblem =
@@ -498,7 +498,20 @@ const checkEnv = {
   VERIFY_PERSONAL_SKILLS: `\${{ steps.scope.outputs.verify_personal_skills }}`,
   VERIFY_TS_SLOP: "false",
 };
+const knipCommand =
+  "./node_modules/.bin/knip --workspace apps/console --workspace packages/api --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics --workspace packages/fixtures";
 const checkRun = [
+  "run_lint() {",
+  '  ./node_modules/.bin/oxlint . || return "$?"',
+  "  node scripts/ci/ts-slop.ts &",
+  "  slop_pid=$!",
+  `  ${knipCommand} &`,
+  "  knip_pid=$!",
+  "  lint_status=0",
+  '  wait "$slop_pid" || lint_status=$?',
+  '  wait "$knip_pid" || lint_status=$?',
+  '  return "$lint_status"',
+  "}",
   "run_typecheck() {",
   `  if [[ "$CI_WORKSPACES" != '[]' ]]; then`,
   "    # Restored outputs may be newer than this checkout; still compare input contents.",
@@ -514,7 +527,7 @@ const checkRun = [
   "  fi",
   "}",
   "pids=()",
-  'npm run lint & pids+=("$!")',
+  'run_lint & pids+=("$!")',
   'npx oxfmt --check . & pids+=("$!")',
   'run_typecheck & pids+=("$!")',
   'run_validation & pids+=("$!")',
@@ -2127,6 +2140,12 @@ const checkStepFixtures = (workflow: Workflow): [Workflow, string][] => {
   const fixtures = (
     [
       ['exit "$status"', "exit 0"],
+      ['./node_modules/.bin/oxlint . || return "$?"', "true"],
+      ["node scripts/ci/ts-slop.ts &", "true &"],
+      [`${knipCommand} &`, "true &"],
+      ['wait "$slop_pid" || lint_status=$?', "true"],
+      ['wait "$knip_pid" || lint_status=$?', "true"],
+      ['run_lint & pids+=("$!")', "run_lint"],
       ['run_validation & pids+=("$!")', "run_validation"],
       ['run_typecheck & pids+=("$!")', "run_typecheck"],
       ["./scripts/verify.sh", "true"],
