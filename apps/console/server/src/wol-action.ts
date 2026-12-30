@@ -8,6 +8,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { appendActionAudit } from "./action-audit.ts";
 import { actionFailure } from "./action-kube-transport.ts";
 import type { Transport } from "./action-kube-transport.ts";
+import { isWakeOwner, wakeOwner } from "./wol-owner.ts";
 import type { WakeObservation } from "./wol-phase.ts";
 import { evaluateWakePhase, iso, notes, timestamp } from "./wol-phase.ts";
 
@@ -46,7 +47,7 @@ const createWakeActions = (
     if (settings === null) {
       return yield* actionFailure("unavailable");
     }
-    if (actor !== settings.owner || !actors.has(actor)) {
+    if (!actors.has(actor) || !(yield* isWakeOwner(settings.owner))) {
       return yield* actionFailure("forbidden");
     }
     if (!settings.aliases.has(alias)) {
@@ -188,6 +189,11 @@ const Evidence = Schema.fromJsonString(
   })
 );
 
+const unacknowledged = (status: number) =>
+  actionFailure(
+    status >= 200 && status < 300 ? "unknown-outcome" : "unavailable"
+  );
+
 export const wolActions = Effect.fnUntraced(function* (
   actors: ReadonlySet<string>,
   send: Transport
@@ -209,7 +215,7 @@ export const wolActions = Effect.fnUntraced(function* (
       evidenceDir: Config.String("CONSOLE_WOL_EVIDENCE_DIR").pipe(
         Config.withDefault("")
       ),
-      owner: Config.String("CONSOLE_WOL_OWNER"),
+      owner: wakeOwner,
       tokenFile: Config.String("CONSOLE_WOL_SENDER_TOKEN_FILE"),
       url: Config.String("CONSOLE_WOL_SENDER_URL"),
     })
@@ -270,14 +276,15 @@ export const wolActions = Effect.fnUntraced(function* (
         HttpClientRequest.bodyJsonUnsafe({ alias }),
         HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
         client.execute,
+        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         Effect.provideService(FetchHttpClient.RequestInit, {
           redirect: "error",
         }),
         Effect.timeout("4 seconds"),
         Effect.mapError(() => actionFailure("unknown-outcome"))
       );
-      if (response.status < 200 || response.status >= 300) {
-        return yield* actionFailure("unavailable");
+      if (response.status !== 204) {
+        return yield* unacknowledged(response.status);
       }
     }),
   });

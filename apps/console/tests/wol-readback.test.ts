@@ -10,13 +10,15 @@ import {
   FileSystem,
   Layer,
   Schema,
+  Tracer,
 } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
-import { assert } from "vitest";
+import { assert, expect } from "vitest";
 
 import { listActionAudit } from "../server/src/action-audit.ts";
 import { wolActions } from "../server/src/wol-action.ts";
+import { UniqueActionActor } from "../server/src/wol-owner.ts";
 import { auditTransport } from "./support/wol-audit.ts";
 
 const target = { alias: "desktop" };
@@ -30,7 +32,7 @@ const env = ConfigProvider.layer(
     CONSOLE_WOL_EVIDENCE_DIR: "/fixture/evidence",
     CONSOLE_WOL_OWNER: "owner",
     CONSOLE_WOL_SENDER_TOKEN_FILE: "/fixture/token",
-    CONSOLE_WOL_SENDER_URL: "https://sender.example.test/wake",
+    CONSOLE_WOL_SENDER_URL: "https://sender.example.test:8443/wake",
   })
 );
 
@@ -62,6 +64,8 @@ it.effect(
       assert.equal(status.phase, "sent");
       yield* TestClock.adjust("2 seconds");
       const now = iso(yield* Clock.currentTimeMillis);
+      yield* TestClock.adjust("5 seconds");
+      const later = iso(yield* Clock.currentTimeMillis);
       const stale = {
         ...target,
         checkedAt: now,
@@ -76,6 +80,21 @@ it.effect(
         nodeReadyAt: null,
         phase: "sent",
       });
+      for (const contradictory of [
+        { hostHeartbeatAt: later, nodeLeaseRenewedAt: now },
+        { hostHeartbeatAt: now, nodeLeaseRenewedAt: later },
+      ]) {
+        evidence = encodeJson({
+          ...stale,
+          ...contradictory,
+          servicesRecovered: true,
+        });
+        expect.soft(yield* actions.GetWakeStatus(target)).toMatchObject({
+          freshHeartbeatAt: null,
+          nodeReadyAt: null,
+          phase: "sent",
+        });
+      }
       const heartbeat = { ...stale, hostHeartbeatAt: now };
       evidence = encodeJson(heartbeat);
       assert.deepInclude(yield* actions.GetWakeStatus(target), {
@@ -86,13 +105,13 @@ it.effect(
       const ready = { ...heartbeat, nodeLeaseRenewedAt: now };
       evidence = encodeJson(ready);
       assert.deepInclude(yield* actions.GetWakeStatus(target), {
-        nodeReadyAt: now,
+        nodeReadyAt: later,
         phase: "node-ready",
       });
       evidence = encodeJson({ ...ready, servicesRecovered: true });
       assert.deepInclude(yield* actions.GetWakeStatus(target), {
         phase: "services-recovered",
-        servicesRecoveredAt: now,
+        servicesRecoveredAt: later,
       });
 
       yield* TestClock.adjust("60 seconds");
@@ -104,7 +123,70 @@ it.effect(
         timedOut?.note,
         "does not prove the machine is powered off"
       );
-    }).pipe(Effect.provideService(ActionActor, "owner"))
+    }).pipe(
+      Effect.provideService(ActionActor, "owner"),
+      Effect.provideService(UniqueActionActor, true)
+    )
+);
+
+it.effect(
+  "requires a 204 acknowledgement and does not trace the private sender",
+  () =>
+    Effect.gen(function* () {
+      const spans: Tracer.NativeSpan[] = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const client = HttpClient.make((req) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(req, new Response(null, { status: 202 }))
+        )
+      );
+      const fs = FileSystem.layerNoop({
+        readFileString: () => Effect.succeed("fixture-token"),
+      });
+      const send = auditTransport([]);
+      const actions = yield* wolActions(new Set(["owner"]), send).pipe(
+        Effect.provide(
+          Layer.mergeAll(env, fs, Layer.succeed(HttpClient.HttpClient, client))
+        )
+      );
+      const outcome = yield* actions
+        .WakeMachine(request)
+        .pipe(
+          Effect.result,
+          Effect.withSpan("wake-regression"),
+          Effect.provideService(Tracer.Tracer, tracer)
+        );
+      expect
+        .soft(
+          spans.map(({ name, kind, attributes }) => ({
+            name,
+            kind,
+            url: attributes.get("url.full"),
+            host: attributes.get("server.address"),
+            port: attributes.get("server.port"),
+          }))
+        )
+        .toEqual([{ name: "wake-regression", kind: "internal" }]);
+      expect.soft(outcome._tag).toBe("Failure");
+      expect.soft(yield* actions.GetWakeStatus(target)).toMatchObject({
+        phase: "requested",
+        sentAt: null,
+      });
+      expect
+        .soft(
+          (yield* listActionAudit(send)).map(({ phase }) => phase).toSorted()
+        )
+        .toEqual(["requested", "unknown"]);
+    }).pipe(
+      Effect.provideService(ActionActor, "owner"),
+      Effect.provideService(UniqueActionActor, true)
+    )
 );
 
 it.effect(
@@ -178,5 +260,8 @@ it.effect(
         ["requested", "succeeded"]
       );
       assert.equal(calls, 3);
-    }).pipe(Effect.provideService(ActionActor, "owner"))
+    }).pipe(
+      Effect.provideService(ActionActor, "owner"),
+      Effect.provideService(UniqueActionActor, true)
+    )
 );

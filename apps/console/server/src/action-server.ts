@@ -18,18 +18,19 @@ import { Clock, Config, Effect, FileSystem, Layer } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
-import { appendActionAudit, listActionAudit } from "./action-audit.ts";
+import { appendActionAudit, listCallerActionAudit } from "./action-audit.ts";
 import { actionFailure, kubeTransport } from "./action-kube-transport.ts";
 import { mutate } from "./action-kube.ts";
 import { withActionLease } from "./action-lease.ts";
 import { withoutFrameHeaders } from "./action-serialization.ts";
-import { callerAuth, tailnetCallerFrom } from "./auth/caller.ts";
+import { callerAuth, tailnetIdentityFrom } from "./auth/caller.ts";
 import { getDeployerStatus } from "./deployer-action-kube.ts";
 import { hermesActions } from "./hermes-actions.ts";
 import { hermesRuns } from "./hermes-runs.ts";
 import { storeEmailFeedback } from "./model-feedback-store.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 import { wolActions } from "./wol-action.ts";
+import { UniqueActionActor } from "./wol-owner.ts";
 
 export const actionCallerLayer = Layer.effect(
   ActionCaller,
@@ -37,11 +38,14 @@ export const actionCallerLayer = Layer.effect(
     const auth = yield* callerAuth;
     const fs = yield* FileSystem.FileSystem;
     return (effect, options) =>
-      tailnetCallerFrom(auth, options.headers, { checkOrigin: true }).pipe(
+      tailnetIdentityFrom(auth, options.headers, { checkOrigin: true }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.mapError(() => actionFailure("forbidden")),
         Effect.flatMap((caller) =>
-          Effect.provideService(effect, ActionActor, caller.name)
+          effect.pipe(
+            Effect.provideService(ActionActor, caller.name),
+            Effect.provideService(UniqueActionActor, caller.uniqueName)
+          )
         )
       );
   })
@@ -136,7 +140,7 @@ const handlers = ActionRpcs.toLayer(
         ),
       GetDeployerStatus: ({ app }) => getDeployerStatus(send, app),
       GetPvcStatus: (target) => getPvcStatus(send, target),
-      ListActionAudit: () => listActionAudit(send),
+      ListActionAudit: () => listCallerActionAudit(send),
     };
   })
 ).pipe(

@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { ActionActor, ActionRpcs } from "@homelab/api/actions";
+import { ActionActor } from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
 import {
   ConfigProvider,
@@ -8,30 +8,19 @@ import {
   Fiber,
   FileSystem,
   Layer,
-  Schema,
 } from "effect";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpRouter,
-} from "effect/http";
-import { RpcSerialization, RpcServer } from "effect/rpc";
-import { assert } from "vitest";
+import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
+import { assert, expect } from "vitest";
 
-import { listActionAudit } from "../server/src/action-audit.ts";
-import {
-  actionCallerLayer,
-  actionSerialization,
-} from "../server/src/action-server.ts";
 import { wolActions } from "../server/src/wol-action.ts";
+import { UniqueActionActor } from "../server/src/wol-owner.ts";
 import { auditTransport } from "./support/wol-audit.ts";
+import { makeWakeRpc } from "./support/wol-rpc.ts";
 
 const alias = "desktop";
 const endpoint = "https://sender.example.test/wake";
 const token = "fixture-wake-token";
 const valid = { alias, confirmation: alias };
-const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const env = {
   CONSOLE_AUTH_DIR: "/fixture",
   CONSOLE_TRUST_TAILNET_LOGIN: "true",
@@ -57,84 +46,33 @@ const observeFetch = (fetch: typeof globalThis.fetch) =>
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))
   );
 
-const wakeRpcs = ActionRpcs.omit(
-  "CanExecuteActions",
-  "ExecuteAction",
-  "GetBackupStatus",
-  "GetDeployerStatus",
-  "GetPvcStatus",
-  "ListHermesRuns",
-  "StartHermesTask"
-);
-
 it.effect(
   "the Wake RPC requires authenticated same-origin owner confirmation",
   () =>
     Effect.gen(function* () {
       const audit: AuditEntry[] = [];
+      const uniqueUsers =
+        "owner=owner@example.test\noperator=operator@example.test";
+      let users = uniqueUsers;
+      const callerFs = FileSystem.layerNoop({
+        readFileString: (path) =>
+          Effect.sync(() =>
+            path === env.CONSOLE_WOL_SENDER_TOKEN_FILE ? token : users
+          ),
+      });
       const requests: Request[] = [];
       const fetch: typeof globalThis.fetch = (input, init) => {
         requests.push(new Request(input, init));
         return Promise.resolve(new Response(null, { status: 204 }));
       };
-      const send = auditTransport(audit);
-      const handlers = wakeRpcs.toLayer(
-        wolActions(new Set(["owner", "operator"]), send).pipe(
-          Effect.map((wake) => ({
-            ...wake,
-            ListActionAudit: () => listActionAudit(send),
-          }))
-        )
-      );
-      const app = HttpRouter.toWebHandler(
-        RpcServer.layerHttp({
-          group: wakeRpcs,
-          path: "/rpc/actions",
-          protocol: "http",
-        }).pipe(
-          Layer.provide(handlers),
-          Layer.provide(actionCallerLayer),
-          Layer.provide(
-            Layer.mergeAll(
-              config(env),
-              fs,
-              observeFetch(fetch),
-              Layer.succeed(
-                RpcSerialization.RpcSerialization,
-                actionSerialization
-              )
-            )
-          )
-        ),
-        { disableLogger: true }
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(() => app.dispose()));
       const owner = {
         "sec-fetch-site": "same-origin",
         "tailscale-user-login": "owner@example.test",
       };
-      const call = (
-        payload: unknown,
-        headers: Record<string, string> = owner,
-        tag = "WakeMachine"
-      ) =>
-        Effect.promise(() =>
-          app.handler(
-            new Request("https://console.example.test/rpc/actions", {
-              body: encodeJson([
-                { _tag: "Request", headers: [], id: "1", payload, tag },
-              ]),
-              headers: {
-                "content-type": "application/json",
-                host: "console.example.test",
-                ...headers,
-              },
-              method: "POST",
-            })
-          )
-        ).pipe(
-          Effect.flatMap((response) => Effect.promise(() => response.text()))
-        );
+      const call = yield* makeWakeRpc(
+        auditTransport(audit),
+        Layer.mergeAll(config(env), callerFs, observeFetch(fetch))
+      );
       assert.include(yield* call(valid, {}), "forbidden");
       assert.include(
         yield* call(valid, {
@@ -202,6 +140,42 @@ it.effect(
       assert.include(readback, '"phase":"requested"');
       assert.include(readback, '"phase":"succeeded"');
       assert.include(readback, '"name":"desktop"');
+      audit.push({
+        action: "Scale",
+        actor: "operator",
+        at: "2026-01-01T00:00:00.000Z",
+        id: "fixture-scale",
+        phase: "succeeded",
+        target: { name: "fixture-deployment", namespace: "fixture" },
+      });
+      const shared = yield* call(
+        null,
+        {
+          ...owner,
+          "tailscale-user-login": "operator@example.test",
+        },
+        "ListActionAudit"
+      );
+      assert.include(shared, '"action":"Scale"');
+      expect.soft(shared).not.toContain('"action":"WakeMachine"');
+      expect.soft(shared).not.toContain('"name":"desktop"');
+      expect.soft(shared).not.toContain('"actor":"owner"');
+
+      users = `${uniqueUsers}\nowner=another-owner@example.test`;
+      for (const login of [
+        "owner@example.test",
+        "another-owner@example.test",
+      ]) {
+        const ambiguous = { ...owner, "tailscale-user-login": login };
+        expect.soft(yield* call(valid, ambiguous)).toContain("forbidden");
+        expect
+          .soft(yield* call({ alias }, ambiguous, "GetWakeStatus"))
+          .toContain("forbidden");
+        const visible = yield* call(null, ambiguous, "ListActionAudit");
+        assert.include(visible, '"action":"Scale"');
+        expect.soft(visible).not.toContain('"action":"WakeMachine"');
+      }
+      assert.lengthOf(requests, 1);
     })
 );
 
@@ -258,7 +232,10 @@ it.effect(
         audit.map(({ phase }) => phase),
         ["requested", "unknown"]
       );
-    }).pipe(Effect.provideService(ActionActor, "owner"))
+    }).pipe(
+      Effect.provideService(ActionActor, "owner"),
+      Effect.provideService(UniqueActionActor, true)
+    )
 );
 
 it.effect(
@@ -284,5 +261,8 @@ it.effect(
         code: "forbidden",
       });
       assert.isEmpty(audit);
-    }).pipe(Effect.provideService(ActionActor, "owner"))
+    }).pipe(
+      Effect.provideService(ActionActor, "owner"),
+      Effect.provideService(UniqueActionActor, true)
+    )
 );

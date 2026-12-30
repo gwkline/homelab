@@ -2,6 +2,7 @@ import type { WakeStatus } from "@homelab/api/actions";
 import { DateTime, Option } from "effect";
 
 export interface WakeObservation {
+  readonly checkedAt?: string;
   readonly hostHeartbeatAt?: string | null;
   readonly nodeLeaseRenewedAt?: string | null;
   readonly nodeReady?: boolean;
@@ -29,6 +30,21 @@ export const timestamp = (value: string | null | undefined) =>
     Option.getOrElse(() => Number.NaN)
   );
 
+const isConsistentSnapshot = (
+  observation: WakeObservation,
+  requestedAt: number,
+  now: number
+) => {
+  const checkedAt = timestamp(observation.checkedAt);
+  return (
+    checkedAt > requestedAt &&
+    checkedAt <= now &&
+    ![observation.hostHeartbeatAt, observation.nodeLeaseRenewedAt].some(
+      (value) => timestamp(value) > checkedAt
+    )
+  );
+};
+
 export const evaluateWakePhase = (
   record: WakeStatus,
   observation: WakeObservation,
@@ -50,9 +66,12 @@ export const evaluateWakePhase = (
   if (record.sentAt === null) {
     return record;
   }
+  if (!isConsistentSnapshot(observation, requestedAt, nowMs)) {
+    return record;
+  }
   const fresh = (value: string | null | undefined) => {
     const time = timestamp(value);
-    return time > requestedAt && time <= nowMs ? iso(time) : null;
+    return time > requestedAt ? iso(time) : null;
   };
   const freshHeartbeatAt =
     record.freshHeartbeatAt ?? fresh(observation.hostHeartbeatAt);

@@ -96,7 +96,8 @@ it("uses only post-request evidence and times out without guessing power state",
   const advance = (
     record: Parameters<typeof evaluateWakePhase>[0],
     observation: Parameters<typeof evaluateWakePhase>[1]
-  ) => evaluateWakePhase(record, observation, time, 5000);
+  ) =>
+    evaluateWakePhase(record, { checkedAt: fresh, ...observation }, time, 5000);
   assert.equal(
     advance(
       { ...sent, phase: "requested", sentAt: null },
