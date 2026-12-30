@@ -274,6 +274,14 @@ const buildGoldenFixtures = (): {
         name: "console ingress with empty tls",
       },
       {
+        doc: mutate(consoleIngress, (d) => {
+          if (d.spec) {
+            d.spec.tls = [{ hosts: ["console", "console.example.ts.net"] }];
+          }
+        }),
+        name: "console ingress with a short hostname and an extra FQDN",
+      },
+      {
         doc: withTag(tailscaleService, "tag:photos"),
         name: "tailscale service with photos tag",
       },

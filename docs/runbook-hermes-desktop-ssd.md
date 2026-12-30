@@ -141,6 +141,10 @@ Run from the repository root on the operator laptop. Confirm the ESO CRDs, Tails
 
 Use `deploy/hermes/trial/desktop` with the shared `homelab-ingress` ProxyGroup. If that ProxyGroup is not present, opt in to `deploy/hermes/trial/desktop-standalone-ingress` instead. This uses a dedicated operator proxy for the same private HTTPS endpoint. Choose one directory for the entire procedure so the NetworkPolicy admits the proxy for the chosen Ingress. Neither directory is enabled by the home cluster or the deployer.
 
+Before applying the standalone Ingress, confirm that `ProxyClass/homelab` already exists. It is the [operator's default ProxyClass](../deploy/tailscale/README.md#install-the-operator), and the operator will not create the proxy until the class exists.
+
+**Switching from HA to standalone:** Do not apply the standalone overlay in place over an existing HA `Ingress/hermes-desktop` in the `hermes-desktop` namespace. Delete the HA Ingress first with its `tailscale.com/proxy-group` annotation intact so the operator can withdraw the HA Service. Follow the [Tailscale rollback procedure](../deploy/tailscale/README.md#roll-back-to-standalone-ingress) to confirm withdrawal before applying the standalone NetworkPolicy and Ingress.
+
 ```sh
 trial_dir=deploy/hermes/trial/desktop
 # If homelab-ingress is absent: trial_dir=deploy/hermes/trial/desktop-standalone-ingress

@@ -600,7 +600,8 @@ const isValidTailnetIngress = (
   );
   return (
     tags === "tag:k8s-operator" &&
-    hosts.some(
+    hosts.length > 0 &&
+    hosts.every(
       (host) => typeof host === "string" && TAILNET_HOSTNAME_PATTERN.test(host)
     ) &&
     hosts.every((host) => host !== "photos")
