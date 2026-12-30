@@ -143,6 +143,7 @@ const report = (counts: {
     changed: number;
     guard: number;
     labels: number;
+    missingSnippet: number;
     unchanged: number;
   };
 }) =>
@@ -164,6 +165,7 @@ const emptyCounts = () => ({
     changed: 0,
     guard: 0,
     labels: 0,
+    missingSnippet: 0,
     unchanged: 0,
   },
 });
@@ -213,6 +215,7 @@ const selectMessages = (
   entries: readonly { id: string; threadId: string }[],
   attempted: ReadonlySet<string>,
   held: Readonly<Record<string, string>>,
+  writes: boolean,
   counts: ReturnType<typeof emptyCounts>
 ) =>
   Effect.gen(function* collectCandidates() {
@@ -240,6 +243,8 @@ const selectMessages = (
         row.labelIds.some((label) => protectedLabel.has(label))
       ) {
         counts.skipped.labels += 1;
+      } else if (writes && !row.snippetPresent) {
+        counts.skipped.missingSnippet += 1;
       } else if (held[row.id] === fingerprint(row)) {
         counts.skipped.unchanged += 1;
       } else {
@@ -302,6 +307,7 @@ const scan = (
         [...state.audit, ...state.pending, ...legacyAudit].map(({ id }) => id)
       ),
       sweep.held,
+      key === "write",
       counts
     );
     if (candidates.length === 0) {
@@ -386,14 +392,22 @@ const archive = (
       });
     }
     yield* mailbox.reverify;
-    const inFlight = { ...state, pending };
+    const checked =
+      pending.length > 1 ? yield* mailbox.checkLabels(pending) : [true];
+    const fresh = pending.filter((_, index) => checked[index] === true);
+    counts.skipped.changed += pending.length - fresh.length;
+    counts.eligible -= pending.length - fresh.length;
+    if (fresh.length === 0) {
+      return "degraded" as const;
+    }
+    const inFlight = { ...state, pending: fresh };
     yield* store.saveMessages(inFlight);
-    counts.pending = pending.length;
+    counts.pending = fresh.length;
     yield* mailbox
-      .mutate(pending.map(({ id }) => id))
+      .mutate(fresh.map(({ id }) => id))
       .pipe(Effect.timeout("45 seconds"));
     Object.assign(counts, yield* reconcile(mailbox, store, inFlight));
-    return counts.archived === pending.length
+    return counts.archived === fresh.length
       ? ("ok" as const)
       : ("error" as const);
   });

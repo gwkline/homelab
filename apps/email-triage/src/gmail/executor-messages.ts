@@ -28,7 +28,8 @@ const profile = Schema.Struct({ emailAddress: identifier });
 
 export type MessageIdentity = typeof identity.Type;
 export type MessageLabels = typeof labels.Type;
-export type MessageMetadata = GmailMessage & MessageLabels;
+export type MessageMetadata = GmailMessage &
+  MessageLabels & { readonly snippetPresent: boolean };
 
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown) =>
   Schema.decodeUnknownEffect(schema)(value).pipe(
@@ -53,12 +54,7 @@ const projection = {
   profile: "(r && { emailAddress: r.emailAddress })",
 } as const;
 
-const command = (
-  method: Method,
-  accountId: string,
-  input: object,
-  minimal = false
-) =>
+const sandbox = (body: string) =>
   `const errorCode = (value) => {
     if (typeof value === "number") return value;
     const normalized = typeof value === "string" ? value.replaceAll("_", "").toLowerCase() : null;
@@ -72,15 +68,49 @@ const command = (
       status: errorCode(error?.status ?? error?.response?.status),
     } }));
   try {
+    ${body}
+  } catch (error) {
+    emitError(error);
+  }`;
+
+const command = (
+  method: Method,
+  accountId: string,
+  input: object,
+  minimal = false
+) =>
+  sandbox(`
     const r = await tools.gmail.api.users.${methods[method]}(${JSON.stringify({ accountId, input })});
     if (r && typeof r === "object" && "error" in r) {
       emitError(r.error);
     } else {
       console.log(JSON.stringify({ value: ${minimal ? "(r && { id: r.id, threadId: r.threadId, labelIds: r.labelIds })" : projection[method]} }));
     }
-  } catch (error) {
-    emitError(error);
-  }`;
+  `);
+
+const labelQuery = { fields: "id,threadId,labelIds", format: "minimal" };
+
+const checkLabelsCode = (
+  accountId: string,
+  expected: readonly MessageLabels[]
+) =>
+  sandbox(`
+    const expected = ${JSON.stringify(expected.map(({ id, labelIds, threadId }) => ({ id, labelIds, threadId })))};
+    const results = await Promise.all(expected.map(async ({ id, labelIds, threadId }) => {
+      const r = await tools.gmail.api.users.gmailUsersMessagesGet({
+        accountId: ${JSON.stringify(accountId)},
+        input: { path: { userId: "me", id }, query: ${JSON.stringify(labelQuery)} },
+      });
+      if (r && typeof r === "object" && "error" in r) throw r.error;
+      if (!r || typeof r.id !== "string" || !r.id ||
+          typeof r.threadId !== "string" || !r.threadId ||
+          !Array.isArray(r.labelIds) || r.labelIds.some(label => typeof label !== "string" || !label) ||
+          new Set(r.labelIds).size !== r.labelIds.length) throw {};
+      return r.id === id && r.threadId === threadId && r.labelIds.length === labelIds.length &&
+        r.labelIds.every(label => labelIds.includes(label));
+    }));
+    console.log(JSON.stringify({ value: results }));
+  `);
 
 const scopeFailure = () =>
   gmailFailure("Executor Gmail profile unverified", { scope: true });
@@ -109,6 +139,7 @@ const metadataFrom = (row: typeof metadata.Type): MessageMetadata | null => {
     id: row.id,
     labelIds: row.labelIds,
     snippet: row.snippet ?? "",
+    snippetPresent: row.snippet !== undefined,
     subject: subject[0]?.value ?? "",
     threadId: row.threadId,
   };
@@ -142,6 +173,22 @@ const build = Effect.gen(function* buildMessages() {
         yield* verifyProfile;
         return {
           binding: mailbox.binding,
+          checkLabels: (expected: readonly MessageLabels[]) =>
+            Effect.gen(function* recheckLabels() {
+              const value = yield* session.runCompleted(
+                checkLabelsCode(mailbox.account, expected)
+              );
+              const results = yield* decode(
+                Schema.Array(Schema.Boolean),
+                value
+              );
+              if (results.length !== expected.length) {
+                return yield* gmailFailure(
+                  "Executor Gmail invalid label check"
+                );
+              }
+              return results;
+            }),
           get: (id: string) =>
             Effect.gen(function* getMetadata() {
               const value = yield* run("get", {
@@ -164,7 +211,7 @@ const build = Effect.gen(function* buildMessages() {
                 "get",
                 {
                   path: { ...path, id },
-                  query: { fields: "id,threadId,labelIds", format: "minimal" },
+                  query: labelQuery,
                 },
                 true
               );

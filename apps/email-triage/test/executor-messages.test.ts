@@ -1,5 +1,5 @@
 // @effect-diagnostics asyncFunction:off -- executes the generated sandbox program over fixture tools
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -86,6 +86,12 @@ const fixture = (dir: string) => {
   const listedLabels = new Map<string, readonly string[]>();
   const missingMetadata = new Set<string>();
   const readback = new Map<string, { status: number } | { threadId: string }>();
+  const beforeLabelRead: { run?: (id: string) => void } = {};
+  const inspectLabelRead = (id: string, format: unknown) => {
+    if (format === "minimal" && !leaves.has(id)) {
+      beforeLabelRead.run?.(id);
+    }
+  };
   const metadataReads: string[] = [];
   const snippets = new Map<string, unknown>();
   const classifierTexts: string[] = [];
@@ -144,6 +150,7 @@ const fixture = (dir: string) => {
     }),
     gmailUsersMessagesGet: wrap("get", ({ path: entry, query }) => {
       const id = entry.id ?? "";
+      inspectLabelRead(id, query?.format);
       if (query?.format === "metadata" && missingMetadata.has(id)) {
         throw Object.assign(new Error("private gone"), { status: 404 });
       }
@@ -300,6 +307,7 @@ const fixture = (dir: string) => {
     )
   );
   return {
+    beforeLabelRead,
     calls,
     classifierTexts,
     inference,
@@ -405,6 +413,89 @@ it.effect("rejects present non-string snippets", () =>
     }
     expect(f.classifierTexts).toEqual([]);
   })
+);
+
+it.effect(
+  "excludes omitted snippets from writes and still advances pagination",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* folder;
+      const f = fixture(dir);
+      f.snippets.set("missing", undefined);
+      f.snippets.set("security", "Security alert");
+      f.list.page = (token) =>
+        token === "older"
+          ? { messages: [message("allow")] }
+          : {
+              messages: [message("missing"), message("security")],
+              nextPageToken: "older",
+            };
+      expect(yield* f.run()).toBe(0);
+      expect(f.calls.some(({ name }) => name === "modify")).toBe(false);
+      const logs = (yield* TestConsole.logLines).join("\n");
+      expect(logs).toContain('"missingSnippet":1');
+      expect(logs).toContain('"guard":1');
+      expect(yield* f.run()).toBe(0);
+      expect(
+        f.calls
+          .filter(({ name }) => name === "modify")
+          .map(({ args }) => args.input.body?.ids)
+      ).toEqual([["allow"]]);
+    })
+);
+
+it.effect("drops an earlier message starred during a later precheck", () =>
+  Effect.gen(function* () {
+    const dir = yield* folder;
+    const f = fixture(dir);
+    f.list.page = () => ({ messages: [message("first"), message("second")] });
+    f.beforeLabelRead.run = (id) => {
+      if (id === "second") {
+        f.listedLabels.set("first", [
+          "INBOX",
+          "UNREAD",
+          "IMPORTANT",
+          "STARRED",
+        ]);
+      }
+    };
+    expect(yield* f.run("write", 2)).toBe(0);
+    expect(
+      f.calls
+        .filter(({ name }) => name === "modify")
+        .map(({ args }) => args.input.body?.ids)
+    ).toEqual([["second"]]);
+    expect(parse(dir, "executor-messages.json")).toMatchObject({
+      audit: [{ id: "second", outcome: "verified" }],
+      pending: [],
+    });
+    expect((yield* TestConsole.logLines).join("\n")).toContain('"changed":1');
+  })
+);
+
+it.effect(
+  "does not record intent or mutate when the final label refresh fails",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* folder;
+      const f = fixture(dir);
+      f.list.page = () => ({ messages: [message("first"), message("second")] });
+      let firstReads = 0;
+      f.beforeLabelRead.run = (id) => {
+        if (id !== "first") {
+          return;
+        }
+        firstReads += 1;
+        if (firstReads === 2) {
+          throw Object.assign(new Error("synthetic unavailable"), {
+            status: 503,
+          });
+        }
+      };
+      expect(yield* f.run("write", 2)).toBe(1);
+      expect(f.calls.some(({ name }) => name === "modify")).toBe(false);
+      expect(existsSync(path.join(dir, "executor-messages.json"))).toBe(false);
+    })
 );
 
 it.effect(
