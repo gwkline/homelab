@@ -66,6 +66,64 @@ The evaluator reads suspension independently from kube-state-metrics, not the wo
 
 An `error` outcome must persist for 15 minutes before it alerts, so a provisional error during scoring does not page. Auth, scope, and degraded outcomes do not have this delay.
 
+## Operator-only transition to message writes
+
+The checked-in base and ordinary staging are suspended, read-only, and unchanged. This separate procedure transitions only the existing `agents/email-triage` CronJob. **Do not start until the companion worker PR is on main and its signed image implements `executor-messages`, the personal-only guard, and message-level writes.** A main signature by itself does not establish those capabilities: review the release commit against the worker change. Do not use the legacy digest, tags, or a different transport. No step approves thread mutations.
+
+Use an exclusive operator window: pause all other schedulers and launchers, and keep other operators from creating Jobs or changing the CronJob during the procedure. The tool checks snapshots; a CronJob resource version does not lock the namespace's Job collection. Recheck immediately before each action and wait for Jobs to be terminal, including pending Jobs. Never launch this procedure concurrently or bypass it with an ordinary apply.
+
+Keep snapshots and rendered files private (use a private working directory and `umask 077`). Put only the reviewed release references, existing storage selection, and review confirmations in a private input file, using the following shape. Leave `node` out for Longhorn; for local-path supply the same approved hostname as the current selector, privately. Set confirmations to true only after the corresponding review.
+
+```json
+{
+  "storage": "longhorn",
+  "current": {
+    "image": "<current signed digest reference>",
+    "revision": "<current main release SHA>"
+  },
+  "next": {
+    "image": "<companion signed digest reference>",
+    "revision": "<new main release SHA>"
+  },
+  "shadowReviewed": false,
+  "ownerConsented": false,
+  "canaryReviewed": false
+}
+```
+
+For each phase, obtain fresh snapshots (no mail or Secret reads), review the CronJob identity and spec, and copy the expected UID and resource version to the private input. The namespace Job list must be complete. The tool checks the known staged spec, including image, modes, environment, schedule, deadlines, mounts, and storage paths; it verifies applicable main CI signatures against the supplied release SHAs. If the live spec has drifted, stop and investigate; do not edit the snapshot to make it pass.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get cronjob email-triage -o json > "$stage_dir/live-cronjob.json"
+KUBECONFIG=~/kubeconfig-homelab kubectl get --raw /apis/batch/v1/namespaces/agents/jobs > "$stage_dir/live-jobs.json"
+jq --arg uid "$EXPECTED_UID" --arg rv "$EXPECTED_RESOURCE_VERSION" \
+  --slurpfile cron "$stage_dir/live-cronjob.json" --slurpfile jobs "$stage_dir/live-jobs.json" \
+  '. + {uid: $uid, resourceVersion: $rv, cronJob: $cron[0], jobs: $jobs[0]}' \
+  "$stage_dir/transition-input.json" > "$stage_dir/transition-snapshot.json"
+node deploy/email-triage/write-transition.ts "$TRIAGE_PHASE" \
+  < "$stage_dir/transition-snapshot.json" > "$stage_dir/transition-output.json"
+```
+
+For patch phases use the unchanged JSON Patch in the reviewed rollout. Do a scoped server-side dry-run first. Do not strip tests or translate this into a whole-object apply. If the resource version changes, discard the patch and start again with newly reviewed snapshots.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents patch cronjob email-triage --type=json \
+  --patch-file "$stage_dir/transition-output.json" --dry-run=server -o name
+```
+
+1. **`suspend`** first: the existing signed executor shadow must be live and unsuspended. After applying only the guarded suspend change, read back suspension and verify that no Job is active.
+2. **`stage-shadow`**: install the new signed digest on the same suspended CronJob with `executor-messages`, both dry-run controls, batch 16, and cap 50. Do not enable personal writes.
+3. **`manual-shadow`**: review and create only the independent Job while the CronJob remains suspended. For either manual phase use the server-side create dry-run below. Both phases use one fixed Job name; create, never apply or update, and do not use a different name to bypass an existing Job. Preserve private evidence from the finished shadow Job before separately approving retirement of that terminal Job for the canary. Neither Job has a CronJob owner reference; the health mount at `/var/lib/triage-health` is an ephemeral `emptyDir`, so it cannot overwrite scheduled health. Both retain the same persistent worker state. Review shadow health from the one-off Job's outcome and private audit, not the scheduled exporter.
+4. **`canary`**: only after a reviewed healthy shadow and explicit owner consent, create the one-shot Job with `CAP=1`, `MAX_PER_RUN=16`, `TRIAGE_MODE=write`, and `TRIAGE_PERSONAL_WRITES=yes`. It omits `--dry-run`; the image has `ENTRYPOINT ["/app/email-triage"]` and no `CMD`, so the same executable runs with the explicitly selected `executor-messages` transport. Do not retry or widen scope after a failed or ambiguous write. Privately reconcile per-message readback and audit, including attempted or pending writes, before confirming the canary review. Never include identifiers in shared output.
+5. **`activate`**: after that audit and explicit owner approval for scheduled writes, recheck no active Jobs and review the narrow patch. It unsuspends the same schedule in message write mode with cap 50 and batch 16, retaining deadlines, overlap protection, and both PVCs. Account for controller catch-up: resuming inside the existing 900-second starting deadline can start a missed run immediately. If that is not approved, keep the CronJob suspended until outside that window. Verify the first actual CronJob-owned Job completed, check fresh scheduled aggregate health, and privately reconcile its write audit and per-message readback. A successful manual Job is not scheduled-result evidence.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents create \
+  -f "$stage_dir/transition-output.json" --dry-run=server -o name
+```
+
+**`fast-stop`** is the only phase allowed with a Job in flight. Use a fresh CronJob snapshot and the same identity and spec guard. The patch suspends and restores both dry-run controls, removing personal write approval without switching transports or changing state or scheduled health mounts. It does not cancel or alter a running Job. Reconcile that Job and any attempted or pending writes privately; do not clear checkpoints, delete claims, or replay writes as part of rollback.
+
 ## Rollback
 
 Restore `suspend: true` and both dry-run controls through reviewed Git changes. Suspension does not stop existing Jobs; the operator must stop any active write Job and confirm duplicate schedulers remain paused. Keep the PVCs and private records, and verify no further attempts occur. To opt out of triage alerting, remove only `agents/email-triage-alert-rules` through the scoped Git rollout and verify the group disappears after the mounted config refresh and evaluator reload. Leave the shared evaluator, backup rules, and approved backup notifier unchanged. Rollback prevents future writes; it does not undo mailbox mutations.
