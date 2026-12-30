@@ -93,17 +93,30 @@ spec:
                   name: hermes-homelab-github
                   key: token
                   optional: true
-            - name: HOMELAB_PHOTON_PROJECT_ID
+            - { name: PHOTON_PROFILE, value: default }
+            - name: DEFAULT_PHOTON_PROJECT_ID
               valueFrom:
                 secretKeyRef:
                   name: hermes-photon
                   key: PHOTON_PROJECT_ID
                   optional: true
-            - name: HOMELAB_PHOTON_PROJECT_SECRET
+            - name: DEFAULT_PHOTON_PROJECT_SECRET
               valueFrom:
                 secretKeyRef:
                   name: hermes-photon
                   key: PHOTON_PROJECT_SECRET
+                  optional: true
+            - name: DEFAULT_PHOTON_ALLOWED_USERS
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-photon
+                  key: PHOTON_ALLOWED_USERS
+                  optional: true
+            - name: DEFAULT_PHOTON_HOME_CHANNEL
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-photon
+                  key: PHOTON_HOME_CHANNEL
                   optional: true
             - name: DEFAULT_API_SERVER_KEY
               valueFrom:
