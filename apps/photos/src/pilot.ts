@@ -99,7 +99,9 @@ const card = (
   ]);
 };
 
-const create = Effect.fnUntraced(function* create(folder: string) {
+export const createPilotCards = Effect.fnUntraced(function* createPilotCards(
+  folder: string
+) {
   if (containsLibrary(yield* outputPath(folder))) {
     return yield* new Unreadable({});
   }
@@ -117,7 +119,7 @@ const create = Effect.fnUntraced(function* create(folder: string) {
   return "created";
 });
 
-const checkAlbum = Effect.fnUntraced(function* checkAlbum(
+export const checkPilotAlbum = Effect.fnUntraced(function* checkPilotAlbum(
   a: string,
   b: string
 ) {
@@ -180,7 +182,7 @@ const command = Command.make("pilot").pipe(
     Command.make(
       "create",
       { folder: Argument.String("new_folder") },
-      ({ folder }) => showResult(create(inputPath(folder)))
+      ({ folder }) => showResult(createPilotCards(inputPath(folder)))
     ),
     Command.make(
       "check-album",
@@ -189,7 +191,7 @@ const command = Command.make("pilot").pipe(
         second: Argument.String("second_download"),
       },
       ({ first, second }) =>
-        showResult(checkAlbum(inputPath(first), inputPath(second)))
+        showResult(checkPilotAlbum(inputPath(first), inputPath(second)))
     ),
   ]),
   Command.provide(RawFilesLive)
