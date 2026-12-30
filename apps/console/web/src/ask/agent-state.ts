@@ -2,7 +2,7 @@ import {
   Conversation,
   HistoryRequest,
   Profile,
-  Profiles,
+  type Profiles,
   SendRequest,
 } from "@homelab/api/hermes-agent";
 import { Schema } from "effect";

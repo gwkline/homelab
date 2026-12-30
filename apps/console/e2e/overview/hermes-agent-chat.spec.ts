@@ -71,7 +71,8 @@ for (const width of [390, 1440]) {
     });
     const listing = page.waitForResponse(profilesPath);
     await openChat(page, hermesAgentConsole.url, width);
-    expect((await listing).status()).toBe(200);
+    const response = await listing;
+    expect(response.status()).toBe(200);
     const picker = page.getByRole("combobox", { name: "Chat with" });
     await picker.click();
     await page.getByRole("option", { exact: true, name: agentOption }).click();
