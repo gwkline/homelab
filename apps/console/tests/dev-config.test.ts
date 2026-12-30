@@ -1,7 +1,16 @@
 import { fileURLToPath } from "node:url";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Clock, Config, ConfigProvider, Effect, Layer, Option } from "effect";
+import {
+  Clock,
+  Config,
+  ConfigProvider,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { assert } from "vitest";
 
@@ -10,6 +19,8 @@ import {
   devFixtureConfig,
   devFleetDefaults,
 } from "../server/src/dev-config.ts";
+import { readFleetSnapshot } from "../server/src/fleet-snapshot.ts";
+import { personalEvidenceOnly } from "../server/src/personal-scope.ts";
 
 const readConfig = (env: Readonly<Record<string, string>>) =>
   devFixtureConfig.parse(ConfigProvider.fromEnvRecord(env));
@@ -132,4 +143,62 @@ it.effect(
       assert.equal(iso, pin);
       assert.equal(seconds, 1_796_900_400);
     })
+);
+
+it.effect.each<{ env: Record<string, string>; personalOnly: boolean }>([
+  { env: {}, personalOnly: false },
+  { env: { CONSOLE_FLEET_SNAPSHOT_PATH: "/own.json" }, personalOnly: true },
+  { env: { CONSOLE_OVERVIEW_EVIDENCE_PATH: "/own.json" }, personalOnly: true },
+  {
+    env: {
+      CONSOLE_FLEET_SNAPSHOT_PATH: "/own.json",
+      CONSOLE_PERSONAL_EVIDENCE_ONLY: "false",
+    },
+    personalOnly: false,
+  },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: "true" }, personalOnly: true },
+])(
+  "reads legacy snapshots unasked only for the checked-in fixtures: $env",
+  ({ env, personalOnly }) =>
+    Effect.gen(function* () {
+      const read = yield* personalEvidenceOnly.pipe(
+        Effect.provide(
+          devFleetDefaults(env).pipe(
+            Layer.provide(
+              ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))
+            )
+          )
+        )
+      );
+      assert.equal(read, personalOnly);
+    })
+);
+
+it.effect.each<{ env: Record<string, string>; status: string }>([
+  { env: {}, status: "ok" },
+  { env: { CONSOLE_OVERVIEW_EVIDENCE_PATH: "/own.json" }, status: "malformed" },
+  {
+    env: {
+      CONSOLE_FLEET_SNAPSHOT_PATH: fileURLToPath(
+        new URL("../fixtures/fleet-snapshot.json", import.meta.url)
+      ),
+      CONSOLE_PERSONAL_EVIDENCE_ONLY: "false",
+    },
+    status: "stale",
+  },
+])("keeps the checked-in fleet fixture current: $env", ({ env, status }) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(
+      DateTime.makeUnsafe("2027-06-01T00:00:00Z").epochMilliseconds
+    );
+    const config = devFleetDefaults(env).pipe(
+      Layer.provideMerge(
+        ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))
+      )
+    );
+    const read = yield* readFleetSnapshot.pipe(
+      Effect.provide(Layer.merge(config, NodeFileSystem.layer))
+    );
+    assert.equal(read.status, status);
+  })
 );

@@ -7,7 +7,10 @@ import { Clock, ConfigProvider, Effect, FileSystem, Layer } from "effect";
 import { expect } from "vitest";
 
 import { pinnedClock } from "../server/src/dev-clock.ts";
-import { readFleetSnapshot } from "../server/src/fleet-snapshot.ts";
+import {
+  FleetMaxAgeSeconds,
+  readFleetSnapshot,
+} from "../server/src/fleet-snapshot.ts";
 
 const now = "2026-12-03T10:00:00Z";
 const fixturePath = fileURLToPath(
@@ -26,7 +29,9 @@ const readSnapshot = (snapshotPath?: string) =>
             }),
           })
         ),
-        Layer.succeed(Clock.Clock, pinnedClock(now))
+        Layer.succeed(Clock.Clock, pinnedClock(now)),
+        // As the development server does for this long-lived fixture.
+        Layer.succeed(FleetMaxAgeSeconds, Number.POSITIVE_INFINITY)
       )
     )
   );

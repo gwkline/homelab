@@ -6,6 +6,7 @@ import {
 import {
   Clock,
   Config,
+  Context,
   DateTime,
   Effect,
   FileSystem,
@@ -15,7 +16,17 @@ import {
 } from "effect";
 
 import { isPersonalFleet } from "./personal-evidence.ts";
-import { personalEvidenceOnly } from "./personal-scope.ts";
+import {
+  personalEvidenceOnly,
+  personalMaxAgeSeconds,
+} from "./personal-scope.ts";
+
+// Whatever age a file declares, it is not current for longer than this. Only the
+// development server raises it, for its long-lived checked-in fixture.
+export const FleetMaxAgeSeconds = Context.Reference<number>(
+  "console/FleetMaxAgeSeconds",
+  { defaultValue: () => personalMaxAgeSeconds }
+);
 
 const snapshotPath = Config.String("CONSOLE_FLEET_SNAPSHOT_PATH").pipe(
   Config.option
@@ -82,7 +93,11 @@ export const readFleetSnapshot = Effect.gen(function* () {
   if (Result.isFailure(parsed)) {
     return malformed;
   }
-  const evaluated = evaluateFleetSnapshot(parsed.success, now);
+  const evaluated = evaluateFleetSnapshot(
+    parsed.success,
+    now,
+    yield* FleetMaxAgeSeconds
+  );
   if (evaluated.status === "malformed") {
     return malformed;
   }

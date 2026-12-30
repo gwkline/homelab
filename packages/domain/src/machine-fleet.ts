@@ -1,5 +1,6 @@
 import { DateTime, Option, Result, Schema } from "effect";
 
+import { expired, publicationExpired } from "./machine-fleet-expiry.ts";
 import type { Machine } from "./machine.ts";
 import { expire, hostless, PersonalCoverage } from "./personal-coverage.ts";
 
@@ -159,10 +160,6 @@ const decodeSnapshot = Schema.decodeUnknownResult(MachineFleetSnapshot, {
   onExcessProperty: "error",
 });
 
-const expired = (timestamp: string, maxAgeSeconds: number, nowMs: number) =>
-  nowMs - DateTime.toEpochMillis(DateTime.makeUnsafe(timestamp)) >
-  maxAgeSeconds * 1000;
-
 const withoutExpiredSurvivors = (
   host: MachineFleetHost,
   maxAgeSeconds: number,
@@ -192,7 +189,8 @@ const withoutExpiredSurvivors = (
 
 export const evaluateFleetSnapshot = (
   raw: unknown,
-  nowMs: number
+  nowMs: number,
+  maxAgeLimitSeconds = Number.POSITIVE_INFINITY
 ):
   | { status: "malformed"; snapshot: null }
   | { status: "ok" | "stale"; snapshot: MachineFleetSnapshot } => {
@@ -201,8 +199,9 @@ export const evaluateFleetSnapshot = (
     return { snapshot: null, status: "malformed" };
   }
   const snapshot = result.success;
-  const { generatedAt, hosts, maxAgeSeconds } = snapshot;
-  if (expired(generatedAt, maxAgeSeconds, nowMs)) {
+  const { hosts } = snapshot;
+  const maxAgeSeconds = Math.min(snapshot.maxAgeSeconds, maxAgeLimitSeconds);
+  if (publicationExpired(snapshot, maxAgeSeconds, nowMs)) {
     return { snapshot: expire(snapshot), status: "stale" };
   }
   return {

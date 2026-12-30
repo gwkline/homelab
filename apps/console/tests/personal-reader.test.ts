@@ -156,3 +156,26 @@ it.effect("rejects snapshots published in the future", () =>
     expect(yield* readFiles(files, "true", later(-3600))).toEqual(rejected);
   })
 );
+
+it.effect("caps the freshness limit an untagged Fleet file declares", () =>
+  Effect.gen(function* () {
+    const files = {
+      ...untagged,
+      fleet: { ...untagged.fleet, maxAgeSeconds: 86_400 },
+    };
+    expect((yield* readFiles(files, "false", later(900))).fleet).toBe("ok");
+    expect((yield* readFiles(files, "false", later(901))).fleet).toBe("stale");
+    expect((yield* readFiles(files, "false", later(7200))).fleet).toBe("stale");
+  })
+);
+
+it.effect.each([1, 59, 60])(
+  "does not read a personal Fleet as current %i seconds before it was observed",
+  (seconds) =>
+    Effect.gen(function* () {
+      const files = yield* written();
+      expect((yield* readFiles(files, "true", later(-seconds))).fleet).toBe(
+        "stale"
+      );
+    })
+);
