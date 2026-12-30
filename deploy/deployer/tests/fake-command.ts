@@ -227,6 +227,7 @@ export const fakeCommand = (
       generation: 11,
       resourceVersion: "99",
       annotations: {
+        ...(!hermesDeploy && hold !== undefined ? { [hermesHold]: hold } : {}),
         [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
         [intent]: JSON.stringify(shape),
         [history]: JSON.stringify({
@@ -441,11 +442,22 @@ export const fakeCommand = (
               }
               if (scenario === "hermes-deploy-invalid-live") {
                 stdout("{");
-              } else if (hermesScaledDown || scenario.endsWith("-running")) {
+              } else if (
+                hold !== undefined ||
+                hermesScaledDown ||
+                scenario.endsWith("-running")
+              ) {
                 json({
                   ...live,
                   kind: "StatefulSet",
-                  metadata: { ...live.metadata, name: "hermes" },
+                  metadata: {
+                    ...live.metadata,
+                    annotations: {
+                      ...live.metadata.annotations,
+                      ...(hold === undefined ? {} : { [hermesHold]: hold }),
+                    },
+                    name: "hermes",
+                  },
                   spec: { ...live.spec, replicas: hermesScaledDown ? 0 : 1 },
                 });
               }
@@ -470,16 +482,16 @@ export const fakeCommand = (
           } else if (resource === "configmap" && (workDeploy || workRollback)) {
             json(queueFixture);
           } else if (resource === "configmap") {
-            if (scenario === "hermes-deploy-queue-denied") {
+            if (scenario === "hermes-deploy-queue-denied-held") {
               stop(
                 1,
                 'Error from server (Forbidden): configmaps "deployer-rollback" is forbidden\n'
               );
             }
-            if (scenario === "hermes-deploy-queue-timeout") {
+            if (scenario === "hermes-deploy-queue-timeout-held") {
               stop(1, "error: context deadline exceeded\n");
             }
-            if (scenario === "hermes-deploy-queue-invalid-json") {
+            if (scenario === "hermes-deploy-queue-invalid-json-held") {
               stdout("{");
               break;
             }
@@ -507,12 +519,7 @@ export const fakeCommand = (
               },
             };
             json({
-              metadata: {
-                resourceVersion: "12",
-                ...(hold === undefined
-                  ? {}
-                  : { annotations: { [hermesHold]: hold } }),
-              },
+              metadata: { resourceVersion: "12" },
               data: {
                 request:
                   scenario === "no-request" ? "null" : JSON.stringify(request),
@@ -620,6 +627,8 @@ export const fakeCommand = (
                   }
                 : live
             );
+          } else if (hermesRollback && scenario.endsWith("-invalid-live")) {
+            stdout("{");
           } else {
             json(
               foundApply > 1 ||

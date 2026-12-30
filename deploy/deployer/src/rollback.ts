@@ -1,10 +1,10 @@
 import { DateTime, Effect } from "effect";
 
 import {
-  hermesHoldAnnotation,
   hermesNamespace,
   hermesStatefulSet,
-  legacyHermesScaledDown,
+  parseHermesHold,
+  readHermesHoldAnnotation,
 } from "./hermes-hold.ts";
 import {
   check,
@@ -332,7 +332,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   );
 });
 
-const checkRollbackReplicas = Effect.fnUntraced(function* checkRollbackReplicas(
+const checkRollbackHold = Effect.fnUntraced(function* checkRollbackHold(
   legacyHermes: boolean,
   queue: string,
   id: string,
@@ -341,21 +341,21 @@ const checkRollbackReplicas = Effect.fnUntraced(function* checkRollbackReplicas(
   if (!legacyHermes) {
     return;
   }
-  const scaledDown = yield* Effect.result(legacyHermesScaledDown(live));
-  if (scaledDown._tag === "Failure") {
+  const annotation = yield* Effect.result(readHermesHoldAnnotation(live));
+  if (annotation._tag === "Failure") {
     return yield* finish(
       queue,
       id,
       "failed",
-      "Could not verify the legacy Hermes replica count."
+      "Could not verify the legacy Hermes hold."
     );
   }
-  if (scaledDown.success) {
+  if (parseHermesHold(annotation.success)) {
     return yield* finish(
       queue,
       id,
       "failed",
-      "Legacy Hermes is held at zero replicas. Follow the Hermes desktop cutover runbook to release it."
+      "Legacy Hermes is held for cutover. Follow the Hermes desktop cutover runbook to release it."
     );
   }
 });
@@ -416,20 +416,6 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
   const [namespace = "", workload = ""] = target.stdout.trim().split(/\s+/u);
   const legacyHermes =
     namespace === hermesNamespace && workload === hermesStatefulSet;
-  if (legacyHermes) {
-    const held = yield* jqValue(
-      ["-r", `(.metadata.annotations["${hermesHoldAnnotation}"] // "") != ""`],
-      queue
-    );
-    if (held === "true") {
-      return yield* finish(
-        queue,
-        id,
-        "failed",
-        "Legacy Hermes is held for cutover. Follow the Hermes desktop cutover runbook to release it."
-      );
-    }
-  }
   const gated = namespace === workNamespace && workload === workStatefulSet;
   let approval: Effect.Success<ReturnType<typeof claimWorkWindow>>;
   const authorizeWorkMutation = Effect.gen(function* authorizeWorkMutation() {
@@ -492,7 +478,7 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
       "The workload could not be read."
     );
   }
-  yield* checkRollbackReplicas(legacyHermes, queue, id, live.stdout);
+  yield* checkRollbackHold(legacyHermes, queue, id, live.stdout);
   let current = live.stdout;
   const expectedUid = yield* jqValue(["-er", ".app.uid"], request);
   const same = yield* report(

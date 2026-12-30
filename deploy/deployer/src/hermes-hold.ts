@@ -10,23 +10,22 @@ const nonblank = Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty());
 const decodeHold = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ id: nonblank, reason: nonblank }))
 );
-const decodeReplicaCount = Schema.decodeUnknownEffect(
+const decodeLiveHold = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
-      spec: Schema.Struct({
-        replicas: Schema.optionalKey(
-          Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+      metadata: Schema.Struct({
+        annotations: Schema.optionalKey(
+          Schema.Record(Schema.String, Schema.String)
         ),
       }),
     })
   )
 );
 
-export const legacyHermesScaledDown = (live: string) =>
-  decodeReplicaCount(live).pipe(Effect.map(({ spec }) => spec.replicas === 0));
-
-export const hermesScaledDownReason =
-  "live spec.replicas is 0; scale back to 1 explicitly to resume reconciliation";
+export const readHermesHoldAnnotation = (live: string) =>
+  decodeLiveHold(live).pipe(
+    Effect.map(({ metadata }) => metadata.annotations?.[hermesHoldAnnotation])
+  );
 
 export const parseHermesHold = (raw?: string) => {
   if (raw === undefined || raw === "") {

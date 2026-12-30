@@ -15,9 +15,9 @@ Before stopping the laptop, verify its actual Photon receiving profile, loopback
    - Set the hold and read back the exact value before scaling. Use the approved cutover ID in place of `hermes-desktop-cutover`.
 
      ```sh
-     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents annotate configmap deployer-rollback \
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents annotate statefulset/hermes \
        'deployer.homelab/hermes-legacy-hold={"id":"hermes-desktop-cutover","reason":"Hermes desktop cutover"}' --overwrite
-     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap deployer-rollback \
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get statefulset/hermes \
        -o 'jsonpath={.metadata.annotations.deployer\.homelab/hermes-legacy-hold}'
      ```
 
@@ -33,7 +33,7 @@ Before stopping the laptop, verify its actual Photon receiving profile, loopback
      KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get statefulset/hermes -o 'jsonpath={.spec.replicas}'
      ```
 
-   - Abort before starting the desktop gateway if any check fails. Leave the hold in place while the desktop gateway owns the workload; do not delete or repurpose `data-hermes-0`. Live `spec.replicas: 0` also holds Hermes if the rollback ConfigMap is deleted or recreated without the annotation. The hold gates only the two deployer CronJobs. While it is active, **do not run** `kubectl apply -k clusters/home`, `kubectl apply -k deploy/hermes/base`, `apps-iac` with deployer targets included, or any other direct or indirect apply that includes `agents/StatefulSet/hermes`. The rendered StatefulSet still declares `replicas: 1`.
+   - Abort before starting the desktop gateway if any check fails. Leave the hold annotation on the StatefulSet while the desktop gateway owns the workload; do not delete or replace the StatefulSet or delete or repurpose `data-hermes-0`. Deleting or recreating the rollback ConfigMap cannot release the hold, but `spec.replicas: 0` without the StatefulSet annotation does not hold anything. The hold gates only the two deployer CronJobs. While it is active, **do not run** `kubectl apply -k clusters/home`, `kubectl apply -k deploy/hermes/base`, `apps-iac` with deployer targets included, or any other direct or indirect apply that includes `agents/StatefulSet/hermes`. The rendered StatefulSet still declares `replicas: 1`.
 
 3. Before copying, run the check below against the root home and all additional discovered SQLite files. Perform the same check on the incoming copy and the final SSD after the copy, before starting either gateway. Use a SQLite client that supports the installed DB version; a missing file, busy database or any result other than `ok` is a stop condition.
 
@@ -128,9 +128,9 @@ If any gate fails or the owner orders rollback:
 
    ```sh
    KUBECONFIG=~/kubeconfig-homelab kubectl -n agents scale statefulset/hermes --replicas=1 &&
-     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents annotate configmap deployer-rollback deployer.homelab/hermes-legacy-hold-
+     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents annotate statefulset/hermes deployer.homelab/hermes-legacy-hold-
    ```
 
-   If the ConfigMap is missing, restore it from the approved deployer manifests before resuming the workers. Verify `spec.replicas` is `1` and the annotation is absent. Clearing the annotation alone cannot release a StatefulSet still scaled to zero. Before restoring either CronJob's prior suspension setting, verify both are still suspended and have the verified signed ops digest and expected commands, as in section 1. Check the next full deployer pass reconciles Hermes normally and leaves `spec.replicas` at `1`. Verify `hermes-0` readiness, skills-sync and the authenticated Console API through the original private Service after restoring the consumer configuration. Do not import desktop changes onto the retained PVC without separate reconciliation.
+   If the ConfigMap is missing, restore it from the approved deployer manifests before resuming the workers. Verify `spec.replicas` is `1` and the hold annotation on the StatefulSet is absent. Before restoring either CronJob's prior suspension setting, verify both are still suspended and have the verified signed ops digest and expected commands, as in section 1. Check the next full deployer pass reconciles Hermes normally and leaves `spec.replicas` at `1`. If no full pass is due, request one using the [deployer runbook](../deploy/deployer/README.md#each-pass). Verify `hermes-0` readiness, skills-sync and the authenticated Console API through the original private Service after restoring the consumer configuration. Do not import desktop changes onto the retained PVC without separate reconciliation.
 
 3. With the desktop adapter and sidecar confirmed stopped, repoint Desktop and Photon to the recorded laptop endpoints. Restore the laptop's original Photon profile, credential references, allowlist and home channel privately; restart its original gateway/adapter supervisor. Leave Photon unbound on the cluster: omit its Secret selection and remove all four Photon env bindings from any later trial start. Run both doctors and verify client and adapter round trips, including an approved Photon inbound and reply on the restored laptop profile with no duplicate consumer. Resume only previously enabled jobs on their recorded owner at future slots. Keep trial crons paused; record ownership and the first execution, and retain the SSD, NAS and offsite recovery points for review.

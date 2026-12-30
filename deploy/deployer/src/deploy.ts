@@ -16,11 +16,10 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   hermesNamespace,
-  hermesScaledDownReason,
   hermesStatefulSet,
   isLegacyHermes,
-  legacyHermesScaledDown,
   parseHermesHold,
+  readHermesHoldAnnotation,
 } from "./hermes-hold.ts";
 import {
   check,
@@ -715,23 +714,21 @@ const applyRegular = Effect.fnUntraced(function* applyRegular(
   cwd: string,
   pass: PassState
 ) {
-  let hold = parseHermesHold(pass.hermesHold);
+  let hold: string | undefined;
   let hermesLive: string | undefined;
-  if (!hold && regular.some(isLegacyHermes)) {
+  if (regular.some(isLegacyHermes)) {
     hermesLive = yield* readLiveWorkload(
       hermesNamespace,
       hermesStatefulSet,
       cwd
     );
     if (hermesLive !== "") {
-      const scaledDown = yield* legacyHermesScaledDown(hermesLive).pipe(
+      const annotation = yield* readHermesHoldAnnotation(hermesLive).pipe(
         Effect.catch(() =>
-          fail("cannot verify legacy Hermes replica count; applying nothing")
+          fail("cannot verify legacy Hermes hold; applying nothing")
         )
       );
-      if (scaledDown) {
-        hold = hermesScaledDownReason;
-      }
+      hold = parseHermesHold(annotation);
     }
   }
   const batch = hold
@@ -919,12 +916,9 @@ const fullPass = (work: string, pass: PassState) =>
 export const deployProgram = (work = "/tmp/deployer") =>
   Effect.gen(function* guardedDeploy() {
     const head = yield* remoteHead;
-    const { previous, hermesHold, rollback, window } = yield* passState;
+    const { previous, rollback, window } = yield* passState;
     const now = yield* DateTime.now;
-    if (
-      previous &&
-      skipPass(previous, head, rollback, now, window, hermesHold)
-    ) {
+    if (previous && skipPass(previous, head, rollback, now, window)) {
       yield* out(
         `main @ ${short(head)}: last check ${previous.status}; not due again yet\n`
       );
@@ -937,7 +931,6 @@ export const deployProgram = (work = "/tmp/deployer") =>
     const pass: PassState = {
       checked: at,
       head,
-      ...(hermesHold === undefined ? {} : { hermesHold }),
       ...(previous?.remaining === undefined
         ? {}
         : { remaining: previous.remaining }),

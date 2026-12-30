@@ -1,8 +1,7 @@
 import { resolveDeployerKubeconfig } from "@homelab/apps-iac/deployer";
 import { DateTime, Effect, Schema } from "effect";
 
-import { hermesHoldAnnotation } from "./hermes-hold.ts";
-import { command, err, fail } from "./shared.ts";
+import { command, err } from "./shared.ts";
 import { openWindow, readWorkQueue, windowAnnotation } from "./work-gate.ts";
 
 // An annotation, not a data key: admission only lets the Console write the
@@ -14,7 +13,6 @@ const timeout = "--request-timeout=10s";
 const State = Schema.Struct({
   checked: Schema.String,
   head: Schema.String,
-  hermesHold: Schema.optionalKey(Schema.String),
   legacyHermes: Schema.optionalKey(Schema.Literal("held")),
   remaining: Schema.optionalKey(Schema.Finite),
   reset: Schema.optionalKey(Schema.Finite),
@@ -77,21 +75,13 @@ export const stateKubeOptions = (
 
 export const passState = Effect.gen(function* readPassState() {
   const options = yield* stateKubeOptions(process.env);
-  const { exitCode, stderr, stdout } = yield* readWorkQueue(options);
+  const { exitCode, stdout } = yield* readWorkQueue(options);
   const queue = exitCode === 0 ? decodeQueue(stdout) : undefined;
-  const missing =
-    exitCode !== 0 &&
-    stderr.trim() ===
-      'Error from server (NotFound): configmaps "deployer-rollback" not found';
-  if (queue?._tag !== "Some" && !missing) {
-    return yield* fail("cannot read deployer controls; applying nothing");
-  }
   const value = queue?._tag === "Some" ? queue.value : undefined;
   const previous = Schema.decodeUnknownOption(StateJson)(
     value?.metadata.annotations?.[annotation]
   );
   return {
-    hermesHold: value?.metadata.annotations?.[hermesHoldAnnotation],
     previous: previous._tag === "Some" ? previous.value : undefined,
     rollback: value?.data?.outcome ?? "",
     window: value?.metadata.annotations?.[windowAnnotation],
@@ -146,14 +136,12 @@ export const skipPass = (
   head: string,
   rollback: string,
   now: DateTime.Utc,
-  window?: string,
-  hermesHold?: string
+  window?: string
 ) => {
   if (
     head === "" ||
     rollback !== previous.rollback ||
-    window !== previous.window ||
-    hermesHold !== previous.hermesHold
+    window !== previous.window
   ) {
     return false;
   }
