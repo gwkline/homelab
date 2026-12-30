@@ -113,7 +113,8 @@ for (const width of [390, 1440]) {
       }, info) => {
         const rpc = await faults(page);
         rpc.hold("WatchMachines");
-        await page.goto(`${console.url}${path}`);
+        // A used skip link leaves its fragment in the address.
+        await page.goto(`${console.url}${path}#main`);
         await expect(page.getByText(/^Connecting/u).first()).toBeVisible();
         await rpc.disconnect();
         await expect(unreachable(page)).toBeVisible();
