@@ -83,6 +83,9 @@ interface Arguments {
 const fixture = (dir: string) => {
   const calls: { args: Arguments; name: string }[] = [];
   const leaves = new Map<string, readonly string[]>();
+  const listedLabels = new Map<string, readonly string[]>();
+  const missingMetadata = new Set<string>();
+  const readback = new Map<string, { status: number } | { threadId: string }>();
   const metadataReads: string[] = [];
   const snippets = new Map<string, unknown>();
   const classifierTexts: string[] = [];
@@ -141,14 +144,25 @@ const fixture = (dir: string) => {
     }),
     gmailUsersMessagesGet: wrap("get", ({ path: entry, query }) => {
       const id = entry.id ?? "";
+      if (query?.format === "metadata" && missingMetadata.has(id)) {
+        throw Object.assign(new Error("private gone"), { status: 404 });
+      }
       if (leaves.has(id) && state.afterWrite === "absent") {
         throw Object.assign(new Error("private gone"), { status: 404 });
       }
       const row = {
         ...message(id),
-        labelIds: leaves.get(id) ?? ["INBOX", "UNREAD", "IMPORTANT"],
+        labelIds: leaves.get(id) ??
+          listedLabels.get(id) ?? ["INBOX", "UNREAD", "IMPORTANT"],
       };
       if (query?.format !== "metadata") {
+        const override = leaves.has(id) ? readback.get(id) : undefined;
+        if (override && "status" in override) {
+          throw Object.assign(new Error("private readback"), override);
+        }
+        if (override) {
+          return { ...row, ...override };
+        }
         return state.prewriteChanged
           ? { ...row, labelIds: ["INBOX", "UNREAD", "STARRED"] }
           : row;
@@ -292,7 +306,10 @@ const fixture = (dir: string) => {
     leaves,
     legacy,
     list,
+    listedLabels,
     metadataReads,
+    missingMetadata,
+    readback,
     realClassifier,
     run,
     snippets,
@@ -491,6 +508,100 @@ it.effect(
         shadow: { tokens: [] },
       });
       expect(parse(dir, "health.json")).toMatchObject({ outcome: "degraded" });
+    })
+);
+
+it.effect(
+  "reads every message after a batch and only rereads unresolved intent on restart",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* folder;
+      const f = fixture(dir);
+      f.list.page = () => ({ messages: [message("first"), message("second")] });
+      f.readback.set("first", { status: 503 });
+      expect(yield* f.run("write", 2)).toBe(1);
+      expect(parse(dir, "executor-messages.json")).toMatchObject({
+        audit: [{ id: "second", outcome: "verified" }],
+        pending: [{ id: "first" }],
+      });
+      expect((yield* TestConsole.logLines).join("\n")).toContain(
+        '"archived":1'
+      );
+      f.leaves.delete("first");
+      expect(yield* f.run("dry-run")).toBe(0);
+      expect(f.metadataReads).toEqual(["first", "second"]);
+      f.leaves.set("first", ["UNREAD", "IMPORTANT"]);
+      f.readback.set("first", { threadId: "unexpected" });
+      f.calls.length = 0;
+      expect(yield* f.run("write", 2)).toBe(1);
+      expect(f.calls.map(({ name }) => name)).toEqual(["profile", "get"]);
+      expect(parse(dir, "executor-messages.json")).toMatchObject({
+        audit: [
+          { id: "second", outcome: "verified" },
+          { id: "first", outcome: "uncertain" },
+        ],
+        pending: [],
+      });
+    })
+);
+
+it.effect(
+  "skips only confirmed metadata absence and keeps coverage incomplete on other errors",
+  () =>
+    Effect.gen(function* () {
+      const f = fixture(yield* folder);
+      f.list.page = (token) =>
+        token === "older"
+          ? { messages: [message("old")] }
+          : {
+              messages: [message("gone"), message("hold")],
+              nextPageToken: "older",
+            };
+      f.missingMetadata.add("gone");
+      expect(yield* f.run("dry-run")).toBe(0);
+      expect(f.metadataReads).toEqual(["hold"]);
+      f.snippets.set("old", 42);
+      expect(yield* f.run("dry-run")).toBe(1);
+      expect((yield* TestConsole.logLines).join("\n")).toContain('"absent":1');
+      expect(
+        (yield* TestConsole.logLines).findLast(
+          (line) =>
+            typeof line === "string" &&
+            line.includes("triage_message_completion")
+        )
+      ).toContain('"backlog":true');
+      f.snippets.delete("old");
+      expect(yield* f.run("dry-run")).toBe(0);
+      expect(f.metadataReads).toEqual(["hold", "old", "old"]);
+    })
+);
+
+it.effect(
+  "does not score protected or ineligible labels or bypass the text guard",
+  () =>
+    Effect.gen(function* () {
+      const f = fixture(yield* folder);
+      const protectedLabels = ["STARRED", "SENT", "DRAFT", "SPAM", "TRASH"];
+      for (const label of protectedLabels) {
+        f.listedLabels.set(label, ["INBOX", "UNREAD", label]);
+      }
+      f.listedLabels.set("read", ["INBOX"]);
+      f.listedLabels.set("outside", ["UNREAD"]);
+      f.list.page = () => ({
+        messages: [
+          ...protectedLabels,
+          "read",
+          "outside",
+          "security",
+          "allow",
+        ].map(message),
+      });
+      f.snippets.set("security", "Verify your identity");
+      expect(yield* f.run("write", 50)).toBe(0);
+      expect(
+        f.calls.find(({ name }) => name === "modify")?.args.input.body?.ids
+      ).toEqual(["allow"]);
+      expect((yield* TestConsole.logLines).join("\n")).toContain('"scored":2');
     })
 );
 

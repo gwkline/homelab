@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { Clock, Console, Effect, Schema } from "effect";
+import { Clock, Console, Effect, Result, Schema } from "effect";
 
 import { Classifier } from "./classifier.ts";
 import { pipelineFailure, PredictionRow } from "./domain.ts";
@@ -138,6 +138,7 @@ const report = (counts: {
   predicted: Readonly<Record<Label, number>>;
   scored: number;
   skipped: {
+    absent: number;
     attempted: number;
     changed: number;
     guard: number;
@@ -157,7 +158,14 @@ const emptyCounts = () => ({
   pending: 0,
   predicted: { archive: 0, "mark-read": 0, respond: 0 },
   scored: 0,
-  skipped: { attempted: 0, changed: 0, guard: 0, labels: 0, unchanged: 0 },
+  skipped: {
+    absent: 0,
+    attempted: 0,
+    changed: 0,
+    guard: 0,
+    labels: 0,
+    unchanged: 0,
+  },
 });
 
 const reconcile = (
@@ -166,31 +174,38 @@ const reconcile = (
   state: MessageState
 ) =>
   Effect.gen(function* reconcileMessages() {
-    const audit = yield* Effect.forEach(state.pending, (intent) =>
-      mailbox.labels(intent.id).pipe(
-        Effect.map((current) => ({
-          ...intent,
-          outcome: matches(
-            current,
-            intent,
-            intent.labelIds.filter((label) => label !== "INBOX")
-          )
-            ? ("verified" as const)
-            : ("uncertain" as const),
-        })),
-        Effect.catch((error) =>
-          error.status === 404
-            ? Effect.succeed({ ...intent, outcome: "absent" as const })
-            : Effect.fail(error)
-        )
-      )
-    );
+    const audit: MessageState["audit"][number][] = [];
+    const pending: MessageIntent[] = [];
+    for (const intent of state.pending) {
+      const read = yield* Effect.result(mailbox.labels(intent.id));
+      if (Result.isFailure(read)) {
+        if (read.failure.auth || read.failure.scope) {
+          return yield* read.failure;
+        }
+        if (read.failure.status === 404) {
+          audit.push({ ...intent, outcome: "absent" });
+        } else {
+          pending.push(intent);
+        }
+        continue;
+      }
+      const expected = intent.labelIds.filter((label) => label !== "INBOX");
+      audit.push({
+        ...intent,
+        outcome: matches(read.success, intent, expected)
+          ? "verified"
+          : "uncertain",
+      });
+    }
     yield* store.saveMessages({
       ...state,
       audit: [...state.audit, ...audit],
-      pending: [],
+      pending,
     });
-    return audit.filter(({ outcome }) => outcome === "verified").length;
+    return {
+      archived: audit.filter(({ outcome }) => outcome === "verified").length,
+      pending: pending.length,
+    };
   });
 
 const selectMessages = (
@@ -207,7 +222,16 @@ const selectMessages = (
         counts.skipped.attempted += 1;
         continue;
       }
-      const row = yield* mailbox.get(entry.id);
+      const row = yield* mailbox.get(entry.id).pipe(
+        Effect.catchIf(
+          (error) => !error.auth && !error.scope && error.status === 404,
+          () => Effect.succeed(null)
+        )
+      );
+      if (row === null) {
+        counts.skipped.absent += 1;
+        continue;
+      }
       if (row.threadId !== entry.threadId) {
         return yield* pipelineFailure("Executor Gmail thread mismatch");
       }
@@ -247,7 +271,7 @@ const scan = (
     }
     const tokens = limit === sweep.limit ? sweep.tokens : [];
     const cursor = tokens.at(-1) ?? null;
-    counts.backlog = cursor !== null;
+    counts.backlog = true;
     const page = yield* mailbox
       .list(cursor, limit)
       .pipe(
@@ -266,7 +290,6 @@ const scan = (
       });
       return "degraded" as const;
     }
-    counts.backlog = page.next !== null;
     const next = {
       ...sweep,
       limit,
@@ -275,12 +298,15 @@ const scan = (
     const candidates = yield* selectMessages(
       mailbox,
       page.entries,
-      new Set([...state.audit, ...legacyAudit].map(({ id }) => id)),
+      new Set(
+        [...state.audit, ...state.pending, ...legacyAudit].map(({ id }) => id)
+      ),
       sweep.held,
       counts
     );
     if (candidates.length === 0) {
       yield* store.saveMessages({ ...state, [key]: next });
+      counts.backlog = page.next !== null;
       return "ok" as const;
     }
 
@@ -290,7 +316,6 @@ const scan = (
     );
     const rows = completeBatch(candidates, batch);
     if (!rows) {
-      counts.backlog = true;
       return "degraded" as const;
     }
     counts.scored = rows.length;
@@ -317,15 +342,20 @@ const scan = (
     const updated = { ...state, [key]: { ...next, held } };
     if (key === "shadow" || guarded.qualifying.length === 0) {
       yield* store.saveMessages(updated);
+      counts.backlog = page.next !== null;
       return "ok" as const;
     }
-    return yield* archive(
+    const outcome = yield* archive(
       mailbox,
       store,
       updated,
       rows.filter((row) => guarded.qualifying.some(({ id }) => id === row.id)),
       counts
     );
+    if (outcome === "ok") {
+      counts.backlog = page.next !== null;
+    }
+    return outcome;
   });
 
 const archive = (
@@ -343,7 +373,6 @@ const archive = (
       if (!matches(current, row, row.labelIds)) {
         counts.skipped.changed = 1;
         counts.eligible -= 1;
-        counts.backlog = true;
         return "degraded" as const;
       }
       pending.push({
@@ -363,8 +392,7 @@ const archive = (
     yield* mailbox
       .mutate(pending.map(({ id }) => id))
       .pipe(Effect.timeout("45 seconds"));
-    counts.archived = yield* reconcile(mailbox, store, inFlight);
-    counts.pending = 0;
+    Object.assign(counts, yield* reconcile(mailbox, store, inFlight));
     return counts.archived === pending.length
       ? ("ok" as const)
       : ("error" as const);
@@ -400,8 +428,7 @@ const process = (
     counts.pending = state.pending.length;
     if (state.pending.length > 0 && options.mode === "write") {
       counts.backlog = state.write.tokens.length > 0;
-      counts.archived = yield* reconcile(mailbox, store, state);
-      counts.pending = 0;
+      Object.assign(counts, yield* reconcile(mailbox, store, state));
       return counts.archived === state.pending.length
         ? ("ok" as const)
         : ("error" as const);
