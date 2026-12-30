@@ -28,7 +28,7 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -38,30 +38,58 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
-      - name: Fetch main commit history
-        if: github.ref == 'refs/heads/main'
-        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         id: setup-node
         with:
           node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Select affected workspaces
+      - name: Install dependencies and fetch main history
+        env:
+          LAST_GREEN_LOOKUP_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}
+        run: |
+          lookup_token="$LAST_GREEN_LOOKUP_TOKEN"
+          unset LAST_GREEN_LOOKUP_TOKEN
+          lookup_pid=""
+          if [[ "$GITHUB_EVENT_NAME" == push && "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            GH_TOKEN="$lookup_token" gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yaml --branch main --status success --limit 10 --json headSha,event \
+              --jq 'first(.[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")) | .headSha // empty' > "$RUNNER_TEMP/last-green-main-sha" &
+            lookup_pid=$!
+          fi
+          unset lookup_token
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          if [[ -n "$lookup_pid" ]]; then
+            base=""
+            if wait "$lookup_pid" && candidate="$(< "$RUNNER_TEMP/last-green-main-sha")" &&
+              [[ "$candidate" =~ ^[a-f0-9]{40}$ ]]; then
+              base="$candidate"
+            fi
+            printf 'CI_PREFETCHED_LAST_GREEN_SHA=%s\n' "$base" >> "$GITHUB_ENV"
+          fi
+          exit "$status"
+      - name: Select affected workspaces and verify gates
         id: scope
         env:
-          GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin" &
+          bun tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin" &
           tools_pid=$!
+          bun scripts/ci/ci-gates.ts &
+          gates_pid=$!
           status=0
-          node scripts/ci/ci-workspaces.ts scope || status=$?
+          bun scripts/ci/ci-workspaces.ts scope || status=$?
           wait "$tools_pid" || status=$?
+          wait "$gates_pid" || status=$?
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           exit "$status"
-      - name: Verify required Console gates
-        run: node scripts/ci/ci-gates.ts
       - name: Restore TypeScript build info
         id: tsbuildinfo
         if: steps.scope.outputs.workspaces != '[]'
@@ -82,6 +110,17 @@ jobs:
           VERIFY_PERSONAL_SKILLS: ${{ steps.scope.outputs.verify_personal_skills }}
           VERIFY_TS_SLOP: "false"
         run: |
+          run_lint() {
+            ./node_modules/.bin/oxlint . || return "$?"
+            node scripts/ci/ts-slop.ts &
+            slop_pid=$!
+            ./node_modules/.bin/knip --workspace apps/console --workspace packages/api --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics --workspace packages/fixtures &
+            knip_pid=$!
+            lint_status=0
+            wait "$slop_pid" || lint_status=$?
+            wait "$knip_pid" || lint_status=$?
+            return "$lint_status"
+          }
           run_typecheck() {
             if [[ "$CI_WORKSPACES" != '[]' ]]; then
               # Restored outputs may be newer than this checkout; still compare input contents.
@@ -97,7 +136,7 @@ jobs:
             fi
           }
           pids=()
-          npm run lint & pids+=("$!")
+          run_lint & pids+=("$!")
           npx oxfmt --check . & pids+=("$!")
           run_typecheck & pids+=("$!")
           run_validation & pids+=("$!")
@@ -155,7 +194,7 @@ jobs:
     needs: [changes]
     if: >-
       needs.changes.outputs.console != 'false' || needs.changes.outputs.knowledge_postgres != 'false' || needs.changes.outputs.photos_runtime != 'false'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -205,7 +244,11 @@ jobs:
         with:
           node-version: 24
       - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: >-
+          bun install --frozen-lockfile --ignore-scripts ${{ needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}
+      - name: Install Chromium system dependencies on ARC
+        if: runner.environment == 'self-hosted' && needs.changes.outputs.console != 'false'
+        run: npx playwright install-deps chromium
       - name: Install Chromium and build Console web assets
         if: needs.changes.outputs.console != 'false'
         # The browser specs open /gallery; `npm run perf` rebuilds without it.
@@ -225,15 +268,6 @@ jobs:
         env:
           CONSOLE_WEB_BUILT: "1"
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
-      # apps/console is deliberately not an npm workspace (the
-      # symlinked-link resolution broke on these runners), so the perf
-      # command runs from the app directory, resolving the hoisted
-      # vite and the root node_modules like every other console script.
-      - name: Console budgets and production smoke
-        if: needs.changes.outputs.console != 'false'
-        working-directory: apps/console
-        run: npm run perf
-
       - name: Prepare disposable Training databases
         if: needs.changes.outputs.console != 'false'
         run: |
@@ -255,12 +289,14 @@ jobs:
         if: needs.changes.outputs.console != 'false'
         env:
           CONSOLE_TRAINING_ENABLED: "false"
+          CONSOLE_WEB_BUILT: "1"
         run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts --grep-invert 'aggregate outcomes show a matched window'
       - name: Training browser against seeded Postgres
         if: needs.changes.outputs.console != 'false'
         env:
           CONSOLE_TRAINING_ENABLED: "true"
           CONSOLE_TRAINING_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/training_browser
+          CONSOLE_WEB_BUILT: "1"
         run: |
           node apps/console/tests/support/seed-training.ts
           npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts --grep 'aggregate outcomes show a matched window' --output "$RUNNER_TEMP/console-training-results"
@@ -271,6 +307,15 @@ jobs:
           name: console-training-screenshots
           path: ${{ runner.temp }}/console-training-results/**/training-*.png
           if-no-files-found: error
+
+      # apps/console is deliberately not an npm workspace (the
+      # symlinked-link resolution broke on these runners), so the perf
+      # command runs from the app directory, resolving the hoisted
+      # vite and the root node_modules like every other console script.
+      - name: Console budgets and production smoke
+        if: needs.changes.outputs.console != 'false'
+        working-directory: apps/console
+        run: npm run perf
 
       - name: Wait for Postgres readiness
         if: needs.changes.outputs.knowledge_postgres != 'false'
@@ -286,7 +331,7 @@ jobs:
         run: node deploy/photos/tests/runtime.ts
 
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -296,20 +341,29 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.ref == 'refs/heads/main' && 1 || 0) }}
-      - name: Fetch main commit history
-        if: github.ref == 'refs/heads/main'
-        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install dependencies and fetch main history
+        run: |
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          exit "$status"
       - name: Select affected workspaces
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci/ci-workspaces.ts scope
+        run: bun scripts/ci/ci-workspaces.ts scope
       - name: Install classifier proxy test dependencies
         if: steps.scope.outputs.workspaces == 'all' || contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
         run: |
@@ -319,8 +373,15 @@ jobs:
       - name: Install pinned tools for Photos and TypeScript fixtures
         if: steps.scope.outputs.photos != 'false' || steps.scope.outputs.typescript_fixtures != 'false'
         run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
+          bun tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install build tools on ARC
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! command -v cc >/dev/null || ! command -v make >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential
+          fi
       - name: Unit tests (including Console)
         env:
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
@@ -334,15 +395,18 @@ jobs:
           status=0
           node scripts/ci/ci-workspaces.ts test || status=$?
           root_tests_passed=0
+          passed_workspaces=
           if [[ "$CI_WORKSPACES" == all && "$status" == 0 ]]; then
             root_tests_passed=1
+          elif [[ "$status" == 0 ]]; then
+            passed_workspaces="$CI_WORKSPACES"
           fi
           # Workspace tests and Photos fixtures can build into the same directory.
           if [[ "$CI_PHOTOS" != false ]]; then
             CI_ROOT_TESTS_PASSED="$root_tests_passed" node scripts/ci/lanes.ts photos-fixtures || status=$?
           fi
           if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
-            CI_ROOT_TESTS_PASSED="$root_tests_passed" node scripts/ci/lanes.ts typescript-fixtures || status=$?
+            CI_ROOT_TESTS_PASSED="$root_tests_passed" CI_PASSED_WORKSPACES="$passed_workspaces" node scripts/ci/lanes.ts typescript-fixtures || status=$?
           fi
           for pid in "${pids[@]}"; do
             wait "$pid" || status=$?
@@ -357,7 +421,7 @@ jobs:
   # last green run, so a failed build is retried by the next push. Scheduled
   # and manual runs rebuild everything.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -396,12 +460,21 @@ jobs:
             /tools/*/package.json
             /tools/host-ops/src/*-main.ts
             /packages/github/vitest.config.ts
-      - name: Fetch main commit history
-        if: github.ref == 'refs/heads/main'
-        run: git fetch --no-tags --unshallow origin "$GITHUB_SHA"
       # Bun runs both scope scripts, so this job skips the Node setup.
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install dependencies and fetch main history
+        run: |
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts --filter homelab || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          exit "$status"
       - name: Select affected checks
         id: scope
         env:
@@ -424,7 +497,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -508,6 +581,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') && needs.tests.result == 'success' && needs.changes.outputs.images != '[]' && (needs.image.result == 'success' || needs.image.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     name: publish
+    # Keep the keyless signing identity off the homelab cluster.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -518,32 +592,49 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/bun-cli/package*.json
+            /scripts/ci/install-bun.sh
+            /scripts/ci/install-cosign.sh
+            /scripts/ci/publish.ts
+            /scripts/ci/gate-cli.ts
+            /package.json
+            /bun.lock
+            /bunfig.toml
+            /apps/*/package.json
+            /deploy/*/package.json
+            /models/*/package.json
+            /packages/*/package.json
+            /tools/*/package.json
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      # Bun runs publish.ts directly, so this job skips Node setup and overlaps
+      # Cosign download, GHCR login, and root-only Bun dependency install.
+      - name: Set up Bun, Cosign, and registry auth
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/ci/install-cosign.sh &
+          cosign_pid=$!
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin &
+          login_pid=$!
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts --filter homelab || status=$?
+          wait "$cosign_pid" || status=$?
+          wait "$login_pid" || status=$?
+          exit "$status"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: digest-*
           path: ${{ runner.temp }}/staged
 
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-        with:
-          cosign-release: v2.6.5
-
       - name: Sign, tag, and attest staged images
         env:
           IMAGES_JSON: ${{ needs.changes.outputs.images }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/publish.ts
+        run: bun scripts/ci/publish.ts
 
   # PR branch protection requires this status; the deployer uses the workflow
   # conclusion on main, where a failed job already fails the run.
@@ -556,7 +647,7 @@ jobs:
       - changes
       - image
       - publish
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require Console and repository checks

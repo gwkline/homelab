@@ -341,7 +341,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - args:
-            - -rule=/rules/backup.yaml
+            - -rule=/rules/*/*.yaml
             - -configCheckInterval=1m
             - -datasource.url=http://victoriametrics.agents.svc:8428
             - -remoteRead.url=http://victoriametrics.agents.svc:8428
@@ -365,8 +365,11 @@ spec:
             runAsNonRoot: true
             runAsUser: 65534
           volumeMounts:
-            - mountPath: /rules
+            - mountPath: /rules/backup
               name: rules
+              readOnly: true
+            - mountPath: /rules/email-triage
+              name: email-triage-rules
               readOnly: true
       securityContext:
         seccompProfile:
@@ -375,3 +378,7 @@ spec:
         - configMap:
             name: backup-alert-rules
           name: rules
+        - configMap:
+            name: email-triage-alert-rules
+            optional: true
+          name: email-triage-rules

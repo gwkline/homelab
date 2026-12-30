@@ -6,20 +6,22 @@
 // elicitation pause (the same verify-by-readback step still runs in the
 // pipeline). Credentials come from GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET
 // and GMAIL_REFRESH_TOKEN; none is ever logged.
-import { Cause, Clock, Config, Effect, Layer, Ref, Schema } from "effect";
+import { createHash } from "node:crypto";
+
+import { Clock, Config, Effect, Layer, Ref, Schema } from "effect";
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 
-import type { GmailMessage } from "../domain.ts";
-import { gmailFailure, TriageError } from "../domain.ts";
+import type { GmailMessage, TriageError } from "../domain.ts";
+import { gmailFailure } from "../domain.ts";
 import { GmailTransport } from "./transport.ts";
 import type { GmailTransportService, LabelsReadback } from "./transport.ts";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+const PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile";
 // Refresh a little before the reported expiry so a cached token never
 // answers a request already past it.
 const EXPIRY_SKEW_MILLIS = 30_000;
-const PAGE_SIZE = 100;
 
 interface TokenCache {
   readonly expiresAt: number;
@@ -53,14 +55,21 @@ const execute = (
           gmailFailure(`gmail request failed: ${String(error._tag)}`)
         )
       );
-    const bodyText = yield* response.text.pipe(
-      Effect.mapError(() => failure("gmail: response body read failed"))
-    );
+    const bodyText =
+      response.status >= 200 && response.status < 300
+        ? yield* response.text.pipe(
+            Effect.mapError(() => failure("gmail: response body read failed"))
+          )
+        : "";
     return { bodyText, status: response.status };
-  });
+  }).pipe(
+    Effect.timeout("20 seconds"),
+    Effect.mapError((error) =>
+      error._tag === "TimeoutError" ? failure("gmail request timed out") : error
+    )
+  );
 
-// A JSON GET/POST that treats any non-2xx as a failure carrying the
-// status and a trimmed body.
+// Keep provider bodies out of errors, including authentication failures.
 const gmailRest = (
   http: HttpClient.HttpClient,
   request: HttpClientRequest.HttpClientRequest
@@ -68,9 +77,10 @@ const gmailRest = (
   Effect.gen(function* callRest() {
     const { bodyText, status } = yield* execute(http, request);
     if (status < 200 || status >= 300) {
-      return yield* failure(
-        `gmail answered ${status}: ${bodyText.slice(0, 160)}`
-      );
+      return yield* gmailFailure(`gmail answered ${status}`, {
+        auth: status === 401 || status === 403,
+        status,
+      });
     }
     if (bodyText.trim() === "") {
       return {};
@@ -84,12 +94,38 @@ const gmailRest = (
 export const OAuthGmail = Layer.effect(
   GmailTransport,
   Effect.gen(function* buildOAuthTransport() {
-    const clientId = yield* Config.String("GMAIL_CLIENT_ID");
-    const clientSecret = yield* Config.String("GMAIL_CLIENT_SECRET");
-    const refreshToken = yield* Config.String("GMAIL_REFRESH_TOKEN");
+    const clientId = yield* Config.String("GMAIL_CLIENT_ID").pipe(
+      Config.withDefault("")
+    );
+    const clientSecret = yield* Config.String("GMAIL_CLIENT_SECRET").pipe(
+      Config.withDefault("")
+    );
+    const refreshToken = yield* Config.String("GMAIL_REFRESH_TOKEN").pipe(
+      Config.withDefault("")
+    );
+    const personalAccount = yield* Config.String(
+      "TRIAGE_PERSONAL_ACCOUNT"
+    ).pipe(Config.withDefault(""));
+    const approvedConnection = yield* Config.String(
+      "TRIAGE_PERSONAL_CONNECTION_SHA256"
+    ).pipe(Config.withDefault(""));
+    const evaluationApproved = yield* Config.String(
+      "TRIAGE_PERSONAL_EVALUATION"
+    ).pipe(Config.withDefault(""));
+    const writeApproved = yield* Config.String("TRIAGE_PERSONAL_WRITES").pipe(
+      Config.withDefault("")
+    );
     const http = yield* HttpClient.HttpClient;
 
     const cache = yield* Ref.make<TokenCache | null>(null);
+    const verified = yield* Ref.make<
+      Parameters<GmailTransportService["verify"]>[0] | null
+    >(null);
+    const connection = createHash("sha256")
+      .update(clientId)
+      .update("\0")
+      .update(refreshToken)
+      .digest("hex");
 
     // POST the refresh-token grant and cache the access token until
     // (just before) expiry.
@@ -114,9 +150,9 @@ export const OAuthGmail = Layer.effect(
       );
       const { bodyText, status } = yield* execute(http, request);
       if (status < 200 || status >= 300) {
-        return yield* failure(
-          `oauth token endpoint answered ${status}: ${bodyText.slice(0, 160)}`
-        );
+        return yield* gmailFailure(`oauth token endpoint answered ${status}`, {
+          auth: status === 400 || status === 401 || status === 403,
+        });
       }
       const parsed: unknown = yield* decodeJsonText(bodyText).pipe(
         Effect.mapError(() =>
@@ -160,10 +196,10 @@ export const OAuthGmail = Layer.effect(
         );
       });
 
-    const listUrl = (query: string, pageToken: string | null): string => {
+    const listUrl = (limit: number, pageToken: string | null): string => {
       const params = new URLSearchParams({
-        maxResults: String(PAGE_SIZE),
-        q: query,
+        maxResults: String(limit),
+        q: "is:unread in:inbox",
       });
       if (pageToken !== null) {
         params.set("pageToken", pageToken);
@@ -176,7 +212,7 @@ export const OAuthGmail = Layer.effect(
       params.set("format", "metadata");
       params.append("metadataHeaders", "From");
       params.append("metadataHeaders", "Subject");
-      return `${MESSAGES_URL}/${id}?${params.toString()}`;
+      return `${MESSAGES_URL}/${encodeURIComponent(id)}?${params.toString()}`;
     };
 
     const header = (message: Record<string, unknown>, name: string): string => {
@@ -201,15 +237,21 @@ export const OAuthGmail = Layer.effect(
       Effect.gen(function* readOne() {
         const request = yield* authorized("GET", metaUrl(id));
         const message = yield* gmailRest(http, request);
-        const labels = Array.isArray(message.labelIds)
-          ? message.labelIds.filter(
-              (label): label is string => typeof label === "string"
-            )
-          : [];
+        const sender = header(message, "from");
+        if (
+          message.id !== id ||
+          sender.trim() === "" ||
+          !Array.isArray(message.labelIds) ||
+          !message.labelIds.every(
+            (label): label is string => typeof label === "string"
+          )
+        ) {
+          return yield* failure("gmail returned invalid metadata");
+        }
         return {
-          from: header(message, "from"),
+          from: sender,
           id,
-          labelIds: labels,
+          labelIds: message.labelIds,
           snippet: typeof message.snippet === "string" ? message.snippet : "",
           subject: header(message, "subject"),
         };
@@ -220,6 +262,13 @@ export const OAuthGmail = Layer.effect(
       // No pause in this transport.
       batchModify: (ids) =>
         Effect.gen(function* oauthBatchModify() {
+          if (
+            (yield* Ref.get(verified)) !== "write" ||
+            writeApproved !== "yes" ||
+            ids.length > 50
+          ) {
+            return yield* failure("gmail write not approved");
+          }
           if (ids.length === 0) {
             return;
           }
@@ -231,71 +280,121 @@ export const OAuthGmail = Layer.effect(
               removeLabelIds: ["INBOX"],
             }
           );
-          const { bodyText, status } = yield* execute(http, request);
+          const { status } = yield* execute(http, request);
           if (status < 200 || status >= 300) {
-            return yield* failure(
-              `batchModify answered ${status}: ${bodyText.slice(0, 160)}`
-            );
+            return yield* gmailFailure(`batchModify answered ${status}`, {
+              auth: status === 401 || status === 403,
+            });
           }
         }),
+      canWrite: writeApproved === "yes",
       labelsFor: (ids) =>
         Effect.gen(function* oauthLabelsFor() {
-          // read back current labels for verification; a per-id read
-          // error is a verification failure, not a transport failure.
+          if (!(yield* Ref.get(verified))) {
+            return yield* failure("gmail scope not verified");
+          }
           const out: LabelsReadback[] = [];
           for (const id of ids) {
-            const result = yield* Effect.exit(readMessage(id));
-            if (result._tag === "Failure") {
-              const { cause } = result;
-              const squashed = Cause.squash(cause);
-              out.push({
-                err:
-                  squashed instanceof TriageError
-                    ? squashed.message.slice(0, 90)
-                    : "readback failed",
-                id,
-              });
+            const request = yield* authorized(
+              "GET",
+              `${MESSAGES_URL}/${encodeURIComponent(id)}?format=minimal&fields=id%2ClabelIds`
+            );
+            const row = yield* gmailRest(http, request).pipe(
+              Effect.catchIf(
+                (error) => error.status === 404,
+                () => Effect.succeed(null)
+              )
+            );
+            if (row === null) {
+              out.push({ id, labels: null });
               continue;
             }
-            out.push({ id, labels: result.value.labelIds });
+            if (
+              row.id !== id ||
+              !Array.isArray(row.labelIds) ||
+              !row.labelIds.every(
+                (label): label is string => typeof label === "string"
+              )
+            ) {
+              return yield* failure("gmail returned invalid labels");
+            }
+            out.push({ id, labels: row.labelIds });
           }
           return out;
         }),
 
-      // list inbox ids for the query, paginating up to the cap.
-      listIds: (query, cap) =>
-        Effect.gen(function* oauthListIds() {
+      listPage: (cursor, limit) =>
+        Effect.gen(function* oauthListPage() {
+          if (!(yield* Ref.get(verified))) {
+            return yield* failure("gmail scope not verified");
+          }
           const ids: string[] = [];
-          let pageToken: string | null = null;
-          while (ids.length < cap) {
-            const request = yield* authorized("GET", listUrl(query, pageToken));
-            const page: Record<string, unknown> = yield* gmailRest(
-              http,
-              request
-            );
-            const messages = Array.isArray(page.messages) ? page.messages : [];
-            for (const message of messages) {
-              if (isRecord(message) && typeof message.id === "string") {
-                ids.push(message.id);
-              }
+          const request = yield* authorized("GET", listUrl(limit, cursor));
+          const page = yield* gmailRest(http, request);
+          if (
+            (page.messages !== undefined && !Array.isArray(page.messages)) ||
+            (page.nextPageToken !== undefined &&
+              typeof page.nextPageToken !== "string")
+          ) {
+            return yield* failure("gmail returned invalid page");
+          }
+          for (const message of page.messages ?? []) {
+            if (
+              !isRecord(message) ||
+              typeof message.id !== "string" ||
+              message.id === ""
+            ) {
+              return yield* failure("gmail returned invalid message id");
             }
-            pageToken =
+            ids.push(message.id);
+          }
+          return {
+            ids,
+            next:
               typeof page.nextPageToken === "string"
                 ? page.nextPageToken
-                : null;
-            if (pageToken === null) {
-              break;
-            }
-          }
-          return ids.slice(0, cap);
+                : null,
+          };
         }),
       metadata: (ids) =>
         Effect.gen(function* oauthMetadata() {
+          if (!(yield* Ref.get(verified))) {
+            return yield* failure("gmail scope not verified");
+          }
           const out: GmailMessage[] = [];
           for (const id of ids) {
             out.push(yield* readMessage(id));
           }
           return out;
+        }),
+      verify: (purpose) =>
+        Effect.gen(function* verifyOAuthScope() {
+          yield* Ref.set(verified, null);
+          if (
+            !personalAccount ||
+            approvedConnection !== connection ||
+            !clientId ||
+            !clientSecret ||
+            !refreshToken ||
+            (purpose === "evaluation" && evaluationApproved !== "yes") ||
+            (purpose === "write" && writeApproved !== "yes")
+          ) {
+            return null;
+          }
+          const request = yield* authorized(
+            "GET",
+            `${PROFILE_URL}?fields=emailAddress`
+          );
+          const profile = yield* gmailRest(http, request);
+          if (profile.emailAddress !== personalAccount) {
+            return null;
+          }
+          yield* Ref.set(verified, purpose);
+          return createHash("sha256")
+            .update(connection)
+            .update("\0")
+            .update(personalAccount)
+            .digest("hex");
         }),
     };
 
