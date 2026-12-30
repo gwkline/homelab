@@ -3,6 +3,7 @@ import type { PodsWatch } from "@homelab/api/machines";
 import type { AsyncResult } from "effect/reactivity";
 
 import { WatchCredentialSync } from "../credentials/credential-sync-queries.ts";
+import { readCredentialSync } from "../credentials/credential-sync.ts";
 import { readStream } from "../data/reading.ts";
 import { WatchPods } from "../pods/queries.ts";
 import type { AppRoute } from "../registry/routes.ts";
@@ -24,7 +25,7 @@ export const navEntriesFor = <Entry extends { readonly label: string }>(
   showIssuesInNav(
     route,
     readStream(queries.pods),
-    readStream(queries.credentials)
+    readCredentialSync(queries.credentials)
   )
     ? entries
     : entries.filter((entry) => entry.label !== "Issues");

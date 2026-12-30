@@ -7,6 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
 import { CredentialSyncQueries } from "../credentials/credential-sync-queries.ts";
+import { readCredentialSync } from "../credentials/credential-sync.ts";
 import { readQuery, readStream } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
@@ -103,7 +104,7 @@ const Overview = OverviewDef.make({
     const view = reduceOverviewIncidents(
       {
         batch,
-        credentials: readStream(h.queries.credentials),
+        credentials: readCredentialSync(h.queries.credentials),
         machines,
         photos,
         workloads,

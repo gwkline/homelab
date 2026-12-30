@@ -1,120 +1,12 @@
-import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
-import type { Page, WebSocketRoute } from "playwright/test";
+import type { WebSocketRoute } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-const Fields = Schema.Record(Schema.String, Schema.Unknown);
-const decodeLine = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Union([Schema.Array(Fields), Fields]))
-);
-const decodeChunk = Schema.decodeUnknownOption(
-  Schema.Struct({
-    _tag: Schema.Literal("Chunk"),
-    requestId: Schema.Union([Schema.String, Schema.Finite]),
-    values: Schema.Array(Fields),
-  })
-);
-const decodeRows = Schema.decodeUnknownOption(Schema.Array(Fields));
-
-type Values = readonly Readonly<Record<string, unknown>>[];
-
-const rewrite = (
-  message: string,
-  chunk: (requestId: number | string, values: Values) => Values
-) =>
-  `${message
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const frames = [Option.getOrThrow(decodeLine(line))].flat().map((frame) =>
-        Option.match(decodeChunk(frame), {
-          onNone: () => frame,
-          onSome: ({ requestId, values }) => ({
-            ...frame,
-            values: chunk(requestId, values),
-          }),
-        })
-      );
-      return JSON.stringify(frames.length === 1 ? frames[0] : frames);
-    })
-    .join("\n")}\n`;
-
-interface CredentialSync {
-  failing?: number;
-  lastUpdatedAt?: string | null;
-  observed?: number;
-  status?: "live" | "permission-denied" | "reconnecting";
-  unknown?: number;
-}
-
-const sync = (data: CredentialSync = {}) => ({
-  failing: 0,
-  lastSuccessAt: "2026-12-28T00:00:00.000Z",
-  lastUpdatedAt: "2026-12-28T01:00:00.000Z",
-  observed: 29,
-  reasons: data.failing
-    ? [{ count: data.failing, reason: "SecretSyncedError" }]
-    : [],
-  status: "live",
-  unknown: 0,
-  ...data,
-});
-
-// Replaces the fixture's ExternalSecret aggregate and adds a ready controller.
-const synthetic = async (page: Page, initial: ReturnType<typeof sync>) => {
-  let current = initial;
-  const streams: { socket: WebSocketRoute; requestId: number | string }[] = [];
-  await page.routeWebSocket("**/rpc/external-secrets", (socket) => {
-    const server = socket.connectToServer();
-    server.onMessage((message) =>
-      socket.send(
-        rewrite(String(message), (requestId) => {
-          streams.push({ requestId, socket });
-          return [{ ...current }];
-        })
-      )
-    );
-  });
-  await page.routeWebSocket("**/rpc/workloads", (socket) => {
-    const server = socket.connectToServer();
-    server.onMessage((message) =>
-      socket.send(
-        rewrite(String(message), (_, values) =>
-          values.map((value) => {
-            const rows = Option.getOrThrow(decodeRows(value.deployments));
-            return {
-              ...value,
-              deployments: [
-                ...rows,
-                {
-                  ...rows[0],
-                  desiredReplicas: 1,
-                  name: "external-secrets",
-                  namespace: "external-secrets",
-                  readyReplicas: 1,
-                  uid: "synthetic-controller",
-                },
-              ],
-            };
-          })
-        )
-      )
-    );
-  });
-  return (next: ReturnType<typeof sync>) => {
-    current = next;
-    for (const { requestId, socket } of streams) {
-      socket.send(
-        `${JSON.stringify({ _tag: "Chunk", requestId, values: [next] })}\n`
-      );
-    }
-  };
-};
+import { sync, synthetic } from "./credential-sync-frames.ts";
 
 for (const [device, viewport] of [
   ["mobile", { height: 844, width: 390 }],
-  ["desktop", { height: 900, width: 1280 }],
+  ["desktop", { height: 900, width: 1440 }],
 ] as const) {
   test.describe(`credential sync at ${device} width`, () => {
     test.use({ viewport });
@@ -188,6 +80,193 @@ for (const [device, viewport] of [
         ).toHaveCount(0);
       });
     }
+
+    test("slow and failed requests never read as current, then recover on retry", async ({
+      console,
+      page,
+    }, testInfo) => {
+      test.setTimeout(90_000);
+      let mode: "open" | "refused" | "slow" = "slow";
+      const held: (() => void)[] = [];
+      const sockets: WebSocketRoute[] = [];
+      let refused = 0;
+      await page.routeWebSocket("**/rpc/external-secrets", async (socket) => {
+        if (mode === "refused") {
+          refused += 1;
+          await socket.close();
+          return;
+        }
+        const server = socket.connectToServer();
+        sockets.push(socket);
+        server.onMessage((message) => {
+          if (mode === "slow") {
+            held.push(() => socket.send(message));
+          } else {
+            socket.send(message);
+          }
+        });
+      });
+      const shot = (name: string) =>
+        page.screenshot({
+          fullPage: true,
+          path: testInfo.outputPath(`${name}.png`),
+        });
+      const fits = async () => {
+        const width = await page.evaluate(() => document.body.scrollWidth);
+        expect(width).toBeLessThanOrEqual(viewport.width);
+      };
+      const overview = page.getByRole("link", {
+        name: /Credential sync failing/u,
+      });
+      const inspector = page.getByRole("region", {
+        name: "Credential sync failing",
+      });
+      const healthy = page.getByText(
+        /No action needed|No credential sync failures/u
+      );
+
+      await page.goto(console.url);
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      await expect(
+        page.getByText(/(?:item needs|items need) attention/u).first()
+      ).toBeVisible();
+      await expect(overview).toHaveCount(0);
+      await expect(healthy).toHaveCount(0);
+      await shot("overview-slow");
+      mode = "open";
+      for (const release of held.splice(0)) {
+        release();
+      }
+      await expect(overview).toContainText(
+        "1 of 2 ExternalSecrets failing to sync"
+      );
+      await overview.click();
+      await expect(inspector).toContainText("1 of 2 ExternalSecrets");
+      await expect(inspector).not.toContainText("Last known counts");
+
+      mode = "refused";
+      await Promise.all(sockets.splice(0).map((socket) => socket.close()));
+      await expect(inspector).toContainText("Last known counts, not current.", {
+        timeout: 20_000,
+      });
+      await expect(inspector).toContainText("1 of 2 ExternalSecrets");
+      await expect(healthy).toHaveCount(0);
+      await fits();
+      await shot("issues-failed");
+      await expect.poll(() => refused).toBeGreaterThan(0);
+      mode = "open";
+      await expect(inspector).not.toContainText("Last known counts", {
+        timeout: 40_000,
+      });
+      await shot("issues-retried");
+
+      mode = "refused";
+      await page.reload();
+      await expect(
+        page
+          .getByText(/Checking credential sync|Credential sync data is/u)
+          .filter({ visible: true })
+          .first()
+      ).toBeVisible();
+      await expect(inspector).toHaveCount(0);
+      await expect(healthy).toHaveCount(0);
+      await fits();
+      await shot("issues-unreachable");
+      mode = "open";
+      await expect(inspector).toContainText("1 of 2 ExternalSecrets", {
+        timeout: 40_000,
+      });
+    });
+
+    test("a dropped healthy watch is not an all-clear", async ({
+      console,
+      page,
+    }, testInfo) => {
+      test.setTimeout(90_000);
+      const watch = await synthetic(page, sync());
+      const allClear = page.getByText(
+        "No credential sync failures at the last check."
+      );
+
+      await page.goto(`${console.url}/issues?selected=credential-sync`);
+      await expect(allClear).toBeVisible();
+      await watch.drop();
+      await expect(
+        page.getByText(/Credential sync updates paused/u)
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(allClear).toHaveCount(0);
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath("issues-healthy-dropped.png"),
+      });
+      watch.restore();
+      await expect(allClear).toBeVisible({ timeout: 40_000 });
+
+      await page.goto(console.url);
+      await expect(
+        page.getByText(/(?:item needs|items need) attention/u).first()
+      ).toBeVisible();
+      const source = page
+        .getByRole("listitem", { includeHidden: true })
+        .filter({ hasText: "Credential sync" });
+      await expect(source).toContainText("Live");
+      await watch.drop();
+      await expect(source).toContainText(/paused/iu, { timeout: 20_000 });
+      await expect(source).not.toContainText("Live");
+      await expect(page.getByText("No action needed")).toHaveCount(0);
+      await page.screenshot({
+        fullPage: true,
+        path: testInfo.outputPath("overview-healthy-dropped.png"),
+      });
+      watch.restore();
+      await expect(source).toContainText("Live", { timeout: 40_000 });
+
+      const incident = page.getByRole("link", {
+        name: /Credential sync failing/u,
+      });
+      watch(sync({ failing: 3 }));
+      await expect(incident).toContainText("3 of 29");
+      await expect(incident).not.toContainText("Last known");
+      await watch.drop();
+      await expect(incident).toContainText("Last known", { timeout: 20_000 });
+      watch.restore();
+      await expect(incident).not.toContainText("Last known", {
+        timeout: 40_000,
+      });
+    });
+
+    test("the incident carries counts and no resource names", async ({
+      console,
+      page,
+    }) => {
+      const sent: string[] = [];
+      const received: string[] = [];
+      const logged: string[] = [];
+      page.on("console", (message) => logged.push(message.text()));
+      page.on("websocket", (socket) => {
+        if (socket.url().endsWith("/rpc/external-secrets")) {
+          socket.on("framesent", ({ payload }) => sent.push(String(payload)));
+          socket.on("framereceived", ({ payload }) =>
+            received.push(String(payload))
+          );
+        }
+      });
+      const names = /samples-api|samples-worker|onepassword|fixture-external/u;
+      await page.goto(console.url);
+      await page
+        .getByRole("link", { name: /Credential sync failing/u })
+        .click();
+      await expect(
+        page.getByRole("region", { name: "Credential sync failing" })
+      ).toContainText("1 of 2 ExternalSecrets");
+      await page.getByText("Technical details").click();
+      expect(sent.join("")).toContain("WatchCredentialSync");
+      expect(sent.join("")).not.toContain("WatchExternalSecrets");
+      expect(received.join("")).toContain("SecretSyncedError");
+      expect(received.join("")).not.toMatch(names);
+      expect(await page.locator("body").innerHTML()).not.toMatch(names);
+      expect(logged.join("\n")).not.toMatch(names);
+    });
 
     test("healthy sync raises no incident", async ({ console, page }) => {
       await synthetic(page, sync());

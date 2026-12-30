@@ -1,11 +1,24 @@
 import { it } from "@effect/vitest";
 import { kubernetesError } from "@homelab/k8s/errors";
+import { externalSecretSpec } from "@homelab/k8s/kinds/external-secrets";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
-import { Context, Effect, Layer, Option, Stream } from "effect";
+import { eventFor } from "@homelab/k8s/watch-event";
+import {
+  Context,
+  Effect,
+  Layer,
+  Logger,
+  Option,
+  References,
+  Stream,
+  Schema,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { assert, it as test } from "vitest";
 
 import { credentialSyncOf, ExternalSecretsState } from "./external-secrets.ts";
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const metadata = { name: "onepassword", namespace: "agents", uid: "fixture" };
 
@@ -96,3 +109,59 @@ test("the credential sync aggregate carries counts without identifiers", () => {
     unknown: 0,
   });
 });
+
+const rawSecret = {
+  metadata: {
+    name: "canary-secret-name",
+    namespace: "canary-namespace",
+    uid: "canary-uid",
+  },
+  spec: {
+    data: [
+      {
+        remoteRef: { key: "canary-vault-item", property: "canary-property" },
+        secretKey: "canary-key",
+      },
+    ],
+    secretStoreRef: { kind: "ClusterSecretStore", name: "canary-store" },
+  },
+  status: {
+    conditions: [
+      {
+        message: "canary-provider-message",
+        reason: "canary-free-text-reason",
+        status: "False",
+        type: "Ready",
+      },
+    ],
+  },
+};
+
+it.effect("nothing identifying a secret leaves the aggregate or the logs", () =>
+  Effect.gen(function* () {
+    const logged: string[] = [];
+    const capture = Logger.make(({ fiber, message }) => {
+      logged.push(
+        encodeJson([message, fiber.getRef(References.CurrentLogAnnotations)])
+      );
+    });
+    const row = yield* externalSecretSpec.decode(rawSecret);
+    const aggregate = credentialSyncOf({
+      secrets: { lastUpdatedAt: null, rows: [row], status: "live" },
+      stores: { lastUpdatedAt: null, rows: [], status: "live" },
+    });
+    const skipped = yield* eventFor(
+      encodeJson({
+        object: { ...rawSecret, status: { conditions: "canary-malformed" } },
+        type: "MODIFIED",
+      }),
+      externalSecretSpec.decode
+    ).pipe(Effect.provide(Logger.layer([capture])));
+
+    assert.deepEqual(aggregate.reasons, [{ count: 1, reason: null }]);
+    assert.notInclude(encodeJson(aggregate), "canary");
+    assert.isNull(skipped);
+    assert.include(logged.join(""), "skipping an undecodable object");
+    assert.notInclude(logged.join(""), "canary");
+  })
+);

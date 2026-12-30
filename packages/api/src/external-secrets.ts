@@ -21,7 +21,7 @@ const ExternalSecretsWatch = Schema.Struct({
 export type ExternalSecretsWatch = typeof ExternalSecretsWatch.Type;
 
 // Counts only, so the browser never receives resource or store identifiers.
-const CredentialSync = Schema.Struct({
+export const CredentialSync = Schema.Struct({
   failing: Schema.Int,
   lastSuccessAt: Schema.NullOr(Schema.String),
   lastUpdatedAt: Schema.NullOr(Schema.String),

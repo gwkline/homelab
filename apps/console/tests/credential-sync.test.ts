@@ -1,10 +1,12 @@
 import type { DeploymentInventory } from "@homelab/api/workloads";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it } from "vitest";
 
 import {
   controllerSummaryOf,
   credentialIncidentOf,
   credentialSourceState,
+  readCredentialSync,
 } from "../web/src/credentials/credential-sync.ts";
 import { reduceOverviewIncidents } from "../web/src/overview/overview-incidents.ts";
 import { AppRoute } from "../web/src/registry/routes.ts";
@@ -107,4 +109,19 @@ it("offers Issues navigation when only credential sync is failing", () => {
     true
   );
   expect(showIssuesInNav(route, pods, credentialsReading())).toBe(false);
+});
+
+it("does not read a stream that is reconnecting as current", () => {
+  const { data } = credentialsReading({ failing: 3 });
+  if (data === null) {
+    expect.unreachable();
+  }
+  const dropped = readCredentialSync(
+    AsyncResult.success(data, { waiting: true })
+  );
+  expect(credentialSourceState(dropped)).toBe("paused");
+  expect(credentialIncidentOf(dropped)).toMatchObject({ live: false });
+  expect(
+    credentialSourceState(readCredentialSync(AsyncResult.success(data)))
+  ).toBe("live");
 });

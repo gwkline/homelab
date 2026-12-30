@@ -13,6 +13,7 @@ import {
 } from "../action-choices.ts";
 import { ActionQueries, CanExecuteActions } from "../can-execute-actions.ts";
 import { CredentialSyncQueries } from "../credentials/credential-sync-queries.ts";
+import { readCredentialSync } from "../credentials/credential-sync.ts";
 import { readQuery, readStream } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
@@ -140,7 +141,7 @@ const Palette = Html.component({
       ...(showIssuesInNav(
         h.props.route,
         pods,
-        readStream(h.queries.credentials)
+        readCredentialSync(h.queries.credentials)
       )
         ? pages
         : pages.filter((page) => page.id !== "route:issues")),

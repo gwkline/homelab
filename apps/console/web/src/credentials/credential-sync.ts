@@ -1,10 +1,25 @@
 import type { CredentialSync } from "@homelab/api/external-secrets";
 import type { DeploymentInventory } from "@homelab/api/workloads";
+import { AsyncResult } from "effect/reactivity";
 
+import { readStream } from "../data/reading.ts";
 import type { Reading } from "../data/reading.ts";
 import type { SourceState } from "../overview/overview-summary.ts";
 
 export const credentialSyncId = "credential-sync";
+
+// A dropped stream keeps its last value as a waiting success while it
+// reconnects, so the server's "live" no longer describes it.
+export const readCredentialSync = <E>(
+  result: AsyncResult.AsyncResult<CredentialSync, E>
+): Reading<CredentialSync> => {
+  const reading = readStream(result);
+  return AsyncResult.isSuccess(result) &&
+    result.waiting &&
+    reading.state === "live"
+    ? { ...reading, state: "reconnecting" }
+    : reading;
+};
 
 export const credentialSourceState = ({
   asOf,
@@ -14,7 +29,7 @@ export const credentialSourceState = ({
   if (data?.status === "permission-denied") {
     return "denied";
   }
-  if (data?.status === "live" && state !== "down") {
+  if (data?.status === "live" && state === "live") {
     return "live";
   }
   if (asOf !== null) {

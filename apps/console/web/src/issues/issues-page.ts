@@ -8,6 +8,7 @@ import {
   controllerSummaryOf,
   credentialIncidentOf,
   credentialSyncId,
+  readCredentialSync,
 } from "../credentials/credential-sync.ts";
 import type { Reading } from "../data/reading.ts";
 import { readStream } from "../data/reading.ts";
@@ -267,7 +268,7 @@ const IssuesPage = Page.make({
   },
   view: (h) => {
     const reading = readStream(h.queries.pods);
-    const credentials = readStream(h.queries.credentials);
+    const credentials = readCredentialSync(h.queries.credentials);
     // Instance data is not a precondition for reporting a credential incident.
     if (!reading.data?.lastUpdatedAt && !credentialIncidentOf(credentials)) {
       return h.section

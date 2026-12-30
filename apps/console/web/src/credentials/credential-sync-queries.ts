@@ -1,23 +1,33 @@
-import { ExternalSecretsRpcs } from "@homelab/api/external-secrets";
-import { Layer } from "effect";
-import { UiRpc } from "effect/ui";
+import { CredentialSync } from "@homelab/api/external-secrets";
+import { Effect, Layer, Schedule, Stream } from "effect";
+import { Query } from "effect/ui";
 
 import {
   CredentialsClient,
   CredentialsClientLive,
 } from "./credential-sync-client.ts";
 
+const backoff = Schedule.min([
+  Schedule.exponential(500, 1.5),
+  Schedule.spaced(5000),
+]);
+
 // Not persisted: a restored reading could claim recovery before the watch does.
-export class WatchCredentialSync extends UiRpc.StreamService<WatchCredentialSync>()(
+export class WatchCredentialSync extends Query.StreamService<WatchCredentialSync>()(
   "credentials/WatchCredentialSync",
-  {
-    client: CredentialsClient,
-    group: ExternalSecretsRpcs,
-    idleTimeToLive: "30 seconds",
-    tag: "WatchCredentialSync",
-  }
+  { args: {}, idleTimeToLive: "30 seconds", success: CredentialSync }
 ) {}
 
-export const CredentialSyncQueries = WatchCredentialSync.layer.pipe(
-  Layer.provide(CredentialsClientLive)
-);
+// UiRpc reconnects only a watch that has already answered, which would leave
+// one dropped before its first answer unavailable until a reload.
+export const CredentialSyncQueries = WatchCredentialSync.toLayer(
+  Effect.map(
+    CredentialsClient,
+    (client) => () =>
+      client.WatchCredentialSync().pipe(
+        Stream.tapError(() => Query.reconnecting),
+        Stream.retry(backoff),
+        Stream.orDie
+      )
+  )
+).pipe(Layer.provide(CredentialsClientLive));
