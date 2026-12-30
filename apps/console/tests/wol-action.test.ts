@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
-import { ActionActor, ActionRpcs, AuditEntry } from "@homelab/api/actions";
+import { ActionActor, ActionRpcs } from "@homelab/api/actions";
+import type { AuditEntry } from "@homelab/api/actions";
 import {
   ConfigProvider,
   Deferred,
@@ -13,19 +14,18 @@ import {
   FetchHttpClient,
   HttpClient,
   HttpClientError,
-  HttpClientResponse,
   HttpRouter,
 } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { assert } from "vitest";
 
-import { actionFailure } from "../server/src/action-kube-transport.ts";
-import type { Transport } from "../server/src/action-kube-transport.ts";
+import { listActionAudit } from "../server/src/action-audit.ts";
 import {
   actionCallerLayer,
   actionSerialization,
 } from "../server/src/action-server.ts";
 import { wolActions } from "../server/src/wol-action.ts";
+import { auditTransport } from "./support/wol-audit.ts";
 
 const alias = "desktop";
 const endpoint = "https://sender.example.test/wake";
@@ -52,28 +52,6 @@ const fs = FileSystem.layerNoop({
 const config = (values: Record<string, string>) =>
   ConfigProvider.layer(ConfigProvider.fromEnvRecord(values));
 
-const auditTransport =
-  (audit: AuditEntry[]): Transport =>
-  (request) =>
-    Effect.gen(function* () {
-      assert.equal(request.url, "/api/v1/namespaces/console-audit/configmaps");
-      if (request.body._tag !== "Uint8Array") {
-        return yield* actionFailure("audit-unavailable");
-      }
-      const body = yield* Schema.decodeEffect(
-        Schema.fromJsonString(
-          Schema.Struct({
-            data: Schema.Struct({ entry: Schema.fromJsonString(AuditEntry) }),
-          })
-        )
-      )(new TextDecoder().decode(request.body.body));
-      audit.push(body.data.entry);
-      return HttpClientResponse.fromWeb(
-        request,
-        new Response(null, { status: 201 })
-      );
-    }).pipe(Effect.mapError(() => actionFailure("audit-unavailable")));
-
 const observeFetch = (fetch: typeof globalThis.fetch) =>
   FetchHttpClient.layer.pipe(
     Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))
@@ -85,7 +63,6 @@ const wakeRpcs = ActionRpcs.omit(
   "GetBackupStatus",
   "GetDeployerStatus",
   "GetPvcStatus",
-  "ListActionAudit",
   "ListHermesRuns",
   "StartHermesTask"
 );
@@ -100,8 +77,14 @@ it.effect(
         requests.push(new Request(input, init));
         return Promise.resolve(new Response(null, { status: 204 }));
       };
+      const send = auditTransport(audit);
       const handlers = wakeRpcs.toLayer(
-        wolActions(new Set(["owner", "operator"]), auditTransport(audit))
+        wolActions(new Set(["owner", "operator"]), send).pipe(
+          Effect.map((wake) => ({
+            ...wake,
+            ListActionAudit: () => listActionAudit(send),
+          }))
+        )
       );
       const app = HttpRouter.toWebHandler(
         RpcServer.layerHttp({
@@ -213,6 +196,12 @@ it.effect(
         audit.map(({ phase }) => phase),
         ["requested", "succeeded"]
       );
+      const readback = yield* call(null, owner, "ListActionAudit");
+      assert.include(readback, '"action":"WakeMachine"');
+      assert.include(readback, '"actor":"owner"');
+      assert.include(readback, '"phase":"requested"');
+      assert.include(readback, '"phase":"succeeded"');
+      assert.include(readback, '"name":"desktop"');
     })
 );
 
