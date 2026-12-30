@@ -5,7 +5,7 @@ import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { ConfigProvider, DateTime, Effect, FileSystem, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { beforeEach, expect, vi } from "vitest";
+import { afterAll, beforeEach, expect, vi } from "vitest";
 
 import { readFleetSnapshot } from "../server/src/fleet-snapshot.ts";
 import {
@@ -13,7 +13,6 @@ import {
   OverviewEvidenceSource,
   emptyOverviewEvidence,
 } from "../server/src/overview-evidence-rpc.ts";
-import { runPersonalPublisher } from "../server/src/personal-publisher.ts";
 
 // Replaces every way the live inputs reach outside the process.
 const io = vi.hoisted(() => {
@@ -53,6 +52,17 @@ vi.mock("node:https", async (original) => ({
 
 const fetched = vi.fn<typeof fetch>();
 vi.stubGlobal("fetch", fetched);
+
+// Test files share a worker, so the publisher is re-evaluated against these
+// mocks and dropped again for the files that follow.
+vi.resetModules();
+const { runPersonalPublisher } =
+  await import("../server/src/personal-publisher.ts");
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
 
 beforeEach(() => {
   io.files.length = 0;
