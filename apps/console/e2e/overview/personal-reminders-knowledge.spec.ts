@@ -2,6 +2,7 @@ import { expect } from "playwright/test";
 import type { Page } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { verifyKnowledgePollingRecovery } from "./personal-knowledge-recovery.ts";
 
 const inboxPath = "**/api/personal-reminders/inbox";
 const statusPath = "**/api/personal/knowledge/status";
@@ -189,6 +190,11 @@ for (const viewport of [
         searchResponse.resolve(null);
       }
     });
+
+    for (const failure of ["status", "search"] as const) {
+      test(`recovers polling after a ${failure} 500`, ({ console, page }) =>
+        verifyKnowledgePollingRecovery(page, console.url, failure));
+    }
 
     test("revalidates freshness while keeping search hits", async ({
       console,

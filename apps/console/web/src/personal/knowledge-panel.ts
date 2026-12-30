@@ -221,7 +221,7 @@ export const PersonalKnowledgePanel = Html.component({
     update: {
       CheckFreshness: ($) =>
         $.model.checking ||
-        $.model.reading.state !== "ready" ||
+        $.model.reading.state === "loading" ||
         blocked($.model.reading)
           ? $.model
           : $.evolve({ checking: true }).run(
