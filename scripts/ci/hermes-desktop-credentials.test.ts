@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,6 +10,7 @@ import { deployerTargets } from "../../tools/apps-iac/src/deployer-boundary.ts";
 
 const root = path.join(import.meta.dirname, "../..");
 const trial = "deploy/hermes/trial/desktop";
+const protectedApi = "deploy/hermes/trial/protected-api";
 const namespace = "hermes-desktop";
 const storeName = "onepassword-hermes-desktop";
 const apiVersion = "external-secrets.io/v1";
@@ -20,6 +21,26 @@ const bootstrapSecretRef = {
 };
 
 const read = (file: string) => readFileSync(path.join(root, file), "utf-8");
+
+interface Resource {
+  readonly apiVersion: string;
+  readonly kind: string;
+  readonly metadata: { readonly name: string; readonly namespace?: string };
+  readonly spec?: unknown;
+}
+
+const render = (directory: string) =>
+  parseAllDocuments(
+    execFileSync("kubectl", ["kustomize", directory], {
+      cwd: root,
+      encoding: "utf-8",
+      env: { ...process.env, KUBECONFIG: "/dev/null" },
+      maxBuffer: 16 * 1024 * 1024,
+    })
+  ).map((document) => {
+    expect(document.errors).toStrictEqual([]);
+    return document.toJS() as Resource;
+  });
 
 const readYaml = (file: string): readonly unknown[] =>
   parseAllDocuments(read(file)).map((document) => {
@@ -114,6 +135,115 @@ it("registers credentials only in the inactive desktop trial", () => {
     const kustomization = read(`${dir}/kustomization.yaml`);
     expect(kustomization).not.toMatch(/(?:hermes\/)?trial\/desktop/u);
   }
+});
+
+it("renders only the opt-in desktop bearer pair with separate vaults and targets", () => {
+  const desktop = {
+    name: "hermes-console-api",
+    namespace,
+    store: storeName,
+  };
+  const actions = {
+    name: "hermes-desktop-console-api",
+    namespace: "agents",
+    store: "onepassword",
+  };
+  expect(
+    render(protectedApi).toSorted((a, b) =>
+      a.metadata.name.localeCompare(b.metadata.name)
+    )
+  ).toStrictEqual(
+    [desktop, actions].map(({ name, namespace: resourceNamespace, store }) => ({
+      apiVersion,
+      kind: "ExternalSecret",
+      metadata: { name, namespace: resourceNamespace },
+      spec: {
+        data: [{ remoteRef: { key: `${name}/token` }, secretKey: "token" }],
+        refreshInterval: "24h",
+        secretStoreRef: { kind: "ClusterSecretStore", name: store },
+        target: { creationPolicy: "Owner", name },
+      },
+    }))
+  );
+});
+
+it("keeps the default trial and home renders unbound to the new bearer pair", () => {
+  const trialResources = render(trial);
+  const homeResources = render("clusters/home");
+  const isBearer = ({ kind, metadata }: Resource) =>
+    (kind === "ExternalSecret" || kind === "Secret") &&
+    ["hermes-console-api", "hermes-desktop-console-api"].includes(
+      metadata.name
+    );
+  expect(trialResources.filter(isBearer)).toStrictEqual([]);
+  expect(homeResources.filter(isBearer)).toStrictEqual([]);
+
+  const deployment = (
+    resources: readonly Resource[],
+    name: string,
+    kind = "Deployment"
+  ) =>
+    resources.find(
+      (entry) => entry.kind === kind && entry.metadata.name === name
+    );
+  const bindings = (name: string, optional: boolean) => ({
+    name,
+    valueFrom: {
+      secretKeyRef: { key: "token", name: "hermes-console-api", optional },
+    },
+  });
+  expect(deployment(trialResources, namespace)).toMatchObject({
+    spec: {
+      template: {
+        spec: {
+          initContainers: expect.arrayContaining([
+            expect.objectContaining({
+              env: expect.arrayContaining([
+                bindings("DEFAULT_API_SERVER_KEY", true),
+              ]),
+              name: "prepare-state",
+            }),
+          ]),
+        },
+      },
+    },
+  });
+
+  const actions = deployment(homeResources, "console-actions");
+  expect(actions).toMatchObject({
+    spec: {
+      template: {
+        spec: {
+          containers: expect.arrayContaining([
+            expect.objectContaining({
+              env: expect.arrayContaining([
+                bindings("CONSOLE_HERMES_API_KEY", true),
+              ]),
+              name: "console-actions",
+            }),
+          ]),
+        },
+      },
+    },
+  });
+  expect(JSON.stringify(actions)).not.toContain("CONSOLE_HERMES_URL");
+  expect(deployment(homeResources, "hermes", "StatefulSet")).toMatchObject({
+    spec: {
+      template: {
+        spec: {
+          containers: expect.arrayContaining([
+            expect.objectContaining({
+              env: expect.arrayContaining([bindings("API_SERVER_KEY", true)]),
+              name: "hermes",
+            }),
+          ]),
+        },
+      },
+    },
+  });
+  expect(JSON.stringify(homeResources)).not.toContain(
+    "hermes-desktop-console-api"
+  );
 });
 
 it("does not select either Discord bot and writes separate scoped profile files", () => {
