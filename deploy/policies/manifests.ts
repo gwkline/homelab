@@ -526,6 +526,8 @@ export const manifests = {
               values: [
                 "cloudbeaver",
                 "console-actions",
+                "email-triage",
+                "email-triage-health",
                 "executor",
                 "executor-backup",
                 "grafana",
