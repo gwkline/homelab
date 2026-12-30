@@ -249,6 +249,36 @@ with closing(sqlite3.connect(sys.argv[1])) as db:
   }
 });
 
+it("rejects a pending rollback journal in a read-only directory", () => {
+  const database = path.join(homelab, "state.db");
+  execFileSync("python3", [
+    "-c",
+    String.raw`
+import os
+import sqlite3
+import sys
+
+db = sqlite3.connect(sys.argv[1])
+assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+db.execute("CREATE TABLE sessions (turn_started_at REAL)")
+db.commit()
+db.execute("INSERT INTO sessions VALUES (1)")
+os._exit(0)
+`,
+    database,
+  ]);
+  expect(existsSync(`${database}-journal`)).toBe(true);
+  chmodSync(homelab, 0o500);
+  try {
+    rejectRehearsal(
+      "homelab/state.db: SQLite rollback journal must be recovered before rehearsal"
+    );
+    expect(existsSync(`${database}-journal`)).toBe(true);
+  } finally {
+    chmodSync(homelab, 0o700);
+  }
+});
+
 it("accepts a scratch copy upgraded from schema 35 without mutating the source", () => {
   writeFileSync(path.join(volume, ".hermes-state"), "hermes-desktop\n");
   const fixture = String.raw`

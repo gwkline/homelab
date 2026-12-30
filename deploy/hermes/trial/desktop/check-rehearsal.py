@@ -120,8 +120,11 @@ def check_jobs(path):
 
 
 def check_database(path):
+    wal, journal = (path.with_name(f"{path.name}{suffix}") for suffix in ("-wal", "-journal"))
+    if journal.exists() or journal.is_symlink():
+        raise ValueError("SQLite rollback journal must be recovered before rehearsal")
     options = "?mode=ro"
-    if not path.with_name(f"{path.name}-wal").exists():
+    if not wal.exists() and not wal.is_symlink():
         options += "&immutable=1"
     with closing(sqlite3.connect(path.absolute().as_uri() + options, uri=True)) as db:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
