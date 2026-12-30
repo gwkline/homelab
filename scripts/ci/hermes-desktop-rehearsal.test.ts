@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -199,6 +201,33 @@ it.each([
 it("rejects a corrupt SQLite database", () => {
   writeFileSync(path.join(homelab, "state.db"), "not SQLite");
   rejectRehearsal("homelab/state.db: cannot read or validate file");
+});
+
+it("accepts a clean WAL database in a read-only directory", () => {
+  const database = path.join(homelab, "state.db");
+  execFileSync("python3", [
+    "-c",
+    String.raw`
+import sqlite3
+import sys
+from contextlib import closing
+
+with closing(sqlite3.connect(sys.argv[1])) as db:
+    assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    db.execute("CREATE TABLE sessions (turn_started_at REAL)")
+`,
+    database,
+  ]);
+  expect(existsSync(`${database}-wal`)).toBe(false);
+  expect(existsSync(`${database}-shm`)).toBe(false);
+  chmodSync(homelab, 0o500);
+  try {
+    expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+    expect(existsSync(`${database}-wal`)).toBe(false);
+    expect(existsSync(`${database}-shm`)).toBe(false);
+  } finally {
+    chmodSync(homelab, 0o700);
+  }
 });
 
 it("accepts a scratch copy upgraded from schema 35 without mutating the source", () => {

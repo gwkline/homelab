@@ -120,7 +120,10 @@ def check_jobs(path):
 
 
 def check_database(path):
-    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+    options = "?mode=ro"
+    if not path.with_name(f"{path.name}-wal").exists():
+        options += "&immutable=1"
+    with closing(sqlite3.connect(path.absolute().as_uri() + options, uri=True)) as db:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("SQLite integrity check failed")
         if db.execute(
