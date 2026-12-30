@@ -51,13 +51,13 @@ The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credenti
 | Secret | Namespace | Secret key | 1Password source | Consumer / when to activate |
 | --- | --- | --- | --- | --- |
 | `onepassword-hermes-desktop-service-account` | `external-secrets` | `token` | Out-of-band read-only service-account token for the `hermes-desktop` vault; not an item/field | ESO controller only; provision before activating `ClusterSecretStore/onepassword-hermes-desktop` |
-| `hermes-default-openrouter` | `hermes-desktop` | `OPENROUTER_API_KEY` | `openrouter/token-hermes` | default only, if approved |
-| `hermes-default-anthropic` | `hermes-desktop` | `ANTHROPIC_API_KEY` | `hermes-default-anthropic/ANTHROPIC_API_KEY` | Intentionally new; default only, if direct Anthropic access is approved |
-| `hermes-default-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-default-openai/OPENAI_API_KEY` | Intentionally new; default only, if direct OpenAI access is approved |
+| `hermes-default-openrouter` | `hermes-desktop` | `OPENROUTER_API_KEY` | `openrouter/token-hermes` | Not consumed; omit from the subscription-only trial |
+| `hermes-default-anthropic` | `hermes-desktop` | `ANTHROPIC_API_KEY` | `hermes-default-anthropic/ANTHROPIC_API_KEY` | Not consumed; omit from the subscription-only trial |
+| `hermes-default-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-default-openai/OPENAI_API_KEY` | Not consumed; omit from the subscription-only trial |
 | `hermes-default-github` | `hermes-desktop` | `token` | `hermes-default-github/token` | Intentionally new; default GitHub skills, only when needed; use minimum repo permissions |
-| `hermes-homelab-openrouter` | `hermes-desktop` | `OPENROUTER_API_KEY` | `openrouter/token-hermes` | homelab only, if approved |
-| `hermes-homelab-anthropic` | `hermes-desktop` | `ANTHROPIC_API_KEY` | `hermes-homelab-anthropic/ANTHROPIC_API_KEY` | Intentionally new; homelab only, if direct Anthropic access is approved |
-| `hermes-homelab-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-homelab-openai/OPENAI_API_KEY` | Intentionally new; homelab only, if direct OpenAI access is approved |
+| `hermes-homelab-openrouter` | `hermes-desktop` | `OPENROUTER_API_KEY` | `openrouter/token-hermes` | Not consumed; omit from the subscription-only trial |
+| `hermes-homelab-anthropic` | `hermes-desktop` | `ANTHROPIC_API_KEY` | `hermes-homelab-anthropic/ANTHROPIC_API_KEY` | Not consumed; omit from the subscription-only trial |
+| `hermes-homelab-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-homelab-openai/OPENAI_API_KEY` | Not consumed; omit from the subscription-only trial |
 | `hermes-homelab-github` | `hermes-desktop` | `token` | `hermes-homelab-github/token` | Intentionally new; homelab GitHub skills, only when needed; use minimum repo permissions |
 | `hermes-webapp` | `hermes-desktop` | `HERMES_DASHBOARD_SESSION_TOKEN` | `hermes-webapp/HERMES_DASHBOARD_SESSION_TOKEN` | Gateway Webapp sign-in; shared endpoint, not a profile provider key |
 | `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_ID` | `photon-project/project_id` | Photon receiving profile: default unless Gavin explicitly approves homelab |

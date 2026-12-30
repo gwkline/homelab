@@ -84,7 +84,7 @@ it("stops before bootstrap on an absent or substitute mount", () => {
     throw new Error("Missing desktop pod template");
   }
   const [{ args, env }] = template.spec.initContainers;
-  expect(env).toHaveLength(14);
+  expect(env).toHaveLength(8);
   expect(env.filter((entry) => entry.name.includes("PHOTON"))).toStrictEqual([
     { name: "PHOTON_PROFILE", value: "default" },
     ...[
@@ -126,6 +126,7 @@ it("stops before bootstrap on an absent or substitute mount", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "hermes-mount-"));
   const guard = args[0]
     .replaceAll("/volume", "./volume")
+    .replace("python /bootstrap/check-rehearsal.py", "true")
     .replace(
       "exec python /bootstrap/profile-env.py /profile-env",
       "echo bootstrap"
