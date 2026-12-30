@@ -60,8 +60,10 @@ The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credenti
 | `hermes-homelab-openai` | `hermes-desktop` | `OPENAI_API_KEY` | `hermes-homelab-openai/OPENAI_API_KEY` | Intentionally new; homelab only, if direct OpenAI access is approved |
 | `hermes-homelab-github` | `hermes-desktop` | `token` | `hermes-homelab-github/token` | Intentionally new; homelab GitHub skills, only when needed; use minimum repo permissions |
 | `hermes-webapp` | `hermes-desktop` | `HERMES_DASHBOARD_SESSION_TOKEN` | `hermes-webapp/HERMES_DASHBOARD_SESSION_TOKEN` | Gateway Webapp sign-in; shared endpoint, not a profile provider key |
-| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_ID` | `photon-project/project_id` | homelab only, if confirmed as the Spectrum sidecar owner |
-| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_SECRET` | `photon-project/token` | homelab only, if confirmed as the Spectrum sidecar owner |
+| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_ID` | `photon-project/project_id` | Photon receiving profile: default unless Gavin explicitly approves homelab |
+| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_SECRET` | `photon-project/token` | Same receiving profile only |
+| `hermes-photon` | `hermes-desktop` | `PHOTON_ALLOWED_USERS` | `photon-project/allowed_users` | Private allowlist; required on the receiving profile |
+| `hermes-photon` | `hermes-desktop` | `PHOTON_HOME_CHANNEL` | `photon-project/home_channel` | Private home channel; receiving profile only |
 | `hermes-backup-nas` | `hermes-desktop` | `password` | `hermes-backup-nas/password` | Phase 3 backup and restore only; dedicated local restic repository |
 | `hermes-backup-offsite` | `hermes-desktop` | `keyID` | `hermes-backup-offsite/keyID` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
 | `hermes-backup-offsite` | `hermes-desktop` | `appKey` | `hermes-backup-offsite/appKey` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
