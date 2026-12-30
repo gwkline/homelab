@@ -174,25 +174,6 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
-  hermesAgentConsole: async ({ browserName: _browserName }, use) => {
-    const server = await startConsole(
-      false,
-      undefined,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      "available",
-      false,
-      { hermesAgents: true }
-    );
-    await use(server);
-    await server.close();
-  },
   ingressesDeniedConsole: [
     async ({ browserName: _browserName }, use) => {
       const server = await startConsole(

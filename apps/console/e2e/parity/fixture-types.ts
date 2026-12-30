@@ -18,7 +18,6 @@ export interface WorkerFixtures {
 }
 
 export interface TestFixtures {
-  readonly hermesAgentConsole: ConsoleServer;
   readonly localDiskConsole: () => Promise<ConsoleServer>;
   readonly storageConsole: (
     state: "denied" | "empty" | "failed" | "partial" | "unavailable"

@@ -1,21 +1,47 @@
-import {
-  agentPath,
-  Conversation,
-  SendRequest,
-} from "@homelab/api/hermes-agent";
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
 import type { Page } from "playwright/test";
 
-import { test } from "../parity/harness.ts";
+import type { ConsoleServer } from "../parity/fixture-types.ts";
+import { startConsole, test as base } from "../parity/harness.ts";
+
+const test = base.extend<{ hermesAgentConsole: ConsoleServer }>({
+  hermesAgentConsole: async ({ browserName: _browserName }, use) => {
+    const server = await startConsole(
+      false,
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      "available",
+      false,
+      { hermesAgents: true }
+    );
+    await use(server);
+    await server.close();
+  },
+});
 
 const agentOption = "Hermes · default · Available";
+const agentPath = "/api/hermes-agents";
 const agentStatus = "Hermes fixture · default · Available";
-const questions = ["Synthetic slow question", "Synthetic retry question"];
-const turns = questions.map((question, index) => ({
-  answer: `Synthetic default reply ${index + 1}.`,
-  question,
-}));
+const slow = {
+  answer: "Synthetic default reply 1.",
+  question: "Synthetic slow question",
+};
+const retry = {
+  answer: "Synthetic default reply 2.",
+  question: "Synthetic retry question",
+};
+const turns = [slow, retry];
+const decodeSession = Schema.decodeUnknownOption(
+  Schema.Struct({ sessionId: Schema.String.check(Schema.isUUID()) })
+);
 
 const openChat = async (page: Page, url: string, width: number) => {
   await page.setViewportSize({ height: width === 390 ? 844 : 900, width });
@@ -32,39 +58,29 @@ for (const width of [390, 1440]) {
     hermesAgentConsole,
     page,
   }, info) => {
-    const release = Promise.withResolvers<void>();
-    const requests: SendRequest[] = [];
-    const accepted: Conversation[] = [];
+    const release = Promise.withResolvers<boolean>();
+    const requests: unknown[] = [];
+    const accepted: unknown[] = [];
     const endpoint = `${hermesAgentConsole.url}${agentPath}`;
     await page.route(`${endpoint}/send`, async (route) => {
-      const request = Schema.decodeUnknownSync(SendRequest)(
-        route.request().postDataJSON()
-      );
-      const attempt = requests.push(request);
+      const attempt = requests.push(route.request().postDataJSON());
       const response = await route.fetch();
       expect(response.status()).toBe(200);
-      accepted.push(
-        Schema.decodeUnknownSync(Conversation)(await response.json())
-      );
+      accepted.push(await response.json());
       if (attempt === 1) {
         await release.promise;
       }
-      if (attempt === 2) {
-        await route.fulfill({ status: 500 });
-      } else {
-        await route.fulfill({ response });
-      }
+      await route.fulfill(attempt === 2 ? { status: 500 } : { response });
     });
 
     await openChat(page, hermesAgentConsole.url, width);
     const picker = page.getByRole("combobox", { name: "Chat with" });
     await picker.click();
-    await page.getByRole("option", { name: agentOption, exact: true }).click();
+    await page.getByRole("option", { exact: true, name: agentOption }).click();
     await expect(page.getByText(agentStatus, { exact: true })).toBeVisible();
     const input = page.getByRole("textbox", { name: "Your question" });
     const send = page.getByRole("button", { name: "Send message" });
     const log = page.getByRole("log", { name: "Agent conversation" });
-    const [slow, retry] = turns;
     await input.fill(slow.question);
     await send.click();
     // slop: release the intercepted browser response even when an assertion fails.
@@ -78,7 +94,7 @@ for (const width of [390, 1440]) {
       await expect(input).toHaveValue("Synthetic duplicate attempt");
       expect(requests).toHaveLength(1);
     } finally {
-      release.resolve();
+      release.resolve(true);
     }
     await expect(log.getByText(slow.answer, { exact: true })).toBeVisible();
     await input.fill(retry.question);
@@ -95,28 +111,31 @@ for (const width of [390, 1440]) {
     await page.getByRole("button", { name: "Retry message" }).click();
     await expect(log.getByText(retry.answer, { exact: true })).toBeVisible();
     expect(requests).toHaveLength(3);
+    const { sessionId } = Option.getOrThrow(decodeSession(accepted[0]));
     expect(requests[1]).toEqual({
       profile: "default",
       requestId: expect.any(String),
-      sessionId: accepted[0].sessionId,
+      sessionId,
       text: retry.question,
     });
     expect(requests[2]).toEqual(requests[1]);
     expect(accepted[2]).toEqual(accepted[1]);
     const history = await page.request.post(`${endpoint}/history`, {
-      data: { profile: "default", sessionId: accepted[0].sessionId },
+      data: { profile: "default", sessionId },
       headers: { "tailscale-user-login": "fixture@example.test" },
     });
     expect(history.status()).toBe(200);
     expect(await history.json()).toEqual({
       profile: "default",
-      sessionId: accepted[0].sessionId,
+      sessionId,
       turns,
     });
-    for (const { answer, question } of turns) {
-      await expect(log.getByText(question, { exact: true })).toHaveCount(1);
-      await expect(log.getByText(answer, { exact: true })).toHaveCount(1);
-    }
+    await Promise.all(
+      turns.flatMap(({ answer, question }) => [
+        expect(log.getByText(question, { exact: true })).toHaveCount(1),
+        expect(log.getByText(answer, { exact: true })).toHaveCount(1),
+      ])
+    );
   });
 
   test(`Hermes agent denies the viewer and stays out of their picker at ${width}px`, async ({
@@ -128,22 +147,26 @@ for (const width of [390, 1440]) {
     const endpoint = `${hermesAgentConsole.url}${agentPath}`;
     const listing = page.waitForResponse(endpoint);
     await openChat(page, hermesAgentConsole.url, width);
-    expect((await listing).status()).toBe(403);
+    const profiles = await listing;
+    expect(profiles.status()).toBe(403);
     const sessionId = "10000000-0000-4000-8000-000000000001";
     const history = { profile: "default", sessionId };
-    for (const [operation, data] of [
+    const operations = [
       ["history", history],
       [
         "send",
         { ...history, requestId: sessionId, text: "Synthetic denied question" },
       ],
-    ] as const) {
-      expect(
-        (
-          await page.request.post(`${endpoint}/${operation}`, { data, headers })
-        ).status()
-      ).toBe(403);
-    }
+    ] as const;
+    await Promise.all(
+      operations.map(async ([operation, data]) => {
+        const response = await page.request.post(`${endpoint}/${operation}`, {
+          data,
+          headers,
+        });
+        expect(response.status()).toBe(403);
+      })
+    );
     const picker = page.getByRole("combobox", { name: "Chat model" });
     await picker.click();
     await expect(
