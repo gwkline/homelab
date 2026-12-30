@@ -45,41 +45,73 @@ One personal Codex OAuth grant was verified for both `default` and `homelab` thr
    KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get secret hermes-desktop-console-api -o go-template='{{if index .data "token"}}present{{end}}{{"\n"}}'
    ```
 
-5. Start or restart the desktop pod only after the [cutover start gates](runbook-hermes-desktop-cutover.md#2-verify-the-desktop-and-repoint-clients) pass so `prepare-state` reads the optional Secret. Before repointing Console Actions, use the approved operator path to run a read-only auth probe. Port-forward `service/hermes-desktop-api` on loopback only (in a separate terminal), then run the probe below with shell tracing off. It sends the Console Actions copy of the bearer over the loopback tunnel, reports pass/fail only, and never follows redirects or displays session data. This does not verify NetworkPolicy.
+5. Start or restart the desktop pod only after the [cutover start gates](runbook-hermes-desktop-cutover.md#2-verify-the-desktop-and-repoint-clients) pass so `prepare-state` reads the optional Secret. Before repointing Console Actions, use the approved operator path to run a read-only auth probe. Port-forward `service/hermes-desktop-api` on loopback only (in a separate terminal), then run the Bash probe below with shell tracing off. It checks that the endpoint denies both missing and invalid bearers and returns session JSON only with the Console Actions bearer. It reports pass/fail only and never follows redirects or displays session data. This does not verify NetworkPolicy.
 
    ```sh
    KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop port-forward --address 127.0.0.1 service/hermes-desktop-api 18642:8642
    ```
 
-   ```sh
-   (
+   ```bash
+   bash <<'BASH'
      set +x
-     set -eu
      set -o pipefail
-     KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get secret hermes-desktop-console-api -o jsonpath='{.data.token}' |
+     if KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get secret hermes-desktop-console-api -o jsonpath='{.data.token}' |
        python3 -c '
    import base64
    import http.client
+   import json
+   import re
+   import secrets
    import sys
 
-   def status(token=None):
+   def is_session(row):
+       return (
+           isinstance(row, dict)
+           and isinstance(row.get("id"), str)
+           and re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", row["id"]) is not None
+           and isinstance(row.get("source"), str)
+           and type(row.get("started_at")) in (int, float)
+           and 0 <= row["started_at"] < 253_402_300_800
+       )
+
+   def check(token=None, *, expect_sessions=False):
        conn = http.client.HTTPConnection("127.0.0.1", 18642, timeout=5)
        try:
-           headers = {} if token is None else {"Authorization": "Bearer " + token}
+           headers = {"Accept": "application/json"}
+           if token is not None:
+               headers["Authorization"] = "Bearer " + token
            conn.request("GET", "/api/sessions?limit=1", headers=headers)
-           return conn.getresponse().status
+           response = conn.getresponse()
+           if not expect_sessions:
+               return response.status in (401, 403)
+           if response.status != 200:
+               return False
+           body = json.load(response)
+           return (
+               isinstance(body, dict)
+               and isinstance(body.get("data"), list)
+               and all(is_session(row) for row in body["data"])
+           )
        finally:
            conn.close()
 
    try:
        token = base64.b64decode(sys.stdin.buffer.read(), validate=True).decode("ascii")
-       passed = bool(token) and status() in (401, 403) and status(token) == 200
+       invalid = secrets.token_urlsafe(32)
+       passed = bool(token.strip()) and invalid != token and (
+           check() and check(invalid) and check(token, expect_sessions=True)
+       )
    except Exception:
        passed = False
-   print("Protected API probe: PASS" if passed else "Protected API probe: FAIL")
    sys.exit(0 if passed else 1)
    '
-   )
+     then
+       printf '%s\n' 'Protected API probe: PASS'
+     else
+       printf '%s\n' 'Protected API probe: FAIL'
+       exit 1
+     fi
+   BASH
    ```
 
    Stop the tunnel after the probe. On failure or mismatch, stop before any Console Actions switch. Reconcile ESO readiness and the two vault items privately; do not substitute the legacy bearer.

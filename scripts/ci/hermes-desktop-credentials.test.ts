@@ -244,6 +244,86 @@ it("keeps the default trial and home renders unbound to the new bearer pair", ()
   expect(JSON.stringify(homeResources)).not.toContain(
     "hermes-desktop-console-api"
   );
+}, 30_000);
+
+it("runs the documented Bash probe against synthetic auth and session responses", () => {
+  const snippet = read("docs/hermes-desktop-secrets.md")
+    .split("   ```bash\n")[1]
+    ?.split("\n   ```")[0]
+    ?.replaceAll(/^ {3}/gmu, "");
+  if (!snippet) {
+    throw new Error("Missing documented Bash probe");
+  }
+  const fixture = String.raw`
+import os
+import subprocess
+import sys
+import tempfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
+
+class Fixture(BaseHTTPRequestHandler):
+    mode = "correct"
+
+    def do_GET(self):
+        assert self.path == "/api/sessions?limit=1"
+        auth = self.headers.get("Authorization")
+        accepted = (
+            auth == "Bearer fixture"
+            or (self.mode == "any bearer" and auth is not None)
+            or (self.mode == "no bearer allowed" and auth is None)
+        )
+        self.send_response(200 if accepted else 403 if auth else 401)
+        self.end_headers()
+        if accepted:
+            body = {
+                "HTML": b"<html>not session JSON</html>",
+                "invalid session": b'{"data":[{"id":"fixture"}]}',
+                "empty sessions": b'{"data":[]}',
+            }.get(self.mode, b'{"data":[{"id":"fixture","source":"api","started_at":0}]}')
+            self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Fixture) as server:
+    kubectl = Path(directory) / "kubectl"
+    kubectl.write_text('#!/bin/sh\nprintf "%s" Zml4dHVyZQ==\nexit "$FIXTURE_KUBECTL_EXIT"\n')
+    kubectl.chmod(0o700)
+    snippet = sys.stdin.read().replace("18642", str(server.server_port))
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for mode, shell, upstream, expected in [
+            ("correct", "bash", "0", 0),
+            ("empty sessions", "sh", "0", 0),
+            ("no bearer allowed", "bash", "0", 1),
+            ("any bearer", "bash", "0", 1),
+            ("HTML", "bash", "0", 1),
+            ("invalid session", "bash", "0", 1),
+            ("correct", "bash", "13", 1),
+        ]:
+            Fixture.mode = mode
+            result = subprocess.run(
+                [shell, "-c", snippet],
+                capture_output=True, text=True, timeout=10,
+                env={"PATH": directory + os.pathsep + os.environ["PATH"],
+                     "HOME": directory, "FIXTURE_KUBECTL_EXIT": upstream},
+            )
+            assert result.returncode == expected and result.stderr == "", (mode, shell, upstream, result)
+            expected_line = "PASS" if expected == 0 else "FAIL"
+            assert result.stdout == f"Protected API probe: {expected_line}\n", (mode, result.stdout)
+    finally:
+        server.shutdown()
+`;
+  const result = spawnSync("python3", ["-c", fixture], {
+    encoding: "utf-8",
+    env: { PATH: process.env.PATH },
+    input: snippet,
+  });
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
 });
 
 it("does not select either Discord bot and writes separate scoped profile files", () => {
