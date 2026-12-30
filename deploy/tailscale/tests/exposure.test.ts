@@ -276,7 +276,7 @@ const buildGoldenFixtures = (): {
       {
         doc: mutate(consoleIngress, (d) => {
           if (d.spec) {
-            d.spec.tls = [{ hosts: ["console", "console.example.ts.net"] }];
+            d.spec.tls = [{ hosts: ["console", "console.example.invalid"] }];
           }
         }),
         name: "console ingress with a short hostname and an extra FQDN",
