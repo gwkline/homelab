@@ -97,6 +97,6 @@ it.effect.each<{ name: string; cronJob: object; workload: object }>([
       fleet: yield* collectPersonalFleet(input),
       overview: yield* collectPersonalOverview(input),
     };
-    expect(yield* readFiles(files, undefined)).toEqual(accepted);
+    expect(yield* readFiles(files, "true")).toEqual(accepted);
   })
 );
