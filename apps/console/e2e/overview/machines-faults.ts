@@ -1,0 +1,60 @@
+import type { Page, WebSocketRoute } from "playwright/test";
+
+const requests = (frame: string, tags: ReadonlySet<string>) =>
+  [...tags].find((tag) => frame.includes(`"tag":"${tag}"`));
+
+// Sits between the browser and the fixture server so a journey can hold
+// individual RPCs, drop the connection, or fail a handler.
+export const faults = async (page: Page) => {
+  const held = new Set<string>();
+  const broken = new Set<string>();
+  const queue: { tag: string; send: () => void }[] = [];
+  const sockets = new Set<WebSocketRoute>();
+  let down = false;
+  await page.routeWebSocket("**/rpc", async (socket) => {
+    if (down) {
+      await socket.close();
+      return;
+    }
+    sockets.add(socket);
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      const frame = String(message);
+      const hold = requests(frame, held);
+      if (requests(frame, broken) !== undefined) {
+        const id = /"id":(?<id>"[^"]*"|\d+)/u.exec(frame)?.groups?.["id"];
+        socket.send(
+          `{"_tag":"Exit","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"synthetic failure"}]},"requestId":${id}}\n`
+        );
+      } else if (hold === undefined) {
+        server.send(frame);
+      } else {
+        queue.push({ send: () => server.send(frame), tag: hold });
+      }
+    });
+  });
+  return {
+    break: (tag: string) => broken.add(tag),
+    disconnect: async () => {
+      down = true;
+      queue.length = 0;
+      await Promise.all([...sockets].map((socket) => socket.close()));
+      sockets.clear();
+    },
+    hold: (...tags: string[]) => {
+      for (const tag of tags) {
+        held.add(tag);
+      }
+    },
+    reconnect: () => {
+      down = false;
+      held.clear();
+    },
+    release: (tag: string) => {
+      held.delete(tag);
+      for (const request of queue.filter((entry) => entry.tag === tag)) {
+        request.send();
+      }
+    },
+  };
+};

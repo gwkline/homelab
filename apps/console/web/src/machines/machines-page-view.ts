@@ -5,6 +5,7 @@ import { PageLayout } from "@homelab/design/PageLayout";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { ConnectionFailure } from "./connection-failure.ts";
 import { FleetNotice, fleetEvidenceOf } from "./fleet-evidence.ts";
 import { listBodyFragment } from "./machines-list.ts";
 import { MachinesMessage, MachinesPageDef } from "./machines-page-def.ts";
@@ -189,7 +190,9 @@ export const MachinesPageView = MachinesPageDef.fragment(
       return PageLayout(h, {
         body: h.div.children(
           FleetNotice(h, fleet.notice),
-          h.p.attr("role", "status").children("Connecting to the cluster…")
+          reading.state === "down"
+            ? ConnectionFailure(h, "The cluster is unreachable.")
+            : h.p.attr("role", "status").children("Connecting to the cluster…")
         ),
         layout: "collection",
         title,

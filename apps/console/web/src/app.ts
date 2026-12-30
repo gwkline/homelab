@@ -257,7 +257,10 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
   }
   if (model.route._tag === "Machine") {
     return h.children.detail({
-      fallback: () => h.p.attr("role", "status").children("Opening machine…"),
+      fallback: (state) =>
+        state._tag === "Failure"
+          ? lazyFallback(h, state)
+          : h.p.attr("role", "status").children("Opening machine…"),
     });
   }
   if (model.route._tag === "Gallery" && !galleryEnabled) {
