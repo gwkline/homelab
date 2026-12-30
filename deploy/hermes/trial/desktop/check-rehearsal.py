@@ -1,9 +1,29 @@
 import json
+import os
+import re
 import sqlite3
 import stat
 import sys
 from contextlib import closing
 from pathlib import Path
+
+
+CODEX_PROVIDER = "openai-codex"
+EMPTY_SETTINGS = (None, False, "", [], {})
+MODEL_SECTIONS = {"model", "auxiliary", "compression"}
+ENDPOINT_SETTINGS = {"base_url", "api_base", "endpoint", "url"}
+PAID_HOST = re.compile(
+    r"(?<![\w-])(?:openrouter\.ai|api\.anthropic\.com|api\.openai\.com|"
+    r"openai\.azure\.com|(?:generativelanguage|aiplatform)\.googleapis\.com|"
+    r"api\.(?:deepseek\.com|groq\.com|together\.xyz|x\.ai|mistral\.ai|cohere\.com))"
+    r"(?![\w-]|\.[\w-])",
+    re.IGNORECASE,
+)
+MACOS_PATH = re.compile(r"/(?:Users|opt/homebrew|Applications|Library|Volumes)/", re.IGNORECASE)
+MACOS_TOOL = re.compile(
+    r"\b(?:launchctl|osascript|pbcopy|pbpaste|security\s+find-generic-password)\b",
+    re.IGNORECASE,
+)
 
 
 def unique_mapping(pairs):
@@ -59,39 +79,78 @@ def require_path(path, predicate, optional=False):
     return True
 
 
-def check_config_values(value):
+def normalize_key(key):
+    return key.strip().lower().replace("-", "_")
+
+
+def check_subscription_field(key, value):
+    if key == "api_key" or key.endswith("_api_key"):
+        raise ValueError("paid provider API key fields are not allowed")
+    if (key == "provider" or key.endswith("_provider")) and value != CODEX_PROVIDER:
+        raise ValueError("provider must be openai-codex")
+
+
+def check_config_values(value, model_routing=False, root=True):
     if isinstance(value, dict):
         for key, child in value.items():
-            normalized = key.strip().lower().replace("-", "_")
-            if normalized.startswith("fallback") and child not in (None, False, "", [], {}):
+            normalized = normalize_key(key)
+            if "fallback" in normalized and child not in EMPTY_SETTINGS:
                 raise ValueError("fallback providers and models are not allowed")
-            if normalized == "api_key" or normalized.endswith("_api_key"):
-                raise ValueError("paid provider API key fields are not allowed")
+            check_subscription_field(normalized, child)
+            if (
+                (model_routing and normalized in ENDPOINT_SETTINGS
+                 or root and normalized in {"base_url", "api_base"})
+                and child not in EMPTY_SETTINGS
+            ):
+                raise ValueError("model endpoint overrides are not allowed")
             check_config_values(key)
-            check_config_values(child)
+            check_config_values(child, model_routing or (root and normalized in MODEL_SECTIONS), False)
     elif isinstance(value, list):
         for item in value:
-            check_config_values(item)
-    elif isinstance(value, str) and any(
-        path in value for path in ("/Users/", "/opt/homebrew/", "/Applications/")
-    ):
-        raise ValueError("macOS paths are not allowed")
+            check_config_values(item, model_routing, False)
+    elif isinstance(value, str):
+        if PAID_HOST.search(value):
+            raise ValueError("paid provider endpoints are not allowed")
+        if MACOS_PATH.search(value):
+            raise ValueError("macOS paths are not allowed")
+        if MACOS_TOOL.search(value):
+            raise ValueError("macOS tools are not allowed")
 
 
 def check_config(path):
     config = read_config(path.read_text(encoding="utf-8"))
     model = config.get("model") if isinstance(config, dict) else None
-    if not isinstance(model, dict) or model.get("provider") != "openai-codex":
+    if not isinstance(model, dict) or model.get("provider") != CODEX_PROVIDER:
         raise ValueError("model.provider must be openai-codex")
-    if config.get("provider", "openai-codex") != "openai-codex":
-        raise ValueError("provider must be openai-codex")
     check_config_values(config)
+
+
+def check_auth_values(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            normalized = normalize_key(key)
+            check_subscription_field(normalized, child)
+            if normalized == "providers" and (
+                not isinstance(child, dict) or set(child) != {CODEX_PROVIDER}
+            ):
+                raise ValueError("auth providers must contain only openai-codex")
+            check_auth_values(child)
+    elif isinstance(value, list):
+        for item in value:
+            check_auth_values(item)
 
 
 def read_auth(path):
     auth = read_json(path.read_text(encoding="utf-8"))
     if not isinstance(auth, dict) or not auth:
         raise ValueError("expected a non-empty auth object")
+    check_auth_values(auth)
+    if (
+        auth.get("active_provider") != CODEX_PROVIDER
+        and auth.get("provider") != CODEX_PROVIDER
+        and not auth.get("providers")
+    ):
+        raise ValueError("expected openai-codex auth")
     return auth
 
 
@@ -103,23 +162,14 @@ def check_jobs(path):
     for job in jobs:
         if not isinstance(job, dict):
             raise ValueError("expected a cron job object")
-        indicators = [
-            check(job[key])
-            for key, check in (
-                ("enabled", lambda value: value is False),
-                ("paused", lambda value: value is True),
-                ("disabled", lambda value: value is True),
-                ("active", lambda value: value is False),
-                (
-                    "state",
-                    lambda value: value in ("paused", "disabled")
-                    or (value == "completed" and job.get("enabled") is False),
-                ),
-                ("status", lambda value: value in ("paused", "disabled")),
-            )
-            if key in job
-        ]
-        if not indicators or not all(indicators):
+        if (
+            job.get("enabled") is not False
+            or job.get("paused", True) is not True
+            or job.get("disabled", True) is not True
+            or job.get("active", False) is not False
+            or job.get("state", "paused") not in ("paused", "disabled", "completed")
+            or job.get("status", "paused") not in ("paused", "disabled")
+        ):
             raise ValueError("cron jobs must be explicitly paused or disabled")
 
 
@@ -163,7 +213,19 @@ def check_directory(profile, directory, optional=False):
         raise SystemExit(f"{profile}: expected a regular directory") from None
 
 
+def check_mcp_tokens(profile, directory):
+    def fail_walk(_error):
+        raise SystemExit(f"{profile}: cannot inspect for mcp-tokens") from None
+
+    for root, dirs, files in os.walk(directory, onerror=fail_walk):
+        if "mcp-tokens" in dirs or "mcp-tokens" in files:
+            raise SystemExit(f"{profile}: mcp-tokens credential stores are not allowed")
+        if profile == "default" and Path(root) == directory and "profiles" in dirs:
+            dirs.remove("profiles")
+
+
 def check_profile(profile, directory, optional_auth=False):
+    check_mcp_tokens(profile, directory)
     check_file(profile, directory, "config.yaml", check_config)
     auth = check_file(profile, directory, "auth.json", read_auth, optional=optional_auth)
     if check_directory(f"{profile}/cron", directory / "cron", optional=True):

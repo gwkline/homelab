@@ -20,8 +20,13 @@ const trial = path.resolve(
 );
 const paidKeys = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"];
 const config = { model: { provider: "openai-codex" } };
-const defaultAuth = { token: "synthetic-default", version: 1 };
-const homelabAuth = { token: "synthetic-homelab", version: 1 };
+const codexAuth = (token: string) => ({
+  active_provider: "openai-codex",
+  providers: { "openai-codex": { tokens: { access_token: token } } },
+  version: 1,
+});
+const defaultAuth = codexAuth("synthetic-default");
+const homelabAuth = codexAuth("synthetic-homelab");
 
 let volume: string;
 let state: string;
@@ -105,6 +110,10 @@ it.each(["", "DEFAULT_", "HOMELAB_"])(
 );
 
 it("allows the supported subscription grant fallback without copying a store", () => {
+  write(path.join(state, "config.yaml"), {
+    ...config,
+    webapp: { public_url: "https://hermes-desktop.example.test" },
+  });
   expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
 });
 
@@ -113,13 +122,33 @@ it("rejects an extra profile that could bypass rehearsal checks", () => {
   rejectRehearsal("profiles: only the homelab profile is allowed");
 });
 
+it("rejects a default-profile MCP token store", () => {
+  mkdirSync(path.join(state, "mcp-tokens"));
+  rejectRehearsal("default: mcp-tokens credential stores are not allowed");
+});
+
+it("rejects a nested homelab MCP token file", () => {
+  const nested = path.join(homelab, "nested");
+  mkdirSync(nested);
+  writeFileSync(path.join(nested, "mcp-tokens"), "synthetic");
+  rejectRehearsal("homelab: mcp-tokens credential stores are not allowed");
+});
+
+it("rejects a homelab MCP token symlink even when its target is absent", () => {
+  symlinkSync("missing", path.join(homelab, "mcp-tokens"));
+  rejectRehearsal("homelab: mcp-tokens credential stores are not allowed");
+});
+
 it("allows distinct profile auth stores and paused jobs in either job store", () => {
   write(path.join(homelab, "auth.json"), homelabAuth);
   mkdirSync(path.join(homelab, "cron"));
   write(path.join(homelab, "cron", "jobs.json"), {
     jobs: [{ enabled: false, state: "paused" }],
   });
-  write(path.join(state, "jobs.json"), [{ status: "disabled" }]);
+  write(path.join(state, "jobs.json"), [
+    { enabled: false, status: "disabled" },
+    { enabled: false },
+  ]);
   expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
 });
 
@@ -140,12 +169,74 @@ it.each([
     "fallback providers and models are not allowed",
   ],
   [
+    {
+      ...config,
+      model_fallback: { model: "openai/gpt-4o", provider: "openrouter" },
+    },
+    "fallback providers and models are not allowed",
+  ],
+  [
+    {
+      ...config,
+      auxiliary: {
+        vision: { model: "anthropic/claude-sonnet-4", provider: "openrouter" },
+      },
+    },
+    "provider must be openai-codex",
+  ],
+  [
+    {
+      ...config,
+      compression: { model: "claude-haiku-4", provider: "anthropic" },
+    },
+    "provider must be openai-codex",
+  ],
+  [
+    { ...config, auxiliary: { vision_provider: "openrouter" } },
+    "provider must be openai-codex",
+  ],
+  [
+    { model: { ...config.model, base_url: "https://openrouter.ai/api/v1" } },
+    "model endpoint overrides are not allowed",
+  ],
+  [
+    {
+      ...config,
+      auxiliary: { vision: { api_base: "https://models.example.test" } },
+    },
+    "model endpoint overrides are not allowed",
+  ],
+  [
+    { ...config, tool: { endpoints: ["https://API.ANTHROPIC.COM/v1"] } },
+    "paid provider endpoints are not allowed",
+  ],
+  [
     { model: { ...config.model, api_key: "synthetic" } },
     "paid provider API key fields are not allowed",
   ],
-  ...["/Users/fixture", "/opt/homebrew/bin", "/Applications/Fixture.app"].map(
+  ...[
+    "/Users/fixture",
+    "/opt/homebrew/bin",
+    "/Applications/Fixture.app",
+    "~/Library/fixture",
+    "/Library/fixture",
+    "/Volumes/fixture",
+  ].map(
     (cwd) =>
       [{ ...config, terminal: { cwd } }, "macOS paths are not allowed"] as const
+  ),
+  ...[
+    "launchctl list",
+    "osascript -e fixture",
+    "/usr/bin/pbcopy",
+    "pbpaste",
+    "security find-generic-password -s fixture",
+  ].map(
+    (command) =>
+      [
+        { ...config, terminal: { command } },
+        "macOS tools are not allowed",
+      ] as const
   ),
 ] as const)("rejects unsafe profile config %#", (value, message) => {
   write(path.join(homelab, "config.yaml"), value);
@@ -175,17 +266,42 @@ it.each(["default", "homelab"])(
   }
 );
 
-it.each([
-  JSON.stringify(defaultAuth),
-  '{ "version": 1, "token": "synthetic-default" }',
-])("rejects identical auth content regardless of serialization", (copy) => {
-  writeFileSync(path.join(homelab, "auth.json"), copy);
-  rejectRehearsal("default and homelab auth.json must have distinct contents");
-});
+it.each([JSON.stringify(defaultAuth), JSON.stringify(defaultAuth, null, 2)])(
+  "rejects identical auth content regardless of serialization",
+  (copy) => {
+    writeFileSync(path.join(homelab, "auth.json"), copy);
+    rejectRehearsal(
+      "default and homelab auth.json must have distinct contents"
+    );
+  }
+);
 
 it.each([
   ["{}", "expected a non-empty auth object"],
   ["{broken", "invalid JSON"],
+  [JSON.stringify({ version: 1 }), "expected openai-codex auth"],
+  [
+    JSON.stringify({ ...homelabAuth, nested: [{ openai_api_key: "fixture" }] }),
+    "paid provider API key fields are not allowed",
+  ],
+  [
+    JSON.stringify({
+      active_provider: "openrouter",
+      providers: { openrouter: { api_key: "fixture" } },
+    }),
+    "provider must be openai-codex",
+  ],
+  [
+    JSON.stringify({
+      ...homelabAuth,
+      providers: { ...homelabAuth.providers, openrouter: { token: "fixture" } },
+    }),
+    "auth providers must contain only openai-codex",
+  ],
+  [
+    JSON.stringify({ ...homelabAuth, providers: {} }),
+    "auth providers must contain only openai-codex",
+  ],
 ])("rejects a present but invalid homelab auth file", (value, message) => {
   writeFileSync(path.join(homelab, "auth.json"), value);
   rejectRehearsal(`homelab/auth.json: ${message}`);
@@ -207,6 +323,20 @@ it("accepts a completed job state only when the job is disabled", () => {
   const jobs = path.join(homelab, "jobs.json");
   write(jobs, { jobs: [{ enabled: false, state: "completed" }] });
   expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+});
+
+it.each([
+  { status: "paused" },
+  { state: "paused" },
+  { disabled: true },
+  { paused: true },
+  { active: false },
+])("rejects implicit enablement despite inactive cron metadata (%j)", (job) => {
+  mkdirSync(path.join(homelab, "cron"));
+  write(path.join(homelab, "cron", "jobs.json"), { jobs: [job] });
+  rejectRehearsal(
+    "homelab/cron/jobs.json: cron jobs must be explicitly paused or disabled"
+  );
 });
 
 it.each([

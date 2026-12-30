@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -114,6 +114,24 @@ it("registers credentials only in the inactive desktop trial", () => {
     const kustomization = read(`${dir}/kustomization.yaml`);
     expect(kustomization).not.toMatch(/(?:hermes\/)?trial\/desktop/u);
   }
+});
+
+it("renders no paid provider ExternalSecrets for the subscription-only trial", () => {
+  const rendered = execFileSync("kubectl", ["kustomize", trial], {
+    cwd: root,
+    encoding: "utf-8",
+    env: { ...process.env, KUBECONFIG: "/dev/null" },
+  });
+  const externalSecrets = parseAllDocuments(rendered)
+    .map((document) => {
+      expect(document.errors).toStrictEqual([]);
+      return document.toJS() as { kind: string };
+    })
+    .filter((resource) => resource.kind === "ExternalSecret");
+  expect(externalSecrets.length).toBeGreaterThan(0);
+  expect(JSON.stringify(externalSecrets)).not.toMatch(
+    /hermes-(?:default|homelab)-(?:openai|anthropic|openrouter)|(?:OPENAI|ANTHROPIC|OPENROUTER)_API_KEY/u
+  );
 });
 
 it("does not select either Discord bot and writes separate scoped profile files", () => {
