@@ -577,6 +577,49 @@ const commitShaPattern = /^[a-f0-9]{40}$/u;
 const mainRunEvents = new Set(["push", "schedule", "workflow_dispatch"]);
 const runsSchema = Schema.fromJsonString(Schema.Array(Schema.Unknown));
 
+const lookupLastGreenMainSha = Effect.fnUntraced(
+  function* lookupLastGreenMainSha(exec: Execute) {
+    const runs = yield* Effect.result(
+      exec("gh", [
+        "run",
+        "list",
+        "--workflow",
+        "ci.yaml",
+        "--branch",
+        "main",
+        "--status",
+        "success",
+        "--limit",
+        "10",
+        "--json",
+        "headSha,event",
+      ])
+    );
+    if (runs._tag === "Failure") {
+      yield* Console.warn(
+        "Last green main CI run lookup failed; running full workspace checks"
+      );
+      return null;
+    }
+    const list = yield* Effect.result(
+      Schema.decodeEffect(runsSchema)(runs.success || "[]")
+    );
+    if (list._tag === "Failure") {
+      yield* Console.warn(
+        "Last green main CI run output was invalid; running full workspace checks"
+      );
+      return null;
+    }
+    const match = list.success.find(
+      (run) =>
+        Predicate.hasProperty(run, "event") &&
+        typeof run.event === "string" &&
+        mainRunEvents.has(run.event)
+    );
+    return Predicate.hasProperty(match, "headSha") ? match.headSha : undefined;
+  }
+);
+
 export const resolveBaseCommit = Effect.fnUntraced(function* resolveBaseCommit(
   env: Environment,
   exec: Execute
@@ -589,46 +632,12 @@ export const resolveBaseCommit = Effect.fnUntraced(function* resolveBaseCommit(
   if (event !== "push" || env.GITHUB_REF !== "refs/heads/main") {
     return null;
   }
-  const runs = yield* Effect.result(
-    exec("gh", [
-      "run",
-      "list",
-      "--workflow",
-      "ci.yaml",
-      "--branch",
-      "main",
-      "--status",
-      "success",
-      "--limit",
-      "10",
-      "--json",
-      "headSha,event",
-    ])
-  );
-  if (runs._tag === "Failure") {
-    yield* Console.warn(
-      "Last green main CI run lookup failed; running full workspace checks"
-    );
+  const prefetched = env.CI_PREFETCHED_LAST_GREEN_SHA;
+  const base =
+    prefetched === undefined ? yield* lookupLastGreenMainSha(exec) : prefetched;
+  if (base === null) {
     return null;
   }
-  const list = yield* Effect.result(
-    Schema.decodeEffect(runsSchema)(runs.success || "[]")
-  );
-  if (list._tag === "Failure") {
-    yield* Console.warn(
-      "Last green main CI run output was invalid; running full workspace checks"
-    );
-    return null;
-  }
-  const match = list.success.find(
-    (run) =>
-      Predicate.hasProperty(run, "event") &&
-      typeof run.event === "string" &&
-      mainRunEvents.has(run.event)
-  );
-  const base = Predicate.hasProperty(match, "headSha")
-    ? match.headSha
-    : undefined;
   if (typeof base !== "string" || !commitShaPattern.test(base)) {
     yield* Console.warn(
       "No prior green main CI run found; running full workspace checks"

@@ -220,8 +220,13 @@ const frozenInstall = "bun install --frozen-lockfile --ignore-scripts";
 const frozenRootInstall = `${frozenInstall} --filter homelab`;
 const mainHistoryCondition = "github.ref == 'refs/heads/main'";
 const mainHistoryFetch = 'git fetch --no-tags --unshallow origin "$GITHUB_SHA"';
-const installDepsWithMainHistoryFor = (installCommand: string) =>
+const installDepsWithMainHistoryFor = (
+  installCommand: string,
+  before: readonly string[] = [],
+  after: readonly string[] = []
+) =>
   [
+    ...before,
     'history_pid=""',
     `if [[ "\${GITHUB_REF:-}" == refs/heads/main ]]; then`,
     `  ${mainHistoryFetch} &`,
@@ -233,16 +238,43 @@ const installDepsWithMainHistoryFor = (installCommand: string) =>
     'if [[ -n "$history_pid" ]]; then',
     '  wait "$history_pid" || status=$?',
     "fi",
+    ...after,
     'exit "$status"',
   ].join("\n");
 const installDepsWithMainHistory = installDepsWithMainHistoryFor(frozenInstall);
 const installRootDepsWithMainHistory =
   installDepsWithMainHistoryFor(frozenRootInstall);
+const checkLastGreenToken = `\${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}`;
+const checkInstallWithPrefetch = installDepsWithMainHistoryFor(
+  frozenInstall,
+  [
+    'lookup_token="$LAST_GREEN_LOOKUP_TOKEN"',
+    "unset LAST_GREEN_LOOKUP_TOKEN",
+    'lookup_pid=""',
+    `if [[ "$GITHUB_EVENT_NAME" == push && "\${GITHUB_REF:-}" == refs/heads/main ]]; then`,
+    '  GH_TOKEN="$lookup_token" gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yaml --branch main --status success --limit 10 --json headSha,event \\',
+    '    --jq \'first(.[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")) | .headSha // empty\' > "$RUNNER_TEMP/last-green-main-sha" &',
+    "  lookup_pid=$!",
+    "fi",
+    "unset lookup_token",
+  ],
+  [
+    'if [[ -n "$lookup_pid" ]]; then',
+    '  base=""',
+    '  if wait "$lookup_pid" && candidate="$(< "$RUNNER_TEMP/last-green-main-sha")" &&',
+    '    [[ "$candidate" =~ ^[a-f0-9]{40}$ ]]; then',
+    '    base="$candidate"',
+    "  fi",
+    '  printf \'CI_PREFETCHED_LAST_GREEN_SHA=%s\\n\' "$base" >> "$GITHUB_ENV"',
+    "fi",
+  ]
+);
 const matchesMainHistoryInstall = (run: string | undefined) => {
   const trimmed = run?.trim();
   return (
     trimmed === installDepsWithMainHistory ||
-    trimmed === installRootDepsWithMainHistory
+    trimmed === installRootDepsWithMainHistory ||
+    trimmed === checkInstallWithPrefetch
   );
 };
 const installsDependencies = /\b(?:bun install|bun ci|npm ci|npm install)\b/u;
@@ -1225,10 +1257,13 @@ const historyCheckoutMatches = (
   const steps = job?.steps ?? [];
   const [checkout] = steps;
   const scopeIndex = steps.findIndex((step) => step.id === "scope");
-  const fetchIndex = steps.findIndex(
-    (step) =>
-      (step.if === mainHistoryCondition && step.run === mainHistoryFetch) ||
-      (!Object.hasOwn(step, "if") && matchesMainHistoryInstall(step.run))
+  const fetchIndex = steps.findIndex((step) =>
+    jobName === "check"
+      ? !Object.hasOwn(step, "if") &&
+        step.run?.trim() === checkInstallWithPrefetch &&
+        step.env?.LAST_GREEN_LOOKUP_TOKEN === checkLastGreenToken
+      : (step.if === mainHistoryCondition && step.run === mainHistoryFetch) ||
+        (!Object.hasOwn(step, "if") && matchesMainHistoryInstall(step.run))
   );
   const fetch = fetchIndex === -1 ? undefined : steps[fetchIndex];
   const mainDepth = `${mainHistoryCondition} && 1 || 0`;
@@ -1249,6 +1284,11 @@ const historyCheckoutMatches = (
     (scopeIndex === -1 || fetchIndex < scopeIndex)
   );
 };
+
+const scopeEnvMatches = (step: Step, jobName: keyof typeof historyProblems) =>
+  step.env?.GH_TOKEN ===
+    (jobName === "check" ? undefined : `\${{ github.token }}`) &&
+  step.env?.PR_BASE === `\${{ github.event.pull_request.base.sha }}`;
 
 const scopeSelectionProblems = (workflow: Workflow) => {
   const problems = [];
@@ -1280,11 +1320,10 @@ const scopeSelectionProblems = (workflow: Workflow) => {
       scopeStep?.run?.trim() !== scopeRun ||
       Object.hasOwn(scopeStep, "if") ||
       scopeStep["continue-on-error"] ||
-      scopeStep.env?.GH_TOKEN !== `\${{ github.token }}` ||
-      scopeStep.env?.PR_BASE !== `\${{ github.event.pull_request.base.sha }}`
+      !scopeEnvMatches(scopeStep, jobName)
     ) {
       problems.push(
-        `${jobName} must run workspace selection with GH_TOKEN and PR_BASE`
+        `${jobName} must run workspace selection with the expected environment`
       );
     }
   }
