@@ -309,6 +309,22 @@ it("separates unknown, verified empty, outstanding revisions and time-based stal
   expect(index.search(access, " ").hits).toEqual([]);
 });
 
+it("treats a verification in the future as stale with unknown lag", () => {
+  const { index, tick } = setup();
+  index.fixture.append({
+    changes: [note("a", "v1", "fixture synthetic")],
+    revision: "r1",
+  });
+  index.sync(access);
+  expect(index.search(access, "fixture").status).toBe("fresh");
+  tick(-1);
+  expect(index.search(access, "fixture")).toMatchObject({
+    lagMs: null,
+    lastVerifiedSyncAt: initialTime,
+    status: "stale",
+  });
+});
+
 it("reports the first failed revision as unavailable without a verified snapshot", () => {
   const { index } = setup();
   index.fixture.append({

@@ -100,7 +100,7 @@ The inbox API is disabled by default. For an approved local rehearsal, set `CONS
 
 ## Personal knowledge preview
 
-The Personal knowledge panel on `/personal` uses owner-only, non-cacheable `GET /api/personal/knowledge/status` and `POST /api/personal/knowledge/search`. It shows freshness, verification time and lag separately from search results, with citations to the source, record, version, revision and line range. Queries are in the POST body, not the URL or diagnostics.
+The Personal knowledge panel on `/personal` uses owner-only, non-cacheable `GET /api/personal/knowledge/status` and `POST /api/personal/knowledge/search`. While open, it rechecks index freshness every 30 seconds without rerunning the search. It shows freshness, verification time and lag separately from search results, with citations to the source, record, version, revision and line range. Queries are in the POST body, not the URL or diagnostics.
 
 The preview is disabled by default. In an approved local rehearsal, set `CONSOLE_PERSONAL_KNOWLEDGE_ENABLED=true` with the same trusted, same-origin owner configuration as the inbox; unset the flag to turn it off. The assembled Console starts with no verified snapshot. Only tests seed and sync the isolated synthetic index. The preview cannot read the shared Knowledge index or trigger sync, import or migration. No deployed settings are changed.
 

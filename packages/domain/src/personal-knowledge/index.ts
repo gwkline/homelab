@@ -142,6 +142,11 @@ const nextSnapshot = (
   } as const;
 };
 
+const verificationLag = (currentTime: number, verifiedAt: number | null) =>
+  verifiedAt === null || currentTime < verifiedAt
+    ? null
+    : currentTime - verifiedAt;
+
 // The binding and the fixture controls belong to the trusted test setup.
 // Requests cannot select an adapter or a partition to probe.
 export const createSyntheticPersonalIndex = (options: PersonalIndexOptions) => {
@@ -197,8 +202,7 @@ export const createSyntheticPersonalIndex = (options: PersonalIndexOptions) => {
       return unavailable();
     }
     const verifiedAt = snapshot.lastVerifiedSyncAt;
-    const lagMs =
-      verifiedAt === null ? null : Math.max(0, currentTime - verifiedAt);
+    const lagMs = verificationLag(currentTime, verifiedAt);
     const stale = outOfDate || lagMs === null || lagMs > staleThresholdMs;
     const verifiedStatus = snapshot.bodies.size === 0 ? "empty" : "fresh";
     const status = stale ? "stale" : verifiedStatus;

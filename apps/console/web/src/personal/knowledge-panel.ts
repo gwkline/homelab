@@ -4,9 +4,9 @@ import { InlineAlert } from "@homelab/design/InlineAlert";
 import { Panel } from "@homelab/design/Panel";
 import { StatusBadge } from "@homelab/design/Status";
 import { TextField } from "@homelab/design/TextField";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import {
@@ -37,8 +37,13 @@ const Status = Schema.Struct({ ...freshness, optedOut: Schema.Boolean });
 const Results = Schema.Struct({ ...freshness, hits: Schema.Array(Hit) });
 const Data = Schema.Union([Status, Results]);
 const Reading = Schema.Struct({ data: Schema.NullOr(Data), state: PanelState });
-const Model = Schema.Struct({ draft: Schema.String, reading: Reading });
+const Model = Schema.Struct({
+  checking: Schema.Boolean,
+  draft: Schema.String,
+  reading: Reading,
+});
 const Message = UiSchema.TaggedEnum({
+  CheckFreshness: {},
   Edited: { draft: Schema.String },
   Loaded: { reading: Reading },
   Submitted: {},
@@ -81,6 +86,50 @@ const blocked = ({ data, state }: typeof Reading.Type) =>
   state === "denied" ||
   state === "disabled" ||
   (data !== null && "optedOut" in data && data.optedOut);
+
+const afterCheck = (
+  previous: typeof Data.Type | null,
+  reading: typeof Reading.Type
+): typeof Reading.Type => {
+  const { data, state } = reading;
+  if (state === "error") {
+    return {
+      data: {
+        lagMs: null,
+        lastVerifiedSyncAt: null,
+        optedOut: false,
+        status: "unavailable",
+      },
+      state: "ready",
+    };
+  }
+  if (
+    data !== null &&
+    !blocked(reading) &&
+    (data.status === "fresh" || data.status === "stale") &&
+    previous !== null &&
+    "hits" in previous
+  ) {
+    return {
+      data: {
+        hits: previous.hits,
+        lagMs: data.lagMs,
+        lastVerifiedSyncAt: data.lastVerifiedSyncAt,
+        status: data.status,
+      },
+      state,
+    };
+  }
+  return reading;
+};
+
+const freshnessChecks = Subscription.make(
+  "personal/knowledge-freshness",
+  Stream.tick("30 seconds").pipe(
+    Stream.drop(1),
+    Stream.as(Message.CheckFreshness())
+  )
+);
 const tones = {
   empty: "neutral",
   fresh: "ok",
@@ -165,16 +214,32 @@ export const PersonalKnowledgePanel = Html.component({
 })
   .make({
     init: ($) =>
-      $.set({ draft: "", reading: loading }).run(
+      $.set({ checking: false, draft: "", reading: loading }).run(
         KnowledgeRequest.make({ query: null })
       ),
+    subscriptions: ({ model }) => [!blocked(model.reading) && freshnessChecks],
     update: {
+      CheckFreshness: ($) =>
+        $.model.checking ||
+        $.model.reading.state !== "ready" ||
+        blocked($.model.reading)
+          ? $.model
+          : $.evolve({ checking: true }).run(
+              KnowledgeRequest.make({ query: null })
+            ),
       Edited: ($, { draft }) => $.evolve({ draft }),
       Loaded: ($, { reading }) =>
-        $.evolve({ draft: blocked(reading) ? "" : $.model.draft, reading }),
+        $.evolve({
+          checking: false,
+          draft: blocked(reading) ? "" : $.model.draft,
+          reading: $.model.checking
+            ? afterCheck($.model.reading.data, reading)
+            : reading,
+        }),
       Submitted: ($) => {
         const { draft, reading } = $.model;
         return draft.trim() === "" ||
+          $.model.checking ||
           reading.state === "loading" ||
           blocked(reading)
           ? $.model
@@ -183,7 +248,7 @@ export const PersonalKnowledgePanel = Html.component({
             );
       },
     },
-    view: (h, { draft, reading }) => {
+    view: (h, { checking, draft, reading }) => {
       const { data, state } = reading;
       const hidden = blocked(reading);
       return Panel(h, {
@@ -212,7 +277,8 @@ export const PersonalKnowledgePanel = Html.component({
                   }),
                   h.div.children(
                     Button(h, {
-                      disabled: state === "loading" || draft.trim() === "",
+                      disabled:
+                        checking || state === "loading" || draft.trim() === "",
                       label: "Search notes",
                       type: "submit",
                     })

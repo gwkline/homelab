@@ -190,6 +190,69 @@ for (const viewport of [
       }
     });
 
+    test("revalidates freshness while keeping search hits", async ({
+      console,
+      page,
+    }) => {
+      await page.clock.install();
+      let reading = { ...status, lagMs: 0 };
+      let statusCode = 200;
+      await page.route(statusPath, (route) =>
+        route.fulfill({
+          json: { ...reading, optedOut: false },
+          status: statusCode,
+        })
+      );
+      await page.route(searchPath, (route) =>
+        route.fulfill({ json: { ...reading, hits } })
+      );
+      await page.goto(`${console.url}/personal`);
+      const { knowledge } = panels(page);
+      await expect(knowledge.getByText("fresh", { exact: true })).toBeVisible();
+      await knowledge
+        .getByRole("textbox", { name: "Search personal notes" })
+        .fill(query);
+      await knowledge.getByRole("button", { name: "Search notes" }).click();
+      await expect(knowledge.getByText(hits[0].text)).toBeVisible();
+      await expect(knowledge.getByText("Lag: 0 ms")).toBeVisible();
+      reading = { ...reading, lagMs: 60_000, status: "stale" };
+      await page.clock.fastForward(60_000);
+      await expect(knowledge.getByText("stale", { exact: true })).toBeVisible();
+      await expect(knowledge.getByText("Lag: 60000 ms")).toBeVisible();
+      await expect(knowledge.getByText(hits[0].text)).toBeVisible();
+
+      statusCode = 500;
+      await page.clock.fastForward(30_000);
+      await expect(
+        knowledge.getByText("unavailable", { exact: true })
+      ).toBeVisible();
+      await expect(knowledge.getByText("Lag: Unknown")).toBeVisible();
+      await expect(knowledge.getByText(hits[0].text)).toHaveCount(0);
+
+      statusCode = 200;
+      reading = {
+        lagMs: 0,
+        lastVerifiedSyncAt: "2027-01-01T12:01:30.000Z",
+        status: "empty",
+      };
+      await page.clock.fastForward(30_000);
+      await expect(knowledge.getByText("No notes are indexed")).toBeVisible();
+      await expect(
+        knowledge.getByText(`Last verified sync: ${reading.lastVerifiedSyncAt}`)
+      ).toBeVisible();
+
+      statusCode = 403;
+      await page.clock.fastForward(30_000);
+      await expect(
+        knowledge.getByText(
+          "Only the Console owner can access Personal knowledge."
+        )
+      ).toBeVisible();
+      await expect(
+        knowledge.getByRole("textbox", { name: "Search personal notes" })
+      ).toHaveCount(0);
+    });
+
     test("hides private content and the search form on owner denial", async ({
       console,
       page,
