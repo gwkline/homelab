@@ -1,6 +1,6 @@
 import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
-import type { Page } from "playwright/test";
+import type { BrowserContext, Page } from "playwright/test";
 
 import type { ConsoleServer } from "../parity/fixture-types.ts";
 import { startConsole, test as base } from "../parity/harness.ts";
@@ -45,6 +45,19 @@ export const openChat = async (page: Page, url: string, width: number) => {
   } else {
     await page.goto(`${url}/ask`);
   }
+};
+
+export const openSecondChat = async (
+  context: BrowserContext,
+  url: string,
+  width: number
+) => {
+  const page = await context.newPage();
+  await page.setExtraHTTPHeaders({
+    "tailscale-user-login": "fixture@example.test",
+  });
+  await openChat(page, url, width);
+  return page;
 };
 
 export const selectDefault = async (page: Page) => {

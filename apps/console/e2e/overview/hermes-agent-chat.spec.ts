@@ -3,6 +3,7 @@ import { expect } from "playwright/test";
 
 import {
   openChat,
+  openSecondChat,
   selectDefault,
   sendRequest,
   test,
@@ -38,11 +39,7 @@ for (const width of [390, 1440]) {
     await page.getByRole("button", { name: "Send message" }).click();
     const log = page.getByRole("log", { name: "Agent conversation" });
     await expect(log.getByText(slow.answer, { exact: true })).toBeVisible();
-    const second = await context.newPage();
-    await second.setExtraHTTPHeaders({
-      "tailscale-user-login": "fixture@example.test",
-    });
-    await openChat(second, url, width);
+    const second = await openSecondChat(context, url, width);
     const secondLog = second.getByRole("log", { name: "Agent conversation" });
     await expect(
       secondLog.getByText(slow.answer, { exact: true })
