@@ -45,10 +45,13 @@ interface CredentialSync {
   unknown?: number;
 }
 
+// The page reads evidence older than its freshness limit as paused.
+const updatedAt = new Date().toISOString();
+
 export const sync = (data: CredentialSync = {}) => ({
   failing: 0,
   lastSuccessAt: "2026-12-28T00:00:00.000Z",
-  lastUpdatedAt: "2026-12-28T01:00:00.000Z",
+  lastUpdatedAt: updatedAt,
   observed: 29,
   reasons: data.failing
     ? [{ count: data.failing, reason: "SecretSyncedError" }]

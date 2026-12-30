@@ -3,6 +3,7 @@ import type { WebSocketRoute } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
 import { sync, synthetic } from "./credential-sync-frames.ts";
+import { invalidFrameJourneys } from "./credential-sync-invalid.ts";
 
 for (const [device, viewport] of [
   ["mobile", { height: 844, width: 390 }],
@@ -266,6 +267,8 @@ for (const [device, viewport] of [
       expect(await page.locator("body").innerHTML()).not.toMatch(names);
       expect(logged.join("\n")).not.toMatch(names);
     });
+
+    invalidFrameJourneys();
 
     test("healthy sync raises no incident", async ({ console, page }) => {
       await synthetic(page, sync());

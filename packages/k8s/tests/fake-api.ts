@@ -28,6 +28,8 @@ export interface FakeApi {
   readonly lists: ScriptedList[];
   // Scripted watch line groups, one per connection; the last repeats.
   readonly watches: (readonly string[])[];
+  // Statuses that refuse watch connections; empty accepts them.
+  readonly watchRefusals: number[];
   readonly connections: number[];
 }
 
@@ -36,6 +38,7 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
     const tokens: string[] = [];
     const lists: ScriptedList[] = [];
     const watches: (readonly string[])[] = [];
+    const watchRefusals: number[] = [];
     const connections: number[] = [];
     let connection = 0;
 
@@ -58,7 +61,9 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
       }
 
       const lines = watches[Math.min(at, watches.length - 1)] ?? [];
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(watchRefusals[0] ?? 200, {
+        "content-type": "application/json",
+      });
       for (const line of lines) {
         res.write(`${line}\n`);
       }
@@ -84,6 +89,7 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
                 tokens,
                 lists,
                 watches,
+                watchRefusals,
                 connections,
               });
             });

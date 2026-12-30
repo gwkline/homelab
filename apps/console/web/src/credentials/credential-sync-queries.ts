@@ -19,12 +19,14 @@ export class WatchCredentialSync extends Query.StreamService<WatchCredentialSync
 ) {}
 
 // UiRpc reconnects only a watch that has already answered, which would leave
-// one dropped before its first answer unavailable until a reload.
+// one dropped before its first answer unavailable until a reload. A frame the
+// schema rejects dies rather than fails, and would take the page down with it.
 export const CredentialSyncQueries = WatchCredentialSync.toLayer(
   Effect.map(
     CredentialsClient,
     (client) => () =>
       client.WatchCredentialSync().pipe(
+        Stream.catchDefect((defect) => Stream.fail(defect)),
         Stream.tapError(() => Query.reconnecting),
         Stream.retry(backoff),
         Stream.orDie

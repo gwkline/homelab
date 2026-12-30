@@ -111,6 +111,29 @@ const snapshot = <A>(
     return { connected, decoded, resourceVersion: listed.resourceVersion };
   });
 
+const openWatch = (
+  client: HttpClient.HttpClient,
+  connected: Connected,
+  path: string,
+  resourceVersion: string
+): Effect.Effect<HttpClientResponse.HttpClientResponse, KubernetesError> => {
+  const unopened = () =>
+    kubernetesError("watch", `cannot open the watch connection for ${path}`);
+  return apiRequest(
+    connected,
+    `${path}?watch=true&resourceVersion=${resourceVersion}`
+  ).pipe(
+    client.execute,
+    Effect.mapError(unopened),
+    Effect.timeoutOption(REQUEST_TIMEOUT),
+    Effect.flatMap((result) =>
+      result._tag === "None"
+        ? Effect.fail(unopened())
+        : checkedStatus(result.value, "watch", path)
+    )
+  );
+};
+
 const openAttempt = <A>(
   client: HttpClient.HttpClient,
   endpoint: Endpoint,
@@ -136,23 +159,15 @@ const openAttempt = <A>(
         endpoint,
         spec
       );
-      const live = HttpClientResponse.stream(
-        apiRequest(
-          connected,
-          `${spec.path}?watch=true&resourceVersion=${resourceVersion}`
-        ).pipe(
-          client.execute,
-          Effect.mapError(() =>
-            kubernetesError(
-              "watch",
-              `cannot open the watch connection for ${spec.path}`
-            )
-          ),
-          Effect.flatMap((response) =>
-            checkedStatus(response, "watch", spec.path)
-          )
-        )
-      ).pipe(
+      // Accepted before the snapshot is emitted: a role may list and not
+      // watch, and that list must not read as live.
+      const response = yield* openWatch(
+        client,
+        connected,
+        spec.path,
+        resourceVersion
+      );
+      const live = response.stream.pipe(
         Stream.mapError(() =>
           kubernetesError("watch", `the watch stream for ${spec.path} broke`)
         ),

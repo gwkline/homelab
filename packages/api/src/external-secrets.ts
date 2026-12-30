@@ -20,21 +20,34 @@ const ExternalSecretsWatch = Schema.Struct({
 });
 export type ExternalSecretsWatch = typeof ExternalSecretsWatch.Type;
 
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const Timestamp = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)
+);
+
 // Counts only, so the browser never receives resource or store identifiers.
 export const CredentialSync = Schema.Struct({
-  failing: Schema.Int,
-  lastSuccessAt: Schema.NullOr(Schema.String),
-  lastUpdatedAt: Schema.NullOr(Schema.String),
-  observed: Schema.Int,
+  failing: Count,
+  lastSuccessAt: Schema.NullOr(Timestamp),
+  lastUpdatedAt: Schema.NullOr(Timestamp),
+  observed: Count,
   reasons: Schema.Array(
     Schema.Struct({
-      count: Schema.Int,
+      count: Count,
       reason: ExternalSecretHealth.fields.reason,
     })
   ),
   status: WatchStatus,
-  unknown: Schema.Int,
-});
+  unknown: Count,
+}).check(
+  Schema.makeFilter(
+    ({ failing, lastUpdatedAt, observed, reasons, status, unknown }) =>
+      failing + unknown <= observed &&
+      reasons.every(({ count }) => count > 0) &&
+      reasons.reduce((total, { count }) => total + count, 0) === failing &&
+      (status !== "live" || lastUpdatedAt !== null)
+  )
+);
 export type CredentialSync = typeof CredentialSync.Type;
 
 export const ExternalSecretsRpcs = RpcGroup.make(

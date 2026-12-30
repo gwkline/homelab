@@ -1,4 +1,5 @@
 import type { DeploymentInventory } from "@homelab/api/workloads";
+import { DateTime } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it } from "vitest";
 
@@ -70,6 +71,19 @@ it.each([
   }
 );
 
+it.each([null, "2020-01-01T00:00:00.000Z", "not a time"])(
+  "does not read live evidence updated at %s as current",
+  (lastUpdatedAt) => {
+    const { data } = credentialsReading({ lastUpdatedAt });
+    if (data === null) {
+      expect.unreachable();
+    }
+    const reading = readCredentialSync(AsyncResult.success(data));
+    expect(credentialSourceState(reading)).not.toBe("live");
+    expect(overview(reading).title).not.toMatch(/^No /u);
+  }
+);
+
 it("says it is still waiting for a first credential sync answer", () => {
   const view = overview({ asOf: null, data: null, state: "connecting" });
   expect(view.coverage).toContain("credential sync");
@@ -118,7 +132,10 @@ it("offers Issues navigation when only credential sync is failing", () => {
 });
 
 it("does not read a stream that is reconnecting as current", () => {
-  const { data } = credentialsReading({ failing: 3 });
+  const { data } = credentialsReading({
+    failing: 3,
+    lastUpdatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
+  });
   if (data === null) {
     expect.unreachable();
   }

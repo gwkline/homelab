@@ -1,5 +1,6 @@
 import type { CredentialSync } from "@homelab/api/external-secrets";
 import type { DeploymentInventory } from "@homelab/api/workloads";
+import { DateTime, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import { readStream } from "../data/reading.ts";
@@ -8,15 +9,31 @@ import type { SourceState } from "../overview/overview-summary.ts";
 
 export const credentialSyncId = "credential-sync";
 
+// An open watch moves lastUpdatedAt only on a change or a re-list, and the
+// API server can hold a quiet one for an hour.
+const staleAfterMs = 90 * 60 * 1000;
+
+const isRecent = (timestamp: string | null) => {
+  const at = Option.flatMap(Option.fromNullishOr(timestamp), DateTime.make);
+  return (
+    Option.isSome(at) &&
+    Math.abs(
+      DateTime.toEpochMillis(DateTime.nowUnsafe()) -
+        DateTime.toEpochMillis(at.value)
+    ) <= staleAfterMs
+  );
+};
+
 // A dropped stream keeps its last value as a waiting success while it
-// reconnects, so the server's "live" no longer describes it.
+// reconnects, so the server's "live" no longer describes it. Nor does it
+// describe evidence too old to be current.
 export const readCredentialSync = <E>(
   result: AsyncResult.AsyncResult<CredentialSync, E>
 ): Reading<CredentialSync> => {
   const reading = readStream(result);
   return AsyncResult.isSuccess(result) &&
-    result.waiting &&
-    reading.state === "live"
+    reading.state === "live" &&
+    (result.waiting || !isRecent(reading.asOf))
     ? { ...reading, state: "reconnecting" }
     : reading;
 };

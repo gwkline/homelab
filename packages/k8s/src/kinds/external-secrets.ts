@@ -3,7 +3,7 @@ import type {
   ExternalSecretHealth,
   SecretStoreHealth,
 } from "@homelab/domain/external-secrets";
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Option, Schema } from "effect";
 
 import { kubernetesError } from "../errors.ts";
 import { registerKind } from "../registry.ts";
@@ -74,31 +74,72 @@ const invalid = () =>
 
 const parseTime = Schema.decodeUnknownOption(Schema.DateTimeUtcFromString);
 
+// Re-formatted, because the parser accepts trailing text the API server
+// never wrote. Year 1 is the controller's "never".
+const refreshedAt = (time: string | null | undefined) =>
+  Option.getOrNull(
+    Option.filter(Option.map(parseTime(time), DateTime.formatIso), (iso) =>
+      /^(?!0001)\d{4}-/u.test(iso)
+    )
+  );
+
+const Identity = Schema.Struct({
+  metadata: Schema.Struct({
+    name: Schema.String,
+    namespace: Schema.String,
+    uid: Schema.optionalKey(Schema.String),
+  }),
+});
+let unidentified = 0;
+
+// A resource that does not decode still exists: dropping it would report
+// fewer resources and clear an active failure.
+const undecodable = (json: unknown): ExternalSecretHealth => {
+  const identity = Schema.decodeUnknownOption(Identity)(json);
+  if (Option.isNone(identity)) {
+    unidentified += 1;
+  }
+  return {
+    ...(Option.isSome(identity)
+      ? { ...identity.value.metadata, uid: identity.value.metadata.uid ?? "" }
+      : { name: `#${unidentified}`, namespace: "", uid: "" }),
+    condition: "unknown",
+    lastSync: null,
+    reason: null,
+    refreshInterval: null,
+    refreshPolicy: "Periodic",
+    store: null,
+  };
+};
+
 export const externalSecretsApi = "/apis/external-secrets.io/v1";
 export const externalSecretSpec: KindSpec<ExternalSecretHealth> = {
   decode: (json) =>
     Schema.decodeUnknownEffect(Sync)(json).pipe(
-      Effect.mapError(invalid),
-      Effect.map(({ metadata, spec, status }) => {
+      Effect.map(({ metadata, spec, status }): ExternalSecretHealth => {
         const interval = Schema.decodeUnknownOption(RefreshInterval)(
           spec?.refreshInterval ?? "1h"
         );
         const ref = spec?.secretStoreRef;
-        const time = status?.refreshTime ?? "";
         return {
           ...metadata,
           ...health(status),
-          lastSync:
-            parseTime(time)._tag === "Some" && !time.startsWith("0001-")
-              ? time
-              : null,
+          lastSync: refreshedAt(status?.refreshTime),
           refreshInterval: interval._tag === "Some" ? interval.value : null,
           refreshPolicy: spec?.refreshPolicy ?? "Periodic",
           store: ref?.name
             ? { kind: ref.kind ?? "SecretStore", name: ref.name }
             : null,
         };
-      })
+      }),
+      Effect.catchTag("SchemaError", () =>
+        Effect.as(
+          Effect.logWarning(
+            "counting an undecodable ExternalSecret as unknown"
+          ),
+          undecodable(json)
+        )
+      )
     ),
   name: "externalsecrets",
   path: `${externalSecretsApi}/externalsecrets`,

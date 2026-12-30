@@ -160,8 +160,8 @@ it.effect("nothing identifying a secret leaves the aggregate or the logs", () =>
 
     assert.deepEqual(aggregate.reasons, [{ count: 1, reason: null }]);
     assert.notInclude(encodeJson(aggregate), "canary");
-    assert.isNull(skipped);
-    assert.include(logged.join(""), "skipping an undecodable object");
+    assert.equal(skipped?.type, "MODIFIED");
+    assert.include(logged.join(""), "counting an undecodable ExternalSecret");
     assert.notInclude(logged.join(""), "canary");
   })
 );

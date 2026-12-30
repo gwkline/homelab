@@ -99,6 +99,31 @@ it.live(
     })
 );
 
+it.live("a refused watch fails with its status before any SYNC", () =>
+  Effect.gen(function* () {
+    const api = yield* startFakeApi();
+    writeFileSync(TOKEN_FILE, "token-one");
+    api.lists.push({ status: 200, body: listBody(["server"], "1") });
+    api.watchRefusals.push(403);
+
+    const kubernetes = yield* Effect.provide(
+      Kubernetes,
+      session(api, TOKEN_FILE)
+    );
+    const seen: string[] = [];
+    const exit = yield* Effect.exit(
+      Stream.runForEach(kubernetes.watchNodes(), (event) =>
+        Effect.sync(() => {
+          seen.push(event.type);
+        })
+      )
+    );
+    assert.deepEqual(seen, []);
+    assert.include(String(exit), "403");
+    yield* api.close;
+  })
+);
+
 it.live("an undecodable object is skipped and the watch carries on", () =>
   Effect.gen(function* () {
     const api = yield* startFakeApi();
