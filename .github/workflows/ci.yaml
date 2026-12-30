@@ -43,7 +43,18 @@ jobs:
         with:
           node-version: 24
       - name: Install dependencies and fetch main history
+        env:
+          LAST_GREEN_LOOKUP_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}
         run: |
+          lookup_token="$LAST_GREEN_LOOKUP_TOKEN"
+          unset LAST_GREEN_LOOKUP_TOKEN
+          lookup_pid=""
+          if [[ "$GITHUB_EVENT_NAME" == push && "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            GH_TOKEN="$lookup_token" gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yaml --branch main --status success --limit 10 --json headSha,event \
+              --jq 'first(.[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")) | .headSha // empty' > "$RUNNER_TEMP/last-green-main-sha" &
+            lookup_pid=$!
+          fi
+          unset lookup_token
           history_pid=""
           if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
             git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
@@ -55,11 +66,18 @@ jobs:
           if [[ -n "$history_pid" ]]; then
             wait "$history_pid" || status=$?
           fi
+          if [[ -n "$lookup_pid" ]]; then
+            base=""
+            if wait "$lookup_pid" && candidate="$(< "$RUNNER_TEMP/last-green-main-sha")" &&
+              [[ "$candidate" =~ ^[a-f0-9]{40}$ ]]; then
+              base="$candidate"
+            fi
+            printf 'CI_PREFETCHED_LAST_GREEN_SHA=%s\n' "$base" >> "$GITHUB_ENV"
+          fi
           exit "$status"
       - name: Select affected workspaces and verify gates
         id: scope
         env:
-          GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           bun tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin" &

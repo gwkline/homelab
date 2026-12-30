@@ -274,6 +274,43 @@ it.live(
     }).pipe(Effect.provide(NodeServices.layer))
 );
 
+it.live("workspace base validates a prefetched SHA without calling gh", () =>
+  Effect.gen(function* verify() {
+    const sha = "a".repeat(40);
+    const head = "b".repeat(40);
+    const env = {
+      CI_PREFETCHED_LAST_GREEN_SHA: sha,
+      GITHUB_EVENT_NAME: "push",
+      GITHUB_REF: "refs/heads/main",
+    };
+    const calls: string[][] = [];
+    const git = (command: string, args: string[]) => {
+      if (command !== "git") {
+        return forbidden();
+      }
+      calls.push(args);
+      return Effect.succeed(args[0] === "rev-parse" ? `${head}\n` : "");
+    };
+    expect(yield* resolveBaseCommit(env, git)).toBe(sha);
+    expect(calls).toStrictEqual([
+      ["rev-parse", "HEAD"],
+      ["merge-base", "--is-ancestor", sha, "HEAD"],
+    ]);
+    expect(
+      yield* resolveBaseCommit(
+        { ...env, CI_PREFETCHED_LAST_GREEN_SHA: "" },
+        forbidden
+      )
+    ).toBe(null);
+    expect(
+      yield* resolveBaseCommit(
+        { ...env, CI_PREFETCHED_LAST_GREEN_SHA: "invalid" },
+        forbidden
+      )
+    ).toBe(null);
+  }).pipe(Effect.provide(NodeServices.layer))
+);
+
 const allE2e = [
   "manifest_smoke",
   "bootstrap_iac",
