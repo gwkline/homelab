@@ -52,6 +52,34 @@ const manifest = (file: string) =>
     (doc): unknown => doc.toJSON()
   );
 
+it("documents a controller-only pause and bounded quota attribution", () => {
+  const recovery = readFileSync(
+    path.join(root, "deploy/eso/README.md"),
+    "utf-8"
+  )
+    .split("## 1Password caching and quota recovery\n")[1]
+    ?.split("\n## ")[0];
+
+  expect(recovery?.match(/^.* kubectl .* scale .*$/gmu)).toStrictEqual([
+    "KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=0",
+    "KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=2",
+  ]);
+  expect(recovery).toContain("target Secrets persist");
+  expect(recovery).toContain(
+    "`external-secrets-webhook` and `external-secrets-cert-controller` running"
+  );
+  expect(recovery).toContain("After authoritative provider recovery");
+  expect(recovery).toContain(
+    "sum by (status) (increase(externalsecret_provider_api_calls_count[1h]))"
+  );
+  expect(recovery).toContain(
+    "topk(10, increase(externalsecret_sync_calls_error[1h]))"
+  );
+  expect(recovery).toContain(
+    "ESO provider SDK operations by status, not billable 1Password account requests"
+  );
+});
+
 it("selects only individual allowlisted manifests, with no whole-base option", () => {
   for (const allowed of [
     id,

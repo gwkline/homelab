@@ -44,6 +44,27 @@ The shared provider-client caching fix [#5894](https://github.com/external-secre
 
 For healthy migrated objects, `24h` schedules refreshes 24× less often than `1h`; that is not a traffic reduction guarantee, especially during provider errors. The 15-minute successful-read cache can reduce duplicate reads in a reconciliation burst, but it cannot reuse values across daily refreshes, and failures (including 429, missing items and ambiguous fields) are not cached. See the [secrets inventory](../../docs/secrets-inventory.md#contract) for on-demand reconciliation after rotation. Do not infer an hourly/daily quota or reset time from ESO's error wording, and do not claim an upgrade alone cures 429s.
 
+To measure the retry stream, run these instant queries in VictoriaMetrics over the preceding hour:
+
+```promql
+sum by (status) (increase(externalsecret_provider_api_calls_count[1h]))
+topk(10, increase(externalsecret_sync_calls_error[1h]))
+```
+
+The first query counts ESO provider SDK operations by status, not billable 1Password account requests. The second ranks failing ExternalSecret syncs; use the returned labels to identify the objects, not to infer account-level quota use.
+
+If retries keep consuming quota while waiting for recovery, the authorized operator can pause only the ESO controller. Scaling it to zero stops its retry stream once the controller pods stop. Already-materialized target Secrets persist and consumers keep using them, but they will not refresh while paused. Leave `external-secrets-webhook` and `external-secrets-cert-controller` running.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=0
+```
+
+After authoritative provider recovery, resume at the repo's two replicas in the approved operator window:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=2
+```
+
 For recovery, the authorized operator must:
 
 1. Inspect the existing service account's authoritative 1Password usage/quota and reset information in the account's administrative interface or obtain it from 1Password support. Capture the actual limit, window and reset time privately; repeated CLI probes also consume requests and are not a quota/reset authority.
