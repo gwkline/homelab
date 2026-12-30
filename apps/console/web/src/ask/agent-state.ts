@@ -2,9 +2,9 @@ import {
   Conversation,
   HistoryRequest,
   Profile,
-  type Profiles,
   SendRequest,
 } from "@homelab/api/hermes-agent";
+import type { Profiles } from "@homelab/api/hermes-agent";
 import { Schema } from "effect";
 
 const Pending = Schema.Struct({
