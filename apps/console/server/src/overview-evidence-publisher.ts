@@ -3,14 +3,11 @@ import { rename, rm, writeFile } from "node:fs/promises";
 
 import { OverviewEvidence } from "@homelab/api/overview-evidence";
 import type { OverviewEvidenceSourceStatus } from "@homelab/api/overview-evidence";
-import { Clock, Config, Effect, Option, Schema } from "effect";
+import { Clock, Effect, Schema } from "effect";
 
 import { collectBackups } from "./overview-evidence-backups.ts";
 import { collectDeploy } from "./overview-evidence-deploy.ts";
-import {
-  liveEvidenceInputs,
-  publishEvidenceConfigMap,
-} from "./overview-evidence-inputs.ts";
+import { publishEvidenceConfigMap } from "./overview-evidence-inputs.ts";
 import type { EvidenceInputs } from "./overview-evidence-inputs.ts";
 import {
   collectCapacity,
@@ -106,13 +103,3 @@ export const publishOverviewEvidence = (input: EvidenceInputs, path?: string) =>
         : writeAtomically(path, payload)
     )
   );
-
-export const runOverviewEvidencePublisher = Effect.gen(function* () {
-  const path = yield* Config.option(
-    Config.String("CONSOLE_OVERVIEW_PUBLISH_FILE")
-  );
-  yield* publishOverviewEvidence(
-    liveEvidenceInputs,
-    Option.getOrUndefined(path)
-  );
-});

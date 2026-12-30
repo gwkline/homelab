@@ -1,3 +1,4 @@
+import { PersonalCoverage } from "@homelab/domain/personal-coverage";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
@@ -131,6 +132,7 @@ export type OverviewDeployEvidence = typeof OverviewDeployEvidence.Type;
 
 export const OverviewEvidence = Schema.Struct({
   connectivity: OverviewConnectivity,
+  coverage: Schema.optionalKey(PersonalCoverage),
   datasets: Schema.Array(OverviewDataset),
   deploy: OverviewDeployEvidence,
   provenance: Schema.Struct({

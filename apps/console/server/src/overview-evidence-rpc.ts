@@ -3,6 +3,7 @@ import {
   OverviewEvidenceRpcs,
 } from "@homelab/api/overview-evidence";
 import type { OverviewDataset } from "@homelab/api/overview-evidence";
+import { expiredCoverage } from "@homelab/domain/personal-coverage";
 import {
   Config,
   Context,
@@ -91,11 +92,15 @@ const isFresh = (at: string | null, now: DateTime.Utc) =>
     return age >= 0 && age <= overviewFreshnessMs;
   });
 
-const refreshProvenance = (
+export const refreshProvenance = (
   snapshot: OverviewEvidence,
   now: DateTime.Utc
 ): OverviewEvidence => ({
   ...snapshot,
+  ...(snapshot.coverage &&
+    !isFresh(snapshot.coverage.observedAt, now) && {
+      coverage: expiredCoverage(snapshot.coverage),
+    }),
   provenance: {
     generatedAt: DateTime.formatIso(now),
     sources: snapshot.provenance.sources.map((source) =>
@@ -121,6 +126,7 @@ const failedRead = (
   state: "denied" | "unavailable"
 ): OverviewEvidence => ({
   ...snapshot,
+  ...(snapshot.coverage && { coverage: expiredCoverage(snapshot.coverage) }),
   deploy: { ...snapshot.deploy, state },
   provenance: {
     generatedAt,

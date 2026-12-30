@@ -3,6 +3,7 @@ import { CollectionToolbar } from "@homelab/design/CollectionToolbar";
 import { SavedFilters } from "@homelab/design/DataTable/SavedFilters";
 import { PageLayout } from "@homelab/design/PageLayout";
 
+import { personalCoveragePanel } from "../coverage/personal-coverage-panel.ts";
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { FleetNotice, fleetEvidenceOf } from "./fleet-evidence.ts";
@@ -189,6 +190,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
       return PageLayout(h, {
         body: h.div.children(
           FleetNotice(h, fleet.notice),
+          fleet.coverage && personalCoveragePanel(h, fleet.coverage),
           h.p.attr("role", "status").children("Connecting to the cluster…")
         ),
         layout: "collection",
@@ -197,6 +199,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
     }
     return PageLayout(h, {
       body: h.div.class("machines-page").children(
+        fleet.coverage && personalCoveragePanel(h, fleet.coverage),
         listBodyFragment(h, reading.data, reading, fleet, {
           capacity,
           dir,

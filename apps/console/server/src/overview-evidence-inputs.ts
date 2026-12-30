@@ -194,9 +194,16 @@ export const liveEvidenceInputs: EvidenceInputs = {
     }),
 };
 
-export const publishEvidenceConfigMap = (payload: string) =>
+export const publishConfigMap = (name: string, key: string, payload: string) =>
   kube(
-    `${kubeBase}/api/v1/namespaces/agents/configmaps/console-overview-evidence`,
+    `${kubeBase}/api/v1/namespaces/agents/configmaps/${name}`,
     "PATCH",
-    JSON.stringify({ data: { "overview-evidence.json": payload } })
+    JSON.stringify({ data: { [key]: payload } })
+  );
+
+export const publishEvidenceConfigMap = (payload: string) =>
+  publishConfigMap(
+    "console-overview-evidence",
+    "overview-evidence.json",
+    payload
   );

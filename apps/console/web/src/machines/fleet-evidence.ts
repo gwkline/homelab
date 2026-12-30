@@ -2,6 +2,7 @@ import type { FleetSnapshotResponse } from "@homelab/api/machines";
 import { StatusDot } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
+import type { PersonalCoverage } from "@homelab/domain/personal-coverage";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
@@ -11,6 +12,7 @@ type Snapshot = NonNullable<FleetSnapshotResponse["snapshot"]>;
 type PublishedNumber = MachineFleetHost["compute"]["requestedCpuCores"];
 
 export interface FleetEvidence {
+  readonly coverage?: PersonalCoverage;
   readonly notice: string | null;
   readonly snapshot: Snapshot | null;
 }
@@ -32,6 +34,18 @@ export const fleetEvidenceOf = <E>(
     return { notice: null, snapshot: null };
   }
   const { snapshot, status } = result.value;
+  // A personal snapshot has no host inventory, so no machine is assessed or
+  // reported as unregistered from it.
+  if (snapshot?.coverage) {
+    return {
+      coverage: snapshot.coverage,
+      notice:
+        status === "ok"
+          ? "Fleet snapshot covers personal workloads only"
+          : snapshotNotices[status],
+      snapshot: null,
+    };
+  }
   return status === "ok"
     ? { notice: null, snapshot }
     : { notice: snapshotNotices[status], snapshot: null };

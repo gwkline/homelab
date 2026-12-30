@@ -1,0 +1,333 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: console-personal-overview
+  namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-personal-overview
+  namespace: agents
+rules:
+  - apiGroups:
+      - batch
+    resourceNames:
+      - executor-backup
+    resources:
+      - cronjobs
+    verbs:
+      - get
+  - apiGroups:
+      - apps
+    resourceNames:
+      - console
+    resources:
+      - deployments
+    verbs:
+      - get
+  - apiGroups:
+      - apps
+    resourceNames:
+      - executor
+      - hermes
+      - t3code
+    resources:
+      - statefulsets
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resourceNames:
+      - console-overview-evidence
+    resources:
+      - configmaps
+    verbs:
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-personal-overview
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-personal-overview
+subjects:
+  - kind: ServiceAccount
+    name: console-personal-overview
+    namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-personal-overview
+  namespace: database
+rules:
+  - apiGroups:
+      - batch
+    resourceNames:
+      - pg-backup
+      - pg-restore-drill
+    resources:
+      - cronjobs
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-personal-overview
+  namespace: database
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-personal-overview
+subjects:
+  - kind: ServiceAccount
+    name: console-personal-overview
+    namespace: agents
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: console-personal-overview
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 50
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: console-personal-publisher
+        spec:
+          automountServiceAccountToken: true
+          containers:
+            - env:
+                - name: CONSOLE_OVERVIEW_PUBLISH_ONLY
+                  value: "true"
+                - name: CONSOLE_PUBLISH_SCOPE
+                  value: personal
+              image: ghcr.io/gwkline/homelab/console:latest
+              name: publisher
+              resources:
+                limits:
+                  cpu: 250m
+                  memory: 128Mi
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          serviceAccountName: console-personal-overview
+  schedule: "* * * * *"
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  suspend: true
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    homelab.gwkline.io/kube-api-egress: "true"
+  name: console-personal-overview
+  namespace: agents
+spec:
+  egress:
+    - ports:
+        - port: 443
+          protocol: TCP
+        - port: 6443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 10.43.0.1/32
+        - ipBlock:
+            cidr: 127.0.0.2/32
+        - ipBlock:
+            cidr: 127.0.0.3/32
+        - ipBlock:
+            cidr: 127.0.0.4/32
+        - ipBlock:
+            cidr: 127.0.0.5/32
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+  podSelector:
+    matchLabels:
+      app: console-personal-publisher
+  policyTypes:
+    - Egress
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: console-personal-fleet
+  namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-personal-fleet
+  namespace: agents
+rules:
+  - apiGroups:
+      - apps
+    resourceNames:
+      - console
+    resources:
+      - deployments
+    verbs:
+      - get
+  - apiGroups:
+      - apps
+    resourceNames:
+      - executor
+      - hermes
+      - t3code
+    resources:
+      - statefulsets
+    verbs:
+      - get
+  - apiGroups:
+      - ""
+    resourceNames:
+      - console-fleet-snapshot
+    resources:
+      - configmaps
+    verbs:
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-personal-fleet
+  namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-personal-fleet
+subjects:
+  - kind: ServiceAccount
+    name: console-personal-fleet
+    namespace: agents
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: console-personal-fleet
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 50
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: console-personal-publisher
+        spec:
+          automountServiceAccountToken: true
+          containers:
+            - env:
+                - name: CONSOLE_FLEET_PUBLISHER_ONLY
+                  value: "true"
+                - name: CONSOLE_PUBLISH_SCOPE
+                  value: personal
+              image: ghcr.io/gwkline/homelab/console:latest
+              name: publisher
+              resources:
+                limits:
+                  cpu: 250m
+                  memory: 128Mi
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          serviceAccountName: console-personal-fleet
+  schedule: "*/5 * * * *"
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 1
+  suspend: true
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  labels:
+    homelab.gwkline.io/kube-api-egress: "true"
+  name: console-personal-fleet
+  namespace: agents
+spec:
+  egress:
+    - ports:
+        - port: 443
+          protocol: TCP
+        - port: 6443
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 10.43.0.1/32
+        - ipBlock:
+            cidr: 127.0.0.2/32
+        - ipBlock:
+            cidr: 127.0.0.3/32
+        - ipBlock:
+            cidr: 127.0.0.4/32
+        - ipBlock:
+            cidr: 127.0.0.5/32
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+  podSelector:
+    matchLabels:
+      app: console-personal-publisher
+  policyTypes:
+    - Egress

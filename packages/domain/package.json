@@ -7,6 +7,7 @@
     "./machine": "./src/machine.ts",
     "./fleet": "./src/fleet.ts",
     "./machine-fleet": "./src/machine-fleet.ts",
+    "./personal-coverage": "./src/personal-coverage.ts",
     "./pod": "./src/pod.ts",
     "./quantity": "./src/quantity.ts",
     "./series": "./src/series.ts",
