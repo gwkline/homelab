@@ -51,8 +51,8 @@ const allowsPod = (
   app: string,
   port: number,
   protocol: string
-) => {
-  return egress().some(
+) =>
+  egress().some(
     ({ ports, to }) =>
       (!ports?.length ||
         ports.some(
@@ -76,7 +76,6 @@ const allowsPod = (
             matchesLabels({ app }, peer.podSelector?.matchLabels)
         ))
   );
-};
 
 it("selects Console Actions and retains both TCP 8642 routes", () => {
   expect(policy).toMatchObject({
