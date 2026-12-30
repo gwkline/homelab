@@ -122,7 +122,10 @@ for (const width of [390, 1440]) {
     expect(accepted[2]).toEqual(accepted[1]);
     const history = await page.request.post(`${endpoint}/history`, {
       data: { profile: "default", sessionId },
-      headers: { "tailscale-user-login": "fixture@example.test" },
+      headers: {
+        origin: hermesAgentConsole.url,
+        "tailscale-user-login": "fixture@example.test",
+      },
     });
     expect(history.status()).toBe(200);
     expect(await history.json()).toEqual({
@@ -162,7 +165,7 @@ for (const width of [390, 1440]) {
       operations.map(async ([operation, data]) => {
         const response = await page.request.post(`${endpoint}/${operation}`, {
           data,
-          headers,
+          headers: { ...headers, origin: hermesAgentConsole.url },
         });
         expect(response.status()).toBe(403);
       })
