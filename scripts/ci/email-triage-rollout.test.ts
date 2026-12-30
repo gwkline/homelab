@@ -58,7 +58,7 @@ it("renders one bounded suspended shadow worker with required personal scope and
                   env: expect.arrayContaining([
                     { name: "GMAIL_TRANSPORT", value: "executor" },
                     { name: "EMAIL_CLASSIFIER_WORKERS", value: "1" },
-                    { name: "MAX_PER_RUN", value: "40" },
+                    { name: "MAX_PER_RUN", value: "16" },
                     { name: "TRIAGE_MODE", value: "dry-run" },
                     { name: "TRIAGE_STATE_DIR", value: "/var/lib/triage" },
                     {
@@ -286,6 +286,9 @@ it("stages only triage objects after verifying the exact image and commit", () =
       suspend: true,
     },
   });
+  expect(
+    objects.at(-1).spec.jobTemplate.spec.template.spec.containers[0].env
+  ).toContainEqual({ name: "MAX_PER_RUN", value: "16" });
   expect(() => stageEmailTriage(image, "", verify)).toThrow(
     "release commit SHA"
   );
@@ -324,6 +327,7 @@ it("opts into retained single-node local storage without exposing private state 
     bundle.at(-1).spec.jobTemplate.spec.template.spec.containers[0];
   expect(worker(objects)).toMatchObject({
     env: expect.arrayContaining([
+      { name: "MAX_PER_RUN", value: "16" },
       { name: "TRIAGE_STATE_DIR", value: "/var/lib/triage/private" },
       { name: "RUNS_DIR", value: "/var/lib/triage/private/runs" },
       { name: "TRIAGE_HEALTH_DIR", value: "/var/lib/triage-health" },
@@ -449,6 +453,7 @@ it("activates only an existing signed suspended shadow CronJob and stages suspen
     image,
     ["--dry-run"],
     { name: "TRIAGE_MODE", value: "dry-run" },
+    { name: "MAX_PER_RUN", value: "16" },
   ]);
   for (const test of tests) {
     expect(test.op).toBe("test");
@@ -472,6 +477,50 @@ it("activates only an existing signed suspended shadow CronJob and stages suspen
     stageShadowActivation(legacyTriageImage, revision, verify)
   ).toThrow("digest only");
 });
+
+it.each([
+  ["matching", "16"],
+  ["wrong", "40"],
+  ["missing", undefined],
+])(
+  "applies the shadow patch locally only with a matching batch env entry: %s",
+  (_, batch) => {
+    const cronJob = parseObjects(stageEmailTriage(image, revision, vi.fn())).at(
+      -1
+    );
+    const [worker] = cronJob.spec.jobTemplate.spec.template.spec.containers;
+    const index = worker.env.findIndex(
+      ({ name }: { name: string }) => name === "MAX_PER_RUN"
+    );
+    if (batch === undefined) {
+      worker.env[index] = worker.env.pop();
+    } else {
+      worker.env[index].value = batch;
+    }
+    const result = spawnSync(
+      "kubectl",
+      [
+        "patch",
+        "--local",
+        "--filename=-",
+        "--type=json",
+        "--patch",
+        stageShadowActivation(image, revision, vi.fn()),
+        "--output=json",
+      ],
+      { encoding: "utf-8", input: JSON.stringify(cronJob) }
+    );
+    expect(result.error).toBeUndefined();
+    if (batch === "16") {
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).spec.suspend).toBe(false);
+    } else {
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`/env/${index}`);
+      expect(result.stdout).toBe("");
+    }
+  }
+);
 
 const attempted = "2026-01-01T00:10:00Z";
 const now = Date.parse("2026-01-01T00:11:00Z");

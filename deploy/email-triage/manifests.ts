@@ -3,6 +3,7 @@ import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 import { monitorManifests, triageHealthClaim } from "./monitor-manifests.ts";
 
 export const triageStatePath = "/var/lib/triage";
+export const triageMaxPerRun = "16";
 const triageHealthPath = "/var/lib/triage-health";
 export const triageClaim = "email-triage-state";
 const triageStorageClass = "email-triage-private";
@@ -59,7 +60,7 @@ export const manifests = {
                       },
                       { name: "EMAIL_CLASSIFIER_WORKERS", value: "1" },
                       { name: "LOG_SINK", value: "stdout" },
-                      { name: "MAX_PER_RUN", value: "40" },
+                      { name: "MAX_PER_RUN", value: triageMaxPerRun },
                       { name: "RUNS_DIR", value: `${triageStatePath}/runs` },
                       { name: "TRIAGE_HEALTH_DIR", value: triageHealthPath },
                       { name: "TRIAGE_MODE", value: "dry-run" },

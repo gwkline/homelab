@@ -7,6 +7,7 @@ import {
   legacyTriageImage,
   manifests,
   triageImageRepository,
+  triageMaxPerRun,
   triageStatePath,
 } from "./manifests.ts";
 
@@ -159,6 +160,7 @@ export const stageShadowActivation = (
   const [worker] = cronJob.spec.jobTemplate.spec.template.spec.containers;
   const containerPath = "/spec/jobTemplate/spec/template/spec/containers/0";
   const modeIndex = worker.env.findIndex(({ name }) => name === "TRIAGE_MODE");
+  const batchIndex = worker.env.findIndex(({ name }) => name === "MAX_PER_RUN");
   return JSON.stringify([
     { op: "test", path: "/spec/suspend", value: true },
     { op: "test", path: `${containerPath}/image`, value: image },
@@ -167,6 +169,11 @@ export const stageShadowActivation = (
       op: "test",
       path: `${containerPath}/env/${modeIndex}`,
       value: { name: "TRIAGE_MODE", value: "dry-run" },
+    },
+    {
+      op: "test",
+      path: `${containerPath}/env/${batchIndex}`,
+      value: { name: "MAX_PER_RUN", value: triageMaxPerRun },
     },
     { op: "replace", path: "/spec/suspend", value: false },
   ]);
