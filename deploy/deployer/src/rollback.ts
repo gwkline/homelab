@@ -4,6 +4,7 @@ import {
   hermesHoldAnnotation,
   hermesNamespace,
   hermesStatefulSet,
+  legacyHermesScaledDown,
 } from "./hermes-hold.ts";
 import {
   check,
@@ -331,6 +332,34 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   );
 });
 
+const checkRollbackReplicas = Effect.fnUntraced(function* checkRollbackReplicas(
+  legacyHermes: boolean,
+  queue: string,
+  id: string,
+  live: string
+) {
+  if (!legacyHermes) {
+    return;
+  }
+  const scaledDown = yield* Effect.result(legacyHermesScaledDown(live));
+  if (scaledDown._tag === "Failure") {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "Could not verify the legacy Hermes replica count."
+    );
+  }
+  if (scaledDown.success) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "Legacy Hermes is held at zero replicas. Follow the Hermes desktop cutover runbook to release it."
+    );
+  }
+});
+
 export const rollbackProgram = Effect.gen(function* rollbackProgram() {
   let queue = yield* check(
     yield* command("kubectl", [
@@ -385,7 +414,9 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
     );
   }
   const [namespace = "", workload = ""] = target.stdout.trim().split(/\s+/u);
-  if (namespace === hermesNamespace && workload === hermesStatefulSet) {
+  const legacyHermes =
+    namespace === hermesNamespace && workload === hermesStatefulSet;
+  if (legacyHermes) {
     const held = yield* jqValue(
       ["-r", `(.metadata.annotations["${hermesHoldAnnotation}"] // "") != ""`],
       queue
@@ -461,6 +492,7 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
       "The workload could not be read."
     );
   }
+  yield* checkRollbackReplicas(legacyHermes, queue, id, live.stdout);
   let current = live.stdout;
   const expectedUid = yield* jqValue(["-er", ".app.uid"], request);
   const same = yield* report(

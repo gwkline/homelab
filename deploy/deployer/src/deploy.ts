@@ -16,8 +16,10 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   hermesNamespace,
+  hermesScaledDownReason,
   hermesStatefulSet,
   isLegacyHermes,
+  legacyHermesScaledDown,
   parseHermesHold,
 } from "./hermes-hold.ts";
 import {
@@ -186,28 +188,29 @@ const workflowState = (
   return latest.status === "completed" ? latest.conclusion : latest.status;
 };
 
+const readLiveWorkload = (namespace: string, workload: string, cwd: string) =>
+  command(
+    "kubectl",
+    ["-n", namespace, "get", "--ignore-not-found", workload, "-o", "json"],
+    { cwd }
+  ).pipe(Effect.flatMap((result) => check(result)));
+
 const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
   object: KubeObject,
-  cwd: string
+  cwd: string,
+  hermesLive?: string
 ) {
   if (object.kind !== "Deployment" && object.kind !== "StatefulSet") {
     return object;
   }
-  const live = yield* check(
-    yield* command(
-      "kubectl",
-      [
-        "-n",
-        object.metadata.namespace ?? "default",
-        "get",
-        "--ignore-not-found",
-        `${object.kind.toLowerCase()}/${object.metadata.name}`,
-        "-o",
-        "json",
-      ],
-      { cwd }
-    )
-  );
+  const live =
+    hermesLive !== undefined && isLegacyHermes(object)
+      ? hermesLive
+      : yield* readLiveWorkload(
+          object.metadata.namespace ?? "default",
+          `${object.kind.toLowerCase()}/${object.metadata.name}`,
+          cwd
+        );
   return keepRevision(object, live);
 });
 
@@ -572,12 +575,14 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   sha: string,
   work: string,
   cwd: string,
-  window?: Effect.Effect<boolean>
+  options: { window?: Effect.Effect<boolean>; hermesLive?: string } = {}
 ) {
+  const { hermesLive, window } = options;
   const fs = yield* FileSystem;
   const pinned = path.join(work, "pinned.json");
   const decorated = yield* pinnedManifests(objects, candidates, sha);
-  const keepLive = (object: KubeObject) => withLiveRevision(object, cwd);
+  const keepLive = (object: KubeObject) =>
+    withLiveRevision(object, cwd, hermesLive);
   const manifests = yield* Effect.all(decorated.map(keepLive));
   yield* fs.writeFileString(
     pinned,
@@ -702,6 +707,52 @@ const applyWork = Effect.fnUntraced(function* applyWork(
   return workloads(manifests);
 });
 
+const applyRegular = Effect.fnUntraced(function* applyRegular(
+  regular: readonly KubeObject[],
+  candidates: readonly string[],
+  sha: string,
+  work: string,
+  cwd: string,
+  pass: PassState
+) {
+  let hold = parseHermesHold(pass.hermesHold);
+  let hermesLive: string | undefined;
+  if (!hold && regular.some(isLegacyHermes)) {
+    hermesLive = yield* readLiveWorkload(
+      hermesNamespace,
+      hermesStatefulSet,
+      cwd
+    );
+    if (hermesLive !== "") {
+      const scaledDown = yield* legacyHermesScaledDown(hermesLive).pipe(
+        Effect.catch(() =>
+          fail("cannot verify legacy Hermes replica count; applying nothing")
+        )
+      );
+      if (scaledDown) {
+        hold = hermesScaledDownReason;
+      }
+    }
+  }
+  const batch = hold
+    ? regular.filter((object) => !isLegacyHermes(object))
+    : regular;
+  if (hold) {
+    yield* out(`holding ${hermesNamespace}/${hermesStatefulSet}: ${hold}\n`);
+    pass.legacyHermes = "held";
+  }
+  return batch.length === 0
+    ? []
+    : yield* applyBatch(
+        batch,
+        candidates,
+        sha,
+        work,
+        cwd,
+        hermesLive === undefined ? {} : { hermesLive }
+      );
+});
+
 const fullPass = (work: string, pass: PassState) =>
   Effect.gen(function* deploy() {
     const fs = yield* FileSystem;
@@ -798,18 +849,14 @@ const fullPass = (work: string, pass: PassState) =>
       .slice(index)
       .filter((commit) => green.has(commit))
       .map((commit) => `sha-${short(commit)}`);
-    const hold = parseHermesHold(pass.hermesHold);
-    const regularBatch = hold
-      ? regular.filter((object) => !isLegacyHermes(object))
-      : regular;
-    if (hold) {
-      yield* out(`holding ${hermesNamespace}/${hermesStatefulSet}: ${hold}\n`);
-      pass.legacyHermes = "held";
-    }
-    const pending =
-      regularBatch.length === 0
-        ? []
-        : yield* applyBatch(regularBatch, candidates, sha, work, cwd);
+    const pending = yield* applyRegular(
+      regular,
+      candidates,
+      sha,
+      work,
+      cwd,
+      pass
+    );
     const desktopResult = yield* Effect.result(
       Effect.gen(function* deployDesktop() {
         if (desktop.length === 0) {
@@ -819,14 +866,9 @@ const fullPass = (work: string, pass: PassState) =>
           yield* deferDesktop;
           return [];
         }
-        return yield* applyBatch(
-          desktop,
-          candidates,
-          sha,
-          work,
-          cwd,
-          desktopWindowOpen
-        );
+        return yield* applyBatch(desktop, candidates, sha, work, cwd, {
+          window: desktopWindowOpen,
+        });
       })
     );
     if (desktopResult._tag === "Success") {

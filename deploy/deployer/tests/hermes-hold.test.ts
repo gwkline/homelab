@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DateTime } from "effect";
+import { DateTime, Effect } from "effect";
 
-import { parseHermesHold } from "../src/hermes-hold.ts";
+import { legacyHermesScaledDown, parseHermesHold } from "../src/hermes-hold.ts";
 import { skipPass } from "../src/state.ts";
 import type { PassState } from "../src/state.ts";
+
+test("only an explicit zero replica count holds legacy Hermes", () => {
+  assert.equal(
+    Effect.runSync(legacyHermesScaledDown('{"spec":{"replicas":0}}')),
+    true
+  );
+  assert.equal(
+    Effect.runSync(legacyHermesScaledDown('{"spec":{"replicas":1}}')),
+    false
+  );
+  assert.equal(Effect.runSync(legacyHermesScaledDown('{"spec":{}}')), false);
+  assert.throws(() =>
+    Effect.runSync(legacyHermesScaledDown('{"spec":{"replicas":"0"}}'))
+  );
+});
 
 test("an absent or empty annotation leaves legacy Hermes unheld", () => {
   assert.equal(parseHermesHold(), undefined);

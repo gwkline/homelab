@@ -526,6 +526,9 @@ const workFixtureTime = Date.parse("2026-01-01T09:00:00Z");
 for (const [scenario, message] of [
   ["off", undefined],
   ["queue-missing", undefined],
+  ["queue-missing-running", undefined],
+  ["queue-missing-zero", /live spec\.replicas is 0/u],
+  ["queue-recreated-zero", /live spec\.replicas is 0/u],
   ["held", /fixture-hold.*fixture cutover/u],
   ["malformed", /invalid deployer\.homelab\/hermes-legacy-hold annotation/u],
 ] as const) {
@@ -580,8 +583,32 @@ for (const scenario of ["denied", "timeout", "invalid-json"]) {
   });
 }
 
+for (const [scenario, message] of [
+  ["read-error", /fixture: StatefulSet read failed/u],
+  [
+    "invalid-live",
+    /cannot verify legacy Hermes replica count; applying nothing/u,
+  ],
+] as const) {
+  test(`deployer does not apply when legacy Hermes replicas are unknown: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-live-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.match(stderr, message);
+      assert.doesNotMatch(trace, /"diff"|"reconcile"/u);
+    });
+  });
+}
+
 for (const [scenario, allowed] of [
   ["hermes-rollback-held", false],
+  ["hermes-rollback-zero", false],
   ["other-rollback-held", true],
 ] as const) {
   test(`legacy Hermes rollback hold: ${scenario}`, (t) => {

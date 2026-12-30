@@ -1,5 +1,5 @@
 import type { KubeObject } from "@homelab/apps-iac/deployer";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 export const hermesNamespace = "agents";
 const hermesName = "hermes";
@@ -10,6 +10,23 @@ const nonblank = Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty());
 const decodeHold = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ id: nonblank, reason: nonblank }))
 );
+const decodeReplicaCount = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      spec: Schema.Struct({
+        replicas: Schema.optionalKey(
+          Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+        ),
+      }),
+    })
+  )
+);
+
+export const legacyHermesScaledDown = (live: string) =>
+  decodeReplicaCount(live).pipe(Effect.map(({ spec }) => spec.replicas === 0));
+
+export const hermesScaledDownReason =
+  "live spec.replicas is 0; scale back to 1 explicitly to resume reconciliation";
 
 export const parseHermesHold = (raw?: string) => {
   if (raw === undefined || raw === "") {

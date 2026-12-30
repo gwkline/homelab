@@ -186,7 +186,9 @@ export const fakeCommand = (
   const workDeploy = scenario.startsWith("work-deploy-");
   const workRollback = scenario.startsWith("work-rollback-");
   const hermesDeploy = scenario.startsWith("hermes-deploy-");
-  const hermesRollback = scenario === "hermes-rollback-held";
+  const hermesRollback = scenario.startsWith("hermes-rollback-");
+  const hermesScaledDown = scenario.includes("-zero");
+  const hermesQueueMissing = scenario.startsWith("hermes-deploy-queue-missing");
   let hold: string | undefined;
   if (scenario.endsWith("-held")) {
     hold = JSON.stringify({ id: "fixture-hold", reason: "fixture cutover" });
@@ -206,7 +208,7 @@ export const fakeCommand = (
     metadata: workRollback
       ? { namespace: "work", name: "work-t3code" }
       : { namespace: "agents", name: hermesRollback ? "hermes" : "app" },
-    spec: { replicas: 3 },
+    spec: { replicas: hermesRollback && hermesScaledDown ? 0 : 3 },
   };
   const template = (name: string) => ({
     metadata: {},
@@ -433,6 +435,21 @@ export const fakeCommand = (
         }
         case "get": {
           if (resource === "--ignore-not-found") {
+            if (ns === "agents" && args.includes("statefulset/hermes")) {
+              if (scenario === "hermes-deploy-read-error") {
+                stop(1, "fixture: StatefulSet read failed\n");
+              }
+              if (scenario === "hermes-deploy-invalid-live") {
+                stdout("{");
+              } else if (hermesScaledDown || scenario.endsWith("-running")) {
+                json({
+                  ...live,
+                  kind: "StatefulSet",
+                  metadata: { ...live.metadata, name: "hermes" },
+                  spec: { ...live.spec, replicas: hermesScaledDown ? 0 : 1 },
+                });
+              }
+            }
             break;
           }
           if (resource === "configmap" && scenario.startsWith("pass-")) {
@@ -466,7 +483,7 @@ export const fakeCommand = (
               stdout("{");
               break;
             }
-            if (scenario === "hermes-deploy-queue-missing") {
+            if (hermesQueueMissing) {
               stop(
                 1,
                 'Error from server (NotFound): configmaps "deployer-rollback" not found\n'
@@ -640,7 +657,7 @@ export const fakeCommand = (
         }
         case "patch": {
           if (resource === "configmap" && args.includes("agents")) {
-            if (scenario === "hermes-deploy-queue-missing") {
+            if (hermesQueueMissing) {
               stop(
                 1,
                 'Error from server (NotFound): configmaps "deployer-rollback" not found\n'
