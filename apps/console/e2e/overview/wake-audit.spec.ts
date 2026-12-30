@@ -1,4 +1,3 @@
-import type { AuditEntry } from "@homelab/api/actions";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
@@ -10,7 +9,7 @@ const audit = {
   id: "fixture-wake",
   phase: "succeeded",
   target: { name: "desktop", namespace: "wake-on-lan" },
-} satisfies AuditEntry;
+};
 
 for (const width of [390, 1440]) {
   test(`Wake audit handles a slow read, failure, retry and denial at ${width}px`, async ({
