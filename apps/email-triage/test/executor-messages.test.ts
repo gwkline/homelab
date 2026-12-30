@@ -29,6 +29,7 @@ const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const rpc = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
+      method: Schema.String,
       params: Schema.optionalKey(
         Schema.Struct({
           arguments: Schema.optionalKey(Schema.Struct({ code: Schema.String })),
@@ -82,6 +83,7 @@ interface Arguments {
 
 const fixture = (dir: string) => {
   const calls: { args: Arguments; name: string }[] = [];
+  const operations: string[] = [];
   const leaves = new Map<string, readonly string[]>();
   const listedLabels = new Map<string, readonly string[]>();
   const missingMetadata = new Set<string>();
@@ -94,6 +96,15 @@ const fixture = (dir: string) => {
   };
   const metadataReads: string[] = [];
   const snippets = new Map<string, unknown>();
+  const hooks: { onInitialize?: () => void; onWriteProfile?: () => void } = {};
+  const executorCode = (requestText: string) => {
+    const { method, params } = rpc(requestText);
+    if (method === "initialize") {
+      operations.push(method);
+      hooks.onInitialize?.();
+    }
+    return params?.arguments?.code;
+  };
   const classifierTexts: string[] = [];
   const inference = { active: 0, peak: 0 };
   const state = {
@@ -113,6 +124,7 @@ const fixture = (dir: string) => {
     (name: string, tool: (args: Arguments["input"]) => unknown) =>
     (args: Arguments) => {
       calls.push({ args, name });
+      operations.push(name);
       expect(args.accountId).toBe(account);
       expect(args.input.path.userId).toBe("me");
       return tool(args.input);
@@ -120,6 +132,9 @@ const fixture = (dir: string) => {
   const users = {
     gmailUsersGetProfile: wrap("profile", () => {
       profileCount += 1;
+      if (profileCount === 2) {
+        hooks.onWriteProfile?.();
+      }
       return {
         emailAddress: profileCount === 2 ? state.writeProfile : state.profile,
       };
@@ -225,7 +240,7 @@ const fixture = (dir: string) => {
       } else {
         const requestText =
           request.body._tag === "Uint8Array" ? (request.body.text ?? "") : "";
-        const code = rpc(requestText).params?.arguments?.code;
+        const code = executorCode(requestText);
         if (code === undefined) {
           result = { result: {} };
         } else {
@@ -310,6 +325,7 @@ const fixture = (dir: string) => {
     beforeLabelRead,
     calls,
     classifierTexts,
+    hooks,
     inference,
     leaves,
     legacy,
@@ -317,6 +333,7 @@ const fixture = (dir: string) => {
     listedLabels,
     metadataReads,
     missingMetadata,
+    operations,
     readback,
     realClassifier,
     run,
@@ -339,6 +356,7 @@ it.effect(
         "get",
         "get",
         "profile",
+        "get",
         "modify",
         "get",
       ]);
@@ -444,6 +462,28 @@ it.effect(
     })
 );
 
+it.effect("refreshes the singleton canary after profile reverification", () =>
+  Effect.gen(function* () {
+    const dir = yield* folder;
+    const f = fixture(dir);
+    f.list.page = () => ({ messages: [message("allow")] });
+    f.hooks.onWriteProfile = () => {
+      f.listedLabels.set("allow", ["INBOX", "UNREAD", "IMPORTANT", "STARRED"]);
+    };
+    expect(yield* f.run("write", 1)).toBe(1);
+    expect(f.calls.map(({ name }) => name)).toEqual([
+      "profile",
+      "list",
+      "get",
+      "get",
+      "profile",
+      "get",
+    ]);
+    expect(parse(dir, "health.json")).toMatchObject({ outcome: "degraded" });
+    expect(existsSync(path.join(dir, "executor-messages.json"))).toBe(false);
+  })
+);
+
 it.effect("drops an earlier message starred during a later precheck", () =>
   Effect.gen(function* () {
     const dir = yield* folder;
@@ -471,6 +511,53 @@ it.effect("drops an earlier message starred during a later precheck", () =>
     });
     expect((yield* TestConsole.logLines).join("\n")).toContain('"changed":1');
   })
+);
+
+it.effect(
+  "rotates before the final labels when mutation would be the twentieth call",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* folder;
+      const f = fixture(dir);
+      f.list.page = () => ({
+        messages: [
+          message("first"),
+          message("second"),
+          ...Array.from({ length: 11 }, (_, index) => message(`hold-${index}`)),
+        ],
+      });
+      let handshakes = 0;
+      f.hooks.onInitialize = () => {
+        handshakes += 1;
+        if (handshakes === 2) {
+          f.listedLabels.set("first", [
+            "INBOX",
+            "UNREAD",
+            "IMPORTANT",
+            "STARRED",
+          ]);
+        }
+      };
+      expect(yield* f.run("write", 2)).toBe(0);
+      expect(handshakes).toBe(2);
+      expect(f.operations.slice(-6)).toEqual([
+        "profile",
+        "initialize",
+        "get",
+        "get",
+        "modify",
+        "get",
+      ]);
+      expect(
+        f.calls
+          .filter(({ name }) => name === "modify")
+          .map(({ args }) => args.input.body?.ids)
+      ).toEqual([["second"]]);
+      expect(parse(dir, "executor-messages.json")).toMatchObject({
+        audit: [{ id: "second", outcome: "verified" }],
+        pending: [],
+      });
+    })
 );
 
 it.effect(

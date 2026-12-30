@@ -176,7 +176,8 @@ const build = Effect.gen(function* buildMessages() {
           checkLabels: (expected: readonly MessageLabels[]) =>
             Effect.gen(function* recheckLabels() {
               const value = yield* session.runCompleted(
-                checkLabelsCode(mailbox.account, expected)
+                checkLabelsCode(mailbox.account, expected),
+                { reserveNextCall: true }
               );
               const results = yield* decode(
                 Schema.Array(Schema.Boolean),

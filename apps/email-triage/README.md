@@ -40,7 +40,7 @@ An older message can match `before:` while its multi-message thread's latest sum
 
 The worker follows Gmail page tokens and starts another sweep from the newest mail when a sweep ends. An explicit expired token or a token cycle degrades the run and restarts the next sweep from the top without erasing the journal. Mailbox changes can shift Gmail's pages; a sweep is not a mailbox snapshot. Unchanged holds are not sent back to the classifier; changed metadata or labels are reconsidered. Write mode skips messages whose snippet was omitted, without stopping the page, because the text guard lacks that input. Held-message fingerprints and attempted IDs are private. Shared completion logs contain only aggregate counts.
 
-Before recording intent for a multi-message batch, the worker refreshes the candidates' exact labels concurrently and leaves out any changed message. Gmail `MessagesBatchModify` has no conditional label precondition: a change after the final check but before the write can still race. Exact readback detects a mismatch after the fact; it does not prevent or undo the mutation.
+After re-verifying the mailbox and before recording intent, the worker refreshes every candidate's exact labels, including in the one-message canary, and leaves out any changed message. Any due Executor session rotation runs before this final refresh, not between it and the write. Gmail `MessagesBatchModify` has no conditional label precondition: a change after the final check but before the write can still race. Exact readback detects a mismatch after the fact; it does not prevent or undo the mutation.
 
 ## Tests
 

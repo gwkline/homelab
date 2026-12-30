@@ -392,8 +392,7 @@ const archive = (
       });
     }
     yield* mailbox.reverify;
-    const checked =
-      pending.length > 1 ? yield* mailbox.checkLabels(pending) : [true];
+    const checked = yield* mailbox.checkLabels(pending);
     const fresh = pending.filter((_, index) => checked[index] === true);
     counts.skipped.changed += pending.length - fresh.length;
     counts.eligible -= pending.length - fresh.length;

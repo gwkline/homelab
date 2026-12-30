@@ -439,13 +439,17 @@ const executorSession = Effect.fnUntraced(function* executorSession(
   // so rotate to a fresh handshake every 20 calls.
   const callRaw = (
     name: string,
-    args: JsonObject
+    args: JsonObject,
+    reserveNextCall = false
   ): Effect.Effect<JsonObject, TriageError> =>
     Effect.gen(function* toolsCall() {
-      const { calls } = yield* Ref.updateAndGet(session, (current) => ({
-        ...current,
-        calls: current.calls + 1,
-      }));
+      const { calls } = yield* Ref.updateAndGet(session, (current) => {
+        const next = current.calls + 1;
+        // Count the current call at the rotation boundary if the following call needs this session.
+        const rotateEarly =
+          reserveNextCall && (next + 1) % ROTATE_EVERY_CALLS === 0;
+        return { ...current, calls: rotateEarly ? next + 1 : next };
+      });
       if (calls % ROTATE_EVERY_CALLS === 0) {
         yield* handshake();
       }
@@ -479,9 +483,12 @@ const executorSession = Effect.fnUntraced(function* executorSession(
     );
 
   yield* handshake();
-  const runCompleted = (code: string) =>
+  const runCompleted = (
+    code: string,
+    { reserveNextCall = false }: { reserveNextCall?: boolean } = {}
+  ) =>
     Effect.gen(function* completed() {
-      const response = yield* callRaw("execute", { code });
+      const response = yield* callRaw("execute", { code }, reserveNextCall);
       if ("error" in response) {
         return yield* executionFailure(response.error);
       }
