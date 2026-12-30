@@ -2,7 +2,7 @@ import {
   ExternalSecretHealth,
   SecretStoreHealth,
 } from "@homelab/domain/external-secrets";
-import { Schema } from "effect";
+import { DateTime, Option, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
 import { WatchStatus } from "./live.ts";
@@ -22,7 +22,14 @@ export type ExternalSecretsWatch = typeof ExternalSecretsWatch.Type;
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Timestamp = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u),
+  // An impossible date parses, as a later one.
+  Schema.makeFilter((value) =>
+    Option.exists(
+      DateTime.make(value),
+      (date) => DateTime.formatIso(date) === value
+    )
+  )
 );
 
 // Counts only, so the browser never receives resource or store identifiers.

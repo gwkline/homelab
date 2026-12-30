@@ -44,12 +44,12 @@ const rbacBackoff = Schedule.exponential("1 second").pipe(
 const apply = <A>(
   rows: readonly A[],
   event: ResourceEvent<A>,
-  key: (row: A) => string
+  same: (row: A, other: A) => boolean
 ) => {
   if (event.type === "SYNC") {
     return event.values;
   }
-  const kept = rows.filter((row) => key(row) !== key(event.value));
+  const kept = rows.filter((row) => !same(row, event.value));
   return event.type === "DELETED" ? kept : [...kept, event.value];
 };
 
@@ -73,7 +73,10 @@ export class ExternalSecretsState extends Context.Service<
       const watch = <K extends keyof ExternalSecretsWatch>(
         source: K,
         spec: KindSpec<ExternalSecretsWatch[K]["rows"][number]>,
-        key: (row: ExternalSecretsWatch[K]["rows"][number]) => string
+        same: (
+          row: ExternalSecretsWatch[K]["rows"][number],
+          other: ExternalSecretsWatch[K]["rows"][number]
+        ) => boolean
       ) => {
         const update = (
           f: (
@@ -106,7 +109,7 @@ export class ExternalSecretsState extends Context.Service<
               Effect.map(DateTime.now, (now) => ({
                 ...current,
                 lastUpdatedAt: DateTime.formatIso(now),
-                rows: apply(current.rows, event, key),
+                rows: apply(current.rows, event, same),
                 status: "live",
               }))
             )
@@ -124,9 +127,16 @@ export class ExternalSecretsState extends Context.Service<
       yield* watch(
         "secrets",
         externalSecretSpec,
-        (row) => `${row.namespace}/${row.name}`
+        // A malformed update may keep only the uid, or only the name.
+        (row, other) =>
+          (row.uid !== "" && row.uid === other.uid) ||
+          (row.namespace === other.namespace && row.name === other.name)
       );
-      yield* watch("stores", clusterSecretStoreSpec, (row) => row.name);
+      yield* watch(
+        "stores",
+        clusterSecretStoreSpec,
+        (row, other) => row.name === other.name
+      );
       return ExternalSecretsState.of({ changes: Stream.fromPubSub(bus) });
     })
   );

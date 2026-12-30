@@ -212,7 +212,8 @@ const listBody = (items: readonly unknown[], resourceVersion: string): string =>
 
 const watchLine = (type: string, object: unknown): string =>
   JSON.stringify({ object, type });
-
+const DELIVERED = watchLine("MODIFIED", nodeApi("server", "10.0.0.10"));
+const EXPIRED = watchLine("ERROR", { code: 410, message: "gone" });
 const collect = (endpoint: Endpoint, take: number) =>
   Effect.flatMap(HttpClient.HttpClient, (client) =>
     Stream.runCollect(
@@ -280,9 +281,9 @@ it.live("an expired watch re-lists into a fresh snapshot", () =>
           status: 200,
         },
       ],
-      watches: [[watchLine("ERROR", { code: 410, message: "gone" })], []],
+      watches: [[DELIVERED, EXPIRED], []],
     });
-    const [first, second] = [...(yield* collect(api.endpoint, 2))];
+    const [first, , second] = [...(yield* collect(api.endpoint, 3))];
     assert.isTrue(first?.type === "SYNC" && second?.type === "SYNC");
     if (first?.type === "SYNC" && second?.type === "SYNC") {
       assert.deepEqual(

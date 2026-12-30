@@ -1,10 +1,10 @@
 // The generic list-and-watch for any resource kind: the fresh snapshot
-// first, then the live lines, retried with backoff on a drop and
-// failing through on a permission refusal. Moved here from live.ts
+// first, then the live lines, retried with backoff on a drop or a refused
+// watch and failing through on a refused list. Moved here from live.ts
 // (SP-11) so a new kind is one KindSpec — path plus decoder — and
 // nothing else: every kind shares this one story.
 import type { FileSystem } from "effect";
-import { Cause, Effect, Schedule, Stream } from "effect";
+import { Cause, Effect, Queue, Schedule, Stream } from "effect";
 import type { HttpClient } from "effect/http";
 import { HttpClientResponse } from "effect/http";
 
@@ -111,6 +111,10 @@ const snapshot = <A>(
     return { connected, decoded, resourceVersion: listed.resourceVersion };
   });
 
+// An expired resourceVersion is accepted and then answered with an ERROR
+// envelope at once. A quiet watch sends nothing, so the wait is bounded.
+const REJECTION_WINDOW = "500 millis";
+
 const openWatch = (
   client: HttpClient.HttpClient,
   connected: Connected,
@@ -167,7 +171,7 @@ const openAttempt = <A>(
         spec.path,
         resourceVersion
       );
-      const live = response.stream.pipe(
+      const lines = response.stream.pipe(
         Stream.mapError(() =>
           kubernetesError("watch", `the watch stream for ${spec.path} broke`)
         ),
@@ -175,16 +179,24 @@ const openAttempt = <A>(
         Stream.splitLines,
         Stream.filter((line) => line.trim() !== ""),
         Stream.mapEffect((line) => eventFor(line, spec.decode)),
-        Stream.filter((event) => event !== null),
+        Stream.filter((event) => event !== null)
+      );
+      const events = yield* Stream.toQueue(lines, { capacity: 16 });
+      yield* Queue.peek(events).pipe(
+        Effect.timeoutOption(REJECTION_WINDOW),
+        // Closed without a line: the snapshot still stands.
+        Effect.catchTag("Done", () => Effect.void)
+      );
+      return Stream.succeed<ResourceEvent<A>>({
+        type: "SYNC",
+        values: decoded,
+      }).pipe(
+        Stream.concat(Stream.fromQueue(events)),
         Stream.concat(
           Stream.fail(
             kubernetesError("watch", `the watch stream for ${spec.path} closed`)
           )
         )
-      );
-      return Stream.concat(
-        Stream.succeed<ResourceEvent<A>>({ type: "SYNC", values: decoded }),
-        live
       );
     })
   );

@@ -75,6 +75,13 @@ it.effect("a refresh time cannot carry text to the browser", () =>
       },
     ]);
     assert.isNull(distant.lastSuccessAt);
+    const impossible = yield* aggregateOf([
+      {
+        ...failed,
+        status: { ...failed.status, refreshTime: "2026-02-30T00:00:00Z" },
+      },
+    ]);
+    assert.isNull(impossible.lastSuccessAt);
   })
 );
 
@@ -99,6 +106,8 @@ test("the aggregate schema rejects impossible counts and free text", () => {
     { lastUpdatedAt: null },
     { lastUpdatedAt: `2026-12-02T00:00:00.000Z (${marker})` },
     { lastSuccessAt: marker },
+    { lastUpdatedAt: "2026-02-30T00:00:00.000Z" },
+    { lastSuccessAt: "2026-04-31T00:00:00.000Z" },
   ]) {
     assert.isFalse(accepts({ ...valid, ...change }), encodeJson(change));
   }

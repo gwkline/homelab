@@ -6,6 +6,7 @@ import {
   CredentialsClient,
   CredentialsClientLive,
 } from "./credential-sync-client.ts";
+import { expireStale } from "./credential-sync.ts";
 
 const backoff = Schedule.min([
   Schedule.exponential(500, 1.5),
@@ -29,7 +30,8 @@ export const CredentialSyncQueries = WatchCredentialSync.toLayer(
         Stream.catchDefect((defect) => Stream.fail(defect)),
         Stream.tapError(() => Query.reconnecting),
         Stream.retry(backoff),
-        Stream.orDie
+        Stream.orDie,
+        expireStale
       )
   )
 ).pipe(Layer.provide(CredentialsClientLive));

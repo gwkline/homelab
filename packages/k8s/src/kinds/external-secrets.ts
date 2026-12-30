@@ -3,7 +3,7 @@ import type {
   ExternalSecretHealth,
   SecretStoreHealth,
 } from "@homelab/domain/external-secrets";
-import { DateTime, Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Option, Predicate, Schema } from "effect";
 
 import { kubernetesError } from "../errors.ts";
 import { registerKind } from "../registry.ts";
@@ -73,42 +73,56 @@ const invalid = () =>
   kubernetesError("decode", "invalid External Secrets resource");
 
 const parseTime = Schema.decodeUnknownOption(Schema.DateTimeUtcFromString);
+const text = (value: unknown) => (Predicate.isString(value) ? value : "");
+
+// The parser rolls February 30th over into March.
+const isCalendarDay = (time: string) => {
+  const day = /^\d{4}-\d{2}-\d{2}/u.exec(time)?.[0];
+  return (
+    day === undefined ||
+    Option.exists(DateTime.make(day), (date) =>
+      DateTime.formatIso(date).startsWith(day)
+    )
+  );
+};
 
 // Re-formatted, because the parser accepts trailing text the API server
 // never wrote. Year 1 is the controller's "never".
 const refreshedAt = (time: string | null | undefined) =>
   Option.getOrNull(
-    Option.filter(Option.map(parseTime(time), DateTime.formatIso), (iso) =>
-      /^(?!0001)\d{4}-/u.test(iso)
+    Option.filter(
+      Option.map(parseTime(time), DateTime.formatIso),
+      (iso) => /^(?!0001)\d{4}-/u.test(iso) && isCalendarDay(text(time))
     )
   );
 
 const Identity = Schema.Struct({
-  metadata: Schema.Struct({
-    name: Schema.String,
-    namespace: Schema.String,
-    uid: Schema.optionalKey(Schema.String),
-  }),
+  metadata: Schema.Record(Schema.String, Schema.Unknown),
 });
 let unidentified = 0;
 
 // A resource that does not decode still exists: dropping it would report
 // fewer resources and clear an active failure.
 const undecodable = (json: unknown): ExternalSecretHealth => {
-  const identity = Schema.decodeUnknownOption(Identity)(json);
-  if (Option.isNone(identity)) {
+  const metadata: Readonly<Record<string, unknown>> = Option.match(
+    Schema.decodeUnknownOption(Identity)(json),
+    { onNone: () => ({}), onSome: (identity) => identity.metadata }
+  );
+  const uid = text(metadata["uid"]);
+  const name = text(metadata["name"]);
+  if (name === "" && uid === "") {
     unidentified += 1;
   }
   return {
-    ...(Option.isSome(identity)
-      ? { ...identity.value.metadata, uid: identity.value.metadata.uid ?? "" }
-      : { name: `#${unidentified}`, namespace: "", uid: "" }),
     condition: "unknown",
     lastSync: null,
+    name: name || `#${uid || unidentified}`,
+    namespace: text(metadata["namespace"]),
     reason: null,
     refreshInterval: null,
     refreshPolicy: "Periodic",
     store: null,
+    uid,
   };
 };
 

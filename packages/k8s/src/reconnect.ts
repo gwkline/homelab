@@ -6,8 +6,9 @@ import { isPermanent } from "./errors.ts";
 // A dropped connection retries forever, backing off from the base to the
 // cap with jitter; a connection that stayed healthy for resetAfter resets
 // the backoff to the base, so a long-lived watch that eventually drops
-// reconnects fast instead of waiting out a grown delay. Permission
-// failures fail through: retrying a 401 hides it from the page.
+// reconnects fast instead of waiting out a grown delay. A refused list or
+// credential fails through. A refused watch is reported as permanent but
+// retried, so restoring the grant recovers without a restart.
 export interface ReconnectPolicy {
   readonly baseMs: number;
   readonly capMs: number;
@@ -22,8 +23,8 @@ export const defaultPolicy: ReconnectPolicy = {
 
 // What happened to the last attempt, reported through `onStatus` so the
 // fold can say whether its data is live, ageing through a reconnect, or
-// gone because the API refused us. `attempt` fires when a connection
-// starts producing again.
+// gone because the API refused us. `live` fires when a connection starts
+// producing again.
 export type ReconnectStatus =
   | { readonly _tag: "live" }
   | { readonly _tag: "reconnecting"; readonly reason: string }
@@ -93,7 +94,8 @@ export const withReconnectTuned = <A, R>(
   const backoff = (
     startedAt: number,
     failures: number,
-    reason: string
+    reason: string,
+    refused = false
   ): Stream.Stream<A, KubernetesError, R> =>
     Stream.flatMap(
       Stream.fromEffect(
@@ -106,19 +108,40 @@ export const withReconnectTuned = <A, R>(
           )
         )
       ),
-      (next) => loop(next)
+      (next) => loop(next, refused)
+    );
+
+  const refusedWatch = (
+    startedAt: number,
+    failures: number,
+    error: KubernetesError,
+    wasRefused: boolean
+  ): Stream.Stream<A, KubernetesError, R> =>
+    Stream.unwrap(
+      Effect.as(
+        wasRefused
+          ? Effect.void
+          : report({ _tag: "permanent", reason: error.message }),
+        backoff(startedAt, failures, error.message, true)
+      )
     );
 
   // Mutual recursion with backoff: one cycle, two halves.
-  const loop = (failures: number): Stream.Stream<A, KubernetesError, R> =>
+  const loop = (
+    failures: number,
+    wasRefused: boolean
+  ): Stream.Stream<A, KubernetesError, R> =>
     Stream.unwrap(
       Effect.map(Clock.currentTimeMillis, (startedAt) =>
         Stream.concat(
           Stream.catchTag(
             attemptLive(),
             "KubernetesError",
-            (error: KubernetesError) =>
-              isPermanent(error)
+            (error: KubernetesError) => {
+              if (error.kind === "watch" && error.status === 403) {
+                return refusedWatch(startedAt, failures, error, wasRefused);
+              }
+              return isPermanent(error)
                 ? Stream.unwrap(
                     Effect.as(
                       report({ _tag: "permanent", reason: error.message }),
@@ -130,7 +153,8 @@ export const withReconnectTuned = <A, R>(
                       report({ _tag: "reconnecting", reason: error.message }),
                       backoff(startedAt, failures, error.message)
                     )
-                  )
+                  );
+            }
           ),
           // A clean server close is a drop, not a success: the watch
           // never ends on purpose.
@@ -147,7 +171,7 @@ export const withReconnectTuned = <A, R>(
       )
     );
 
-  return loop(0);
+  return loop(0, false);
 };
 
 export const withReconnect = <A, R>(

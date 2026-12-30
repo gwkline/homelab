@@ -99,7 +99,35 @@ it.live(
     })
 );
 
-it.live("a refused watch fails with its status before any SYNC", () =>
+it.live("an immediately expired watch emits no SYNC for its list", () =>
+  Effect.gen(function* () {
+    const api = yield* startFakeApi();
+    writeFileSync(TOKEN_FILE, "token-one");
+    api.lists.push({ status: 200, body: listBody(["stale"], "1") });
+    api.watches.push([GONE_LINE]);
+    // Connections two and three are the re-list and its watch.
+    api.lists.push(
+      { status: 200, body: listBody(["stale"], "1") },
+      { status: 200, body: listBody(["server"], "2") }
+    );
+    api.watches.push([GONE_LINE], []);
+
+    const kubernetes = yield* Effect.provide(
+      Kubernetes,
+      session(api, TOKEN_FILE)
+    );
+    const [first] = yield* Stream.runCollect(
+      Stream.take(kubernetes.watchNodes(), 1)
+    );
+    assert.deepEqual(
+      first?.type === "SYNC" ? first.values.map((node) => node.name) : [],
+      ["server"]
+    );
+    yield* api.close;
+  })
+);
+
+it.live("a refused watch is denied, then recovers once granted", () =>
   Effect.gen(function* () {
     const api = yield* startFakeApi();
     writeFileSync(TOKEN_FILE, "token-one");
@@ -111,15 +139,28 @@ it.live("a refused watch fails with its status before any SYNC", () =>
       session(api, TOKEN_FILE)
     );
     const seen: string[] = [];
-    const exit = yield* Effect.exit(
-      Stream.runForEach(kubernetes.watchNodes(), (event) =>
-        Effect.sync(() => {
-          seen.push(event.type);
-        })
+    const watch = yield* Effect.forkChild(
+      Stream.runForEach(
+        Stream.take(
+          kubernetes.watchNodes({
+            onStatus: (status) =>
+              Effect.sync(() => {
+                seen.push(status._tag);
+              }),
+          }),
+          1
+        ),
+        (event) =>
+          Effect.sync(() => {
+            seen.push(event.type);
+          })
       )
     );
-    assert.deepEqual(seen, []);
-    assert.include(String(exit), "403");
+    yield* Effect.sleep("200 millis");
+    assert.deepEqual(seen, ["permanent"]);
+    api.watchRefusals.pop();
+    yield* Fiber.join(watch);
+    assert.deepEqual(seen, ["permanent", "live", "SYNC"]);
     yield* api.close;
   })
 );

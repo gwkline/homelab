@@ -1,6 +1,6 @@
 import type { CredentialSync } from "@homelab/api/external-secrets";
 import type { DeploymentInventory } from "@homelab/api/workloads";
-import { DateTime, Option } from "effect";
+import { Clock, DateTime, Effect, Option, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import { readStream } from "../data/reading.ts";
@@ -13,16 +13,43 @@ export const credentialSyncId = "credential-sync";
 // API server can hold a quiet one for an hour.
 const staleAfterMs = 90 * 60 * 1000;
 
-const isRecent = (timestamp: string | null) => {
-  const at = Option.flatMap(Option.fromNullishOr(timestamp), DateTime.make);
-  return (
-    Option.isSome(at) &&
-    Math.abs(
-      DateTime.toEpochMillis(DateTime.nowUnsafe()) -
-        DateTime.toEpochMillis(at.value)
-    ) <= staleAfterMs
+const millisLeft = (timestamp: string | null, now: number) =>
+  Option.match(Option.flatMap(Option.fromNullishOr(timestamp), DateTime.make), {
+    onNone: () => 0,
+    onSome: (at) => {
+      const age = now - DateTime.toEpochMillis(at);
+      return Math.abs(age) <= staleAfterMs ? staleAfterMs - age + 1 : 0;
+    },
+  });
+
+const isRecent = (timestamp: string | null) =>
+  millisLeft(timestamp, DateTime.toEpochMillis(DateTime.nowUnsafe())) > 0;
+
+// Nothing redraws a quiet page, so the watch itself says when its last live
+// frame stops being current.
+export const expireStale = <E, R>(
+  watch: Stream.Stream<CredentialSync, E, R>
+): Stream.Stream<CredentialSync, E, R> =>
+  watch.pipe(
+    Stream.switchMap((data) => {
+      if (data.status !== "live") {
+        return Stream.succeed(data);
+      }
+      const expired: CredentialSync = { ...data, status: "reconnecting" };
+      return Stream.unwrap(
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          const left = millisLeft(data.lastUpdatedAt, now);
+          return left === 0
+            ? Stream.succeed(expired)
+            : Stream.succeed(data).pipe(
+                Stream.concat(
+                  Stream.fromEffect(Effect.as(Effect.sleep(left), expired))
+                )
+              );
+        })
+      );
+    })
   );
-};
 
 // A dropped stream keeps its last value as a waiting success while it
 // reconnects, so the server's "live" no longer describes it. Nor does it

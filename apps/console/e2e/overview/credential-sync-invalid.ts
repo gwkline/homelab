@@ -7,6 +7,7 @@ export const invalidFrameJourneys = () => {
   for (const [name, frame] of [
     ["stale", sync({ lastUpdatedAt: "2020-01-01T00:00:00.000Z" })],
     ["undated", sync({ lastUpdatedAt: null })],
+    ["impossible", sync({ lastUpdatedAt: "2026-02-30T00:00:00.000Z" })],
     ["negative", { ...sync({ failing: -1, unknown: -1 }), reasons: [] }],
   ] as const) {
     test(`a ${name} live frame is not an all-clear`, async ({
@@ -47,6 +48,75 @@ export const invalidFrameJourneys = () => {
       await expect(source).toContainText("Live");
       watch(frame);
       await expect(source).not.toContainText("Live", { timeout: 20_000 });
+    });
+  }
+  test("a quiet page stops reading as current at the freshness limit", async ({
+    console,
+    page,
+  }) => {
+    await page.clock.install();
+    await synthetic(page, sync());
+    const allClear = page.getByText(
+      "No credential sync failures at the last check."
+    );
+    await page.goto(`${console.url}/issues?selected=credential-sync`);
+    await expect(allClear).toBeVisible();
+    await page.clock.fastForward("01:31:00");
+    await expect(
+      page.getByText(/^Credential sync updates paused/u)
+    ).toBeVisible();
+    await expect(allClear).toHaveCount(0);
+  });
+
+  test("a quiet Overview stops reading as live at the freshness limit", async ({
+    console,
+    page,
+  }) => {
+    await page.clock.install();
+    await synthetic(page, sync());
+    await page.goto(console.url);
+    const source = page
+      .getByRole("listitem", { includeHidden: true })
+      .filter({ hasText: "Credential sync" });
+    await expect(source).toContainText("Live");
+    await page.clock.fastForward("01:31:00");
+    await expect(source).not.toContainText("Live");
+  });
+
+  // The server's side of an expired version, a refused watch and a row known
+  // only by uid, as frames.
+  for (const [name, interruption, notice] of [
+    [
+      "reconnecting",
+      sync({ status: "reconnecting" }),
+      /^Credential sync updates paused/u,
+    ],
+    [
+      "denied",
+      sync({ status: "permission-denied" }),
+      /^No access to credential sync data/u,
+    ],
+    ["unreported", sync({ observed: 30, unknown: 1 }), null],
+  ] as const) {
+    test(`a ${name} watch clears cleanly on recovery`, async ({
+      console,
+      page,
+    }) => {
+      const watch = await synthetic(page, interruption);
+      const allClear = page.getByText(
+        "No credential sync failures at the last check."
+      );
+      await page.goto(`${console.url}/issues?selected=credential-sync`);
+      await expect(
+        notice === null
+          ? page.getByRole("region", { name: /Credential sync/u })
+          : page.getByText(notice)
+      ).toBeVisible();
+      await expect(allClear).toHaveCount(0);
+      watch(sync());
+      await watch.drop();
+      watch.restore();
+      await expect(allClear).toBeVisible({ timeout: 40_000 });
     });
   }
 };

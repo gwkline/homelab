@@ -1,0 +1,179 @@
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+
+import { NodeFileSystem } from "@effect/platform-node";
+import { it } from "@effect/vitest";
+import { makeKubernetesLive } from "@homelab/k8s/live";
+import { defaultPolicy } from "@homelab/k8s/reconnect";
+import { ConfigProvider, Context, Effect, Layer, Schema, Stream } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { assert } from "vitest";
+
+import { NamespacesState } from "../namespaces-state.ts";
+import { credentialSyncOf, ExternalSecretsState } from "./external-secrets.ts";
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+interface Script {
+  granted: boolean;
+  readonly items: readonly unknown[];
+  readonly lines: readonly unknown[];
+  watches: number;
+}
+
+// Lists always answer; watches are refused until granted, then send their
+// lines and stay open.
+const fakeApi = (script: Script) =>
+  Effect.acquireRelease(
+    Effect.callback<{ port: number; server: Server }>((resume) => {
+      const server = createServer((request, response) => {
+        const url = request.url ?? "";
+        if (!url.includes("watch=true")) {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(
+            encodeJson({
+              items: url.includes("clustersecretstores") ? [] : script.items,
+              metadata: { resourceVersion: "1" },
+            })
+          );
+          return;
+        }
+        script.watches += 1;
+        if (!script.granted) {
+          response.writeHead(403).end("{}");
+          return;
+        }
+        response.writeHead(200, { "content-type": "application/json" });
+        response.flushHeaders();
+        for (const line of script.lines) {
+          response.write(`${encodeJson(line)}\n`);
+        }
+      });
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        resume(
+          Effect.succeed({
+            port: typeof address === "object" ? (address?.port ?? 0) : 0,
+            server,
+          })
+        );
+      });
+    }),
+    ({ server }) =>
+      Effect.sync(() => {
+        server.closeAllConnections();
+        server.close();
+      })
+  );
+
+const kubernetesFor = (port: number) =>
+  makeKubernetesLive({ ...defaultPolicy, baseMs: 10, capMs: 10 }).pipe(
+    Layer.provide([
+      FetchHttpClient.layer,
+      NodeFileSystem.layer,
+      ConfigProvider.layer(
+        ConfigProvider.fromEnvRecord({
+          CONSOLE_K8S_BASE: `http://127.0.0.1:${port}`,
+          CONSOLE_K8S_TOKEN: "synthetic",
+        })
+      ),
+    ])
+  );
+
+const resource = (metadata: Record<string, unknown>) => ({
+  metadata,
+  status: { conditions: "broken" },
+});
+
+it.live("a row known only by uid is updated in place and deleted", () =>
+  Effect.gen(function* () {
+    const nameless = resource({ uid: "only-uid" });
+    const renamed = resource({ name: "named", uid: "named-uid" });
+    const script: Script = {
+      granted: true,
+      items: [nameless, renamed],
+      lines: [
+        { object: nameless, type: "MODIFIED" },
+        { object: resource({ uid: "named-uid" }), type: "MODIFIED" },
+        { object: nameless, type: "DELETED" },
+        { object: resource({ uid: "named-uid" }), type: "DELETED" },
+      ],
+      watches: 0,
+    };
+    const { port } = yield* fakeApi(script);
+    const context = yield* Layer.build(
+      ExternalSecretsState.layer.pipe(Layer.provide(kubernetesFor(port)))
+    );
+    const observed: number[] = [];
+    yield* Context.get(context, ExternalSecretsState).changes.pipe(
+      Stream.filter(({ secrets }) => secrets.status === "live"),
+      Stream.map((state) => credentialSyncOf(state).observed),
+      Stream.runForEach((count) =>
+        Effect.sync(() => {
+          observed.push(count);
+        })
+      ),
+      Effect.timeoutOption("1500 millis")
+    );
+    assert.isAtMost(Math.max(...observed), 2);
+    assert.equal(observed.at(-1), 0);
+  })
+);
+
+it.live("an immediately expired watch is never live", () =>
+  Effect.gen(function* () {
+    const script: Script = {
+      granted: true,
+      items: [],
+      lines: [{ object: { code: 410 }, type: "ERROR" }],
+      watches: 0,
+    };
+    const { port } = yield* fakeApi(script);
+    const context = yield* Layer.build(
+      NamespacesState.layer.pipe(Layer.provide(kubernetesFor(port)))
+    );
+    const seen: string[] = [];
+    yield* Context.get(context, NamespacesState).changes.pipe(
+      Stream.runForEach(({ status }) =>
+        Effect.sync(() => {
+          seen.push(status);
+        })
+      ),
+      Effect.timeoutOption("500 millis")
+    );
+    assert.isAtLeast(script.watches, 2);
+    assert.notInclude(seen, "live");
+  })
+);
+
+it.live("a feed refused its watch recovers once the grant returns", () =>
+  Effect.gen(function* () {
+    const script: Script = {
+      granted: false,
+      items: [{ metadata: { name: "synthetic" } }],
+      lines: [],
+      watches: 0,
+    };
+    const { port } = yield* fakeApi(script);
+    const context = yield* Layer.build(
+      NamespacesState.layer.pipe(Layer.provide(kubernetesFor(port)))
+    );
+    const state = Context.get(context, NamespacesState);
+    const seen: string[] = [];
+    yield* state.changes.pipe(
+      Stream.takeUntil(({ status }) => status === "live"),
+      Stream.runForEach(({ status }) =>
+        Effect.gen(function* () {
+          seen.push(status);
+          if (status === "permission-denied") {
+            yield* Effect.sleep("100 millis");
+            script.granted = true;
+          }
+        })
+      ),
+      Effect.timeout("5 seconds")
+    );
+    assert.include(seen, "permission-denied");
+    assert.equal(seen.at(-1), "live");
+  })
+);

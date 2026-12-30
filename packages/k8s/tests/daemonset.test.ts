@@ -125,8 +125,8 @@ const watchLine = (
 // An object that is not a DaemonSet: the watch must skip it and keep going.
 const MALFORMED = watchLine("ADDED", { metadata: {}, spec: {} });
 
-// The API's resourceVersion-expired envelope: the watch reconnects and the
-// next attempt re-lists, so the fold gets a fresh SYNC.
+// The expired-resourceVersion envelope: the next attempt re-lists and SYNCs.
+const DELIVERED = watchLine("MODIFIED", daemonSetJson("kube-proxy", 5));
 const GONE = JSON.stringify({
   type: "ERROR",
   object: { code: 410, message: "gone" },
@@ -262,7 +262,7 @@ it.live("an expired resourceVersion re-lists and emits a fresh SYNC", () =>
     api.lists.push(
       listBody([daemonSetJson("kube-proxy", 5), { metadata: {} }], "1")
     );
-    api.watches.push([GONE]);
+    api.watches.push([DELIVERED, GONE]);
     // The reconnect re-lists: a second DaemonSet has now been created.
     api.lists.push(
       listBody(
