@@ -243,7 +243,7 @@ const selectMessages = (
         row.labelIds.some((label) => protectedLabel.has(label))
       ) {
         counts.skipped.labels += 1;
-      } else if (writes && !row.snippetPresent) {
+      } else if (writes && row.snippet.trim().length === 0) {
         counts.skipped.missingSnippet += 1;
       } else if (held[row.id] === fingerprint(row)) {
         counts.skipped.unchanged += 1;

@@ -462,6 +462,37 @@ it.effect(
     })
 );
 
+it.effect(
+  "scores blank snippets in shadow but skips them in write mode and advances pagination",
+  () =>
+    Effect.gen(function* () {
+      const f = fixture(yield* folder);
+      f.snippets.set("empty", "");
+      f.snippets.set("spaces", "   ");
+      f.list.page = (token) =>
+        token === "older"
+          ? { messages: [message("allow")] }
+          : {
+              messages: [message("empty"), message("spaces")],
+              nextPageToken: "older",
+            };
+      expect(yield* f.realClassifier).toBe(0);
+      expect(f.classifierTexts.map((body) => JSON.parse(body).snippet)).toEqual(
+        ["", "   "]
+      );
+      expect(yield* f.run("write", 2)).toBe(0);
+      expect(f.calls.some(({ name }) => name === "modify")).toBe(false);
+      const logs = (yield* TestConsole.logLines).join("\n");
+      expect(logs).toContain('"missingSnippet":2');
+      expect(yield* f.run("write", 2)).toBe(0);
+      expect(
+        f.calls
+          .filter(({ name }) => name === "modify")
+          .map(({ args }) => args.input.body?.ids)
+      ).toEqual([["allow"]]);
+    })
+);
+
 it.effect("refreshes the singleton canary after profile reverification", () =>
   Effect.gen(function* () {
     const dir = yield* folder;

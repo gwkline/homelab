@@ -28,8 +28,7 @@ const profile = Schema.Struct({ emailAddress: identifier });
 
 export type MessageIdentity = typeof identity.Type;
 export type MessageLabels = typeof labels.Type;
-export type MessageMetadata = GmailMessage &
-  MessageLabels & { readonly snippetPresent: boolean };
+export type MessageMetadata = GmailMessage & MessageLabels;
 
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown) =>
   Schema.decodeUnknownEffect(schema)(value).pipe(
@@ -139,7 +138,6 @@ const metadataFrom = (row: typeof metadata.Type): MessageMetadata | null => {
     id: row.id,
     labelIds: row.labelIds,
     snippet: row.snippet ?? "",
-    snippetPresent: row.snippet !== undefined,
     subject: subject[0]?.value ?? "",
     threadId: row.threadId,
   };
