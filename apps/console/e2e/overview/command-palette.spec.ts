@@ -249,6 +249,7 @@ test("machine detail commands use loaded machines and restore the URL after relo
   const input = page.getByRole("combobox", { name: "Search commands" });
   await expect(input).toBeFocused();
   await input.fill("agent");
+  await expect(page.getByRole("option", { name: "agent-2" })).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/machines\/agent-2$/u);
