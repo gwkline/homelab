@@ -38,12 +38,26 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
       expect(size.body).toBeLessThanOrEqual(size.viewport);
       if (width === 1280) {
         await page.getByRole("button", { exact: true, name: "Panel" }).click();
-        const table = await page
-          .locator(".knowledge-source-wide .table-viewport")
-          .evaluate((element) => ({
-            content: element.scrollWidth,
-            visible: element.clientWidth,
-          }));
+        await page
+          .locator(".workspace.workspace-chat-collapsed")
+          .evaluate(async (workspace) => {
+            await Promise.all(
+              workspace
+                .getAnimations()
+                .filter(
+                  (animation) =>
+                    animation instanceof CSSTransition &&
+                    animation.transitionProperty === "grid-template-columns"
+                )
+                .map((animation) => animation.finished)
+            );
+          });
+        const viewport = page.locator(".knowledge-source-wide .table-viewport");
+        await expect(viewport).toBeVisible();
+        const table = await viewport.evaluate((element) => ({
+          content: element.scrollWidth,
+          visible: element.clientWidth,
+        }));
         expect(table.content).toBeLessThanOrEqual(table.visible);
         for (const name of ["Documents", "Chunks"]) {
           const header = page.getByRole("columnheader", { name });
