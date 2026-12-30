@@ -63,7 +63,7 @@ it.each([
       }),
     ]);
     const empty = overview(credentialsReading({ status }));
-    expect(empty.title).not.toMatch(/^No /u);
+    expect(empty.title).toBe("Some status is unknown");
     expect(empty.freshness).toContainEqual(
       expect.objectContaining({ label: "Credential sync", state: source })
     );
