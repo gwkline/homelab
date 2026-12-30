@@ -82,8 +82,12 @@ export const agentView = (
     ),
     h.div.class("ask-footer").children(
       pending && h.p.attr("role", "status").children(sendStatus[pending.phase]),
-      rejectedDraft !== null
-        ? h.div.children(
+      rejectedDraft === null
+        ? rejectedText !== null &&
+            h.p
+              .attr("role", "status")
+              .children("This message was rejected. Edit or clear your draft.")
+        : h.div.children(
             h.p
               .attr("role", "status")
               .children(
@@ -105,11 +109,7 @@ export const agentView = (
               }),
               variant: "secondary",
             })
-          )
-        : rejectedText !== null &&
-            h.p
-              .attr("role", "status")
-              .children("This message was rejected. Edit or clear your draft."),
+          ),
       pending?.phase === "retry" &&
         Button(h, {
           disabled: !ready,
