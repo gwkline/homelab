@@ -119,7 +119,7 @@ export const manifests = {
             containers: [
               {
                 args: [
-                  "-rule=/rules/backup.yaml",
+                  "-rule=/rules/*/*.yaml",
                   "-configCheckInterval=1m",
                   `-datasource.url=${metricsUrl}`,
                   `-remoteRead.url=${metricsUrl}`,
@@ -141,13 +141,22 @@ export const manifests = {
                   runAsUser: 65_534,
                 },
                 volumeMounts: [
-                  { mountPath: "/rules", name: "rules", readOnly: true },
+                  { mountPath: "/rules/backup", name: "rules", readOnly: true },
+                  {
+                    mountPath: "/rules/email-triage",
+                    name: "email-triage-rules",
+                    readOnly: true,
+                  },
                 ],
               },
             ],
             securityContext: { seccompProfile: { type: "RuntimeDefault" } },
             volumes: [
               { configMap: { name: "backup-alert-rules" }, name: "rules" },
+              {
+                configMap: { name: "email-triage-alert-rules", optional: true },
+                name: "email-triage-rules",
+              },
             ],
           },
         },
@@ -558,6 +567,10 @@ scrape_configs:
     static_configs:
       - targets: ["kube-state-metrics.agents.svc:8080"]
 
+  - job_name: email-triage-health
+    static_configs:
+      - targets: ["email-triage-health.agents.svc:9100"]
+
   # ESO's controller: ExternalSecret Ready conditions for alerting.
   - job_name: external-secrets
     static_configs:
@@ -632,6 +645,7 @@ scrape_configs:
                   "-storageDataPath=/var/lib/victoria-metrics",
                   "-retentionPeriod=30d",
                   "-promscrape.config=/etc/vm/promscrape.yml",
+                  "-promscrape.configCheckInterval=1m",
                   "-storage.minFreeDiskSpaceBytes=15GB",
                   "-snapshotsMaxAge=48h",
                 ],

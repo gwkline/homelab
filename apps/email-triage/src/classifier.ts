@@ -137,7 +137,7 @@ export const ClassifierLive = Layer.effect(
           Effect.timeout(`${timeoutSeconds} seconds`),
           Effect.orElseSucceed(() => null)
         );
-        if (response === null) {
+        if (response === null || response.status !== 200) {
           return null;
         }
         const bodyText = yield* response.text.pipe(
@@ -184,7 +184,13 @@ export const ClassifierLive = Layer.effect(
           if (
             pred === null ||
             typeof pred.label !== "string" ||
-            pred.label === ""
+            pred.label === "" ||
+            pred.degraded === true ||
+            typeof pred.model_version !== "string" ||
+            !isRecord(pred.probabilities) ||
+            Object.values(pred.probabilities).some(
+              (value) => typeof value !== "number"
+            )
           ) {
             return blankRow(message);
           }
@@ -194,13 +200,6 @@ export const ClassifierLive = Layer.effect(
           const confidenceValue = probabilities?.[pred.label];
           const confidence =
             typeof confidenceValue === "number" ? confidenceValue : null;
-          let rowVersion = version;
-          if (
-            typeof pred.model_version === "string" &&
-            pred.model_version !== ""
-          ) {
-            rowVersion = pred.model_version;
-          }
           let numericProbabilities: Record<string, number> | null = null;
           if (probabilities !== null) {
             numericProbabilities = Object.fromEntries(
@@ -216,7 +215,7 @@ export const ClassifierLive = Layer.effect(
             from: message.from,
             id: message.id,
             labelIds: message.labelIds,
-            model_version: rowVersion,
+            model_version: pred.model_version,
             predicted: pred.label,
             probabilities: numericProbabilities,
             snippet: message.snippet,

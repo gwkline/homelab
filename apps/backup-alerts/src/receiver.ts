@@ -12,8 +12,23 @@ import {
 const outage = "BackupMetricsSourceDown";
 const stale = "BackupScheduleStale";
 const failed = "LatestBackupJobFailed";
-const causes = [outage, stale, failed] as const;
+const triageDescriptions = {
+  EmailTriageAuth: "Email triage reported an authentication failure.",
+  EmailTriageDegraded: "Email triage reported degraded operation.",
+  EmailTriageError: "Email triage reported a run error.",
+  EmailTriageMonitorUnavailable:
+    "Email triage schedule or aggregate monitoring is unavailable.",
+  EmailTriageNeverRun: "Email triage has never recorded an attempt.",
+  EmailTriageScope: "Email triage could not verify personal-only scope.",
+  EmailTriageStale: "Email triage has no recent successful run or attempt.",
+};
+type TriageCause = keyof typeof triageDescriptions;
+const triageCauses = Object.keys(triageDescriptions) as TriageCause[];
+const causes = [outage, stale, failed, ...triageCauses] as const;
 type Cause = (typeof causes)[number];
+
+const isTriage = (cause: Cause): cause is TriageCause =>
+  Object.hasOwn(triageDescriptions, cause);
 
 const staleRecheckMs =
   (staleScheduleForMinutes + 2 * backupEvaluationMinutes) * 60_000;
@@ -31,6 +46,25 @@ const descriptions = {
     "Backup schedule metrics unavailable. Check kube-state-metrics and its scrape.",
   [stale]:
     "Backup schedules missing or overdue. Check CronJob presence and last successful run:",
+};
+
+const reportIncident = (
+  cause: Cause,
+  cleared: ReadonlySet<string>,
+  active: readonly string[],
+  recovered: boolean
+) => {
+  if (isTriage(cause)) {
+    return recovered
+      ? `Email triage alert cleared: ${cause}. Check schedule and monitoring status before assuming recovery.`
+      : triageDescriptions[cause];
+  }
+  if (recovered) {
+    return `Backup alert cleared: ${cause} (${[...cleared].toSorted().join(", ")}).`;
+  }
+  return cause === outage
+    ? descriptions[cause]
+    : `${descriptions[cause]} ${active.join(", ")}.`;
 };
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -63,8 +97,9 @@ const decode = (value: unknown): Alert[] | undefined => {
       typeof labels.namespace === "string" && typeof labels.cronjob === "string"
         ? `${labels.namespace}/${labels.cronjob}`
         : "";
-    const key = cause === outage ? "kube-state-metrics" : schedule;
-    if (cause !== outage && !knownSchedules.has(key)) {
+    const triage = isTriage(cause);
+    const key = triage ? "agents/email-triage" : schedule;
+    if (!triage && cause !== outage && !knownSchedules.has(key)) {
       continue;
     }
     const ends =
@@ -72,7 +107,11 @@ const decode = (value: unknown): Alert[] | undefined => {
     if (!Number.isFinite(ends)) {
       return undefined;
     }
-    alerts.push({ cause, ends, key });
+    alerts.push({
+      cause,
+      ends,
+      key: cause === outage ? "kube-state-metrics" : key,
+    });
   }
   return alerts;
 };
@@ -231,14 +270,12 @@ export const createReceiver = ({
         if (!recovered && toReport.length === 0) {
           return;
         }
-        const description = descriptions[incident.cause];
-        const activeMessage =
-          incident.cause === outage
-            ? description
-            : `${description} ${toReport.join(", ")}.`;
-        const message = recovered
-          ? `Backup alert cleared: ${incident.cause} (${[...incident.cleared].toSorted().join(", ")}).`
-          : activeMessage;
+        const message = reportIncident(
+          incident.cause,
+          incident.cleared,
+          toReport,
+          recovered
+        );
         incident.failed = !(await publish(message).catch(() => false));
         if (!incident.failed) {
           acceptedAt = new Date(now()).toISOString();
