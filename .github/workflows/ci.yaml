@@ -244,7 +244,8 @@ jobs:
         with:
           node-version: 24
       - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: >-
+          bun install --frozen-lockfile --ignore-scripts ${{ needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}
       - name: Install Chromium system dependencies on ARC
         if: runner.environment == 'self-hosted' && needs.changes.outputs.console != 'false'
         run: npx playwright install-deps chromium

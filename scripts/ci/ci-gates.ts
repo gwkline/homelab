@@ -286,6 +286,7 @@ const changesScopeCondition = (flag: string) =>
   `needs.changes.outputs.${flag} != 'false'`;
 const e2eJob = "e2e";
 const e2eCondition = changesScopeFlags.map(changesScopeCondition).join(" || ");
+const e2eInstall = `${frozenInstall} \${{ needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}`;
 const coreJobs = ["check", "tests"];
 const checkScopeRun = [
   `${installPinnedTools} &`,
@@ -356,7 +357,11 @@ const fixtureCommandProblems = (jobName: string, steps: readonly Step[]) => {
   return problems;
 };
 
-const installConditionMatches = (steps: readonly Step[], index: number) => {
+const installConditionMatches = (
+  steps: readonly Step[],
+  index: number,
+  job: string
+) => {
   const step = steps[index];
   if (
     step === undefined ||
@@ -365,14 +370,14 @@ const installConditionMatches = (steps: readonly Step[], index: number) => {
   ) {
     return false;
   }
-  if (matchesMainHistoryInstall(step.run)) {
+  if (job !== e2eJob && matchesMainHistoryInstall(step.run)) {
     return true;
   }
   const bun = steps
     .slice(0, Math.max(0, index))
     .find((candidate) => candidate.run === installBun);
   return (
-    step.run === frozenInstall &&
+    step.run === (job === e2eJob ? e2eInstall : frozenInstall) &&
     bun !== undefined &&
     !Object.hasOwn(bun, "if") &&
     !Object.hasOwn(bun, "continue-on-error")
@@ -403,7 +408,7 @@ const verifyDependencies = (
   const problems = [];
   const checkIndex = steps.findIndex(matchesCheck);
   const installIndex = steps.findIndex((_, index) =>
-    installConditionMatches(steps, index)
+    installConditionMatches(steps, index, job)
   );
   const nodeIndex = steps.findIndex(
     (step) => step.uses === setupNode && !Object.hasOwn(step, "if")
@@ -1462,7 +1467,7 @@ const scopedJobProblems = (
       !steps.some(
         (step) => step.uses === setupNode && step.with?.["node-version"] === 24
       ) ||
-      !steps.some((_, index) => installConditionMatches(steps, index))
+      !steps.some((_, index) => installConditionMatches(steps, index, jobName))
     ) {
       problems.push(`${jobName} must set up Node 24 and install dependencies`);
     }
@@ -2034,6 +2039,21 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
       .if;
     return [copy, problem];
   });
+  for (const run of [
+    frozenInstall,
+    `${frozenInstall} --filter photos`,
+    e2eInstall.replace(
+      " && needs.changes.outputs.knowledge_postgres == 'false'",
+      ""
+    ),
+  ]) {
+    const copy = structuredClone(workflow);
+    stepOf(copy, e2eJob, (step) => step.run === e2eInstall).run = run;
+    fixtures.push([
+      copy,
+      `e2e must install dependencies before ${consoleSetupName}`,
+    ]);
+  }
   for (const uses of [
     undefined,
     "actions/upload-artifact@v4",
@@ -2405,11 +2425,8 @@ const checkWorkflowFixtures = (
     }
   }
   const partialSmokeInstall = structuredClone(workflow);
-  stepOf(
-    partialSmokeInstall,
-    e2eJob,
-    (step) => step.run === frozenInstall
-  ).run = `${frozenInstall} --production --filter ./apps/photos`;
+  stepOf(partialSmokeInstall, e2eJob, (step) => step.run === e2eInstall).run =
+    `${frozenInstall} --production --filter ./apps/photos`;
   fixtures.push([partialSmokeInstall, "e2e must install dependencies before"]);
   const earlyPhotosRunner = structuredClone(workflow);
   const photosSteps = stepsOf(earlyPhotosRunner, "tests");
