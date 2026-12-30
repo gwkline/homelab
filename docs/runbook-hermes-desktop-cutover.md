@@ -4,6 +4,8 @@ Gavin approves one coordinated maintenance window; Homelabby operates the hosts 
 
 **Before the window:** The [Console actions egress policy](../deploy/console/base/actions.yaml) permits TCP `8642` to `app: hermes-desktop` pods in namespace `hermes-desktop` and retains the route to `app: hermes` pods in `agents` for rollback. Gavin must approve the separate Console egress-policy PR, and Homelabby must apply and verify the policy before repointing `console-actions`. Until the new rule is live, do not repoint Console or proceed with the gateway handoff.
 
+Do not apply `deploy/console/base/actions.yaml` directly: its kube-API egress CIDRs `127.0.0.2/32`–`127.0.0.5/32` are placeholders replaced by the [home API egress component](../clusters/home/node/api-egress/kustomization.yaml). From the approved merged revision, run `kubectl kustomize clusters/home` and extract only the rendered `NetworkPolicy` named `console-actions` in namespace `agents`. Using the approved home kubeconfig, diff that single object against the live policy and stop if the kube-API egress changes or the diff contains anything other than the new Hermes peer. Apply only that rendered object, then read it back and verify that kube-API access and the legacy Hermes route still work before proceeding.
+
 ## 1. Freeze and copy both profiles
 
 Before stopping the laptop, verify its actual Photon receiving profile, loopback listener, allowed users and home destination with Gavin. Expect `default` and no `homelab:photon`. Record the original profile, routing and launch settings privately for rollback. Stop if anything differs from the reviewed plan; do not assume that a different receiving profile preserves routing.

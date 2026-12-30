@@ -39,20 +39,40 @@ beforeAll(() => {
 });
 
 const namespaceLabel = "kubernetes.io/metadata.name";
-const egress = () =>
-  policy.spec["egress"] as readonly NetworkPolicyEgressRule[];
+const egress = (networkPolicy: Resource) =>
+  networkPolicy.spec["egress"] as readonly NetworkPolicyEgressRule[];
 const matchesLabels = (
   labels: Readonly<Record<string, string>>,
   selector: Readonly<Record<string, string>> = {}
 ) => Object.entries(selector).every(([key, value]) => labels[key] === value);
 
+const assertSupported = (rules: readonly NetworkPolicyEgressRule[]) => {
+  for (const rule of rules) {
+    if (rule.ports?.some(({ port }) => typeof port === "string")) {
+      throw new Error("Named ports are not supported by the policy test");
+    }
+    if (
+      rule.to?.some(
+        ({ namespaceSelector, podSelector }) =>
+          namespaceSelector?.matchExpressions !== undefined ||
+          podSelector?.matchExpressions !== undefined
+      )
+    ) {
+      throw new Error("matchExpressions are not supported by the policy test");
+    }
+  }
+};
+
 const allowsPod = (
+  networkPolicy: Resource,
   namespace: string,
   app: string,
   port: number,
   protocol: string
-) =>
-  egress().some(
+) => {
+  const rules = egress(networkPolicy);
+  assertSupported(rules);
+  return rules.some(
     ({ ports, to }) =>
       (!ports?.length ||
         ports.some(
@@ -72,10 +92,12 @@ const allowsPod = (
                   { [namespaceLabel]: namespace },
                   peer.namespaceSelector.matchLabels
                 )
-              : !peer.podSelector || namespace === policy.metadata.namespace) &&
+              : !peer.podSelector ||
+                namespace === networkPolicy.metadata.namespace) &&
             matchesLabels({ app }, peer.podSelector?.matchLabels)
         ))
   );
+};
 
 it("selects Console Actions and retains both TCP 8642 routes", () => {
   expect(policy).toMatchObject({
@@ -85,7 +107,7 @@ it("selects Console Actions and retains both TCP 8642 routes", () => {
       policyTypes: expect.arrayContaining(["Egress"]),
     },
   });
-  expect(egress()).toContainEqual({
+  expect(egress(policy)).toContainEqual({
     ports: [{ port: 8642, protocol: "TCP" }],
     to: [
       { podSelector: { matchLabels: { app: "hermes" } } },
@@ -97,8 +119,10 @@ it("selects Console Actions and retains both TCP 8642 routes", () => {
       },
     ],
   });
-  expect(allowsPod("hermes-desktop", "hermes-desktop", 8642, "TCP")).toBe(true);
-  expect(allowsPod("agents", "hermes", 8642, "TCP")).toBe(true);
+  expect(
+    allowsPod(policy, "hermes-desktop", "hermes-desktop", 8642, "TCP")
+  ).toBe(true);
+  expect(allowsPod(policy, "agents", "hermes", 8642, "TCP")).toBe(true);
 });
 
 it.each([
@@ -107,11 +131,71 @@ it.each([
   ["hermes-desktop", "hermes", 8642, "TCP"],
   ["hermes-desktop", "hermes-desktop", 8080, "TCP"],
   ["hermes-desktop", "hermes-desktop", 8789, "TCP"],
+  ["hermes-desktop", "hermes-desktop", 9120, "TCP"],
   ["hermes-desktop", "hermes-desktop", 8642, "UDP"],
 ] as const)(
   "does not allow %s/%s on %s/%s",
   (namespace, app, port, protocol) => {
-    expect(allowsPod(namespace, app, port, protocol)).toBe(false);
+    expect(allowsPod(policy, namespace, app, port, protocol)).toBe(false);
+  }
+);
+
+const unsupportedRules = [
+  {
+    expectedError: "Named ports",
+    name: "named webapp port",
+    rule: { ports: [{ port: "webapp", protocol: "TCP" }] },
+  },
+  {
+    expectedError: "matchExpressions",
+    name: "namespaceSelector NotIn",
+    rule: {
+      to: [
+        {
+          namespaceSelector: {
+            matchExpressions: [
+              {
+                key: namespaceLabel,
+                operator: "NotIn",
+                values: ["hermes-desktop"],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  },
+  {
+    expectedError: "matchExpressions",
+    name: "podSelector NotIn",
+    rule: {
+      to: [
+        {
+          podSelector: {
+            matchExpressions: [
+              { key: "app", operator: "NotIn", values: ["hermes-desktop"] },
+            ],
+          },
+        },
+      ],
+    },
+  },
+] satisfies readonly {
+  readonly expectedError: string;
+  readonly name: string;
+  readonly rule: NetworkPolicyEgressRule;
+}[];
+
+it.each(unsupportedRules)(
+  "rejects unsupported $name",
+  ({ expectedError, rule }) => {
+    const fixture = {
+      ...policy,
+      spec: { ...policy.spec, egress: [...egress(policy), rule] },
+    };
+    expect(() =>
+      allowsPod(fixture, "hermes-desktop", "hermes-desktop", 8642, "TCP")
+    ).toThrow(expectedError);
   }
 );
 
