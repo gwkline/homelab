@@ -182,6 +182,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
         (reading.data?.machines ?? []).flatMap((machine) => machine.roles)
       ),
     ].toSorted();
+    const retryHref = AppRoute.print(route);
     const title =
       capacity === undefined
         ? "Machines"
@@ -189,9 +190,9 @@ export const MachinesPageView = MachinesPageDef.fragment(
     if (reading.data === null) {
       return PageLayout(h, {
         body: h.div.children(
-          FleetNotice(h, fleet.notice),
+          FleetNotice(h, fleet.notice, retryHref),
           reading.state === "down"
-            ? ConnectionFailure(h, "The cluster is unreachable.")
+            ? ConnectionFailure(h, "The cluster is unreachable.", retryHref)
             : h.p.attr("role", "status").children("Connecting to the cluster…")
         ),
         layout: "collection",
@@ -202,7 +203,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
       body: h.div.class("machines-page").children(
         // The stream ended for good, so only a reload brings it back.
         reading.state === "down"
-          ? ConnectionFailure(h, "The cluster is unreachable.")
+          ? ConnectionFailure(h, "The cluster is unreachable.", retryHref)
           : null,
         listBodyFragment(h, reading.data, reading, fleet, {
           capacity,
@@ -211,6 +212,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
           page,
           pageSize,
           readiness,
+          retryHref,
           role,
           sort,
           unhealthy: unhealthy === "true",

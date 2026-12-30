@@ -3,6 +3,7 @@ import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
 import type { Machine } from "@homelab/domain/machine";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
+import { AppRoute } from "../registry/routes.ts";
 import {
   availabilityOf,
   drainingOf,
@@ -48,7 +49,11 @@ export const MachineFleetDetails = MachinePageDef.fragment(
           .class("panel-header")
           .children(h.h2.class("panel-title").children("Fleet role & compute")),
         h.div.class("panel-body").children(
-          FleetNotice(h, notice),
+          FleetNotice(
+            h,
+            notice,
+            AppRoute.Machine.href({ params: { name: h.props.machine } })
+          ),
           h.div.class("machine-fleet-grid").children(
             KeyValueGrid(h, {
               facts: [

@@ -66,6 +66,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
       readonly pageSize: string | undefined;
       readonly capacity: "cpu" | "memory" | "disk" | undefined;
       readonly readiness: "ready" | "not-ready" | undefined;
+      readonly retryHref: string;
       readonly role: string | undefined;
       readonly unhealthy: boolean;
     }
@@ -119,7 +120,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
             );
 
     return h.div.class("page-body").children(
-      FleetNotice(h, fleet.notice),
+      FleetNotice(h, fleet.notice, view.retryHref),
       watch.lastUpdatedAt === null
         ? null
         : MachinesSummary(h, watch, usage, issues),

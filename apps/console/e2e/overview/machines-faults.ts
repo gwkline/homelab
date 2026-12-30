@@ -8,7 +8,7 @@ const requests = (frame: string, tags: ReadonlySet<string>) =>
 export const faults = async (page: Page) => {
   const held = new Set<string>();
   const broken = new Set<string>();
-  const queue: { tag: string; send: () => void }[] = [];
+  const queue: { tag: string; fail: () => void; send: () => void }[] = [];
   const sockets = new Set<WebSocketRoute>();
   const sent = new Map<string, { id: string; socket: WebSocketRoute }>();
   const die = (socket: WebSocketRoute, id: string) =>
@@ -36,7 +36,11 @@ export const faults = async (page: Page) => {
       } else if (hold === undefined) {
         server.send(frame);
       } else {
-        queue.push({ send: () => server.send(frame), tag: hold });
+        queue.push({
+          fail: () => die(socket, id),
+          send: () => server.send(frame),
+          tag: hold,
+        });
       }
     });
   });
@@ -54,6 +58,12 @@ export const faults = async (page: Page) => {
       queue.length = 0;
       await Promise.all([...sockets].map((socket) => socket.close()));
       sockets.clear();
+    },
+    // Crashes the handler of every request being held.
+    failHeld: (tag: string) => {
+      for (const request of queue.filter((entry) => entry.tag === tag)) {
+        request.fail();
+      }
     },
     hold: (...tags: string[]) => {
       for (const tag of tags) {

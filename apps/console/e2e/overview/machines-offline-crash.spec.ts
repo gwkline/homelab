@@ -31,6 +31,50 @@ const sections = {
     page.getByRole("region", { name: "Pods on this machine" }),
 };
 
+// Opening Chat from a panel page changes the URL, not what the panel shows.
+const openChatBeside = async (page: Page, width: number) => {
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Search commands" }).fill("Chat");
+  await page.getByRole("option", { name: "Chat" }).click();
+  await expect(page).toHaveURL(/\/ask$/u);
+  if (width < 600) {
+    await page.getByRole("button", { name: "Show Console panel" }).click();
+  }
+};
+
+const besideChat = [
+  {
+    failure: "The cluster is unreachable.",
+    path: "/machines?sort=status",
+    tag: "WatchMachines",
+  },
+  {
+    failure: "Fleet snapshot unavailable",
+    path: "/machines?sort=status",
+    tag: "GetMachineFleetSnapshot",
+  },
+  {
+    failure: "The cluster is unreachable.",
+    path: "/machines/agent-1",
+    tag: "WatchMachines",
+  },
+  {
+    failure: "Fleet snapshot unavailable",
+    path: "/machines/agent-1",
+    tag: "GetMachineFleetSnapshot",
+  },
+  {
+    failure: "The load query failed.",
+    path: "/machines/agent-1",
+    tag: "GetMachineLoad",
+  },
+  {
+    failure: "Instances unavailable.",
+    path: "/machines/agent-1",
+    tag: "WatchMachinePods",
+  },
+] as const;
+
 const crashes = [
   {
     failure: (page: Page) => alert(page, "The cluster is unreachable."),
@@ -184,6 +228,49 @@ for (const width of [390, 1440]) {
         await expect(failure(page)).toHaveCount(0);
       });
     }
+
+    for (const { failure, path, tag } of besideChat) {
+      test(`Retry beside Chat keeps ${path} after a crashed ${tag}`, async ({
+        console,
+        page,
+      }, info) => {
+        const rpc = await faults(page);
+        rpc.hold(tag);
+        await page.goto(`${console.url}${path}`);
+        const panel = page.locator("#main");
+        const notice = panel
+          .locator('[role="alert"], [role="status"]')
+          .filter({ hasText: failure });
+        await openChatBeside(page, width);
+        rpc.failHeld(tag);
+        await expect(notice).toBeVisible();
+        await settle(page, width, info, `beside-chat-${tag}`);
+        rpc.reconnect();
+        await notice.getByRole("link", { name: "Retry" }).click();
+        await expect(page).toHaveURL(`${console.url}${path}`);
+        await expect(panel.getByRole("heading", { level: 1 })).toHaveText(
+          /^(?:Machines|agent-1)/u
+        );
+        await expect(notice).toHaveCount(0);
+      });
+    }
+
+    test("Reload beside Chat keeps the machine that failed to load", async ({
+      console,
+      page,
+    }) => {
+      await page.goto(`${console.url}/machines`);
+      await expect(link(page, "agent-1")).toBeVisible();
+      await page.route("**/*.js", (route) => route.abort());
+      await link(page, "agent-1").click();
+      const failure = alert(page, "Page failed.");
+      await expect(failure).toBeVisible();
+      await page.unroute("**/*.js");
+      await openChatBeside(page, width);
+      await failure.getByRole("link", { name: "Reload" }).click();
+      await expect(page).toHaveURL(`${console.url}/machines/agent-1`);
+      await expect(fleetRegion(page)).toBeVisible();
+    });
 
     test("a page that fails to load offers a working reload", async ({
       console,

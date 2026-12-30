@@ -126,7 +126,11 @@ export const Load = MachinePageDef.fragment(
                   .children(
                     `"${machine}" is not one of this cluster's machines — it may have been removed.`
                   )
-              : ConnectionFailure(h, "The load query failed."),
+              : ConnectionFailure(
+                  h,
+                  "The load query failed.",
+                  AppRoute.Machine.href({ params: { name: machine } })
+                ),
           onInitial: () =>
             h.p.attr("role", "status").children("Reading this machine's load…"),
           onSuccess: ({ value }) => {

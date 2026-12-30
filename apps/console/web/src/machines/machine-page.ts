@@ -64,7 +64,12 @@ const MachinePage = MachinePageDef.make({
         // not-found state; the load query independently reports an
         // unknown machine through its typed error.
         AsyncResult.match(h.queries.machines, {
-          onFailure: () => ConnectionFailure(h, "The cluster is unreachable."),
+          onFailure: () =>
+            ConnectionFailure(
+              h,
+              "The cluster is unreachable.",
+              AppRoute.Machine.href({ params: { name: h.props.machine } })
+            ),
           onInitial: () => h.p.attr("role", "status").children("Connecting…"),
           onSuccess: ({ value }) => {
             const status =

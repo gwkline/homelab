@@ -53,7 +53,12 @@ export const Pods = MachinePageDef.fragment(
     sort: { column: PodSort; dir: "asc" | "desc" } | undefined
   ) =>
     AsyncResult.match(h.queries.pods, {
-      onFailure: () => ConnectionFailure(h, "Instances unavailable."),
+      onFailure: () =>
+        ConnectionFailure(
+          h,
+          "Instances unavailable.",
+          AppRoute.Machine.href({ params: { name: h.props.machine } })
+        ),
       onInitial: () =>
         h.p.attr("role", "status").children("Loading instances…"),
       onSuccess: ({ value }) => {

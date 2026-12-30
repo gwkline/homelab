@@ -42,7 +42,11 @@ export const fleetEvidenceOf = <E>(
     : { notice: snapshotNotices[status], snapshot: null };
 };
 
-export const FleetNotice = <M>(h: Html.H<M>, notice: string | null) =>
+export const FleetNotice = <M>(
+  h: Html.H<M>,
+  notice: string | null,
+  href: string
+) =>
   notice === null
     ? null
     : h.p
@@ -52,7 +56,7 @@ export const FleetNotice = <M>(h: Html.H<M>, notice: string | null) =>
           StatusDot(h, "warn", notice),
           " · Published signals are unknown.",
           // A failed read reloads; the other notices describe the file itself.
-          ...(notice === readFailed ? [" ", ReloadLink(h, "Retry")] : [])
+          ...(notice === readFailed ? [" ", ReloadLink(h, "Retry", href)] : [])
         );
 
 const roles = {
