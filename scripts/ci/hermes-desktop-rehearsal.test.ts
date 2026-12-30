@@ -203,19 +203,23 @@ it.each([
   );
 });
 
-it.each(["state", "status"])(
-  "only accepts completed jobs that have no active flags (%s)",
-  (field) => {
-    const jobs = path.join(homelab, "jobs.json");
-    write(jobs, { jobs: [{ enabled: false, [field]: "completed" }] });
-    expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+it("accepts a completed job state only when the job is disabled", () => {
+  const jobs = path.join(homelab, "jobs.json");
+  write(jobs, { jobs: [{ enabled: false, state: "completed" }] });
+  expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+});
 
-    write(jobs, { jobs: [{ enabled: true, [field]: "completed" }] });
-    rejectRehearsal(
-      "homelab/jobs.json: cron jobs must be explicitly paused or disabled"
-    );
-  }
-);
+it.each([
+  { enabled: true, state: "completed" },
+  { state: "completed" },
+  { status: "completed" },
+  { enabled: false, status: "completed" },
+])("rejects a cron job without a valid disabled state (%j)", (job) => {
+  write(path.join(homelab, "jobs.json"), { jobs: [job] });
+  rejectRehearsal(
+    "homelab/jobs.json: cron jobs must be explicitly paused or disabled"
+  );
+});
 
 it("rejects a corrupt SQLite database", () => {
   writeFileSync(path.join(homelab, "state.db"), "not SQLite");
