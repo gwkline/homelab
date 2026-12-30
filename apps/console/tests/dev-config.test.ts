@@ -19,7 +19,10 @@ import {
   devFixtureConfig,
   devFleetDefaults,
 } from "../server/src/dev-config.ts";
-import { readFleetSnapshot } from "../server/src/fleet-snapshot.ts";
+import {
+  FleetMaxAgeSeconds,
+  readFleetSnapshot,
+} from "../server/src/fleet-snapshot.ts";
 import { personalEvidenceOnly } from "../server/src/personal-scope.ts";
 
 const readConfig = (env: Readonly<Record<string, string>>) =>
@@ -157,6 +160,8 @@ it.effect.each<{ env: Record<string, string>; personalOnly: boolean }>([
     personalOnly: false,
   },
   { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: "true" }, personalOnly: true },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: "" }, personalOnly: true },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: " " }, personalOnly: true },
 ])(
   "reads legacy snapshots unasked only for the checked-in fixtures: $env",
   ({ env, personalOnly }) =>
@@ -186,6 +191,8 @@ it.effect.each<{ env: Record<string, string>; status: string }>([
     },
     status: "stale",
   },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: "" }, status: "malformed" },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: " " }, status: "malformed" },
 ])("keeps the checked-in fleet fixture current: $env", ({ env, status }) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(
@@ -201,4 +208,28 @@ it.effect.each<{ env: Record<string, string>; status: string }>([
     );
     assert.equal(read.status, status);
   })
+);
+
+it.effect.each<{ env: Record<string, string>; raised: boolean }>([
+  { env: {}, raised: true },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: "false" }, raised: true },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: "" }, raised: false },
+  { env: { CONSOLE_PERSONAL_EVIDENCE_ONLY: " " }, raised: false },
+])(
+  "raises the freshness cap only for a fixture it may read: $env",
+  ({ env, raised }) =>
+    Effect.gen(function* () {
+      const cap = yield* Effect.gen(function* () {
+        return yield* FleetMaxAgeSeconds;
+      }).pipe(
+        Effect.provide(
+          devFleetDefaults(env).pipe(
+            Layer.provide(
+              ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))
+            )
+          )
+        )
+      );
+      assert.equal(cap === Number.POSITIVE_INFINITY, raised);
+    })
 );
