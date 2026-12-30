@@ -110,8 +110,8 @@ def check_jobs(path):
                 ("paused", lambda value: value is True),
                 ("disabled", lambda value: value is True),
                 ("active", lambda value: value is False),
-                ("state", lambda value: value in ("paused", "disabled")),
-                ("status", lambda value: value in ("paused", "disabled")),
+                ("state", lambda value: value in ("paused", "disabled", "completed")),
+                ("status", lambda value: value in ("paused", "disabled", "completed")),
             )
             if key in job
         ]

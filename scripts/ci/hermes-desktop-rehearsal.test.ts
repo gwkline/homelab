@@ -198,6 +198,20 @@ it.each([
   );
 });
 
+it.each(["state", "status"])(
+  "only accepts completed jobs that have no active flags (%s)",
+  (field) => {
+    const jobs = path.join(homelab, "jobs.json");
+    write(jobs, { jobs: [{ [field]: "completed", enabled: false }] });
+    expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+
+    write(jobs, { jobs: [{ [field]: "completed", enabled: true }] });
+    rejectRehearsal(
+      "homelab/jobs.json: cron jobs must be explicitly paused or disabled"
+    );
+  }
+);
+
 it("rejects a corrupt SQLite database", () => {
   writeFileSync(path.join(homelab, "state.db"), "not SQLite");
   rejectRehearsal("homelab/state.db: cannot read or validate file");
