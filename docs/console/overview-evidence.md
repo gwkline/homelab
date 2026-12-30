@@ -17,4 +17,4 @@ The publisher cannot read Secrets, logs, or the node proxy. It can read the agen
 
 ## Operator rollout and readback
 
-The publisher described here is held: it collects nothing without `CONSOLE_PUBLISH_SCOPE=personal`, and that scope reads only the [personal allowlist](../../deploy/console/README.md#personal-publishers-opt-in). Do not apply its base resources; use the opt-in path there. The table above describes the evidence contract and its collectors, not what the personal scope gathers.
+The publisher described here is held: it collects nothing without `CONSOLE_PUBLISH_SCOPE=personal`, and that scope reads only the [personal allowlist](../../deploy/console/README.md#personal-publishers-opt-in). Do not apply its base resources; use the opt-in path there. The table above describes the evidence contract and its collectors, not what the personal scope gathers. The deployed Console sets `CONSOLE_PERSONAL_EVIDENCE_ONLY` and shows only snapshots marked personal.

@@ -17,6 +17,8 @@ import {
 } from "effect";
 import { RpcServer } from "effect/rpc";
 
+import { personalEvidenceOnly } from "./personal-scope.ts";
+
 const GIB = 1024 ** 3;
 export const overviewFreshnessMs = 2 * 60 * 1000;
 const sources = [
@@ -149,6 +151,7 @@ export const OverviewEvidenceLive = Layer.effect(
     const path = yield* Config.option(
       Config.String("CONSOLE_OVERVIEW_EVIDENCE_PATH")
     ).pipe(Effect.orElseSucceed(() => Option.none()));
+    const personalOnly = yield* personalEvidenceOnly;
     const fs = yield* FileSystem.FileSystem;
     const lastGood = yield* Ref.make<OverviewEvidence | null>(null);
     return {
@@ -160,6 +163,10 @@ export const OverviewEvidenceLive = Layer.effect(
         }
         return yield* fs.readFileString(path.value).pipe(
           Effect.flatMap(decodeEvidence),
+          Effect.filterOrFail(
+            (snapshot) => !personalOnly || snapshot.coverage !== undefined,
+            () => ({ _tag: "UnscopedEvidence" }) as const
+          ),
           Effect.tap((snapshot) => Ref.set(lastGood, snapshot)),
           Effect.map((snapshot) => refreshProvenance(snapshot, now)),
           Effect.catch((error) =>

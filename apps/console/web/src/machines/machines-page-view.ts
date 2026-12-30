@@ -6,7 +6,7 @@ import { PageLayout } from "@homelab/design/PageLayout";
 import { personalCoveragePanel } from "../coverage/personal-coverage-panel.ts";
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
-import { FleetNotice, fleetEvidenceOf } from "./fleet-evidence.ts";
+import { FleetNotice, fleetEvidenceOf } from "./fleet-snapshot-evidence.ts";
 import { listBodyFragment } from "./machines-list.ts";
 import { MachinesMessage, MachinesPageDef } from "./machines-page-def.ts";
 import type { SortColumn } from "./machines-page-def.ts";

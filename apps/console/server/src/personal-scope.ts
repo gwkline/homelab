@@ -1,3 +1,5 @@
+import { Config, Effect } from "effect";
+
 // The reviewed allowlist for the personal publishers. It is the only source of
 // both the request paths and the RBAC names, so nothing is listed and filtered.
 export const personalBackups = [
@@ -33,3 +35,12 @@ export const personalWorkloads = [
   { name: "hermes", namespace: "agents", resource: "statefulsets" },
   { name: "t3code", namespace: "agents", resource: "statefulsets" },
 ] as const;
+
+// Set on the Console server: its evidence ConfigMaps can still hold a payload
+// collected from the whole cluster. An unreadable value keeps the restriction.
+export const personalEvidenceOnly = Config.Boolean(
+  "CONSOLE_PERSONAL_EVIDENCE_ONLY"
+).pipe(
+  Config.withDefault(false),
+  Effect.orElseSucceed(() => true)
+);

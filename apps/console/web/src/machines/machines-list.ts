@@ -7,8 +7,8 @@ import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
-import { FleetNotice } from "./fleet-evidence.ts";
-import type { FleetEvidence } from "./fleet-evidence.ts";
+import { FleetNotice } from "./fleet-snapshot-evidence.ts";
+import type { FleetEvidence } from "./fleet-snapshot-evidence.ts";
 import { MachinesNarrowList } from "./machines-list-narrow.ts";
 import { MachinesWideTable } from "./machines-list-wide.ts";
 import type { SortColumn } from "./machines-page-def.ts";

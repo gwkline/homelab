@@ -11,6 +11,8 @@ import {
   Schema,
 } from "effect";
 
+import { personalEvidenceOnly } from "./personal-scope.ts";
+
 const snapshotPath = Config.String("CONSOLE_FLEET_SNAPSHOT_PATH").pipe(
   Config.option
 );
@@ -77,6 +79,12 @@ export const readFleetSnapshot = Effect.gen(function* () {
   const evaluated = evaluateFleetSnapshot(parsed.success, now);
   if (evaluated.status === "malformed") {
     return malformed;
+  }
+  if ((yield* personalEvidenceOnly) && !evaluated.snapshot.coverage) {
+    return {
+      ...malformed,
+      message: "The published fleet snapshot is not personal-scoped.",
+    };
   }
   return {
     ...evaluated,

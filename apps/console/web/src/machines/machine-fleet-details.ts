@@ -5,8 +5,6 @@ import type { Machine } from "@homelab/domain/machine";
 import {
   availabilityOf,
   drainingOf,
-  FleetNotice,
-  fleetEvidenceOf,
   fleetRole,
   gpuOf,
   headroomOf,
@@ -14,6 +12,7 @@ import {
   modelEligibilityOf,
   storageOf,
 } from "./fleet-evidence.ts";
+import { FleetNotice, fleetEvidenceOf } from "./fleet-snapshot-evidence.ts";
 import { OfflinePreview } from "./machine-offline-preview.ts";
 import { MachinePageDef } from "./machine-page-def.ts";
 

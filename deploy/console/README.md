@@ -44,13 +44,24 @@ The Overview and Fleet publisher modes collect nothing unless `CONSOLE_PUBLISH_S
 
 The publishers only `get` named objects and patch their own ConfigMap. They read no Jobs, so backup state comes from each CronJob's status: a scheduled run with no recorded success shows as unavailable. The Fleet snapshot lists no hosts, so Console assesses no machine and never reports maintenance as safe. Work, Photos, connectivity, deployment and capacity evidence stay unknown.
 
+The two ConfigMaps are the ones the cluster-wide collectors wrote, so they can still hold such a payload. The Console Deployment sets `CONSOLE_PERSONAL_EVIDENCE_ONLY`, and it then rejects any snapshot without `coverage.scope: "personal"`, however fresh: Overview evidence reads as unavailable and the Fleet snapshot as malformed.
+
+The scope limits what these two CronJobs collect and which published snapshots Console accepts. It does not limit the Console server's own live views, which Overview and Machines also read through the server's cluster-wide account.
+
 Manual steps, none of which the deployer performs:
 
 1. Apply `agents-egress-default` from the reviewed [policies](../policies) change first. Without its `console-personal-publisher` exclusion the pods inherit the general agent egress.
 2. Make sure the two target ConfigMaps, `console-overview-evidence` and `console-fleet-snapshot` in `agents`, exist, along with the Console Deployment mounts that read them. Create only those objects, not the base publishers' RBAC.
 3. In a reviewed copy of `trial/personal`, replace `sha256:REPLACE_WITH_SIGNED_IMAGE_DIGEST` with the signed Console digest, then render, diff and apply it with `KUBECONFIG=~/kubeconfig-homelab`. Apply `trial/personal/nas-rbac.yaml` separately only where NAS backup is installed.
 4. Check that neither `system:serviceaccount:agents:console-personal-overview` nor `console-personal-fleet` can `list` pods, nodes or secrets, then set `suspend: false` in a reviewed change.
-5. Check that `generatedAt` advances in both ConfigMaps.
+5. Check the payload's scope and timestamp in both ConfigMaps. Each command must print `personal` and a time that advances between runs:
+
+   ```sh
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap console-overview-evidence -o json \
+     | jq -r '.data["overview-evidence.json"] | fromjson | .coverage.scope, .provenance.generatedAt'
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap console-fleet-snapshot -o json \
+     | jq -r '.data["fleet-snapshot.json"] | fromjson | .coverage.scope, .generatedAt'
+   ```
 
 To roll back, suspend both CronJobs, wait for running Jobs to finish, and delete the `trial/personal` resources (and `nas-rbac.yaml` if applied). Published evidence ages to stale or unknown on its own, and Console keeps working without it.
 

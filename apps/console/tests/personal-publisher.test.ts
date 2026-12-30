@@ -15,7 +15,7 @@ import {
   collectPersonalOverview,
   runPersonalPublisher,
 } from "../server/src/personal-publisher.ts";
-import { fleetEvidenceOf } from "../web/src/machines/fleet-evidence.ts";
+import { fleetEvidenceOf } from "../web/src/machines/fleet-snapshot-evidence.ts";
 
 const now = DateTime.makeUnsafe("2026-12-30T12:00:00Z").epochMilliseconds;
 const workloads = [
