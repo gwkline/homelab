@@ -49,9 +49,11 @@ const makeAsset = (index: number) => {
     },
     height: 900,
     id: fixtureId("asset", index + 1),
+    isEdited: index === 3,
     isFavorite: index % 7 === 0,
     localDateTime: `${day}T10:${minute}:00.000Z`,
     originalFileName: `${subject}-${index + 1}.${video ? "mp4" : "jpg"}`,
+    originalMimeType: video ? "video/mp4" : "image/jpeg",
     ownerId:
       fixtureId("asset", index + 1) === othersAsset
         ? "c0000000-0000-4000-8000-000000000002"
@@ -118,8 +120,28 @@ const update = (asset: FixtureAsset, body: Body) => {
   return json(asset);
 };
 
-// Each layer build gets its own library, so favorites never leak between
-// servers or tests.
+const fixtureMedia = (rendition: string, index: number, url: URL) => {
+  if (rendition === "original" && url.searchParams.has("edited")) {
+    return new Response(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=",
+        "base64"
+      ),
+      { headers: { "content-type": "image/png" } }
+    );
+  }
+  // The fixture video has no footage: players show their own empty state.
+  if (rendition === "video/playback") {
+    return new Response(new Uint8Array(), {
+      headers: { "content-type": "video/mp4" },
+    });
+  }
+  return new Response(picture(index), {
+    headers: { "content-type": "image/svg+xml" },
+  });
+};
+
+// Each layer build gets its own library, so favorites never leak between servers or tests.
 const fixtureClient = () => {
   const assets = Array.from({ length: assetCount }, (_, i) => makeAsset(i));
 
@@ -155,15 +177,7 @@ const fixtureClient = () => {
     if (method === "PATCH") {
       return update(asset, body);
     }
-    // The fixture video has no footage: players show their own empty state.
-    if (rest === "video/playback") {
-      return new Response(new Uint8Array(), {
-        headers: { "content-type": "video/mp4" },
-      });
-    }
-    return new Response(picture(index), {
-      headers: { "content-type": "image/svg+xml" },
-    });
+    return rest === undefined ? json(asset) : fixtureMedia(rest, index, url);
   };
 
   const respond = (method: string, url: URL, body: Body) => {

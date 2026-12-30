@@ -52,13 +52,69 @@
   list-style: none;
 }
 
-.photos-grid > .photos-tile {
+.photos-grid-item,
+.photos-album-item,
+.photos-rendition {
   position: relative;
+}
+
+.photos-grid-item > .photos-tile {
+  z-index: 1;
   display: block;
+  inline-size: 100%;
   aspect-ratio: 1;
   padding: 0;
   overflow: hidden;
+  background: transparent;
+}
+
+.photos-grid-item > .photos-rendition,
+.photos-album-item > .photos-rendition {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.photos-rendition {
   background: var(--sunken);
+}
+
+.photos-media-feedback {
+  display: none;
+}
+
+.photos-rendition:is([data-state="pending"], [data-state="failed"])
+  .photos-media-feedback {
+  display: grid;
+  justify-items: center;
+  gap: var(--s1);
+  padding: var(--s2);
+  background: var(--sunken);
+  color: var(--fg);
+  text-align: center;
+}
+
+.photos-grid-item .photos-media-feedback,
+.photos-album-item .photos-media-feedback {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+.photos-grid-item:has([data-state="failed"]) > .photos-rendition,
+.photos-album-item:has([data-state="failed"]) > .photos-rendition {
+  z-index: 2;
+}
+
+.photos-media-feedback button {
+  pointer-events: auto;
+}
+
+.photos-media-feedback button[hidden] {
+  display: none;
+}
+
+.photos-rendition:not([data-state="ready"]) > img {
+  display: none;
 }
 
 .photos-image {
@@ -90,7 +146,22 @@
   text-decoration: none;
 }
 
-.photos-album > .photos-image,
+.photos-album-item > .photos-rendition {
+  inset-block-end: auto;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+.photos-album::before {
+  content: "";
+  aspect-ratio: 4 / 3;
+}
+
+.photos-album:has(.photos-album-placeholder)::before {
+  content: none;
+}
+
 .photos-album-placeholder {
   aspect-ratio: 4 / 3;
   block-size: auto;

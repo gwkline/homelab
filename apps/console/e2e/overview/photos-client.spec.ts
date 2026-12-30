@@ -2,6 +2,7 @@ import { expect } from "playwright/test";
 
 import type { ConsoleServer } from "../parity/fixture-types.ts";
 import { startConsole, test as base } from "../parity/harness.ts";
+import { testPhotoMedia } from "./photos-media-cases.ts";
 
 // A console of its own: the shared one has no Photos owner.
 const test = base.extend<object, { readonly library: ConsoleServer }>({
@@ -136,6 +137,8 @@ test("an owner gets a next step when Immich is unreachable", async ({
   await expect(page.getByText(/Check the Photos app in Apps/u)).toBeVisible();
   await expect(page.locator(".photos-tile")).toHaveCount(0);
 });
+
+testPhotoMedia(test);
 
 for (const width of [390, 1280]) {
   for (const theme of ["light", "dark"]) {

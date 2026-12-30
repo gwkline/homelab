@@ -19,7 +19,7 @@ import {
   SearchResponse,
 } from "./immich-decode.ts";
 import { ImmichFailure } from "./immich-failure.ts";
-import { media, privateHeaders } from "./immich-media.ts";
+import { media, originalPreview, privateHeaders } from "./immich-media.ts";
 import { ImmichUpstream, readJson, send } from "./immich-upstream.ts";
 import type { ImmichConnection, ImmichLive } from "./immich-upstream.ts";
 
@@ -140,12 +140,18 @@ const immichRoutes = Layer.unwrap(
 
     // Anything that is not an Immich failure is a request we cannot read.
     const guarded = <E, R>(
-      effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>
+      effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+      mediaRequest = false
     ) =>
       effect.pipe(
         Effect.catchIf(
           (error) => error instanceof ImmichFailure,
-          (failure) => Effect.succeed(problem(failure.state))
+          (failure) =>
+            Effect.succeed(
+              mediaRequest && failure.state === "rejected"
+                ? reply({ state: "rejected" }, 403)
+                : problem(failure.state)
+            )
         ),
         Effect.orElseSucceed(() => reply({ state: "not-found" }, 400))
       );
@@ -238,8 +244,14 @@ const immichRoutes = Layer.unwrap(
             owned((connection, request) =>
               guarded(
                 Effect.flatMap(assetId, (id) =>
-                  media(connection, id, rendition, request.headers.range)
-                )
+                  rendition === "original" &&
+                  new URL(request.url, "http://localhost").searchParams.get(
+                    "preview"
+                  ) === "true"
+                    ? originalPreview(connection, id)
+                    : media(connection, id, rendition, request.headers.range)
+                ),
+                true
               )
             )
           );

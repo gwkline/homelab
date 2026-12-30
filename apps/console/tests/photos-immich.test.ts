@@ -62,6 +62,7 @@ it.effect("refuses everyone but the Photos owner on every route", () =>
       `/assets/${asset}/thumbnail`,
       `/assets/${asset}/preview`,
       `/assets/${asset}/original`,
+      `/assets/${asset}/original?preview=true`,
       `/assets/${asset}/video`,
     ]) {
       for (const login of [null, "other@example.invalid"]) {
@@ -185,6 +186,28 @@ it.effect("streams media privately and never as a document", () =>
     );
     assert.strictEqual(video.headers.get("content-type"), "video/mp4");
   })
+);
+
+it.effect(
+  "rechecks original fallback eligibility at the authenticated media route",
+  () =>
+    Effect.gen(function* () {
+      const { request } = yield* photosApp(fixtureImmich());
+      const original = (index: number) =>
+        request(
+          `${api}/assets/${fixtureId("asset", index)}/original?preview=true`
+        );
+      const image = yield* original(1);
+      assert.strictEqual(image.status, 200);
+      assert.strictEqual(image.headers.get("content-type"), "image/png");
+      assert.strictEqual(
+        image.headers.get("content-disposition"),
+        "attachment"
+      );
+      assert.strictEqual((yield* original(3)).status, 415);
+      assert.strictEqual((yield* original(4)).status, 415);
+      assert.strictEqual((yield* original(999)).status, 404);
+    })
 );
 
 it.effect("toggles a favorite and rejects a malformed request", () =>

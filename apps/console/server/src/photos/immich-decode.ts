@@ -18,7 +18,22 @@ const Exif = Schema.Struct({
   model: text,
 });
 
+export const OriginalPreviewAsset = Schema.Struct({
+  isEdited: Schema.optional(Schema.Boolean),
+  originalMimeType: text,
+  type: Schema.String,
+});
+
+export const browserImage = (type: string) =>
+  /^(?:image\/(?:jpeg|png|webp|gif|avif))$/u.test(type);
+
+export const canPreviewOriginal = (asset: typeof OriginalPreviewAsset.Type) =>
+  asset.type === "IMAGE" &&
+  asset.isEdited === false &&
+  browserImage(asset.originalMimeType ?? "");
+
 const Asset = Schema.Struct({
+  ...OriginalPreviewAsset.fields,
   duration: number,
   exifInfo: Schema.optional(Exif),
   height: number,
@@ -27,7 +42,6 @@ const Asset = Schema.Struct({
   localDateTime: Schema.String,
   originalFileName: Schema.String,
   ownerId: Schema.String,
-  type: Schema.String,
   width: number,
 });
 
@@ -68,6 +82,7 @@ export const photoAsset = (
   const exif = asset.exifInfo;
   return {
     camera: joined([exif?.make, exif?.model], " "),
+    canPreviewOriginal: canPreviewOriginal(asset),
     description: exif?.description || null,
     durationMs: asset.duration ?? null,
     exposure: joined(
@@ -81,6 +96,7 @@ export const photoAsset = (
     favorite: asset.isFavorite,
     height: asset.height ?? null,
     id: asset.id,
+    isEdited: asset.isEdited ?? true,
     name: asset.originalFileName,
     owned: me === null || asset.ownerId === me.id,
     place: joined([exif?.city, exif?.country], ", "),
