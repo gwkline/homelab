@@ -46,9 +46,9 @@ const inventoryOf = (fleet: FleetEvidence) =>
 const offlineColumn = (
   inventory: ReturnType<typeof inventoryOf>,
   hosts: Parameters<typeof offlineSummary>[1],
-  watch: MachinesWatch
+  { data, state }: Reading<MachinesWatch>
 ) => {
-  const live = watch.status === "live" ? watch.machines : null;
+  const live = state === "live" ? (data?.machines ?? null) : null;
   return (name: string) => offlineSummary(inventory?.get(name), hosts, live);
 };
 
@@ -108,7 +108,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
     const currentPage = currentPageOf(view.page, rows.length, pageSize);
     const canonicalPage = pageUrlValue(currentPage);
     const hosts = fleet.snapshot?.hosts ?? [];
-    const offline = offlineColumn(inventory, hosts, watch);
+    const offline = offlineColumn(inventory, hosts, reading);
     const emptyState =
       watch.lastUpdatedAt === null
         ? null

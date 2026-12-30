@@ -1,52 +1,17 @@
-import { execFileSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { expect } from "playwright/test";
-import type { Page, TestInfo } from "playwright/test";
+import type { Page } from "playwright/test";
 
-import { startConsole, test } from "../parity/harness.ts";
+import { test } from "../parity/harness.ts";
 import { faults } from "./machines-faults.ts";
-
-const fixtureWriter = fileURLToPath(
-  new URL("../../tests/support/write-fleet-fixture.ts", import.meta.url)
-);
-const writeFixture = (path: string, state: "fresh" | "expired") =>
-  execFileSync(process.execPath, [
-    "--experimental-strip-types",
-    fixtureWriter,
-    path,
-    state,
-  ]);
-
-const link = (page: Page, name: string) =>
-  page.getByRole("link", { exact: true, name });
-
-const rowOf = async (page: Page, width: number, name: string) => {
-  const row = page
-    .locator(width < 600 ? ".data-table-card" : "tbody tr")
-    .filter({ has: link(page, name) })
-    .filter({ visible: true });
-  if (width < 600 && (await row.locator("details[open]").count()) === 0) {
-    await row.locator("summary").click();
-  }
-  return row;
-};
-
-const settle = async (
-  page: Page,
-  width: number,
-  info: TestInfo,
-  name: string
-) => {
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth)
-  ).toBeLessThanOrEqual(width);
-  await page.screenshot({
-    animations: "disabled",
-    path: info.outputPath(`${name}-${width}.png`),
-  });
-};
+import {
+  link,
+  rowOf,
+  settle,
+  startFleetConsole,
+  writeFixture,
+} from "./machines-journey.ts";
 
 const unreachable = (page: Page) =>
   page.getByRole("alert").filter({ hasText: "The cluster is unreachable." });
@@ -201,39 +166,12 @@ for (const width of [390, 1440]) {
       ).toBeVisible();
     });
 
-    test("a crashed detail page says so instead of opening forever", async ({
-      console,
-      page,
-    }) => {
-      const rpc = await faults(page);
-      rpc.break("GetMachineLoad");
-      await page.goto(`${console.url}/machines/agent-1`);
-      await expect(
-        page.getByRole("alert").filter({ hasText: "Page failed. Reload." })
-      ).toBeVisible();
-      await expect(page.getByText("Opening machine…")).toHaveCount(0);
-    });
-
     test("missing, malformed and stale snapshots recover in place", async ({
       page,
     }, info) => {
       test.setTimeout(120_000);
       const path = info.outputPath("fleet-snapshot.json");
-      const server = await startConsole(
-        false,
-        undefined,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        "available",
-        false,
-        path
-      );
+      const server = await startFleetConsole(path);
       // slop: the Playwright child-process adapter must close on assertion failure.
       try {
         const missing = page.getByText("Fleet snapshot could not be read");

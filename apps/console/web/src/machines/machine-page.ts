@@ -87,7 +87,12 @@ const MachinePage = MachinePageDef.make({
                     status: sourceOf(status),
                   }),
               h.p.class("machine-health").children(healthText(machine)),
-              MachineFleetDetails(h, machine, value, model.offlinePreview),
+              MachineFleetDetails(
+                h,
+                machine,
+                { ...value, status },
+                model.offlinePreview
+              ),
               Load(
                 h,
                 h.props.machine,

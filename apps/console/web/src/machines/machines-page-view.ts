@@ -200,6 +200,10 @@ export const MachinesPageView = MachinesPageDef.fragment(
     }
     return PageLayout(h, {
       body: h.div.class("machines-page").children(
+        // The stream ended for good, so only a reload brings it back.
+        reading.state === "down"
+          ? ConnectionFailure(h, "The cluster is unreachable.")
+          : null,
         listBodyFragment(h, reading.data, reading, fleet, {
           capacity,
           dir,

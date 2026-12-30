@@ -10,6 +10,11 @@ export const faults = async (page: Page) => {
   const broken = new Set<string>();
   const queue: { tag: string; send: () => void }[] = [];
   const sockets = new Set<WebSocketRoute>();
+  const sent = new Map<string, { id: string; socket: WebSocketRoute }>();
+  const die = (socket: WebSocketRoute, id: string) =>
+    socket.send(
+      `{"_tag":"Exit","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"synthetic failure"}]},"requestId":${id}}\n`
+    );
   let down = false;
   await page.routeWebSocket("**/rpc", async (socket) => {
     if (down) {
@@ -21,11 +26,13 @@ export const faults = async (page: Page) => {
     socket.onMessage((message) => {
       const frame = String(message);
       const hold = requests(frame, held);
+      const id = /"id":(?<id>"[^"]*"|\d+)/u.exec(frame)?.groups?.["id"] ?? "";
+      const tag = /"tag":"(?<tag>\w+)"/u.exec(frame)?.groups?.["tag"];
+      if (tag !== undefined) {
+        sent.set(tag, { id, socket });
+      }
       if (requests(frame, broken) !== undefined) {
-        const id = /"id":(?<id>"[^"]*"|\d+)/u.exec(frame)?.groups?.["id"];
-        socket.send(
-          `{"_tag":"Exit","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"synthetic failure"}]},"requestId":${id}}\n`
-        );
+        die(socket, id);
       } else if (hold === undefined) {
         server.send(frame);
       } else {
@@ -35,6 +42,13 @@ export const faults = async (page: Page) => {
   });
   return {
     break: (tag: string) => broken.add(tag),
+    // Fails a request that has already answered, such as an open stream.
+    crash: (tag: string) => {
+      const request = sent.get(tag);
+      if (request !== undefined) {
+        die(request.socket, request.id);
+      }
+    },
     disconnect: async () => {
       down = true;
       queue.length = 0;
@@ -56,5 +70,6 @@ export const faults = async (page: Page) => {
         request.send();
       }
     },
+    repair: () => broken.clear(),
   };
 };

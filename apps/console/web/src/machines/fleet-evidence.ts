@@ -6,6 +6,8 @@ import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 
+import { ReloadLink } from "../shell/reload-link.ts";
+
 import "./machine-fleet.css";
 
 type Snapshot = NonNullable<FleetSnapshotResponse["snapshot"]>;
@@ -15,6 +17,8 @@ export interface FleetEvidence {
   readonly notice: string | null;
   readonly snapshot: Snapshot | null;
 }
+
+const readFailed = "Fleet snapshot unavailable";
 
 const snapshotNotices = {
   malformed: "Fleet snapshot has an invalid format",
@@ -27,7 +31,7 @@ export const fleetEvidenceOf = <E>(
   result: AsyncResult.AsyncResult<FleetSnapshotResponse, E>
 ): FleetEvidence => {
   if (AsyncResult.isFailure(result)) {
-    return { notice: "Fleet snapshot unavailable", snapshot: null };
+    return { notice: readFailed, snapshot: null };
   }
   if (!AsyncResult.isSuccess(result)) {
     return { notice: null, snapshot: null };
@@ -46,7 +50,9 @@ export const FleetNotice = <M>(h: Html.H<M>, notice: string | null) =>
         .class("fleet-notice")
         .children(
           StatusDot(h, "warn", notice),
-          " · Published signals are unknown."
+          " · Published signals are unknown.",
+          // A failed read reloads; the other notices describe the file itself.
+          ...(notice === readFailed ? [" ", ReloadLink(h, "Retry")] : [])
         );
 
 const roles = {

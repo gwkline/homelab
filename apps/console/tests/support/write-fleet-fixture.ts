@@ -1,4 +1,5 @@
 import { NodeRuntime } from "@effect/platform-node";
+import type { MachineFleetSnapshot } from "@homelab/domain/machine-fleet";
 import { Clock, Effect } from "effect";
 
 import { writePublishedFleetSnapshot } from "../../server/src/fleet-publication.ts";
@@ -8,10 +9,52 @@ import {
 } from "../../server/src/fleet-publisher.ts";
 import { syntheticFleet, syntheticInventory } from "./fleet-observations.ts";
 
+// The publisher never reports a retained quorum, so the disconnect journeys
+// state one for every machine the fixture console watches.
+const retainingQuorum = (
+  snapshot: MachineFleetSnapshot
+): MachineFleetSnapshot => {
+  const template = snapshot.hosts.find(({ id }) => id === "agent-1");
+  if (template === undefined) {
+    return snapshot;
+  }
+  const hosts = ["agent-1", "agent-2", "agent-3", "build-1", "server"].map(
+    (id) => ({
+      ...template,
+      id,
+      offlineImpact: {
+        ...template.offlineImpact,
+        capacityBlockers: [],
+        confirmedSurvivors: [
+          {
+            kind: "workload" as const,
+            name: "mirror",
+            reason: "A ready replica runs elsewhere.",
+          },
+        ],
+        dependentRoutes: [],
+        maintenanceBlockers: [],
+        quorumImpact: {
+          status: "safe" as const,
+          summary: "Quorum retained in this assessment",
+          votingServersRemaining: 2,
+          votingServersTotal: 3,
+        },
+        singleHostOrPinnedOutages: [],
+        unknowns: [],
+      },
+    })
+  );
+  return { ...snapshot, hosts };
+};
+
 NodeRuntime.runMain(
   Effect.gen(function* () {
     const [filename, state] = process.argv.slice(2);
-    if (filename === undefined || (state !== "fresh" && state !== "expired")) {
+    if (
+      filename === undefined ||
+      !["fresh", "expired", "retained"].includes(state ?? "")
+    ) {
       return yield* Effect.fail(
         "Expected an output filename and the fixture state."
       );
@@ -27,7 +70,10 @@ NodeRuntime.runMain(
     );
     yield* writePublishedFleetSnapshot(
       filename,
-      serializeFleetSnapshot(snapshot, observedAt)
+      serializeFleetSnapshot(
+        state === "retained" ? retainingQuorum(snapshot) : snapshot,
+        observedAt
+      )
     );
   })
 );
