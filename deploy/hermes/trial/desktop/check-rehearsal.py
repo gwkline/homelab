@@ -130,15 +130,20 @@ def check_config(path):
     check_config_values(config)
 
 
-def check_auth_values(value):
+def check_auth_values(value, allow_empty_providers=False):
     if isinstance(value, dict):
         for key, child in value.items():
             normalized = normalize_key(key)
             check_subscription_field(normalized, child)
             if normalized == "providers" and (
-                not isinstance(child, dict) or set(child) != {CODEX_PROVIDER}
+                not isinstance(child, dict)
+                or (set(child) != {CODEX_PROVIDER} and not (allow_empty_providers and not child))
             ):
                 raise ValueError("auth providers must contain only openai-codex")
+            if normalized == "credential_pool" and (
+                not isinstance(child, dict) or set(child) - {CODEX_PROVIDER}
+            ):
+                raise ValueError("auth credential pool must contain only openai-codex")
             check_auth_values(child)
     elif isinstance(value, list):
         for item in value:
@@ -149,11 +154,15 @@ def read_auth(path):
     auth = read_json(path.read_text(encoding="utf-8"))
     if not isinstance(auth, dict) or not auth:
         raise ValueError("expected a non-empty auth object")
-    check_auth_values(auth)
+    pool = auth.get("credential_pool")
+    entries = pool.get(CODEX_PROVIDER) if isinstance(pool, dict) else None
+    has_codex_pool = isinstance(entries, list) and bool(entries)
+    check_auth_values(auth, allow_empty_providers=has_codex_pool)
     if (
         auth.get("active_provider") != CODEX_PROVIDER
         and auth.get("provider") != CODEX_PROVIDER
         and not auth.get("providers")
+        and not has_codex_pool
     ):
         raise ValueError("expected openai-codex auth")
     return auth

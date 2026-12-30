@@ -302,6 +302,14 @@ it.each([JSON.stringify(defaultAuth), JSON.stringify(defaultAuth, null, 2)])(
   }
 );
 
+it("allows Codex credential-pool auth with an empty providers map", () => {
+  write(path.join(state, "auth.json"), {
+    credential_pool: { "openai-codex": [{ id: "fixture" }] },
+    providers: {},
+  });
+  expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+});
+
 it.each([
   ["{}", "expected a non-empty auth object"],
   ["{broken", "invalid JSON"],
@@ -327,6 +335,34 @@ it.each([
   [
     JSON.stringify({ ...homelabAuth, providers: {} }),
     "auth providers must contain only openai-codex",
+  ],
+  [
+    JSON.stringify({ providers: {} }),
+    "auth providers must contain only openai-codex",
+  ],
+  [
+    JSON.stringify({
+      credential_pool: { "openai-codex": [{ id: "fixture" }] },
+      providers: { openrouter: {} },
+    }),
+    "auth providers must contain only openai-codex",
+  ],
+  [
+    JSON.stringify({
+      credential_pool: {
+        "openai-codex": [{ id: "fixture" }],
+        openrouter: [{ api_key: "sk-or-fixture" }],
+      },
+      providers: {},
+    }),
+    "auth credential pool must contain only openai-codex",
+  ],
+  [
+    JSON.stringify({
+      credential_pool: { openrouter: [{ api_key: "sk-or-fixture" }] },
+      providers: {},
+    }),
+    "auth credential pool must contain only openai-codex",
   ],
 ])("rejects a present but invalid homelab auth file", (value, message) => {
   writeFileSync(path.join(homelab, "auth.json"), value);
