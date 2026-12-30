@@ -652,7 +652,7 @@ const e2eTrainingSteps = [
     run: "npm --prefix apps/console test -- tests/training-live.test.ts",
   },
   {
-    env: { CONSOLE_TRAINING_ENABLED: "false" },
+    env: { CONSOLE_TRAINING_ENABLED: "false", CONSOLE_WEB_BUILT: "1" },
     name: "Training browser fixtures",
     run: `${trainingBrowserRun} --grep-invert '${trainingOutcome}'`,
   },
@@ -661,6 +661,7 @@ const e2eTrainingSteps = [
       CONSOLE_TRAINING_DATABASE_URL:
         "postgresql://postgres@127.0.0.1:55432/training_browser",
       CONSOLE_TRAINING_ENABLED: "true",
+      CONSOLE_WEB_BUILT: "1",
     },
     name: "Training browser against seeded Postgres",
     run: [
@@ -745,13 +746,11 @@ const e2eTrainingProblems = (steps: readonly Step[]): readonly string[] =>
       )
       ? []
       : [
-          `${expected.name} must run in order after Console perf with its Training configuration`,
+          `${expected.name} must run in order after Gallery and before Console perf with its Training configuration`,
         ];
   });
 
-const e2eRuntimeProblems = (steps: readonly Step[], perf: number) => {
-  const afterPerf = steps.slice(perf + 1);
-  const runtime = afterPerf.slice(e2eTrainingSteps.length);
+const e2eRuntimeProblems = (runtime: readonly Step[]) => {
   const problems = e2eRuntimeSteps.flatMap(([name, command, scope], index) => {
     const step = runtime[index];
     return step?.name === name && requiredE2eStep(step, command, scope)
@@ -770,8 +769,12 @@ const e2eRuntimeProblems = (steps: readonly Step[], perf: number) => {
   ) {
     problems.push(`${photosRuntimeName} must end e2e with a 12-minute timeout`);
   }
-  return [...e2eTrainingProblems(afterPerf), ...problems];
+  return problems;
 };
+
+const consolePerfStepMatches = (step: Step | undefined) =>
+  requiredE2eStep(step, "npm run perf", consoleScope, "apps/console") &&
+  !Object.hasOwn(step?.env ?? {}, "VITE_CONSOLE_GALLERY");
 
 const e2eSuiteProblems = (workflow: Workflow) => {
   const browserSteps = workflow.jobs?.[e2eJob]?.steps ?? [];
@@ -785,6 +788,7 @@ const e2eSuiteProblems = (workflow: Workflow) => {
   const setup = browserSteps[checkIndex];
   if (
     !requiredE2eStep(setup, consoleSetupRun, consoleScope) ||
+    setup?.env?.VITE_CONSOLE_GALLERY !== "true" ||
     browserSteps.filter((step) => step.run?.includes(chromiumInstall))
       .length !== 1
   ) {
@@ -810,23 +814,19 @@ const e2eSuiteProblems = (workflow: Workflow) => {
     (step) => step.name === consolePerfName
   );
   if (
-    perfIndex !== galleryIndex + 1 ||
-    !requiredE2eStep(
-      afterSetup[perfIndex],
-      "npm run perf",
-      consoleScope,
-      "apps/console"
-    ) ||
+    perfIndex !== galleryIndex + 1 + e2eTrainingSteps.length ||
+    !consolePerfStepMatches(afterSetup[perfIndex]) ||
     check.some((step) => step.name === consolePerfName)
   ) {
     problems.push(
-      "Console production gate must run immediately after Gallery in e2e, not check"
+      "Console production gate must run with a gallery-free build after Training in e2e, not check"
     );
   }
   return [
     ...problems,
     ...e2ePrefetchProblems(browserSteps),
-    ...e2eRuntimeProblems(afterSetup, perfIndex),
+    ...e2eTrainingProblems(afterSetup.slice(galleryIndex + 1, perfIndex)),
+    ...e2eRuntimeProblems(afterSetup.slice(perfIndex + 1)),
   ];
 };
 
@@ -2079,6 +2079,17 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
   delete stepOf(missingWebBuilt, e2eJob, (step) => step.name === galleryName)
     .env?.CONSOLE_WEB_BUILT;
   fixtures.push([missingWebBuilt, galleryName]);
+  for (const { name } of e2eTrainingSteps.slice(2, 4)) {
+    const copy = structuredClone(workflow);
+    delete stepOf(copy, e2eJob, (step) => step.name === name).env
+      ?.CONSOLE_WEB_BUILT;
+    fixtures.push([copy, name]);
+  }
+  const galleryPerf = structuredClone(workflow);
+  stepOf(galleryPerf, e2eJob, (step) => step.name === consolePerfName).env = {
+    VITE_CONSOLE_GALLERY: "true",
+  };
+  fixtures.push([galleryPerf, "Console production gate must run"]);
   const missingDatabase = structuredClone(workflow);
   delete stepOf(
     missingDatabase,
@@ -2102,7 +2113,7 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
     (step) => step.name === galleryName
   );
   earlyPerfSteps.splice(
-    galleryIndex,
+    galleryIndex + 1,
     0,
     ...earlyPerfSteps.splice(perfIndex, 1)
   );
@@ -2110,9 +2121,9 @@ const e2eSuiteFixtures = (workflow: Workflow): [Workflow, string][] => {
   const lateTraining = structuredClone(workflow);
   const trainingSteps = stepsOf(lateTraining, e2eJob);
   trainingSteps.splice(
-    perfIndex + 2,
+    perfIndex,
     0,
-    ...trainingSteps.splice(perfIndex + 1, 1)
+    ...trainingSteps.splice(galleryIndex + 1, 1)
   );
   fixtures.push([lateTraining, e2eTrainingSteps[0].name]);
   const optionalTraining = structuredClone(workflow);
