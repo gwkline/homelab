@@ -63,12 +63,18 @@ it.each([
       }),
     ]);
     const empty = overview(credentialsReading({ status }));
-    expect(empty.title).not.toBe("No action needed");
+    expect(empty.title).not.toMatch(/^No /u);
     expect(empty.freshness).toContainEqual(
       expect.objectContaining({ label: "Credential sync", state: source })
     );
   }
 );
+
+it("says it is still waiting for a first credential sync answer", () => {
+  const view = overview({ asOf: null, data: null, state: "connecting" });
+  expect(view.coverage).toContain("credential sync");
+  expect(view.title).toBe("Checking for problems");
+});
 
 it("treats a dropped connection as paused", () => {
   const reading = credentialsReading({ failing: 1 }, "down");

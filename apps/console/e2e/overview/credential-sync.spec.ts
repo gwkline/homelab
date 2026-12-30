@@ -122,7 +122,7 @@ for (const [device, viewport] of [
         name: "Credential sync failing",
       });
       const healthy = page.getByText(
-        /No action needed|No credential sync failures/u
+        /No problems reported|No credential sync failures/u
       );
 
       await page.goto(console.url);
@@ -213,7 +213,6 @@ for (const [device, viewport] of [
       await watch.drop();
       await expect(source).toContainText(/paused/iu, { timeout: 20_000 });
       await expect(source).not.toContainText("Live");
-      await expect(page.getByText("No action needed")).toHaveCount(0);
       await page.screenshot({
         fullPage: true,
         path: testInfo.outputPath("overview-healthy-dropped.png"),
