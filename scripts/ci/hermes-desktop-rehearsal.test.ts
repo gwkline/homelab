@@ -173,6 +173,14 @@ it("allows KittenTTS as the local speech provider", () => {
   expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
 });
 
+it("allows the approval transport to fail closed with deny", () => {
+  write(path.join(homelab, "config.yaml"), {
+    ...config,
+    security: { approval: { transport_fallback: "deny" } },
+  });
+  expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+});
+
 it.each([
   [
     { model: { provider: "openrouter" } },
@@ -187,6 +195,14 @@ it.each([
   ],
   [
     { model: { ...config.model, fallback_model: "sample" } },
+    "fallback providers and models are not allowed",
+  ],
+  [
+    { ...config, security: { approval: { transport_fallback: "allow" } } },
+    "fallback providers and models are not allowed",
+  ],
+  [
+    { ...config, security: { transport_fallback: "deny" } },
     "fallback providers and models are not allowed",
   ],
   [

@@ -96,7 +96,11 @@ def check_config_values(value, model_routing=False, path=()):
         for key, child in value.items():
             normalized = normalize_key(key)
             child_path = (*path, key)
-            if "fallback" in normalized and child not in EMPTY_SETTINGS:
+            if (
+                "fallback" in normalized
+                and child not in EMPTY_SETTINGS
+                and (child_path, child) != (("security", "approval", "transport_fallback"), "deny")
+            ):
                 raise ValueError("fallback providers and models are not allowed")
             if (child_path, child) != (("tts", "provider"), "kittentts"):
                 check_subscription_field(normalized, child)
