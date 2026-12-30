@@ -15,6 +15,7 @@ import { AgentProfiles } from "./agent-profiles.ts";
 import { SendToAgent } from "./agent-send.ts";
 import {
   AgentState,
+  changeAgentDraft,
   finishSend,
   initialAgentState,
   parseProfile,
@@ -120,7 +121,7 @@ const Page = Html.component({
         ? $.evolve({
             agents: {
               ...$.model.agents,
-              [profile]: { ...$.model.agents[profile], draft },
+              [profile]: changeAgentDraft($.model.agents[profile], draft),
             },
           })
         : $.evolve({ draft });

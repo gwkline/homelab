@@ -8,14 +8,16 @@ import type { Profiles } from "@homelab/api/hermes-agent";
 import { Schema } from "effect";
 
 const Pending = Schema.Struct({
+  draft: Schema.String,
   input: SendRequest,
-  phase: Schema.Literals(["sending", "retry", "failed"]),
+  phase: Schema.Literals(["sending", "retry"]),
 });
 
 export const AgentState = Schema.Struct({
   conversation: Schema.NullOr(Conversation),
   draft: Schema.String,
   pending: Schema.NullOr(Pending),
+  rejectedText: Schema.NullOr(Schema.String),
   sessionId: Schema.NullOr(HistoryRequest.fields.sessionId),
 });
 export type AgentState = typeof AgentState.Type;
@@ -26,6 +28,7 @@ export const initialAgentState = (saved: string | null): AgentState => ({
   conversation: null,
   draft: "",
   pending: null,
+  rejectedText: null,
   sessionId: isSessionId(saved) ? saved : null,
 });
 
@@ -33,6 +36,31 @@ export const selectedAgent = (
   selection: Profile | null,
   profiles: typeof Profiles.Type | "denied" | null
 ) => (profiles === "denied" ? null : selection);
+
+export const latestConversation = (
+  snapshot: Conversation | null,
+  history: Conversation | null
+) =>
+  history !== null &&
+  (snapshot === null ||
+    (history.profile === snapshot.profile &&
+      history.sessionId === snapshot.sessionId &&
+      history.turns.length >= snapshot.turns.length))
+    ? history
+    : snapshot;
+
+export const changeAgentDraft = (state: AgentState, draft: string) => ({
+  ...state,
+  draft,
+  rejectedText: draft.trim() ? state.rejectedText : null,
+});
+
+export const canSendAgentDraft = ({
+  draft,
+  pending,
+  rejectedText,
+}: AgentState) =>
+  pending === null && draft.trim() !== "" && draft.trim() !== rejectedText;
 
 export const prepareSend = (
   state: AgentState,
@@ -45,22 +73,23 @@ export const prepareSend = (
       ? { ...state, pending: { ...state.pending, phase: "sending" } }
       : state;
   }
-  const text = state.draft.trim();
-  if (state.pending || !text) {
+  if (!canSendAgentDraft(state)) {
     return state;
   }
   return {
     ...state,
     draft: "",
     pending: {
+      draft: state.draft,
       input: {
         profile,
         requestId: requestId(),
         sessionId: state.sessionId,
-        text,
+        text: state.draft.trim(),
       },
       phase: "sending",
     },
+    rejectedText: null,
   };
 };
 
@@ -75,18 +104,20 @@ export const finishSend = (
   ) {
     return state;
   }
-  return typeof result === "number"
-    ? {
-        ...state,
-        pending: {
-          ...state.pending,
-          phase: result >= 500 ? "retry" : "failed",
-        },
-      }
+  if (typeof result !== "number") {
+    return {
+      ...state,
+      conversation: result,
+      pending: null,
+      sessionId: result.sessionId,
+    };
+  }
+  return result >= 500
+    ? { ...state, pending: { ...state.pending, phase: "retry" } }
     : {
         ...state,
-        conversation: result,
+        draft: state.draft.trim() ? state.draft : state.pending.draft,
         pending: null,
-        sessionId: result.sessionId,
+        rejectedText: state.pending.input.text,
       };
 };

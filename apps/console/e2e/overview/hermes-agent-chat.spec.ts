@@ -1,31 +1,12 @@
 import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
-import type { Page } from "playwright/test";
 
-import type { ConsoleServer } from "../parity/fixture-types.ts";
-import { startConsole, test as base } from "../parity/harness.ts";
-
-const test = base.extend<{ hermesAgentConsole: ConsoleServer }>({
-  hermesAgentConsole: async ({ browserName: _browserName }, use) => {
-    const server = await startConsole(
-      false,
-      undefined,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      "available",
-      false,
-      { hermesAgents: true }
-    );
-    await use(server);
-    await server.close();
-  },
-});
+import {
+  openChat,
+  selectDefault,
+  sendRequest,
+  test,
+} from "./hermes-agent-chat-fixture.ts";
 
 const agentOption = "Hermes · default · Available";
 const agentPath = "/api/hermes-agents";
@@ -43,17 +24,101 @@ const decodeSession = Schema.decodeUnknownOption(
   Schema.Struct({ sessionId: Schema.String.check(Schema.isUUID()) })
 );
 
-const openChat = async (page: Page, url: string, width: number) => {
-  await page.setViewportSize({ height: width === 390 ? 844 : 900, width });
-  if (width === 390) {
-    await page.goto(url);
-    await page.getByRole("button", { name: "Show chat" }).click();
-  } else {
-    await page.goto(`${url}/ask`);
-  }
-};
-
 for (const width of [390, 1440]) {
+  test(`Hermes shows turns appended from a second tab after sending at ${width}px`, async ({
+    context,
+    hermesAgentConsole: { url },
+    page,
+  }) => {
+    await openChat(page, url, width);
+    await selectDefault(page);
+    await page
+      .getByRole("textbox", { name: "Your question" })
+      .fill(slow.question);
+    await page.getByRole("button", { name: "Send message" }).click();
+    const log = page.getByRole("log", { name: "Agent conversation" });
+    await expect(log.getByText(slow.answer, { exact: true })).toBeVisible();
+    const second = await context.newPage();
+    await openChat(second, url, width);
+    const secondLog = second.getByRole("log", { name: "Agent conversation" });
+    await expect(
+      secondLog.getByText(slow.answer, { exact: true })
+    ).toBeVisible();
+    await second
+      .getByRole("textbox", { name: "Your question" })
+      .fill(retry.question);
+    await second.getByRole("button", { name: "Send message" }).click();
+    await expect(
+      secondLog.getByText(retry.answer, { exact: true })
+    ).toBeVisible();
+    await expect(log.getByText(retry.answer, { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(log.getByText(slow.question, { exact: true })).toHaveCount(1);
+    await expect(log.getByText(retry.question, { exact: true })).toHaveCount(1);
+    await page.getByRole("combobox", { name: "Chat with" }).click();
+    await page
+      .getByRole("option", { name: "Hermes · homelab · Available" })
+      .click();
+    await expect(log.getByText(slow.answer, { exact: true })).toHaveCount(0);
+    await expect(log.getByText(retry.answer, { exact: true })).toHaveCount(0);
+  });
+
+  test(`Hermes restores a rejected draft for correction or discard at ${width}px`, async ({
+    hermesAgentConsole: { url },
+    page,
+  }, info) => {
+    const requests: ReturnType<typeof sendRequest>[] = [];
+    await page.route(`${url}${agentPath}/send`, async (route) => {
+      const request = sendRequest(route.request().postDataJSON());
+      if (requests.push(request) === 2) {
+        await route.continue();
+      } else {
+        await route.fulfill({ status: 400 });
+      }
+    });
+    await openChat(page, url, width);
+    await selectDefault(page);
+    const input = page.getByRole("textbox", { name: "Your question" });
+    const send = page.getByRole("button", { name: "Send message" });
+    const error = page.getByText(
+      "This message was rejected. Edit or clear your draft."
+    );
+    await input.fill("Synthetic rejected question");
+    await send.click();
+    await expect(error).toBeVisible();
+    await expect(input).toHaveValue("Synthetic rejected question");
+    await expect(send).toBeDisabled();
+    await input.press("Enter");
+    await expect(
+      page.getByRole("button", { name: "Retry message" })
+    ).toHaveCount(0);
+    expect(requests).toHaveLength(1);
+    const screenshot = info.outputPath("hermes-rejected-draft.png");
+    await page.screenshot({ path: screenshot });
+    await input.fill(slow.question);
+    await expect(send).toBeEnabled();
+    await input.press("Enter");
+    await input.press("Enter");
+    const log = page.getByRole("log", { name: "Agent conversation" });
+    await expect(log.getByText(slow.answer, { exact: true })).toBeVisible();
+    await expect(log.getByText(slow.question, { exact: true })).toHaveCount(1);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toMatchObject({
+      profile: "default",
+      text: slow.question,
+    });
+    expect(requests[1]?.requestId).not.toBe(requests[0]?.requestId);
+    await input.fill("Synthetic discarded question");
+    await send.click();
+    await expect(error).toBeVisible();
+    await expect(input).toHaveValue("Synthetic discarded question");
+    await input.clear();
+    await expect(error).toHaveCount(0);
+    await expect(send).toBeDisabled();
+    expect(requests).toHaveLength(3);
+  });
+
   test(`Hermes keeps a removed profile selected until explicitly switched at ${width}px`, async ({
     hermesAgentConsole,
     page,

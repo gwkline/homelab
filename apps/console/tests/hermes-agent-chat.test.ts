@@ -3,11 +3,34 @@ import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 
 import {
+  canSendAgentDraft,
+  changeAgentDraft,
   finishSend,
   initialAgentState,
+  latestConversation,
   prepareSend,
   selectedAgent,
 } from "../web/src/ask/agent-state.ts";
+
+it("keeps a send snapshot until the matching history catches up, then shows appended turns", () => {
+  const snapshot = {
+    profile: "default",
+    sessionId: randomUUID(),
+    turns: [{ answer: "First reply", question: "First question" }],
+  } as const;
+  const caughtUp = { ...snapshot, turns: [...snapshot.turns] };
+  const appended = {
+    ...snapshot,
+    turns: [...snapshot.turns, { answer: "Second reply", question: "Second question" }],
+  };
+  expect(latestConversation(snapshot, null)).toBe(snapshot);
+  expect(latestConversation(snapshot, { ...snapshot, turns: [] })).toBe(snapshot);
+  expect(latestConversation(snapshot, caughtUp)).toBe(caughtUp);
+  expect(latestConversation(snapshot, appended)).toBe(appended);
+  expect(latestConversation(null, appended)).toBe(appended);
+  expect(latestConversation(snapshot, { ...appended, profile: "homelab" })).toBe(snapshot);
+  expect(latestConversation(snapshot, { ...appended, sessionId: randomUUID() })).toBe(snapshot);
+});
 
 it("keeps the saved choice through missing profiles or an outage, but hides it when access is denied", () => {
   const profiles = [
@@ -44,9 +67,8 @@ it("guards an in-flight send and preserves its exact profile, session, and key w
     input
   );
   expect(
-    prepareSend(finishSend(sending, id, 409), "default", true, randomUUID)
-      .pending?.phase
-  ).toBe("failed");
+    prepareSend(finishSend(sending, id, 409), "default", true, randomUUID).pending
+  ).toBeNull();
   const homelab = initialAgentState(null);
   expect(prepareSend(homelab, "homelab", false, randomUUID)).toBe(homelab);
   const conversation = {
@@ -60,4 +82,30 @@ it("guards an in-flight send and preserves its exact profile, session, and key w
     conversation: null,
   });
   expect(homelab).toMatchObject({ sessionId: null, conversation: null });
+});
+
+it("restores a rejected draft, accepts a correction with a fresh key, and allows discard", () => {
+  const original = { ...initialAgentState(null), draft: "  Rejected question  " };
+  const requestId = randomUUID();
+  const correctedId = randomUUID();
+  const sent = prepareSend(original, "default", false, () => requestId);
+  const rejected = finishSend(sent, requestId, 400);
+  expect(rejected.draft).toBe(original.draft);
+  expect(rejected.pending).toBeNull();
+  expect(canSendAgentDraft(rejected)).toBe(false);
+  expect(prepareSend(rejected, "default", false, randomUUID)).toBe(rejected);
+  expect(prepareSend(rejected, "default", true, randomUUID)).toBe(rejected);
+
+  const corrected = changeAgentDraft(rejected, "Corrected question");
+  expect(canSendAgentDraft(corrected)).toBe(true);
+  const resent = prepareSend(corrected, "default", false, () => correctedId);
+  expect(resent.pending?.input).toMatchObject({
+    requestId: correctedId,
+    text: "Corrected question",
+  });
+  expect(prepareSend(resent, "default", false, randomUUID)).toBe(resent);
+  expect(finishSend(resent, requestId, 400)).toBe(resent);
+  expect(changeAgentDraft(rejected, "")).toEqual(initialAgentState(null));
+  expect(finishSend(changeAgentDraft(sent, "Next draft"), requestId, 400).draft)
+    .toBe("Next draft");
 });

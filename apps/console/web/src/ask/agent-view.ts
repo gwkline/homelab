@@ -4,6 +4,7 @@ import { PageHeader } from "@homelab/design/PageHeader";
 import type { Html } from "effect/ui/html";
 
 import type { Reading } from "../data/reading.ts";
+import { canSendAgentDraft, latestConversation } from "./agent-state.ts";
 import type { AgentState } from "./agent-state.ts";
 import { AskComposer, messages } from "./ask-composer.ts";
 import type { ChatPicker } from "./ask-composer.ts";
@@ -29,7 +30,6 @@ const availability = (
 };
 
 const sendStatus = {
-  failed: "This message could not be sent to the selected conversation.",
   retry: "Couldn’t confirm the message. Retry when this profile is available.",
   sending: "Sending…",
 } as const;
@@ -46,9 +46,9 @@ export const agentView = (
   const conversation =
     history.state === "live" && history.data === null
       ? null
-      : (state.conversation ?? history.data);
+      : latestConversation(state.conversation, history.data);
   const turns = conversation?.turns ?? [];
-  const { pending, sessionId } = state;
+  const { pending, rejectedText, sessionId } = state;
   const status = availability(sessionId, history, online);
   const ready = status === "Available";
   return h.div.class("ask-page").children(
@@ -84,6 +84,10 @@ export const agentView = (
     ),
     h.div.class("ask-footer").children(
       pending && h.p.attr("role", "status").children(sendStatus[pending.phase]),
+      rejectedText !== null &&
+        h.p
+          .attr("role", "status")
+          .children("This message was rejected. Edit or clear your draft."),
       pending?.phase === "retry" &&
         Button(h, {
           disabled: !ready,
@@ -92,7 +96,7 @@ export const agentView = (
           variant: "secondary",
         }),
       AskComposer(h, {
-        disabled: !ready || pending !== null || !state.draft.trim(),
+        disabled: !ready || !canSendAgentDraft(state),
         draft: state.draft,
         expanded,
         picker,
