@@ -1,10 +1,8 @@
-import { readFile } from "node:fs/promises";
-
 import { AxeBuilder } from "@axe-core/playwright";
-import { Option, Schema } from "effect";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { readDynamicChunks } from "./dynamic-chunks.ts";
 
 for (const selection of ["mouse", "keyboard"] as const) {
   test(`a palette action selected by ${selection} opens confirmation before submitting`, async ({
@@ -153,29 +151,7 @@ test("route and palette modules load on first use instead of at shell startup", 
   console,
   page,
 }) => {
-  const manifestText = await readFile(
-    new URL("../../web/dist/.vite/manifest.json", import.meta.url),
-    "utf8"
-  );
-  const manifest = Option.getOrThrow(
-    Schema.decodeUnknownOption(
-      Schema.fromJsonString(
-        Schema.Record(
-          Schema.String,
-          Schema.Struct({
-            file: Schema.String,
-            isDynamicEntry: Schema.optional(Schema.Boolean),
-          })
-        )
-      )
-    )(manifestText)
-  );
-  const chunk = (source: string) => {
-    const entry = manifest[source];
-    expect(entry, source).toBeDefined();
-    expect(entry?.isDynamicEntry, source).toBe(true);
-    return `/${entry?.file}`;
-  };
+  const chunk = await readDynamicChunks();
   const palette = chunk("src/shell/command-palette.ts");
   const machines = chunk("src/machines/machines-page.ts");
   const machine = chunk("src/machines/machine-page.ts");

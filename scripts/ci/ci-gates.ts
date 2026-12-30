@@ -794,6 +794,23 @@ const consolePerfStepMatches = (step: Step | undefined) =>
   requiredE2eStep(step, "npm run perf", consoleScope, "apps/console") &&
   !Object.hasOwn(step?.env ?? {}, "VITE_CONSOLE_GALLERY");
 
+const e2eOverviewProblems = (
+  afterSetup: readonly Step[],
+  galleryIndex: number,
+  check: readonly Step[]
+) => {
+  const index = afterSetup.findIndex((step) => step.name === overviewName);
+  const step = afterSetup[index];
+  return index < galleryIndex &&
+    requiredE2eStep(step, overviewRun, overviewScope) &&
+    step?.env?.CONSOLE_WEB_BUILT === "1" &&
+    !check.some((candidate) => candidate.name === overviewName)
+    ? []
+    : [
+        `${overviewName} must run the seven Overview specs on every PR before the Gallery step and reuse the web build in e2e, not check`,
+      ];
+};
+
 const e2eSuiteProblems = (workflow: Workflow) => {
   const browserSteps = workflow.jobs?.[e2eJob]?.steps ?? [];
   const check = workflow.jobs?.check?.steps ?? [];
@@ -815,26 +832,12 @@ const e2eSuiteProblems = (workflow: Workflow) => {
     );
   }
   const afterSetup = browserSteps.slice(checkIndex + 1);
-  const overviewIndex = afterSetup.findIndex(
-    (step) => step.name === overviewName
-  );
-  const overview = afterSetup[overviewIndex];
-  if (
-    !requiredE2eStep(overview, overviewRun, overviewScope) ||
-    overview?.env?.CONSOLE_WEB_BUILT !== "1" ||
-    check.some((step) => step.name === overviewName)
-  ) {
-    problems.push(
-      `${overviewName} must run the seven Overview specs on every PR and reuse the web build in e2e, not check`
-    );
-  }
   const galleryIndex = afterSetup.findIndex(
     (step) => step.name === galleryName
   );
   const gallery = afterSetup[galleryIndex];
   if (
     !requiredE2eStep(gallery, galleryRun, consoleScope) ||
-    overviewIndex >= galleryIndex ||
     gallery?.env?.CONSOLE_WEB_BUILT !== "1" ||
     check.some((step) => step.name === galleryName)
   ) {
@@ -856,6 +859,7 @@ const e2eSuiteProblems = (workflow: Workflow) => {
   }
   return [
     ...problems,
+    ...e2eOverviewProblems(afterSetup, galleryIndex, check),
     ...e2ePrefetchProblems(browserSteps),
     ...e2eTrainingProblems(afterSetup.slice(galleryIndex + 1, perfIndex)),
     ...e2eRuntimeProblems(afterSetup.slice(perfIndex + 1)),
