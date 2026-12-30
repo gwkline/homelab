@@ -404,14 +404,15 @@ it("writes only scoped fixture credentials and rejects malformed values without 
     expect(read("default")).toBe("");
     expect(read("homelab")).toBe("");
 
-    const scoped = run({
+    const scopedEnv = {
       DEFAULT_GITHUB_TOKEN: "fixture-default",
       HOMELAB_GITHUB_TOKEN: "fixture-homelab",
       HOMELAB_PHOTON_ALLOWED_USERS: "fixture-allowed-user",
       HOMELAB_PHOTON_PROJECT_ID: "fixture-photon",
       HOMELAB_PHOTON_PROJECT_SECRET: "fixture-photon-secret",
       PHOTON_PROFILE: "homelab",
-    });
+    };
+    const scoped = run(scopedEnv);
     expect(scoped.status).toBe(0);
     expect(read("default")).toBe(
       "GITHUB_TOKEN='fixture-default'\nGH_TOKEN='fixture-default'\n"
@@ -423,6 +424,7 @@ it("writes only scoped fixture credentials and rejects malformed values without 
       "PHOTON_PROJECT_ID='fixture-photon'",
       "PHOTON_PROJECT_SECRET='fixture-photon-secret'",
     ]);
+    const beforeRollback = [read("default"), read("homelab")];
 
     const invalid = run({ DEFAULT_GITHUB_TOKEN: "not\nsingle-line" });
     expect(invalid.status).toBe(1);
@@ -433,6 +435,9 @@ it("writes only scoped fixture credentials and rejects malformed values without 
     expect(run({}).status).toBe(0);
     expect(read("default")).toBe("");
     expect(read("homelab")).toBe("");
+
+    expect(run(scopedEnv).status).toBe(0);
+    expect([read("default"), read("homelab")]).toStrictEqual(beforeRollback);
   } finally {
     rmSync(output, { force: true, recursive: true });
   }
@@ -489,18 +494,39 @@ it.each<[string, NodeJS.ProcessEnv, string]>([
     },
     "Photon requires both project credentials",
   ],
-])("rejects %s before writing either profile", (_case, env, error) => {
-  const output = mkdtempSync(path.join(tmpdir(), "hermes-profile-env-"));
-  try {
-    expect(
+])(
+  "rejects %s before writing either profile and permits a corrected retry",
+  (_case, env, error) => {
+    const output = mkdtempSync(path.join(tmpdir(), "hermes-profile-env-"));
+    const run = (input: NodeJS.ProcessEnv) =>
       spawnSync("python3", [path.join(root, trial, "profile-env.py"), output], {
         encoding: "utf-8",
-        env: { PATH: process.env.PATH, ...env },
-      })
-    ).toMatchObject({ status: 1, stderr: `${error}\n`, stdout: "" });
-    expect(() => readFileSync(path.join(output, "default"))).toThrow(/ENOENT/u);
-    expect(() => readFileSync(path.join(output, "homelab"))).toThrow(/ENOENT/u);
-  } finally {
-    rmSync(output, { force: true, recursive: true });
+        env: { PATH: process.env.PATH, ...input },
+      });
+    const read = (profile: string) =>
+      readFileSync(path.join(output, profile), "utf-8");
+    try {
+      expect(run(env)).toMatchObject({
+        status: 1,
+        stderr: `${error}\n`,
+        stdout: "",
+      });
+      expect(() => read("default")).toThrow(/ENOENT/u);
+      expect(() => read("homelab")).toThrow(/ENOENT/u);
+
+      expect(
+        run({
+          ...photonCredentials,
+          ...photonAllowlist,
+          DEFAULT_PHOTON_HOME_CHANNEL: "fixture-home",
+        })
+      ).toMatchObject({ status: 0, stderr: "", stdout: "" });
+      expect(read("default")).toBe(
+        "PHOTON_PROJECT_ID='fixture-photon'\nPHOTON_PROJECT_SECRET='fixture-photon-secret'\nPHOTON_ALLOWED_USERS='fixture-allowed-user'\nPHOTON_HOME_CHANNEL='fixture-home'\n"
+      );
+      expect(read("homelab")).toBe("");
+    } finally {
+      rmSync(output, { force: true, recursive: true });
+    }
   }
-});
+);
