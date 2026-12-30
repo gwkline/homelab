@@ -29,8 +29,11 @@ const findResource = (docs: readonly K8sObject[], kind: string, id: string) => {
       doc.metadata?.name === id &&
       doc.metadata.namespace === name
   );
-  expect(matches).toHaveLength(1);
-  return matches[0];
+  const [match] = matches;
+  if (!match || matches.length !== 1) {
+    throw new Error(`Expected one ${kind}/${name}, found ${matches.length}`);
+  }
+  return match;
 };
 
 const isPatched = ({ kind, metadata }: K8sObject) =>

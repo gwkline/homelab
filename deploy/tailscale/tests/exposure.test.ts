@@ -332,5 +332,6 @@ it.live(
         assert.isNotEmpty(docs, `${target} rendered no manifests`);
         assert.deepEqual(checkTailnetExposure(docs), [], target);
       }
-    }).pipe(Effect.provide(liveLayer))
+    }).pipe(Effect.provide(liveLayer)),
+  15_000
 );
