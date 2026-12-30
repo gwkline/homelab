@@ -25,7 +25,7 @@ it("shows loading, not the previous history, while another saved session connect
     sessionId,
     turns: [{ answer: "Other reply", question: "Other question" }],
   } as const;
-  const active = { ...other, profile };
+  const active: Conversation = { ...other, profile };
   const resolved = (conversation: Conversation) =>
     readAgentConversation(profile, state, {
       ...reading,
