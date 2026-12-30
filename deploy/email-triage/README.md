@@ -91,7 +91,7 @@ Keep snapshots and rendered files private (use a private working directory and `
 }
 ```
 
-For each phase, obtain fresh snapshots (no mail or Secret reads), review the CronJob identity and spec, and copy the expected UID and resource version to the private input. The namespace Job list must be complete. The tool checks the known staged spec, including image, modes, environment, schedule, deadlines, mounts, and storage paths; it verifies applicable main CI signatures against the supplied release SHAs. If the live spec has drifted, stop and investigate; do not edit the snapshot to make it pass.
+For each phase, obtain a fresh CronJob snapshot (no mail or Secret reads), review its identity and spec, and copy the expected UID and resource version to the private input. Except for emergency `fast-stop`, supply a complete namespace Job list. The other phases check the known staged spec, including image, modes, environment, schedule, deadlines, mounts, and storage paths, and verify applicable main CI signatures against the supplied release SHAs. If the live spec has drifted, stop and investigate before changing configuration; do not edit the snapshot to make it pass. For `fast-stop`, only the CronJob snapshot and matching UID and resource version are needed.
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get cronjob email-triage -o json > "$stage_dir/live-cronjob.json"
@@ -124,7 +124,9 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n agents create \
   -f "$stage_dir/transition-output.json" --dry-run=server -o name
 ```
 
-**`fast-stop`** is the only phase allowed with a Job in flight. Use a fresh CronJob snapshot and the same identity and spec guard. The patch suspends and restores both dry-run controls, removing personal write approval without switching transports or changing state or scheduled health mounts. It does not cancel or alter a running Job. Reconcile that Job and any attempted or pending writes privately; do not clear checkpoints, delete claims, or replay writes as part of rollback.
+**`fast-stop`** is the only phase allowed with a Job in flight. Use a fresh CronJob snapshot and its exact UID and resource version. The patch only sets `spec.suspend: true`; unrelated spec drift does not block emergency suspension. It leaves the write configuration in place and does not cancel or alter a running Job. Confirm suspension, wait for any in-flight Job to finish, and reconcile attempted or pending writes privately. Do not unsuspend a stopped writer or clear checkpoints, delete claims, or replay writes.
+
+Use **`rollback`** only after suspension and once all Jobs are terminal. With a fresh snapshot, the normal signed-release and full-spec checks apply again, and any drift must be reviewed before changing configuration. The patch restores both dry-run controls and removes personal write approval without switching transports, changing mounts or state, or unsuspending the schedule.
 
 ## Rollback
 

@@ -184,8 +184,14 @@ it.each(["longhorn", "local-path"] as const)(
     input.jobs.items = [inFlight];
     input.cronJob.status.active = [{ kind: "Job" }];
     apply(input, render("fast-stop"));
-    expect(input.cronJob.spec).toStrictEqual(scheduledShadow.spec);
+    expect(input.cronJob.spec.suspend).toBe(true);
+    expect(env(worker(input.cronJob)).TRIAGE_PERSONAL_WRITES).toBe("yes");
     expect(input.cronJob.status.active).toHaveLength(1);
+    expect(() => render("rollback")).toThrow("not terminal");
+    input.jobs.items = [];
+    input.cronJob.status.active = [];
+    apply(input, render("rollback"));
+    expect(input.cronJob.spec).toStrictEqual(scheduledShadow.spec);
   }
 );
 
@@ -200,23 +206,27 @@ it("uses the Docker exec entrypoint with no default CMD or transport override", 
   expect(dockerfile).not.toMatch(/^(?:CMD |ENV GMAIL_TRANSPORT[ =])/mu);
 });
 
-it.each(["suspend", "stage-shadow", "manual-shadow", "canary", "activate"])(
-  "rejects a pending or active Job before %s",
-  (phase) => {
-    for (const item of [inFlight, { metadata: { namespace: "agents" } }]) {
-      const input = suspended();
-      input.jobs.items = [item];
-      expect(() => renderWriteTransition(phase, input, vi.fn())).toThrow(
-        "not terminal"
-      );
-    }
+it.each([
+  "suspend",
+  "stage-shadow",
+  "manual-shadow",
+  "canary",
+  "activate",
+  "rollback",
+])("rejects a pending or active Job before %s", (phase) => {
+  for (const item of [inFlight, { metadata: { namespace: "agents" } }]) {
     const input = suspended();
-    input.cronJob.status.active = [{ kind: "Job" }];
+    input.jobs.items = [item];
     expect(() => renderWriteTransition(phase, input, vi.fn())).toThrow(
       "not terminal"
     );
   }
-);
+  const input = suspended();
+  input.cronJob.status.active = [{ kind: "Job" }];
+  expect(() => renderWriteTransition(phase, input, vi.fn())).toThrow(
+    "not terminal"
+  );
+});
 
 it("accepts terminal Jobs and known API defaults but rejects incomplete or foreign lists", () => {
   const input = suspended();
@@ -292,12 +302,17 @@ it.each(["uid", "resourceVersion"] as const)(
   (field) => {
     const input = suspended();
     const operations = renderWriteTransition("stage-shadow", input, vi.fn());
+    const emergency = renderWriteTransition("fast-stop", input, vi.fn());
     input.cronJob.metadata[field] =
       field === "uid" ? uid.replace("1111", "2222") : "999";
     expect(() => renderWriteTransition("stage-shadow", input, vi.fn())).toThrow(
       "identity or resource version changed"
     );
     expect(patch(input.cronJob, operations).status).toBe(1);
+    expect(() => renderWriteTransition("fast-stop", input)).toThrow(
+      "identity or resource version changed"
+    );
+    expect(patch(input.cronJob, emergency).status).toBe(1);
   }
 );
 
@@ -354,6 +369,7 @@ it.each(["--dry-run", "missing-writes"] as const)(
         vi.fn()
       )
     );
+    apply(input, renderWriteTransition("fast-stop", input));
     const container = worker(input.cronJob);
     if (drift === "--dry-run") {
       container.args = [drift];
@@ -362,11 +378,45 @@ it.each(["--dry-run", "missing-writes"] as const)(
         ({ name }) => name !== "TRIAGE_PERSONAL_WRITES"
       );
     }
-    expect(() => renderWriteTransition("fast-stop", input, vi.fn())).toThrow(
+    expect(() => renderWriteTransition("rollback", input, vi.fn())).toThrow(
       "spec drift"
     );
   }
 );
+
+it("suspends an active writer with schedule drift without rewriting its spec", () => {
+  const input = suspended();
+  const verify = vi.fn();
+  apply(input, renderWriteTransition("stage-shadow", input, verify));
+  Object.assign(input, {
+    canaryReviewed: true,
+    ownerConsented: true,
+    shadowReviewed: true,
+  });
+  apply(input, renderWriteTransition("activate", input, verify));
+  input.cronJob.spec.schedule =
+    "45 * * * *" as typeof input.cronJob.spec.schedule;
+  const drifted = structuredClone(input.cronJob.spec);
+  input.jobs.items = [inFlight];
+  const emergencyVerify = vi.fn();
+  const operations = renderWriteTransition("fast-stop", input, emergencyVerify);
+  expect(emergencyVerify).not.toHaveBeenCalled();
+  expect(operations).toStrictEqual([
+    { op: "test", path: "/metadata/uid", value: uid },
+    {
+      op: "test",
+      path: "/metadata/resourceVersion",
+      value: input.resourceVersion,
+    },
+    { op: "add", path: "/spec/suspend", value: true },
+  ]);
+  apply(input, operations);
+  expect(input.cronJob.spec).toStrictEqual({ ...drifted, suspend: true });
+  input.jobs.items = [];
+  expect(() => renderWriteTransition("rollback", input, verify)).toThrow(
+    "spec drift"
+  );
+});
 
 it("rejects unsafe mounts and never emits snapshot metadata, credentials, or mail data", () => {
   const fixture = "fixture-private-account@example.test";

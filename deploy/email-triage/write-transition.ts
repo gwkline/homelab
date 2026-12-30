@@ -10,6 +10,7 @@ const phases = [
   "canary",
   "activate",
   "fast-stop",
+  "rollback",
 ] as const;
 
 type Phase = (typeof phases)[number];
@@ -219,7 +220,7 @@ const checkReadiness = (
   input: RecordValue,
   cron: RecordValue
 ) => {
-  if (phase !== "fast-stop" && busy(cron, input.jobs)) {
+  if (busy(cron, input.jobs)) {
     fail("A Job is not terminal; wait before proceeding.");
   }
   if (
@@ -269,11 +270,7 @@ const checkSpec = (
   );
   if (
     !matches(spec, expected) &&
-    !(
-      phase === "fast-stop" &&
-      (matches(spec, configured(source, "active", false)) ||
-        matches(spec, configured(source, "active", true)))
-    )
+    !(phase === "rollback" && matches(spec, configured(source, "active", true)))
   ) {
     fail("CronJob spec drift or unexpected transition phase.");
   }
@@ -283,6 +280,13 @@ const checkSpec = (
 const render = (phase: Phase, data: unknown, verify: Verify | undefined) => {
   const input = object(data);
   const { cron, resourceVersion, spec, uid } = snapshot(input);
+  const guards = [
+    test("/metadata/uid", uid),
+    test("/metadata/resourceVersion", resourceVersion),
+  ];
+  if (phase === "fast-stop") {
+    return [...guards, { op: "add", path: "/spec/suspend", value: true }];
+  }
   checkReadiness(phase, input, cron);
   const release = releaseFor(input, verify);
   const source = checkSpec(phase, spec, release);
@@ -292,10 +296,6 @@ const render = (phase: Phase, data: unknown, verify: Verify | undefined) => {
     );
   }
 
-  const guards = [
-    test("/metadata/uid", uid),
-    test("/metadata/resourceVersion", resourceVersion),
-  ];
   if (phase === "suspend") {
     return [
       ...guards,
@@ -315,7 +315,6 @@ const render = (phase: Phase, data: unknown, verify: Verify | undefined) => {
   return [
     ...guards,
     test("/spec", structuredClone(spec)),
-    ...(phase === "fast-stop" ? [replace("/spec/suspend", true)] : []),
     ...(phase === "stage-shadow"
       ? [replace(`${containerPath}/image`, target.image)]
       : []),
