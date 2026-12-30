@@ -393,15 +393,18 @@ jobs:
           status=0
           node scripts/ci/ci-workspaces.ts test || status=$?
           root_tests_passed=0
+          passed_workspaces=
           if [[ "$CI_WORKSPACES" == all && "$status" == 0 ]]; then
             root_tests_passed=1
+          elif [[ "$status" == 0 ]]; then
+            passed_workspaces="$CI_WORKSPACES"
           fi
           # Workspace tests and Photos fixtures can build into the same directory.
           if [[ "$CI_PHOTOS" != false ]]; then
             CI_ROOT_TESTS_PASSED="$root_tests_passed" node scripts/ci/lanes.ts photos-fixtures || status=$?
           fi
           if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
-            CI_ROOT_TESTS_PASSED="$root_tests_passed" node scripts/ci/lanes.ts typescript-fixtures || status=$?
+            CI_ROOT_TESTS_PASSED="$root_tests_passed" CI_PASSED_WORKSPACES="$passed_workspaces" node scripts/ci/lanes.ts typescript-fixtures || status=$?
           fi
           for pid in "${pids[@]}"; do
             wait "$pid" || status=$?

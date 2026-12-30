@@ -202,8 +202,9 @@ const fixtureLaneCommands = (job: keyof typeof fixtureLanes) =>
 const tsFixtureCommands = fixtureLaneCommands(tsFixturesLane);
 const photosFixtureStep = "node scripts/ci/lanes.ts photos-fixtures";
 const rootTestsPassedEnv = 'CI_ROOT_TESTS_PASSED="$root_tests_passed"';
+const passedWorkspacesEnv = 'CI_PASSED_WORKSPACES="$passed_workspaces"';
 const unitFixtureRun = (command: string) =>
-  `${rootTestsPassedEnv} ${command} || status=$?`;
+  `${rootTestsPassedEnv} ${command === tsFixtureRun ? `${passedWorkspacesEnv} ` : ""}${command} || status=$?`;
 const photosFixtureScope = "steps.scope.outputs.photos != 'false'";
 const fixtureToolsScope = `${photosFixtureScope} || ${affectedTsFixtures}`;
 const shellFixtureStep = "node scripts/ci/lanes.ts shell-fixtures";
@@ -925,8 +926,11 @@ const scopedUnitRun = [
   "status=0",
   `${unitTestCommand} || status=$?`,
   "root_tests_passed=0",
+  "passed_workspaces=",
   rootTestSuccessCondition,
   "  root_tests_passed=1",
+  'elif [[ "$status" == 0 ]]; then',
+  '  passed_workspaces="$CI_WORKSPACES"',
   "fi",
   "# Workspace tests and Photos fixtures can build into the same directory.",
   'if [[ "$CI_PHOTOS" != false ]]; then',
@@ -2278,6 +2282,15 @@ const typeScriptUnitFixtures = (workflow: Workflow): [Workflow, string][] => {
         rootTestSuccessCondition,
         'if [[ "$status" == 0 ]]; then'
       );
+    },
+    (step) => {
+      step.run = String(step.run).replace(
+        'elif [[ "$status" == 0 ]]; then',
+        "else"
+      );
+    },
+    (step) => {
+      step.run = String(step.run).replace(`${passedWorkspacesEnv} `, "");
     },
     (step) => {
       step.run = String(step.run).replace(tsFixtureRun, "true");

@@ -177,6 +177,33 @@ it("full root test success keeps nonduplicate TypeScript projects and lanes", ()
   assert.deepEqual(typescriptLanes(new Set(rootTestFixtureProjects), true), []);
 });
 
+it("only a successful scoped apps-iac run skips the duplicate fixture project", () =>
+  Effect.forEach(
+    [
+      '["tools/apps-iac","tools/new-job"]',
+      '["tools/new-job"]',
+      "[]",
+      "",
+      undefined,
+    ],
+    (passedWorkspaces) =>
+      Effect.gen(function* checkProjects() {
+        const lanes = yield* selectFixtureLanes(
+          "typescript-fixtures",
+          "deploy/policies,tools/apps-iac,tools/new-job",
+          false,
+          passedWorkspaces
+        );
+        const args = lanes.flatMap((lane) => lane.commands).flat();
+        assert.deepEqual(
+          args.filter((_, index) => args[index - 1] === "--project"),
+          passedWorkspaces === '["tools/apps-iac","tools/new-job"]'
+            ? ["deploy/policies", "tools/new-job"]
+            : ["deploy/policies", "tools/apps-iac", "tools/new-job"]
+        );
+      })
+  ).pipe(Effect.runPromise));
+
 it("root test success skips the resource guard, not the skills build or other Postgres ops fixtures", () => {
   assert.deepEqual(
     commandsFor("apps/shared", "tools/skills", "tools/postgres-ops"),
@@ -233,6 +260,21 @@ const listTestFiles = (cwd: string, ...args: string[]) =>
         return path.relative(repo, path.resolve(cwd, file));
       })
   );
+
+it("scoped workspace and fixture Vitest select the same apps-iac files", () =>
+  Promise.all([
+    listTestFiles(repo, "--no-isolate", "--project", "@homelab/apps-iac"),
+    listTestFiles(
+      repo,
+      "--config",
+      "scripts/ci/fixtures.vitest.config.ts",
+      "--project",
+      "tools/apps-iac"
+    ),
+  ]).then(([scoped, fixtures]) => {
+    assert.ok(scoped.length > 0);
+    assert.deepEqual(scoped.toSorted(), fixtures.toSorted());
+  }));
 
 it(
   "root npm test covers every Photos and TypeScript fixture it replaces",
