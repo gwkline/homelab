@@ -9,14 +9,16 @@ import {
   selectedAgent,
 } from "../web/src/ask/agent-state.ts";
 
-it("keeps the saved choice through an outage, but hides it when access isn't granted", () => {
+it("keeps the saved choice through missing profiles or an outage, but hides it when access is denied", () => {
   const profiles = [
-    { available: false, profile: "default" },
-    { available: true, profile: "homelab" },
+    { available: false, backend: "fixture", profile: "default" },
+    { available: true, backend: "fixture", profile: "homelab" },
   ] as const;
   expect(selectedAgent("default", profiles)).toBe("default");
   expect(selectedAgent("default", null)).toBe("default");
-  expect(selectedAgent("default", [])).toBeNull();
+  expect(selectedAgent("default", profiles.slice(1))).toBe("default");
+  expect(selectedAgent("default", [])).toBe("default");
+  expect(selectedAgent("default", "denied")).toBeNull();
   expect(selectedAgent(null, profiles)).toBeNull();
 });
 

@@ -2,6 +2,7 @@ import {
   Conversation,
   HistoryRequest,
   Profile,
+  Profiles,
   SendRequest,
 } from "@homelab/api/hermes-agent";
 import { Schema } from "effect";
@@ -30,12 +31,8 @@ export const initialAgentState = (saved: string | null): AgentState => ({
 
 export const selectedAgent = (
   selection: Profile | null,
-  visible: readonly { profile: Profile }[] | null
-) =>
-  selection !== null &&
-  (visible === null || visible.some(({ profile }) => profile === selection))
-    ? selection
-    : null;
+  profiles: typeof Profiles.Type | "denied" | null
+) => (profiles === "denied" ? null : selection);
 
 export const prepareSend = (
   state: AgentState,

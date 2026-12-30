@@ -54,6 +54,52 @@ const openChat = async (page: Page, url: string, width: number) => {
 };
 
 for (const width of [390, 1440]) {
+  test(`Hermes keeps a removed profile selected until explicitly switched at ${width}px`, async ({
+    hermesAgentConsole,
+    page,
+  }, info) => {
+    let removeProfile = false;
+    const profilesPath = `${hermesAgentConsole.url}${agentPath}/profiles`;
+    await page.route(profilesPath, async (route) => {
+      if (!removeProfile) {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        json: [{ available: true, backend: "fixture", profile: "homelab" }],
+      });
+    });
+    const listing = page.waitForResponse(profilesPath);
+    await openChat(page, hermesAgentConsole.url, width);
+    expect((await listing).status()).toBe(200);
+    const picker = page.getByRole("combobox", { name: "Chat with" });
+    await picker.click();
+    await page.getByRole("option", { exact: true, name: agentOption }).click();
+    await expect(page.getByText(agentStatus, { exact: true })).toBeVisible();
+    const input = page.getByRole("textbox", { name: "Your question" });
+    await input.fill("Synthetic unsent question");
+    const send = page.getByRole("button", { name: "Send message" });
+    await expect(send).toBeEnabled();
+    removeProfile = true;
+    await page.waitForResponse(profilesPath);
+    await expect(picker).toContainText("Hermes · default · Unavailable");
+    await expect(
+      page.getByText("Hermes fixture · default · Unavailable", { exact: true })
+    ).toBeVisible();
+    await expect(input).toHaveValue("Synthetic unsent question");
+    await expect(send).toBeDisabled();
+    await input.press("Enter");
+    await expect(input).toHaveValue("Synthetic unsent question");
+    await expect(send).toBeDisabled();
+    await page.screenshot({ path: info.outputPath("hermes-unavailable.png") });
+    await picker.click();
+    await page
+      .getByRole("option", { name: "Local chat · Qwen 3 8B · Homelab" })
+      .click();
+    await expect(picker).toContainText("Local chat · Qwen 3 8B · Homelab");
+    await expect(input).toHaveValue("");
+  });
+
   test(`Hermes agent waits, reports a lost reply, and retries exactly once at ${width}px`, async ({
     hermesAgentConsole,
     page,
@@ -148,7 +194,7 @@ for (const width of [390, 1440]) {
     const headers = { "tailscale-user-login": "viewer@example.test" };
     await page.setExtraHTTPHeaders(headers);
     const endpoint = `${hermesAgentConsole.url}${agentPath}`;
-    const listing = page.waitForResponse(endpoint);
+    const listing = page.waitForResponse(`${endpoint}/profiles`);
     await openChat(page, hermesAgentConsole.url, width);
     const profiles = await listing;
     expect(profiles.status()).toBe(403);

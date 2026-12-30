@@ -19,6 +19,7 @@ const enabled = {
   CONSOLE_HERMES_AGENTS_ENABLED: "true",
   CONSOLE_HERMES_AGENTS_OWNER: "owner",
 };
+const profilesPath = "/api/hermes-agents/profiles";
 const sendPath = `${agentPath}/send`;
 const historyPath = `${agentPath}/history`;
 
@@ -33,7 +34,7 @@ it.effect("is disabled without opt-in or without a fixture adapter", () =>
       ],
     ] as const) {
       const { request } = yield* personalApp(routes, config);
-      expect(yield* read(yield* request(agentPath), Profiles)).toEqual([]);
+      expect(yield* read(yield* request(profilesPath), Profiles)).toEqual([]);
       expect((yield* request(sendPath, json("POST", {}))).status).toBe(503);
       expect((yield* request(historyPath, json("POST", {}))).status).toBe(503);
     }
@@ -53,7 +54,9 @@ it.effect(
         [null, "same-origin"],
         [owner, "cross-site"],
       ] as const) {
-        expect((yield* request(agentPath, {}, login, site)).status).toBe(403);
+        expect((yield* request(profilesPath, {}, login, site)).status).toBe(
+          403
+        );
         for (const path of [sendPath, historyPath]) {
           expect(
             (yield* request(path, json("POST", {}), login, site)).status
@@ -63,7 +66,9 @@ it.effect(
       expect(
         (yield* request(sendPath, json("POST", { profile: "work" }))).status
       ).toBe(400);
-      expect(yield* read(yield* request(agentPath), Profiles)).toEqual([
+      const listing = yield* request(profilesPath);
+      expect(listing.status).toBe(200);
+      expect(yield* read(listing, Profiles)).toEqual([
         { available: true, backend: "fixture", profile: "default" },
         { available: true, backend: "fixture", profile: "homelab" },
       ]);
@@ -97,7 +102,7 @@ it.effect(
       };
       yield* request(sendPath, json("POST", second));
       fixture.setAvailable("default", false);
-      expect(yield* read(yield* request(agentPath), Profiles)).toEqual([
+      expect(yield* read(yield* request(profilesPath), Profiles)).toEqual([
         { available: false, backend: "fixture", profile: "default" },
         { available: true, backend: "fixture", profile: "homelab" },
       ]);

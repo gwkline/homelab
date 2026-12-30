@@ -191,23 +191,25 @@ const Page = Html.component({
     const { models, selected } = modelInventory(inventory, model.selection);
     const agents = readQuery(h.queries.agentProfiles);
     const agent = selectedAgent(model.agentSelection, agents.data);
+    const profiles = agents.data === "denied" ? [] : agents.data;
+    const profile = profiles?.find((entry) => entry.profile === agent);
     const picker = ChatPicker(
       h,
       models,
       agent ?? (selected && modelKey(selected)) ?? "local",
-      agents.data ?? [],
-      agents.state === "live"
+      profiles ?? [],
+      agents.state === "live",
+      profile ? null : agent
     );
     if (agent) {
-      const profile = agents.data?.find((entry) => entry.profile === agent);
-      return profile
+      return profiles
         ? agentView(
             h,
             agent,
             model.agents[agent],
             readQuery(h.queries.agentHistory),
             picker,
-            agents.state === "live" && profile.available,
+            profile ? agents.state === "live" && profile.available : null,
             model.expanded
           )
         : h.div
@@ -229,7 +231,7 @@ const Page = Html.component({
       inventory,
       readQuery(h.queries.status),
       picker,
-      Boolean(agents.data?.length),
+      Boolean(profiles?.length),
       () => h.children.action()
     );
   },

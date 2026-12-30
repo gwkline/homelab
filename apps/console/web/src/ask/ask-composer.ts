@@ -35,30 +35,43 @@ export const ChatPicker = (
   models: readonly AskModelOption[],
   selected: string | undefined,
   agents: typeof Profiles.Type,
-  online: boolean
-) =>
-  (models.length > 0 || agents.length > 0) &&
-  Select(h, {
-    key: `${selected}|${models.map(modelKey).join("|")}|${agents.map((agent) => agent.profile).join("|")}`,
-    onEmit: { Picked: messages.ModelPicked },
-    props: {
-      defaultValue: selected,
-      items: [
-        ...(models.length === 0
-          ? [{ label: "Local chat", value: "local" }]
-          : []),
-        ...models.map((option) => ({
-          label: agents.length ? `Local chat · ${option.label}` : option.label,
-          value: modelKey(option),
-        })),
-        ...agents.map(({ available, profile }) => ({
-          label: `Hermes · ${profile} · ${online && available ? "Available" : "Offline"}`,
-          value: profile,
-        })),
-      ],
-      label: agents.length ? "Chat with" : "Chat model",
-    },
-  });
+  online: boolean,
+  missingAgent: Profile | null
+) => {
+  const hasAgents = agents.length > 0 || missingAgent !== null;
+  return (
+    (models.length > 0 || hasAgents) &&
+    Select(h, {
+      key: `${selected}|${models.map(modelKey).join("|")}|${agents.map((agent) => agent.profile).join("|")}`,
+      onEmit: { Picked: messages.ModelPicked },
+      props: {
+        defaultValue: selected,
+        items: [
+          ...(models.length === 0
+            ? [{ label: "Local chat", value: "local" }]
+            : []),
+          ...models.map((option) => ({
+            label: hasAgents ? `Local chat · ${option.label}` : option.label,
+            value: modelKey(option),
+          })),
+          ...agents.map(({ available, profile }) => ({
+            label: `Hermes · ${profile} · ${online && available ? "Available" : "Offline"}`,
+            value: profile,
+          })),
+          ...(missingAgent
+            ? [
+                {
+                  label: `Hermes · ${missingAgent} · Unavailable`,
+                  value: missingAgent,
+                },
+              ]
+            : []),
+        ],
+        label: hasAgents ? "Chat with" : "Chat model",
+      },
+    })
+  );
+};
 
 const watchWrap = Mount.make("WatchComposerWrap", {}, (probe: HTMLElement) =>
   Effect.acquireRelease(

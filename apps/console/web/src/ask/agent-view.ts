@@ -12,8 +12,11 @@ import { followQuestion } from "./ask-local-view.ts";
 const availability = (
   sessionId: string | null,
   history: Reading<Conversation | null>,
-  online: boolean
+  online: boolean | null
 ) => {
+  if (online === null) {
+    return "Unavailable";
+  }
   if (!online || history.state === "down") {
     return "Offline";
   }
@@ -37,7 +40,7 @@ export const agentView = (
   state: AgentState,
   history: Reading<Conversation | null>,
   picker: ReturnType<typeof ChatPicker>,
-  online: boolean,
+  online: boolean | null,
   expanded: boolean
 ) => {
   const conversation =

@@ -85,7 +85,7 @@ export const hermesAgentRoutes = (
         Effect.fnUntraced(function* (router) {
           yield* router.add(
             "GET",
-            agentPath,
+            `${agentPath}/profiles`,
             owned(() => Effect.sync(() => adapter?.profiles() ?? []), [])
           );
           yield* router.add(
