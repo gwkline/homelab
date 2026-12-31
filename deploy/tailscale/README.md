@@ -114,19 +114,41 @@ k -n "$ns" get endpointslices -l "kubernetes.io/service-name=$service" -o yaml &
 k -n "$ns" get networkpolicies &&
 k -n "$ns" get ingress "$ingress" --ignore-not-found -o yaml &&
 route_file=$(mktemp) &&
-node scripts/ci/render-manifests.ts --profile "$profile" "$app" > "$route_file" &&
+node scripts/ci/render-manifests.ts --profile "$profile" "$app" > "$route_file"
+```
+
+Stop if any command fails. Review the render for the target proxy annotation, unchanged tags, TLS host and backend, and the matching Console NetworkPolicy (if applicable).
+
+### Retire the old Ingress before changing profiles
+
+Do not preview or apply the target profile in place over the other profile's Ingress. A client-side apply can retain the old annotation if the Ingress has no last-applied configuration.
+
+- **HA to standalone:** Follow [Roll back to standalone ingress](#roll-back-to-standalone-ingress) through deletion and Tailscale Service withdrawal, then return here. When resuming after deletion, still confirm withdrawal before proceeding.
+- **Standalone to HA:** After meeting the [HA prerequisites](#opt-in-ha-ingress), delete the standalone Ingress and recreate it from the HA render below. This removes the old `tailscale.com/proxy-class` annotation without ever setting both proxy annotations on one Ingress.
+
+  ```sh
+  k -n "$ns" delete ingress "$ingress" --wait=true --timeout=180s
+  ```
+
+  Stop if deletion fails or the old standalone proxy device has not been removed from the tailnet. Do not strip finalizers.
+
+For Console, keep the old NetworkPolicy in place until its Ingress and tailnet Service or device have been retired. If the route is new or staying in the same profile, no deletion is needed.
+
+### Preview and apply the target profile
+
+Only after the applicable retirement checks pass, run the server dry run:
+
+```sh
 k apply --dry-run=server --validate=strict -f "$route_file" -o yaml
 ```
 
-Stop if any command fails. Then review the diff:
+Stop if the dry run fails. Then review the diff:
 
 ```sh
 k diff -f "$route_file"
 ```
 
-Diff exit 1 means differences. Review that only the selected proxy annotation remains and tags, TLS host, and backend stay the same. Stop if the diff is unexpected or exits with anything other than 0 or 1.
-
-For `profile=standalone`, if the existing Ingress has a `tailscale.com/proxy-group` annotation, **do not apply the render over it**. Follow [Roll back to standalone ingress](#roll-back-to-standalone-ingress) to delete the HA Ingress with the annotation intact and confirm Tailscale Service withdrawal. Stop if either check fails. When resuming a cutover after deletion, still confirm withdrawal before proceeding. For Console, leave the HA NetworkPolicy unchanged until both checks pass; the standalone policy would cut off the HA proxy while cleanup is still pending.
+Diff exit 1 means differences; stop on any other nonzero exit or an unexpected diff. For a profile switch, expect a new Ingress with only the target proxy annotation. Tags, TLS host and backend must stay the same.
 
 After completing the applicable checks, apply the reviewed render. Stop if any command fails:
 
@@ -172,16 +194,26 @@ The JSON result is `healthy` (exit 0) only when `gkline-desktop` is absent or No
 Keep standalone unless the installed operator and ProxyGroup CRD support HA and the [policy, approvals and OAuth scopes](#tailnet-policy-for-ha-ingress) have been confirmed. Do not reapply HA to the recovered topology just because the manifests exist.
 
 ```sh
-k get crd proxygroups.tailscale.com
-k wait --for=condition=ProxyClassReady proxyclass/homelab-ingress --timeout=180s
+k get crd proxygroups.tailscale.com &&
+k wait --for=condition=ProxyClassReady proxyclass/homelab-ingress --timeout=180s &&
 k apply --dry-run=server --validate=strict -f deploy/tailscale/proxygroup.yaml
+```
+
+Stop if any prerequisite fails. Review the diff before applying; exit 1 means differences. Stop on any other nonzero exit or an unexpected diff.
+
+```sh
 k diff -f deploy/tailscale/proxygroup.yaml
-k apply -f deploy/tailscale/proxygroup.yaml
-k wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
+```
+
+Only apply after those checks and review pass:
+
+```sh
+k apply -f deploy/tailscale/proxygroup.yaml &&
+k wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s &&
 k -n tailscale get pods -l 'tailscale.com/parent-resource=homelab-ingress,tailscale.com/parent-resource-type=proxygroup' -o wide
 ```
 
-Leave standalone routes untouched if a prerequisite fails. Use the one-route render, review and apply steps above with `profile=ha`; the rendered Ingress selects only `homelab-ingress`, and Console allows only the group's proxy pods. Use the ProxyGroup selector instead of the standalone Ingress selector and do not require placement on `agent-1`:
+Leave standalone routes untouched if any check fails. Use the one-route render, retirement, preview and apply steps above with `profile=ha`; the rendered Ingress selects only `homelab-ingress`, and Console allows only the group's proxy pods. Use the ProxyGroup selector instead of the standalone Ingress selector and do not require placement on `agent-1`:
 
 ```sh
 selector='tailscale.com/parent-resource=homelab-ingress,tailscale.com/parent-resource-type=proxygroup'
@@ -200,12 +232,12 @@ For a standalone placement change, server-dry-run, diff and restore only the sav
 Keep the operator, OAuth credential, tailnet policy and group for cleanup. With `ns` and `ingress` set to the route's namespace and Ingress name, delete only that Ingress **with the HA annotation still present**; removing the annotation first prevents HA finalization.
 
 ```sh
-k -n "$ns" delete ingress "$ingress" --wait=true --timeout=180s
+KUBECONFIG=~/kubeconfig-homelab kubectl --request-timeout=195s -n "$ns" delete ingress "$ingress" --wait=true --timeout=180s
 ```
 
 After deletion succeeds, confirm in [Services](https://console.tailscale.com/admin/services) that the corresponding Tailscale Service has withdrawn. Stop and diagnose operator health or OAuth permissions if deletion or withdrawal stalls. Do not strip finalizers or remove the group to unblock cleanup.
 
-Only once the Service has withdrawn, server-dry-run and apply the standalone Ingress and its matching NetworkPolicy (if applicable), or resume the staged apply above. Until then, leave the HA NetworkPolicy in place. Recheck DNS and auth for that route before proceeding.
+Only once the Service has withdrawn, continue at [Preview and apply the target profile](#preview-and-apply-the-target-profile) if you already rendered the standalone route. Otherwise, server-dry-run and apply the intended standalone Ingress and matching NetworkPolicy (if applicable), naming the homelab kubeconfig explicitly as above. Until withdrawal is confirmed, leave the HA NetworkPolicy in place. Recheck DNS and auth for that route before proceeding.
 
 ## How exposure works
 
