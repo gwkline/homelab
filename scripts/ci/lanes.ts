@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import nodePath from "node:path";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Data, Effect, Stream } from "effect";
+import { Console, Data, Effect, Option, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
@@ -85,14 +85,16 @@ const ensurePostgres: Command = [
 
 export const typescriptLanes = (
   selected: ReadonlySet<FixtureSuite> = new Set(typescriptFixtureSuites),
-  rootTestsPassed = false
+  rootTestsPassed = false,
+  passedWorkspaces: readonly string[] = []
 ): Lane[] => {
   const when = (suite: FixtureSuite, ...commands: Command[]) =>
     selected.has(suite) ? commands : [];
   const projects = unifiedSuites.filter(
     (suite) =>
       selected.has(suite) &&
-      !(rootTestsPassed && rootTestFixtureProjects.has(suite))
+      !(rootTestsPassed && rootTestFixtureProjects.has(suite)) &&
+      !(suite === "tools/apps-iac" && passedWorkspaces.includes(suite))
   );
   return [
     {
@@ -342,15 +344,26 @@ export const runLanes = Effect.fnUntraced(function* runLanes(
   return exitCode;
 });
 
+const decodePassedWorkspaces = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String))
+);
+
 export const selectFixtureLanes = (
   set?: string,
   selection?: string,
-  rootTestsPassed = false
+  rootTestsPassed = false,
+  passedWorkspaces?: string
 ) => {
   switch (set) {
     case "typescript-fixtures": {
       return parseSuiteSelection(selection).pipe(
-        Effect.map((selected) => typescriptLanes(selected, rootTestsPassed))
+        Effect.map((selected) =>
+          typescriptLanes(
+            selected,
+            rootTestsPassed,
+            Option.getOrElse(decodePassedWorkspaces(passedWorkspaces), () => [])
+          )
+        )
       );
     }
     case "photos-fixtures": {
@@ -377,9 +390,10 @@ export const selectFixtureLanes = (
 export const runFixtureLanes = (
   set?: string,
   selection?: string,
-  rootTestsPassed = false
+  rootTestsPassed = false,
+  passedWorkspaces?: string
 ) =>
-  selectFixtureLanes(set, selection, rootTestsPassed).pipe(
+  selectFixtureLanes(set, selection, rootTestsPassed, passedWorkspaces).pipe(
     Effect.flatMap(runLanes)
   );
 
@@ -388,7 +402,8 @@ if (isMain(import.meta.url)) {
     runFixtureLanes(
       process.argv[2],
       process.env.CI_FIXTURE_SUITES,
-      process.env.CI_ROOT_TESTS_PASSED === "1"
+      process.env.CI_ROOT_TESTS_PASSED === "1",
+      process.env.CI_PASSED_WORKSPACES
     ).pipe(Effect.flatMap(setExitCode), Effect.provide(NodeServices.layer))
   );
 }
