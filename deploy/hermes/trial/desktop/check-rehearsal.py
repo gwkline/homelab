@@ -1,15 +1,16 @@
+import argparse
 import json
 import os
 import re
 import sqlite3
 import stat
-import sys
 from contextlib import closing
 from pathlib import Path
 
 
 CODEX_PROVIDER = "openai-codex"
 CODEX_ENDPOINT = "https://chatgpt.com/backend-api/codex"
+PROFILES = {"default", "homelab"}
 EMPTY_SETTINGS = (None, False, "", [], {})
 MODEL_SECTIONS = {"model", "auxiliary", "compression"}
 ENDPOINT_SETTINGS = {"base_url", "api_base", "endpoint", "url"}
@@ -42,6 +43,37 @@ def invalid_json_constant(_value):
 
 def read_json(text):
     return json.loads(text, object_pairs_hook=unique_mapping, parse_constant=invalid_json_constant)
+
+
+def read_activation_manifest(path):
+    manifest = read_json(path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or set(manifest) != {
+        "version", "cutover_id", "legacy_consumers_stopped", "profiles",
+    }:
+        raise ValueError("expected activation manifest fields: version, cutover_id, legacy_consumers_stopped, profiles")
+    if type(manifest["version"]) is not int or manifest["version"] != 1:
+        raise ValueError("activation manifest version must be integer 1")
+    cutover_id = manifest["cutover_id"]
+    if not isinstance(cutover_id, str) or not cutover_id or cutover_id != cutover_id.strip():
+        raise ValueError("cutover_id must be a non-empty trimmed string")
+    if manifest["legacy_consumers_stopped"] is not True:
+        raise ValueError("legacy_consumers_stopped must be true")
+    profiles = manifest["profiles"]
+    if not isinstance(profiles, dict) or set(profiles) - PROFILES:
+        raise ValueError("activation profiles may contain only default and homelab")
+    for policy in profiles.values():
+        if not isinstance(policy, dict) or set(policy) - {"allow_active_cron_ids", "allow_mcp_tokens"}:
+            raise ValueError("unexpected activation profile fields")
+        ids = policy.get("allow_active_cron_ids", [])
+        if (
+            not isinstance(ids, list)
+            or any(not isinstance(job_id, str) or not job_id for job_id in ids)
+            or len(ids) != len(set(ids))
+        ):
+            raise ValueError("allow_active_cron_ids must be a list of unique non-empty strings")
+        if not isinstance(policy.get("allow_mcp_tokens", False), bool):
+            raise ValueError("allow_mcp_tokens must be boolean")
+    return profiles
 
 
 def read_config(text):
@@ -173,7 +205,7 @@ def read_auth(path):
     return auth
 
 
-def check_jobs(path):
+def check_jobs(path, allowed_ids, seen_ids, active_ids):
     data = read_json(path.read_text(encoding="utf-8"))
     jobs = data.get("jobs") if isinstance(data, dict) else data
     if not isinstance(jobs, list):
@@ -181,15 +213,30 @@ def check_jobs(path):
     for job in jobs:
         if not isinstance(job, dict):
             raise ValueError("expected a cron job object")
-        if (
-            job.get("enabled") is not False
-            or job.get("paused", True) is not True
-            or job.get("disabled", True) is not True
-            or job.get("active", False) is not False
-            or job.get("state", "paused") not in ("paused", "disabled", "completed")
-            or job.get("status", "paused") not in ("paused", "disabled")
-        ):
-            raise ValueError("cron jobs must be explicitly paused or disabled")
+        paused = (
+            job.get("enabled") is False
+            and job.get("paused", True) is True
+            and job.get("disabled", True) is True
+            and job.get("active", False) is False
+            and job.get("state", "paused") in ("paused", "disabled", "completed")
+            and job.get("status", "paused") in ("paused", "disabled")
+        )
+        if allowed_ids is None:
+            if not paused:
+                raise ValueError("cron jobs must be explicitly paused or disabled")
+            continue
+        job_id = job.get("id")
+        has_id = isinstance(job_id, str) and bool(job_id)
+        if has_id:
+            if job_id in seen_ids:
+                raise ValueError("duplicate cron job ID within profile")
+            seen_ids.add(job_id)
+        if not paused:
+            if not has_id or job_id not in allowed_ids:
+                raise ValueError("active cron jobs must have a reviewed ID")
+            if job_id in active_ids:
+                raise ValueError("duplicate active cron job ID across profiles")
+            active_ids.add(job_id)
 
 
 def check_database(path):
@@ -232,30 +279,55 @@ def check_directory(profile, directory, optional=False):
         raise SystemExit(f"{profile}: expected a regular directory") from None
 
 
-def check_mcp_tokens(profile, directory):
+def check_mcp_tokens(profile, directory, allowed):
     def fail_walk(_error):
         raise SystemExit(f"{profile}: cannot inspect for mcp-tokens") from None
 
+    store = directory / "mcp-tokens"
+    if allowed:
+        try:
+            require_path(store, lambda mode: stat.S_ISREG(mode) or stat.S_ISDIR(mode), optional=True)
+        except (OSError, ValueError):
+            raise SystemExit(f"{profile}: mcp-tokens must be a regular file or directory") from None
+
     for root, dirs, files in os.walk(directory, onerror=fail_walk):
-        if "mcp-tokens" in dirs or "mcp-tokens" in files:
+        location = Path(root)
+        if (not allowed or location != directory) and ("mcp-tokens" in dirs or "mcp-tokens" in files):
             raise SystemExit(f"{profile}: mcp-tokens credential stores are not allowed")
-        if profile == "default" and Path(root) == directory and "profiles" in dirs:
+        if allowed and (location == store or store in location.parents):
+            if any((location / name).is_symlink() for name in (*dirs, *files)):
+                raise SystemExit(f"{profile}: symlinks are not allowed inside mcp-tokens")
+        if profile == "default" and location == directory and "profiles" in dirs:
             dirs.remove("profiles")
 
 
-def check_profile(profile, directory, optional_auth=False):
-    check_mcp_tokens(profile, directory)
+def check_profile(profile, directory, activation, active_ids, optional_auth=False):
+    check_mcp_tokens(profile, directory, activation is not None and activation.get("allow_mcp_tokens", False))
     check_file(profile, directory, "config.yaml", check_config)
     auth = check_file(profile, directory, "auth.json", read_auth, optional=optional_auth)
+    allowed_ids = None if activation is None else set(activation.get("allow_active_cron_ids", []))
+    seen_ids = set()
+
+    def check_profile_jobs(path):
+        check_jobs(path, allowed_ids, seen_ids, active_ids)
+
     if check_directory(f"{profile}/cron", directory / "cron", optional=True):
-        check_file(profile, directory, "cron/jobs.json", check_jobs, optional=True)
-    check_file(profile, directory, "jobs.json", check_jobs, optional=True)
+        check_file(profile, directory, "cron/jobs.json", check_profile_jobs, optional=True)
+    check_file(profile, directory, "jobs.json", check_profile_jobs, optional=True)
     check_file(profile, directory, "state.db", check_database, optional=True)
     return auth
 
 
 def main():
-    state = Path(sys.argv[1])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("state", type=Path)
+    parser.add_argument("--activation-manifest", type=Path)
+    args = parser.parse_args()
+    state = args.state
+    activation = None
+    if args.activation_manifest is not None:
+        manifest = args.activation_manifest
+        activation = check_file("activation", manifest.parent, manifest.name, read_activation_manifest)
     check_directory("default", state)
     profiles = state / "profiles"
     check_directory("profiles", profiles)
@@ -266,8 +338,11 @@ def main():
         raise SystemExit("profiles: cannot inspect profile entries") from None
     homelab = profiles / "homelab"
     check_directory("homelab", homelab)
-    default_auth = check_profile("default", state)
-    if default_auth == check_profile("homelab", homelab, optional_auth=True):
+    active_ids = set()
+    default_policy = None if activation is None else activation.get("default", {})
+    homelab_policy = None if activation is None else activation.get("homelab", {})
+    default_auth = check_profile("default", state, default_policy, active_ids)
+    if default_auth == check_profile("homelab", homelab, homelab_policy, active_ids, optional_auth=True):
         raise SystemExit("default and homelab auth.json must have distinct contents")
 
 

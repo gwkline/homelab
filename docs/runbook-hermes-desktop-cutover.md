@@ -83,7 +83,7 @@ Before applying the candidate Deployment, run `python3 deploy/hermes/trial/deskt
 
 **Photon start gate:** Before starting the desktop gateway with the `hermes-photon` binding, verify the laptop Photon adapter and its sidecar are stopped and cannot auto-restart. Verify all four selected keys resolve privately from 1Password via ESO, with the approved allowlist and home channel on the single approved profile (normally `default`); follow the [credential checklist](hermes-desktop-secrets.md). Leave Photon unbound for any rehearsal while the laptop is active. If profile, authorization, destination or exclusive ownership cannot be verified, stop the handover.
 
-Start the candidate by the [staged activation procedure](runbook-hermes-desktop-ssd.md#4-admit-then-activate-only-the-reviewed-subset), excluding Ingress until checks pass. Leave integrations requiring an `mcp-tokens` store off while the rehearsal gate is in place. Any separate activation procedure must account for restarts and require fresh OAuth consent or approved, protected provisioning per profile; never seed tokens from a migration copy or backup. Reissue any other required headless OAuth grants through approved operator flows. Confirm one gateway serves both profiles, then check both:
+Start the candidate by the [staged activation procedure](runbook-hermes-desktop-ssd.md#4-admit-then-activate-only-the-reviewed-subset), excluding Ingress until checks pass. Leave integrations requiring an `mcp-tokens` store off during rehearsal; the base remains fail-closed on every restart. After rehearsal, section 3 covers the separate `deploy/hermes/trial/desktop-activated` overlay for reviewed cron and MCP state. Require fresh OAuth consent or approved, protected provisioning per profile; never seed tokens from a migration copy or backup. Reissue any other required headless OAuth grants through approved operator flows. Confirm one gateway serves both profiles, then check both:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop rollout status deployment/hermes-desktop --timeout=240s
@@ -99,12 +99,30 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n hermes-desktop exec deployment/hermes
 
 ## 3. Adopt crons without duplicate runs
 
-Use the staged `hermes-desktop-cron-policy` ConfigMap as an operator checklist; it is not a runtime policy engine. The staged Deployment refuses to start with active jobs, so keep them paused until a separately reviewed job activation procedure allows a restart. Compare each imported job's ID, owner, timezone, next due time, delivery target and last successful slot with the laptop inventory. Reuse the migrated job, not a new copy. Leave anything with missing input, an unknown prior run, or an unproven owner paused.
+Use the staged `hermes-desktop-cron-policy` ConfigMap as an operator checklist; it is not a runtime policy engine. Keep jobs paused until the activation review. Compare each imported job's ID, owner, timezone, next due time, delivery target and last successful slot with the laptop inventory. Reuse the migrated job, not a new copy. Leave anything with missing input, an unknown prior run, or an unproven owner paused.
+
+After rehearsal, verify that the legacy laptop consumers are stopped and drained, cannot auto-restart, and that the cluster `hermes-0` is stopped and held. Only then prepare the reviewed manifest on the verified SSD at `/mnt/hermes-state/.hermes-activation.json`, owned by `root:root` with mode `0444`. Keep the mount root root-owned and not gateway-writable. The file is outside the writable `state` subtree and must contain no credentials. For example:
+
+```json
+{
+  "version": 1,
+  "cutover_id": "reviewed-cutover-reference",
+  "legacy_consumers_stopped": true,
+  "profiles": {
+    "default": { "allow_active_cron_ids": ["reviewed-job-id"] },
+    "homelab": { "allow_mcp_tokens": true }
+  }
+}
+```
+
+Omitted profiles and permissions grant nothing. List only reviewed job IDs for their owning profile; do not repeat IDs within a profile or run the same ID on both profiles. Grant MCP access only to the reviewed profile's top-level `mcp-tokens` file or directory, without symlinks. The manifest attests the legacy stop; it does not perform or check it, start jobs, or provision tokens.
+
+Preflight with `python3 deploy/hermes/trial/desktop/check-rehearsal.py /mnt/hermes-state/state --activation-manifest /mnt/hermes-state/.hermes-activation.json`. Render `deploy/hermes/trial/desktop-activated` and use only its bootstrap ConfigMap and `Deployment/hermes-desktop` in the approved staged rollout; do not blanket-apply the overlay or replace existing Ingress/NetworkPolicy selections. It updates the same Deployment, with one replica and `Recreate`, not a second gateway. Each restart revalidates the manifest and state before the gateway starts. Keep the manifest in place and verify one ready gateway after the rollout and a controlled restart in the approved window.
 
 - Use `--no-agent` with a reviewed deterministic script for checks that do not need a model. Keep prompts to the task and one short result; omit chat history, broad tools, and extra context. Disable catch-up across the handover (use `--grace-minutes 0` where supported) and re-arm only a future slot; never use `--run-now` to clear a missed slot.
 - For cheap model-assisted routines, the staged policy names `http://chat-model.agents.svc.cluster.local:8080/v1` and `qwen3:8b`. In the approved window, review the two narrowly scoped NetworkPolicies in `cron-policy.yaml` and apply only the reviewed policy alongside the checklist. Verify DNS, model ID and the route from the trial before enabling any job. Pin jobs to the local custom endpoint; verify no fallback to a cloud provider by testing an unavailable endpoint. Bound input, output and retries in the job/adapter; use a deterministic wrapper when the native job cannot enforce a required limit.
 - Paid spend defaults to **$0/day and $0/month**; no cloud fallback. If Gavin later approves paid work, require an enforceable provider-side quota on a dedicated credential or leave the job paused. A ConfigMap value or prompt is not a billing control. Revalidate after changes to routing, provider or schedule.
-- Only after the separate job activation review and confirming the laptop is still paused and drained, resume the server jobs one at a time. Record the ownership switch and verify one expected execution and one delivery at the next due time. Never resume laptop and server copies together.
+- Once the activated Deployment is ready and both legacy gateways remain stopped, resume reviewed server jobs one at a time. Record the ownership switch and verify one expected execution and one delivery at the next due time. Never resume laptop and server copies together.
 
 ## 4. Seed both backups and rehearse a restore
 
