@@ -194,7 +194,9 @@ export const fakeCommand = (
   const workDeploy = scenario.startsWith("work-deploy-");
   const workRollback = scenario.startsWith("work-rollback-");
   const hermesDeploy = scenario.startsWith("hermes-deploy-");
-  const hermesRollback = scenario.startsWith("hermes-rollback-");
+  // The queued request and the returned object name different workloads.
+  const swapped = scenario.startsWith("swapped-rollback-");
+  const hermesRollback = swapped || scenario.startsWith("hermes-rollback-");
   const hermesScaledDown = scenario.includes("-zero");
   const hermesQueueMissing = scenario.startsWith("hermes-deploy-queue-missing");
   let hold: string | undefined;
@@ -437,6 +439,14 @@ export const fakeCommand = (
                 },
               },
             });
+          } else if (
+            args.includes("--dry-run=server") &&
+            scenario.startsWith("swapped-rollback-dry-run")
+          ) {
+            json({
+              ...restored,
+              metadata: { ...restored.metadata, name: "fixture-other" },
+            });
           } else {
             json(restored);
           }
@@ -536,6 +546,15 @@ export const fakeCommand = (
                   : shape.metadata.name,
               kind,
               uid: "app-uid",
+              ...(scenario.startsWith("swapped-rollback-name")
+                ? { name: "fixture-other" }
+                : {}),
+              ...(scenario.startsWith("swapped-rollback-namespace")
+                ? { namespace: "work" }
+                : {}),
+              ...(scenario.startsWith("swapped-rollback-kind")
+                ? { kind: "Deployment" }
+                : {}),
             };
             const request = {
               id,

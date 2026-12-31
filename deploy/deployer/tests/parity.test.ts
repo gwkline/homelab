@@ -719,6 +719,54 @@ for (const [scenario, failure] of [
   });
 }
 
+// The queue asks for one workload and Kubernetes answers with held Hermes,
+// whose UID, history and intent all match the request.
+for (const [field, applies] of [
+  ["name", 0],
+  ["namespace", 0],
+  ["kind", 0],
+  ["dry-run", 1],
+] as const) {
+  for (const hold of field === "dry-run" ? [""] : ["", "-held"]) {
+    test(`rollback stops when the returned workload is not the requested one: ${field}${hold}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-swapped-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `swapped-rollback-${field}${hold}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        const calls = trace.split("\n").filter(Boolean);
+        const applied = calls.filter((line) => line.includes('"apply"'));
+        assert.equal(applied.length, applies, "unexpected rollback apply");
+        assert.ok(
+          applied.every((line) => line.includes("--dry-run=server")),
+          "unexpected rollback write"
+        );
+        assert.doesNotMatch(
+          trace,
+          /"rollout"|"delete"|"wait"|"patch","(?:statefulset|deployment)\//u
+        );
+        assert.equal(status, 1, stderr);
+        const patch = calls.findLast((line) =>
+          line.includes('"patch","configmap"')
+        );
+        assert.ok(patch, "expected a failed rollback outcome");
+        const { argv } = JSON.parse(patch);
+        const { data } = JSON.parse(argv[argv.indexOf("-p") + 1]);
+        const outcome = JSON.parse(data.outcome);
+        assert.equal(outcome.state, "failed");
+        assert.equal(
+          outcome.message,
+          "Kubernetes returned a different workload than the one requested. The workload was not changed."
+        );
+        assert.doesNotMatch(outcome.message + stderr, /fixture-hold|cutover/u);
+      });
+    });
+  }
+}
+
 // Fixture scenarios that return a complete live Hermes StatefulSet.
 const hermesScenario = {
   deploy: {

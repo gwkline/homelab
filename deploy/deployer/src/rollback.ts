@@ -332,6 +332,37 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   );
 });
 
+const differentWorkload =
+  "Kubernetes returned a different workload than the one requested. The workload was not changed.";
+
+// The UID, history and intent checks only compare the returned object with
+// itself and the request's UID, so a response for another workload would pass
+// them and be applied under its own name.
+const checkRequestedWorkload = Effect.fnUntraced(
+  function* checkRequestedWorkload(
+    queue: string,
+    id: string,
+    request: string,
+    returned: string
+  ) {
+    const same = yield* jq(
+      [
+        "-e",
+        "--argjson",
+        "request",
+        request,
+        `.apiVersion == "apps/v1" and .kind == $request.app.kind and
+      .metadata.name == $request.app.name and
+      .metadata.namespace == $request.app.namespace`,
+      ],
+      returned
+    );
+    if (same.exitCode !== 0) {
+      return yield* finish(queue, id, "failed", differentWorkload);
+    }
+  }
+);
+
 const checkRollbackHold = Effect.fnUntraced(function* checkRollbackHold(
   legacyHermes: boolean,
   queue: string,
@@ -479,6 +510,7 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
     );
   }
   yield* checkRollbackHold(legacyHermes, queue, id, live.stdout);
+  yield* checkRequestedWorkload(queue, id, request, live.stdout);
   let current = live.stdout;
   const expectedUid = yield* jqValue(["-er", ".app.uid"], request);
   const same = yield* report(
@@ -513,6 +545,7 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
       );
     }
     const manifest = stripNewlines(desired.stdout);
+    yield* checkRequestedWorkload(queue, id, request, manifest);
     const projected = yield* report(
       yield* applyRollback(namespace, manifest, true)
     );
@@ -524,6 +557,7 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
         "Kubernetes rejected the rollback dry run."
       );
     }
+    yield* checkRequestedWorkload(queue, id, request, projected.stdout);
     const projectedGeneration = yield* jqValue(
       ["-er", ".metadata.generation"],
       projected.stdout
