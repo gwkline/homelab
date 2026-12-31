@@ -30,7 +30,12 @@ def write_profile(profile, values):
             env.write(f"{key}='{quoted}'\n")
 
 
-common = ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN")
+for prefix in ("", "DEFAULT_", "HOMELAB_"):
+    for key in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        if prefix + key in os.environ:
+            raise SystemExit(f"Paid provider environment variable is not allowed: {prefix}{key}")
+
+common = ("GITHUB_TOKEN",)
 photon_keys = (
     "PHOTON_PROJECT_ID", "PHOTON_PROJECT_SECRET",
     "PHOTON_ALLOWED_USERS", "PHOTON_HOME_CHANNEL",

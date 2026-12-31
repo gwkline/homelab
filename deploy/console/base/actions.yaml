@@ -195,6 +195,12 @@ spec:
         - podSelector:
             matchLabels:
               app: hermes
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: hermes-desktop
+          podSelector:
+            matchLabels:
+              app: hermes-desktop
     - ports:
         - port: 53
           protocol: UDP

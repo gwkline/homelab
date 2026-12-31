@@ -4,6 +4,7 @@ import path from "node:path";
 
 const commit = /^[0-9a-f]{40}$/u;
 const digest = /^sha256:[0-9a-f]{64}$/u;
+const attemptKey = /^[1-9][0-9]*-[1-9][0-9]*$/u;
 const revisionAnnotation = "io.homelab.release.revision";
 const digestsAnnotation = "io.homelab.release.digests";
 
@@ -26,9 +27,10 @@ const inspect = (ref: string, ...args: string[]) => {
 
 const readMap = (
   ops: string,
-  sha: string
+  sha: string,
+  tag: string
 ): Record<string, string> | undefined => {
-  const raw = inspect(`${ops}:release-${sha}`, "--raw");
+  const raw = inspect(`${ops}:${tag}`, "--raw");
   if (!raw) {
     return undefined;
   }
@@ -102,11 +104,27 @@ const legacyDigest = (image: string, lineage: readonly string[]) => {
   }
 };
 
+const validBase = (base?: string, record?: string) => {
+  if (!base) {
+    return !record;
+  }
+  const prefix = `release-${base}-`;
+  return (
+    commit.test(base) &&
+    (!record ||
+      (record.startsWith(prefix) &&
+        attemptKey.test(record.slice(prefix.length))))
+  );
+};
+
 const bind = () => {
   const {
     GITHUB_REPOSITORY: repo,
+    GITHUB_RUN_ATTEMPT: attempt,
+    GITHUB_RUN_ID: runId,
     RELEASE_SHA: sha,
     RELEASE_BASE: base,
+    RELEASE_BASE_RECORD: baseRecord,
     RUNNER_TEMP: temp,
   } = process.env;
   if (
@@ -114,8 +132,9 @@ const bind = () => {
     !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/iu.test(repo) ||
     !sha ||
     !commit.test(sha) ||
+    !attemptKey.test(`${runId}-${attempt}`) ||
     !temp ||
-    (base && !commit.test(base))
+    !validBase(base, baseRecord)
   ) {
     throw new Error("Missing or invalid release context");
   }
@@ -129,14 +148,15 @@ const bind = () => {
   ) {
     throw new Error("Invalid managed image set");
   }
-  const existing = base && readMap(ops, sha);
+  const tag = `release-${sha}-${runId}-${attempt}`;
+  const existing = readMap(ops, sha, tag);
   if (existing) {
     if (!images.every((name) => Object.hasOwn(existing, `${root}/${name}`))) {
       throw new Error("Existing release map is incomplete");
     }
     return;
   }
-  const inherited = base && readMap(ops, base);
+  const inherited = base && baseRecord && readMap(ops, base, baseRecord);
   let lineage: string[] | undefined;
   const entries = images.map((name) => {
     const image = `${root}/${name}`;
@@ -162,7 +182,7 @@ const bind = () => {
         "--",
         "scripts/ci/release-digests.ts"
       );
-      if (files) {
+      if (files || baseRecord) {
         throw new Error(`Missing digest map for release base ${base}`);
       }
       lineage ??= legacyLineage(base);
@@ -184,7 +204,7 @@ const bind = () => {
     "--annotation",
     `index:${digestsAnnotation}=${JSON.stringify(map)}`,
     "--tag",
-    `${ops}:release-${sha}`,
+    `${ops}:${tag}`,
     `${ops}@${map[ops]}`
   );
 };

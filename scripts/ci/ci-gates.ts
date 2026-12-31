@@ -1297,6 +1297,7 @@ const bindReleaseProblems = ({ bind }: Jobs) => {
       GH_TOKEN: `\${{ github.token }}`,
       IMAGES_JSON: `\${{ needs.changes.outputs.images }}`,
       RELEASE_BASE: `\${{ needs.changes.outputs.release_base }}`,
+      RELEASE_BASE_RECORD: `\${{ needs.changes.outputs.release_base_record }}`,
       RELEASE_SHA: `\${{ github.event.workflow_run.head_sha }}`,
     })
     ? []

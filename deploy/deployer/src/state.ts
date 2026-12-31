@@ -13,6 +13,7 @@ const timeout = "--request-timeout=10s";
 const State = Schema.Struct({
   checked: Schema.String,
   head: Schema.String,
+  legacyHermes: Schema.optionalKey(Schema.Literal("held")),
   remaining: Schema.optionalKey(Schema.Finite),
   reset: Schema.optionalKey(Schema.Finite),
   rollback: Schema.String,

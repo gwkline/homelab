@@ -78,6 +78,7 @@ const releaseOutcomes: Readonly<Record<string, readonly string[]>> = {
   "release-rerun-pending": ["success", "in_progress"],
   "release-rerun-cancelled": ["success", "cancelled"],
   "release-rerun-success": ["failure", "success"],
+  "release-map-failed-refresh": ["success", "failure"],
   "release-pending": ["in_progress"],
   "release-cancelled": ["cancelled"],
   "release-failed": ["failure"],
@@ -199,11 +200,15 @@ const fakeResponse = (
     if (scenario === "release-map-missing") {
       return new Response(null, { status: 404 });
     }
+    const worker =
+      scenario === "release-map-failed-refresh" && !url.endsWith("-50-1")
+        ? "f".repeat(64)
+        : `${commits[3]}${"2".repeat(24)}`;
     return Response.json({
       annotations: {
         "io.homelab.release.revision": commits[0],
         "io.homelab.release.digests": JSON.stringify({
-          "ghcr.io/gwkline/homelab/worker": `sha256:${commits[3]}${"2".repeat(24)}`,
+          "ghcr.io/gwkline/homelab/worker": `sha256:${worker}`,
         }),
       },
     });

@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Ref, Schema } from "effect";
 
 import { Digest } from "./digest.ts";
+import { PinnedDigest } from "./pinned.ts";
 import type { RegistryError } from "./registry-error.ts";
 import { registryError } from "./registry-error.ts";
 
@@ -14,6 +15,11 @@ export interface RegistryShape {
     repository: string,
     digest: string
   ) => Effect.Effect<readonly Digest[], RegistryError>;
+  readonly releasePins: (
+    repository: string,
+    digest: Digest,
+    revision: string
+  ) => Effect.Effect<readonly PinnedDigest[], RegistryError>;
 }
 
 export class Registry extends Context.Service<Registry, RegistryShape>()(
@@ -33,6 +39,39 @@ const PullToken = Schema.Struct({ token: Schema.String });
 const ManifestIndex = Schema.Struct({
   manifests: Schema.optional(Schema.Array(Schema.Struct({ digest: Digest }))),
 });
+const ReleaseIndex = Schema.Struct({
+  annotations: Schema.Struct({
+    "io.homelab.release.digests": Schema.fromJsonString(
+      Schema.Record(Schema.String, Digest)
+    ),
+    "io.homelab.release.revision": Schema.String,
+  }),
+});
+
+const releasePins = (
+  repository: string,
+  revision: string,
+  { annotations }: typeof ReleaseIndex.Type
+) =>
+  Effect.gen(function* pinsFromReleaseIndex() {
+    const images = Object.entries(annotations["io.homelab.release.digests"]);
+    const invalid = registryError("decode", "invalid release digest map");
+    if (
+      annotations["io.homelab.release.revision"] !== revision ||
+      images.length === 0
+    ) {
+      return yield* invalid;
+    }
+    const prefix = `ghcr.io/${repository.split("/")[0]}/`;
+    const decodePin = ([image, digest]: (typeof images)[number]) =>
+      image.startsWith(prefix)
+        ? Schema.decodeEffect(PinnedDigest)({
+            digest,
+            package: image.slice(prefix.length),
+          }).pipe(Effect.mapError(() => invalid))
+        : Effect.fail(invalid);
+    return yield* Effect.all(images.map(decodePin));
+  });
 
 type BodySchema = Schema.Codec<unknown, unknown, never, never>;
 
@@ -112,6 +151,16 @@ export const RegistryLive: Layer.Layer<Registry> = Layer.effect(
             ManifestIndex
           );
           return (index.manifests ?? []).map((manifest) => manifest.digest);
+        }),
+      releasePins: (repository, digest, revision) =>
+        Effect.gen(function* readReleasePins() {
+          const token = yield* pullToken(tokens, repository);
+          const index = yield* requestJson(
+            manifestUrl(repository, digest),
+            { accept: ACCEPT, authorization: `Bearer ${token}` },
+            ReleaseIndex
+          );
+          return yield* releasePins(repository, revision, index);
         }),
     });
   })

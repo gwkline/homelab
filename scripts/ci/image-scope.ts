@@ -31,7 +31,9 @@ const commitSha = /^[a-f0-9]{40}$/u;
 const releaseRuns = Schema.fromJsonString(
   Schema.Array(
     Schema.Struct({
+      attempt: Schema.Int,
       conclusion: Schema.String,
+      databaseId: Schema.Int,
       displayTitle: Schema.String,
       status: Schema.String,
     })
@@ -274,7 +276,7 @@ const imageScope = Effect.fnUntraced(function* imageScope(
   cwd: string,
   base: string | undefined,
   outputPath?: string,
-  release = false
+  release?: ReleaseBase
 ) {
   const git = (...args: string[]) => runCommand("git", args, { cwd });
   const paths = base
@@ -341,7 +343,7 @@ const imageScope = Effect.fnUntraced(function* imageScope(
       );
       yield* fs.writeFileString(
         outputPath,
-        `all_images=${all}\nrelease_base=${base ?? ""}\n`,
+        `all_images=${all}\nrelease_base=${base ?? ""}\nrelease_base_record=${release.record ?? ""}\n`,
         { flag: "a" }
       );
     }
@@ -353,6 +355,11 @@ class MissingImageScopeOutput extends Data.TaggedError(
 )<{
   readonly message: string;
 }> {}
+
+interface ReleaseBase {
+  readonly sha?: string | undefined;
+  readonly record?: string | undefined;
+}
 
 export const resolveReleaseBase = Effect.fnUntraced(
   function* resolveReleaseBase<E, R>(
@@ -384,7 +391,7 @@ export const resolveReleaseBase = Effect.fnUntraced(
       return yield* Effect.die("No release cutover found on this commit");
     }
     if (event !== "push") {
-      return;
+      return {};
     }
     const githubRuns = (
       workflow: string,
@@ -413,15 +420,22 @@ export const resolveReleaseBase = Effect.fnUntraced(
     const releases = yield* Schema.decodeEffect(releaseRuns)(
       yield* githubRuns(
         "release.yaml",
-        "displayTitle,status,conclusion",
+        "attempt,conclusion,databaseId,displayTitle,status",
         "workflow_run"
       )
     );
-    const successful = new Set<string>();
-    for (const run of releases) {
+    const successful = new Map<string, string>();
+    for (const run of releases.toSorted(
+      (a, b) => b.databaseId - a.databaseId || b.attempt - a.attempt
+    )) {
       const sha = releaseTitle.exec(run.displayTitle)?.groups?.sha;
-      if (sha && run.status === "completed" && run.conclusion === "success") {
-        successful.add(sha);
+      if (
+        sha &&
+        !successful.has(sha) &&
+        run.status === "completed" &&
+        run.conclusion === "success"
+      ) {
+        successful.set(sha, `release-${sha}-${run.databaseId}-${run.attempt}`);
       }
     }
     const lineage = (yield* git("rev-list", "--first-parent", "HEAD"))
@@ -434,10 +448,10 @@ export const resolveReleaseBase = Effect.fnUntraced(
       );
     }
     const base = lineage
-      .slice(1, cutoverIndex + 1)
+      .slice(0, cutoverIndex + 1)
       .find((sha) => successful.has(sha));
     if (base) {
-      return base;
+      return { record: successful.get(base), sha: base };
     }
     const legacy = yield* Schema.decodeEffect(successfulCiRuns)(
       yield* githubRuns("ci.yaml", "headSha,event")
@@ -447,7 +461,9 @@ export const resolveReleaseBase = Effect.fnUntraced(
         .filter((run) => eligibleCiEvents.has(run.event))
         .map(({ headSha }) => headSha)
     );
-    return lineage.slice(cutoverIndex + 1).find((sha) => legacyGreen.has(sha));
+    return {
+      sha: lineage.slice(cutoverIndex + 1).find((sha) => legacyGreen.has(sha)),
+    };
   }
 );
 
@@ -464,16 +480,11 @@ export const runImageScope = Effect.fnUntraced(function* runImageScope(
         message: "GITHUB_OUTPUT is required",
       });
     }
-    const selectedBase =
-      base === "--release"
-        ? yield* resolveReleaseBase(cwd, releaseEvent, runCommand)
-        : base;
-    return yield* imageScope(
-      cwd,
-      selectedBase,
-      outputPath,
-      base === "--release"
-    );
+    if (base === "--release") {
+      const release = yield* resolveReleaseBase(cwd, releaseEvent, runCommand);
+      return yield* imageScope(cwd, release.sha, outputPath, release);
+    }
+    return yield* imageScope(cwd, base, outputPath);
   }
   return yield* imageScope(cwd, command);
 });

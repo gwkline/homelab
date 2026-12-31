@@ -16,6 +16,8 @@ const ops = "ghcr.io/example/repo/ops";
 const worker = "ghcr.io/example/repo/worker";
 const revision = "c".repeat(40);
 const base = "a".repeat(40);
+const baseRecord = `release-${base}-20-1`;
+const record = `release-${revision}-30-2`;
 const inherited = `sha256:${"1".repeat(64)}`;
 const fresh = `sha256:${"2".repeat(64)}`;
 const freshOps = `sha256:${"3".repeat(64)}`;
@@ -55,9 +57,9 @@ if (tool === "git") {
   const ref = args.at(-1);
   if (ref.endsWith(":sha-aaaaaaa") && scenario === "legacy-base") {
     console.log("${inherited}");
-  } else if ((ref.endsWith(":release-${base}") && ["published", "no-images", "missing-staged-digest"].includes(scenario)) || (ref.endsWith(":release-${revision}") && (scenario === "already-bound" || scenario.endsWith("full-rebuild")))) {
+  } else if ((ref.endsWith(":${baseRecord}") && ["published", "no-images", "missing-staged-digest"].includes(scenario)) || (ref.endsWith(":${record}") && scenario === "already-bound") || (ref.endsWith(":release-${revision}-30-1") && scenario.endsWith("full-rebuild"))) {
     console.log(JSON.stringify({annotations: {
-      "io.homelab.release.revision": ref.split("release-")[1],
+      "io.homelab.release.revision": ref.split("release-")[1].slice(0, 40),
       "io.homelab.release.digests": JSON.stringify({"${ops}": "${inherited}", "${worker}": "${inherited}"})
     }}));
   } else {
@@ -89,9 +91,13 @@ if (tool === "git") {
       env: {
         ALL_IMAGES_JSON: allImages,
         GITHUB_REPOSITORY: "example/repo",
+        GITHUB_RUN_ATTEMPT: "2",
+        GITHUB_RUN_ID: "30",
         IMAGES_JSON: fullRebuild ? allImages : scopedImages,
         PATH: `${temp}:${process.env.PATH}`,
         RELEASE_BASE: fullRebuild ? "" : base,
+        RELEASE_BASE_RECORD:
+          fullRebuild || scenario === "legacy-base" ? "" : baseRecord,
         RELEASE_SHA: revision,
         RUNNER_TEMP: temp,
         SCENARIO: scenario,
@@ -109,7 +115,7 @@ if (tool === "git") {
       const opsDigest = fullRebuild ? freshOps : inherited;
       expect(create?.slice(-3)).toEqual([
         "--tag",
-        `${ops}:release-${revision}`,
+        `${ops}:${record}`,
         `${ops}@${opsDigest}`,
       ]);
       expect(create).toContain(

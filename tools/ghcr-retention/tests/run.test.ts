@@ -122,6 +122,62 @@ it.effect("--delete removes exactly the planned version", () =>
   })
 );
 
+it.effect("retained release records pin images across packages", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const { layer } = scriptFor(
+      "apps/worker/Dockerfile\nimages/ops/Dockerfile\n"
+    );
+    const worker = digest(3);
+    const child = digest(4);
+    const signature = digest(5);
+    const stale = digest(6);
+    const map = digest(7);
+    const revision = "a".repeat(40);
+    const deletes: string[] = [];
+    const outcome = yield* runRetention({ delete: true, keep: 1 }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          GitHubFake((request) => {
+            if (request.method === "DELETE") {
+              deletes.push(request.path);
+              return Effect.succeed({ status: 204 });
+            }
+            if (request.path === "/users/gwkline") {
+              return Effect.succeed({
+                body: { type: "Organization" },
+                status: 200,
+              });
+            }
+            return Effect.succeed({
+              body: request.path.includes("%2Fops")
+                ? [versions[0], versionJson(7, map, [`release-${revision}`])]
+                : [
+                    ...versions,
+                    versionJson(4, child, []),
+                    versionJson(5, signature, [
+                      `sha256-${worker.slice(7)}.sig`,
+                    ]),
+                    versionJson(6, stale, []),
+                  ],
+              status: 200,
+            });
+          }),
+          RegistryFake(
+            (_repository, ref) => (ref === worker ? [child] : []),
+            () => [{ digest: worker, package: "homelab/worker" }]
+          )
+        )
+      )
+    );
+    assert.include(outcome.lines, "homelab/ops: 2 versions, keep 2, delete 0");
+    assert.deepEqual(deletes, [
+      "/orgs/gwkline/packages/container/homelab%2Fworker/versions/6",
+    ]);
+  })
+);
+
 it.effect("a package with no latest tag is not pruned", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);

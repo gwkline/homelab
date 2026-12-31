@@ -31,7 +31,9 @@ it.effect(
       "f".repeat(40),
     ] as const;
     const run = (displayTitle: string) => ({
+      attempt: 1,
       conclusion: "success",
+      databaseId: 10,
       displayTitle,
       status: "completed",
       updatedAt: "2026-06-01T00:00:00Z",
@@ -49,7 +51,7 @@ it.effect(
       return Effect.succeed(
         JSON.stringify([
           run(`release ${unrelated}`),
-          run(`release ${head}`),
+          { ...run(`release ${head}`), conclusion: "", status: "in_progress" },
           run("ignored CI run"),
           run(`release ${failed}`),
           {
@@ -62,7 +64,10 @@ it.effect(
       );
     };
     return Effect.gen(function* checkReleaseBase() {
-      expect(yield* resolveReleaseBase(".", "push", exec)).toBe(failed);
+      expect(yield* resolveReleaseBase(".", "push", exec)).toEqual({
+        record: `release-${failed}-10-1`,
+        sha: failed,
+      });
     });
   }
 );

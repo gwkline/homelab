@@ -47,6 +47,10 @@ export type ManifestChildren = (
 const tagsOf = (version: ContainerPackageVersion): readonly string[] =>
   version.metadata.container.tags;
 
+export const releaseRevision = (tag: string): string | undefined =>
+  /^release-(?<sha>[0-9a-f]{40})(?:-[1-9][0-9]*-[1-9][0-9]*)?$/u.exec(tag)
+    ?.groups?.sha;
+
 const createdMillis = (
   version: ContainerPackageVersion
 ): Effect.Effect<number, RetentionError> => {
@@ -117,7 +121,7 @@ export const planPackage = (
       .map((version) => version.name);
     const releaseMaps = versions
       .filter((version) =>
-        tagsOf(version).some((tag) => /^release-[0-9a-f]{40}$/u.test(tag))
+        tagsOf(version).some((tag) => releaseRevision(tag) !== undefined)
       )
       .map((version) => version.name);
     const roots: Digest[] = [

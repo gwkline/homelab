@@ -32,6 +32,7 @@ jobs:
       images: ${{ steps.diff.outputs.images }}
       all_images: ${{ steps.diff.outputs.all_images }}
       release_base: ${{ steps.diff.outputs.release_base }}
+      release_base_record: ${{ steps.diff.outputs.release_base_record }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -242,5 +243,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGES_JSON: ${{ needs.changes.outputs.images }}
           RELEASE_BASE: ${{ needs.changes.outputs.release_base }}
+          RELEASE_BASE_RECORD: ${{ needs.changes.outputs.release_base_record }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: node scripts/ci/release-digests.ts

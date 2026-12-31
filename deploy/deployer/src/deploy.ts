@@ -15,6 +15,13 @@ import { FileSystem } from "effect/FileSystem";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
+  hermesNamespace,
+  hermesStatefulSet,
+  isLegacyHermes,
+  parseHermesHold,
+  readHermesHoldAnnotation,
+} from "./hermes-hold.ts";
+import {
   check,
   command,
   deployerObjects,
@@ -171,16 +178,34 @@ const readRuns = Effect.fnUntraced(function* readRuns(
       ({ event }) =>
         workflow !== "e2e" || event === "push" || event === "workflow_dispatch"
     )
-    .flatMap(({ head_sha, status, conclusion, display_title, event }) => {
-      const sha =
-        workflow === "release"
-          ? event === "workflow_run" &&
-            releaseTitle.exec(display_title ?? "")?.groups?.sha
-          : head_sha;
-      return sha
-        ? [{ conclusion: conclusion ?? "none", sha, status: status ?? "none" }]
-        : [];
-    });
+    .flatMap(
+      ({
+        head_sha,
+        status,
+        conclusion,
+        display_title,
+        event,
+        id,
+        run_attempt,
+      }) => {
+        const sha =
+          workflow === "release"
+            ? event === "workflow_run" &&
+              releaseTitle.exec(display_title ?? "")?.groups?.sha
+            : head_sha;
+        return sha
+          ? [
+              {
+                attempt: run_attempt ?? 1,
+                conclusion: conclusion ?? "none",
+                id,
+                sha,
+                status: status ?? "none",
+              },
+            ]
+          : [];
+      }
+    );
 });
 
 const workflowState = (
@@ -266,28 +291,29 @@ const requireForwardRevision = Effect.fnUntraced(
   }
 );
 
+const readLiveWorkload = (namespace: string, workload: string, cwd: string) =>
+  command(
+    "kubectl",
+    ["-n", namespace, "get", "--ignore-not-found", workload, "-o", "json"],
+    { cwd }
+  ).pipe(Effect.flatMap((result) => check(result)));
+
 const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
   object: KubeObject,
-  cwd: string
+  cwd: string,
+  hermesLive?: string
 ) {
   if (object.kind !== "Deployment" && object.kind !== "StatefulSet") {
     return object;
   }
-  const live = yield* check(
-    yield* command(
-      "kubectl",
-      [
-        "-n",
-        object.metadata.namespace ?? "default",
-        "get",
-        "--ignore-not-found",
-        `${object.kind.toLowerCase()}/${object.metadata.name}`,
-        "-o",
-        "json",
-      ],
-      { cwd }
-    )
-  );
+  const live =
+    hermesLive !== undefined && isLegacyHermes(object)
+      ? hermesLive
+      : yield* readLiveWorkload(
+          object.metadata.namespace ?? "default",
+          `${object.kind.toLowerCase()}/${object.metadata.name}`,
+          cwd
+        );
   return keepRevision(object, live);
 });
 
@@ -576,15 +602,21 @@ const decodeDigestMap = Schema.decodeUnknownEffect(
   )
 );
 
-const releaseDigestMap = Effect.fnUntraced(function* releaseDigestMap(
-  sha: string
-) {
+const releaseDigestMap = Effect.fnUntraced(function* releaseDigestMap({
+  sha,
+  id,
+  attempt,
+}: {
+  sha: string;
+  id: number;
+  attempt: number;
+}) {
   const image = `${repo}/ops`;
   const token = yield* ghcrToken(image);
   const client = yield* http;
   const missing = `cannot read the release digest map for ${short(sha)}; applying nothing`;
   return yield* client
-    .get(`${registry}/v2/${image}/manifests/release-${sha}`, {
+    .get(`${registry}/v2/${image}/manifests/release-${sha}-${id}-${attempt}`, {
       headers: { accept: manifestTypes, authorization: `Bearer ${token}` },
     })
     .pipe(
@@ -716,12 +748,14 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   sha: string,
   work: string,
   cwd: string,
-  window?: Effect.Effect<boolean>
+  options: { window?: Effect.Effect<boolean>; hermesLive?: string } = {}
 ) {
+  const { hermesLive, window } = options;
   const fs = yield* FileSystem;
   const pinned = path.join(work, "pinned.json");
   const decorated = yield* pinnedManifests(objects, source, sha);
-  const keepLive = (object: KubeObject) => withLiveRevision(object, cwd);
+  const keepLive = (object: KubeObject) =>
+    withLiveRevision(object, cwd, hermesLive);
   const manifests = yield* Effect.all(decorated.map(keepLive));
   yield* fs.writeFileString(
     pinned,
@@ -846,6 +880,50 @@ const applyWork = Effect.fnUntraced(function* applyWork(
   return workloads(manifests);
 });
 
+const applyRegular = Effect.fnUntraced(function* applyRegular(
+  regular: readonly KubeObject[],
+  source: ImageSource,
+  sha: string,
+  work: string,
+  cwd: string,
+  pass: PassState
+) {
+  let hold: string | undefined;
+  let hermesLive: string | undefined;
+  if (regular.some(isLegacyHermes)) {
+    hermesLive = yield* readLiveWorkload(
+      hermesNamespace,
+      hermesStatefulSet,
+      cwd
+    );
+    if (hermesLive !== "") {
+      const annotation = yield* readHermesHoldAnnotation(hermesLive).pipe(
+        Effect.catch(() =>
+          fail("cannot verify legacy Hermes hold; applying nothing")
+        )
+      );
+      hold = parseHermesHold(annotation);
+    }
+  }
+  const batch = hold
+    ? regular.filter((object) => !isLegacyHermes(object))
+    : regular;
+  if (hold) {
+    yield* out(`holding ${hermesNamespace}/${hermesStatefulSet}: ${hold}\n`);
+    pass.legacyHermes = "held";
+  }
+  return batch.length === 0
+    ? []
+    : yield* applyBatch(
+        batch,
+        source,
+        sha,
+        work,
+        cwd,
+        hermesLive === undefined ? {} : { hermesLive }
+      );
+});
+
 const fullPass = (work: string, pass: PassState) =>
   Effect.gen(function* deploy() {
     const fs = yield* FileSystem;
@@ -891,19 +969,15 @@ const fullPass = (work: string, pass: PassState) =>
       )
     )).trim();
     const release = cutover ? yield* readRuns("release", pass) : [];
-    const published = new Set(
-      release
-        .filter(
-          ({ conclusion, status }) =>
-            status === "completed" && conclusion === "success"
-        )
-        .map(({ sha }) => sha)
+    const published = release.filter(
+      ({ conclusion, status }) =>
+        status === "completed" && conclusion === "success"
     );
     const cutoverIndex = commits.indexOf(cutover);
     const imageEligible = (sha: string, index: number) =>
       !cutover ||
       (cutoverIndex !== -1 && index > cutoverIndex) ||
-      published.has(sha);
+      published.some((run) => run.sha === sha);
     const green = new Set(
       ci
         .filter(({ conclusion }) => conclusion === "success")
@@ -956,21 +1030,29 @@ const fullPass = (work: string, pass: PassState) =>
         )).trim()
       : "";
     const digestMapIndex = commits.indexOf(digestMapCutover);
-    const source: ImageSource =
-      digestMapCutover && (digestMapIndex === -1 || index <= digestMapIndex)
-        ? { digests: yield* releaseDigestMap(sha) }
-        : {
-            candidates: commits.slice(index).flatMap((commit, offset) =>
-              green.has(commit)
-                ? [
-                    {
-                      eligible: imageEligible(commit, index + offset),
-                      tag: `sha-${short(commit)}`,
-                    },
-                  ]
-                : []
-            ),
-          };
+    const releaseRecord = published.find((run) => run.sha === sha);
+    const needsDigestMap =
+      digestMapCutover && (digestMapIndex === -1 || index <= digestMapIndex);
+    const source: ImageSource = needsDigestMap
+      ? {
+          digests: yield* releaseRecord
+            ? releaseDigestMap(releaseRecord)
+            : fail(
+                `${short(sha)} has no successful release record; applying nothing`
+              ),
+        }
+      : {
+          candidates: commits.slice(index).flatMap((commit, offset) =>
+            green.has(commit)
+              ? [
+                  {
+                    eligible: imageEligible(commit, index + offset),
+                    tag: `sha-${short(commit)}`,
+                  },
+                ]
+              : []
+          ),
+        };
     yield* out(
       `deploying ${short(sha)}: the newest commit with successful ci and e2e runs\n`
     );
@@ -1005,10 +1087,7 @@ const fullPass = (work: string, pass: PassState) =>
         err(stderr).pipe(Effect.andThen(Effect.fail(new ExitCode(exitCode))))
       )
     );
-    const pending =
-      regular.length === 0
-        ? []
-        : yield* applyBatch(regular, source, sha, work, cwd);
+    const pending = yield* applyRegular(regular, source, sha, work, cwd, pass);
     const desktopResult = yield* Effect.result(
       Effect.gen(function* deployDesktop() {
         if (desktop.length === 0) {
@@ -1018,14 +1097,9 @@ const fullPass = (work: string, pass: PassState) =>
           yield* deferDesktop;
           return [];
         }
-        return yield* applyBatch(
-          desktop,
-          source,
-          sha,
-          work,
-          cwd,
-          desktopWindowOpen
-        );
+        return yield* applyBatch(desktop, source, sha, work, cwd, {
+          window: desktopWindowOpen,
+        });
       })
     );
     if (desktopResult._tag === "Success") {
