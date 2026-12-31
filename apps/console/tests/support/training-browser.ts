@@ -12,6 +12,7 @@ import {
   clearBrowserPromotion,
   grantReconciliationRead,
   requestBrowserPromotion,
+  setArtifactViewVisible,
 } from "./training-outcomes.ts";
 import { setTrainingSchemaVersion } from "./training-run.ts";
 import { syntheticServing } from "./training-serving.ts";
@@ -46,6 +47,12 @@ const databaseCommand = (command: unknown) => {
     case "grant-reconciliation": {
       return grantReconciliationRead;
     }
+    case "hide-artifacts": {
+      return setArtifactViewVisible(false);
+    }
+    case "show-artifacts": {
+      return setArtifactViewVisible(true);
+    }
     default: {
       return assert.fail("Unsupported synthetic Training fixture command");
     }
@@ -55,6 +62,8 @@ const databaseCommand = (command: unknown) => {
 const receive = async (command: unknown) => {
   if (command === "healthy" || command === "unhealthy") {
     serving.unhealthy = command === "unhealthy";
+  } else if (command === "unlisted-serving") {
+    serving.version = "out-of-band-version";
   } else {
     // slop: the child process entry point owns the disposable database writes.
     await Effect.runPromise(

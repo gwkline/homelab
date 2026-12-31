@@ -28,6 +28,7 @@ import {
   rollback,
   rollbackRelease,
   setReleaseJournalVisible,
+  withMissingArtifactView,
 } from "./support/training-outcomes.ts";
 import {
   publishTrainingRun,
@@ -285,6 +286,10 @@ it.skipIf(!database)(
       } finally {
         await db(setReleaseJournalVisible(true));
       }
+      const missingView = withMissingArtifactView(() =>
+        production(read, database, true)
+      );
+      expect(await db(missingView)).toEqual({ _tag: "unreachable" });
     } finally {
       server.close();
       await once(server, "close");

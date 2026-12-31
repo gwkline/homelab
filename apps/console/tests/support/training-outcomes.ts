@@ -67,6 +67,20 @@ export const setReleaseJournalVisible = (visible: boolean) =>
       : sql`ALTER TABLE console_training_releases RENAME TO hidden_training_releases`
   );
 
+export const setArtifactViewVisible = (visible: boolean) =>
+  Effect.flatMap(Postgres, ({ sql }) =>
+    visible
+      ? sql`ALTER VIEW hidden_training_artifacts RENAME TO model_artifacts_public`
+      : sql`ALTER VIEW model_artifacts_public RENAME TO hidden_training_artifacts`
+  );
+
+export const withMissingArtifactView = <A>(run: () => Promise<A>) =>
+  Effect.acquireUseRelease(
+    setArtifactViewVisible(false),
+    () => Effect.promise(run),
+    () => Effect.orDie(setArtifactViewVisible(true))
+  );
+
 export const failAppliedCommit = Effect.flatMap(Postgres, ({ sql }) =>
   Effect.all([
     sql`CREATE FUNCTION fail_applied_commit() RETURNS trigger LANGUAGE plpgsql AS $$

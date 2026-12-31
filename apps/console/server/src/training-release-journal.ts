@@ -112,13 +112,22 @@ export const journaledRollback = (
 export const verifiedServing = Effect.fnUntraced(function* (
   sql: Postgres["Service"]["sql"],
   current: AggregateLineage | null,
-  actual: string | null
+  actual: string | null,
+  allowMissingJournal = false
 ) {
   if (actual === null) {
     return null;
   }
   if (current?.modelVersion === actual) {
     return current;
+  }
+  if (allowMissingJournal) {
+    const [journal] = yield* sql<{
+      exists: boolean;
+    }>`SELECT to_regclass('console_training_releases') IS NOT NULL AS exists`;
+    if (journal?.exists !== true) {
+      return null;
+    }
   }
   const rows = yield* sql`SELECT a.artifact_id AS "artifactId",
       a.created_at::text AS "createdAt", a.model_version AS "modelVersion"

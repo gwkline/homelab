@@ -13,7 +13,10 @@ type FixtureCommand =
   | "pending"
   | "clear-pending"
   | "recovered"
-  | "grant-reconciliation";
+  | "grant-reconciliation"
+  | "hide-artifacts"
+  | "show-artifacts"
+  | "unlisted-serving";
 type Control = (command: FixtureCommand) => Promise<void>;
 
 export const withConsole = async (
@@ -46,7 +49,7 @@ export const withConsole = async (
 
 export const withTrainingRelease = async (
   run: (console: ConsoleServer, control: Control) => Promise<void>,
-  readOnly = false
+  mode: "release" | "read-only" | "denied" = "release"
 ) => {
   const fixture = fork(
     new URL("../../tests/support/training-browser.ts", import.meta.url)
@@ -64,26 +67,33 @@ export const withTrainingRelease = async (
     };
     const servingUrl = `http://127.0.0.1:${port}`;
     const healthUrl = `${servingUrl}/readyz`;
-    if (readOnly) {
+    let readOnlyDatabaseUrl: string | undefined;
+    if (mode === "denied") {
       // slop: the harness reads only the disposable database URL it passes to the child.
       const database = process.env.CONSOLE_TRAINING_DATABASE_URL;
       assert.ok(database);
       const readOnlyUrl = new URL(database);
       readOnlyUrl.username = "training_test_denied";
       await control("grant-reconciliation");
-      await withConsole((console) => run(console, control), {
-        CONSOLE_TRAINING_DATABASE_URL: readOnlyUrl.toString(),
-        CONSOLE_TRAINING_HEALTH_URL: healthUrl,
-        CONSOLE_TRAINING_RELEASE_TOKEN: undefined,
-        CONSOLE_TRAINING_RELEASE_URL: undefined,
-      });
-    } else {
-      await withConsole((console) => run(console, control), {
-        CONSOLE_TRAINING_HEALTH_URL: healthUrl,
-        CONSOLE_TRAINING_RELEASE_TOKEN: "synthetic",
-        CONSOLE_TRAINING_RELEASE_URL: `${servingUrl}/switch`,
-      });
+      readOnlyDatabaseUrl = readOnlyUrl.toString();
     }
+    const releaseEnv =
+      mode === "release"
+        ? {
+            CONSOLE_TRAINING_RELEASE_TOKEN: "synthetic",
+            CONSOLE_TRAINING_RELEASE_URL: `${servingUrl}/switch`,
+          }
+        : {
+            CONSOLE_TRAINING_RELEASE_TOKEN: undefined,
+            CONSOLE_TRAINING_RELEASE_URL: undefined,
+          };
+    await withConsole((console) => run(console, control), {
+      CONSOLE_TRAINING_HEALTH_URL: healthUrl,
+      ...(readOnlyDatabaseUrl === undefined
+        ? {}
+        : { CONSOLE_TRAINING_DATABASE_URL: readOnlyDatabaseUrl }),
+      ...releaseEnv,
+    });
   } finally {
     fixture.kill();
     await exit;
@@ -113,5 +123,18 @@ export const withMalformedReconciliation = async (
     await run();
   } finally {
     await control("restore");
+  }
+};
+
+export const withMissingArtifactView = async (
+  control: Control,
+  run: () => Promise<void>
+) => {
+  await control("hide-artifacts");
+  // slop: restore the disposable view even if the browser assertions fail.
+  try {
+    await run();
+  } finally {
+    await control("show-artifacts");
   }
 };
