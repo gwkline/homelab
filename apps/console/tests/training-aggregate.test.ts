@@ -162,6 +162,9 @@ it.each([
           "ORDER BY published_seq DESC NULLS LAST, at DESC, id DESC"
         );
         expect(text).toContain("a.published_seq > r.published_seq");
+        expect(text).toMatch(
+          /FROM model_reconciliation_audit\s+WHERE legacy\.present = 1 AND task_id = 'email-classifier' AND mode = 'live'\s+AND published_seq IS NULL\s+ORDER BY at DESC, id DESC LIMIT 1\s+\) legacy_audit/u
+        );
         return {
           _tag: "rows",
           columns: aggregateColumns,

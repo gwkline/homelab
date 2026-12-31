@@ -126,6 +126,7 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
     LEFT JOIN LATERAL (
       SELECT at, status FROM model_reconciliation_audit
       WHERE legacy.present = 1 AND task_id = 'email-classifier' AND mode = 'live'
+        AND published_seq IS NULL
       ORDER BY at DESC, id DESC LIMIT 1
     ) legacy_audit ON true`.pipe(Effect.flatMap(rows));
   const run = latest?.data ?? null;
