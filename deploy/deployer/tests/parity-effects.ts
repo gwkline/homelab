@@ -80,16 +80,23 @@ const releaseOutcomes: Readonly<Record<string, readonly string[]>> = {
   "release-missing": [],
 };
 
+const releaseRun = (commit: string, outcome: string, index: number) => ({
+  // The title records the triggering SHA, not the release workflow's own HEAD.
+  head_sha: "9".repeat(40),
+  display_title: `release ${commit}`,
+  event: "workflow_run",
+  status: outcome === "in_progress" ? outcome : "completed",
+  conclusion: outcome === "in_progress" ? null : outcome,
+  updated_at: `2026-06-01T0${index}:00:00Z`,
+});
+
 const releaseRuns = (scenario: string) => [
-  ...(releaseOutcomes[scenario] ?? ["success"]).map((outcome, index) => ({
-    // The title records the triggering SHA, not the release workflow's own HEAD.
-    head_sha: "9".repeat(40),
-    display_title: `release ${commits[0]}`,
-    event: "workflow_run",
-    status: outcome === "in_progress" ? outcome : "completed",
-    conclusion: outcome === "in_progress" ? null : outcome,
-    updated_at: `2026-06-01T0${index}:00:00Z`,
-  })),
+  ...(releaseOutcomes[scenario] ?? ["success"]).map((outcome, index) =>
+    releaseRun(commits[0], outcome, index)
+  ),
+  ...(scenario === "release-inherited-rerun-failed"
+    ? [releaseRun(sha, "success", 0), releaseRun(sha, "failure", 1)]
+    : []),
   {
     head_sha: commits[0],
     display_title: "ignored CI run",
@@ -196,7 +203,10 @@ const fakeResponse = (
       );
     }
     const newer = [
-      ...(scenario === "release-not-needed" ? [] : ["sha-5555555"]),
+      ...(scenario === "release-not-needed" ||
+      scenario === "release-inherited-rerun-failed"
+        ? []
+        : ["sha-5555555"]),
       "sha-4444444",
       "sha-2222222",
     ];
@@ -210,6 +220,9 @@ const fakeResponse = (
       tags = [];
     } else if (!page && scenario !== "no-image") {
       tags = [...newer, rebuilt ? "sha-3333333" : "sha-1111111"];
+      if (rebuilt && scenario === "release-inherited-rerun-failed") {
+        tags.push("sha-1111111");
+      }
     }
     return Response.json(
       { tags },

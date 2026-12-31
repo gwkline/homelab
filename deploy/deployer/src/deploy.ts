@@ -441,9 +441,14 @@ const ghcrToken = Effect.fnUntraced(function* ghcrToken(image: string) {
     );
 });
 
+interface ImageCandidate {
+  tag: string;
+  eligible: boolean;
+}
+
 const imageTag = Effect.fnUntraced(function* imageTag(
   image: string,
-  candidates: readonly string[]
+  candidates: readonly ImageCandidate[]
 ) {
   const client = yield* http;
   const token = yield* ghcrToken(image);
@@ -468,15 +473,20 @@ const imageTag = Effect.fnUntraced(function* imageTag(
     next =
       response.headers.link?.match(/^<(?<next>[^>]*)>/u)?.groups?.next ?? "";
   }
-  const tag = candidates.find((candidate) => found.has(candidate));
-  if (tag === undefined) {
+  const candidate = candidates.find(({ tag }) => found.has(tag));
+  if (candidate === undefined) {
     return yield* fail(
       `no green build of ghcr.io/${image} in the last ${
         depth
       } commits; applying nothing`
     );
   }
-  return tag;
+  if (!candidate.eligible) {
+    return yield* fail(
+      `ghcr.io/${image}:${candidate.tag} has no successful release; applying nothing`
+    );
+  }
+  return candidate.tag;
 });
 
 const ghcrDigest = Effect.fnUntraced(function* ghcrDigest(
@@ -571,7 +581,7 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
 
 const pinnedManifests = Effect.fnUntraced(function* pinnedManifests(
   objects: readonly KubeObject[],
-  candidates: readonly string[],
+  candidates: readonly ImageCandidate[],
   sha: string
 ) {
   const pins: Record<string, string> = {};
@@ -592,7 +602,7 @@ const pinnedManifests = Effect.fnUntraced(function* pinnedManifests(
 
 const applyBatch = Effect.fnUntraced(function* applyBatch(
   objects: readonly KubeObject[],
-  candidates: readonly string[],
+  candidates: readonly ImageCandidate[],
   sha: string,
   work: string,
   cwd: string,
@@ -634,7 +644,7 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
 
 const applyWork = Effect.fnUntraced(function* applyWork(
   objects: readonly KubeObject[],
-  candidates: readonly string[],
+  candidates: readonly ImageCandidate[],
   sha: string,
   work: string,
   cwd: string,
@@ -843,13 +853,16 @@ const fullPass = (work: string, pass: PassState) =>
         err(stderr).pipe(Effect.andThen(Effect.fail(new ExitCode(exitCode))))
       )
     );
-    const candidates = commits
-      .slice(index)
-      .filter(
-        (commit, offset) =>
-          green.has(commit) && imageEligible(commit, index + offset)
-      )
-      .map((commit) => `sha-${short(commit)}`);
+    const candidates = commits.slice(index).flatMap((commit, offset) =>
+      green.has(commit)
+        ? [
+            {
+              eligible: imageEligible(commit, index + offset),
+              tag: `sha-${short(commit)}`,
+            },
+          ]
+        : []
+    );
     const pending =
       regular.length === 0
         ? []

@@ -22,7 +22,7 @@ export const commits = [
   sha,
   "2".repeat(40),
   old,
-];
+] as const;
 const workWindow = "deployer.homelab/work-t3code-maintenance-window";
 const workConsumed = "deployer.homelab/work-t3code-maintenance-consumed";
 const workApproval = (scenario: string) => {
@@ -331,7 +331,9 @@ export const fakeCommand = (
         }
         case "log": {
           if (scenario.startsWith("release-")) {
-            stdout(`${commits[1]}\n`);
+            const cutover =
+              scenario === "release-inherited-rerun-failed" ? 3 : 1;
+            stdout(`${commits[cutover]}\n`);
           }
           break;
         }

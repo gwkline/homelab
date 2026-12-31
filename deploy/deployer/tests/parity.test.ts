@@ -43,6 +43,11 @@ const deployCases = [
   ["e2e-truncated", 1, "cannot parse E2E runs"],
   ["release-success", 0, "deploying 5555555"],
   ["release-not-needed", 0, "deploying 5555555"],
+  [
+    "release-inherited-rerun-failed",
+    1,
+    "sha-3333333 has no successful release",
+  ],
   ["release-pending", 1, "has no successful release"],
   ["release-cancelled", 1, "has no successful release"],
   ["release-failed", 1, "has no successful release"],
