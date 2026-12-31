@@ -1,0 +1,32 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../desktop
+patches:
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: Ingress
+      name: hermes-desktop
+      namespace: hermes-desktop
+    patch: |-
+      - op: remove
+        path: /metadata/annotations/tailscale.com~1proxy-group
+  - target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: hermes-desktop-gateway
+      namespace: hermes-desktop
+    patch: |-
+      - op: test
+        path: /spec/ingress/0/from/0/podSelector/matchLabels
+        value:
+          tailscale.com/parent-resource: homelab-ingress
+          tailscale.com/parent-resource-type: proxygroup
+      - op: replace
+        path: /spec/ingress/0/from/0/podSelector/matchLabels
+        value:
+          tailscale.com/parent-resource: hermes-desktop
+          tailscale.com/parent-resource-ns: hermes-desktop
+          tailscale.com/parent-resource-type: ingress

@@ -39,53 +39,18 @@ spec:
                 echo 'Prepare both profile configs on the verified SSD first' >&2
                 exit 1
               fi
+              python /bootstrap/check-rehearsal.py /volume/state
               exec python /bootstrap/profile-env.py /profile-env
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
           env:
-            - name: DEFAULT_OPENROUTER_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-default-openrouter
-                  key: OPENROUTER_API_KEY
-                  optional: true
-            - name: DEFAULT_ANTHROPIC_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-default-anthropic
-                  key: ANTHROPIC_API_KEY
-                  optional: true
-            - name: DEFAULT_OPENAI_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-default-openai
-                  key: OPENAI_API_KEY
-                  optional: true
             - name: DEFAULT_GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: hermes-default-github
                   key: token
-                  optional: true
-            - name: HOMELAB_OPENROUTER_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-homelab-openrouter
-                  key: OPENROUTER_API_KEY
-                  optional: true
-            - name: HOMELAB_ANTHROPIC_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-homelab-anthropic
-                  key: ANTHROPIC_API_KEY
-                  optional: true
-            - name: HOMELAB_OPENAI_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-homelab-openai
-                  key: OPENAI_API_KEY
                   optional: true
             - name: HOMELAB_GITHUB_TOKEN
               valueFrom:

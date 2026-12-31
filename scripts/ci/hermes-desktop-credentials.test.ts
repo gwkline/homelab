@@ -326,6 +326,24 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Fi
   expect(result.status).toBe(0);
 });
 
+it("renders no paid provider ExternalSecrets for the subscription-only trial", () => {
+  const rendered = execFileSync("kubectl", ["kustomize", trial], {
+    cwd: root,
+    encoding: "utf-8",
+    env: { ...process.env, KUBECONFIG: "/dev/null" },
+  });
+  const externalSecrets = parseAllDocuments(rendered)
+    .map((document) => {
+      expect(document.errors).toStrictEqual([]);
+      return document.toJS() as { kind: string };
+    })
+    .filter((resource) => resource.kind === "ExternalSecret");
+  expect(externalSecrets.length).toBeGreaterThan(0);
+  expect(JSON.stringify(externalSecrets)).not.toMatch(
+    /hermes-(?:default|homelab)-(?:openai|anthropic|openrouter)|(?:OPENAI|ANTHROPIC|OPENROUTER)_API_KEY/u
+  );
+});
+
 it("does not select either Discord bot and writes separate scoped profile files", () => {
   expect(read(`${trial}/credentials.yaml`)).not.toMatch(
     /hermes-discord|discord-bot-(?:homelabby|jarvis)/u

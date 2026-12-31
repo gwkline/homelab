@@ -1,6 +1,12 @@
 import { DateTime, Effect } from "effect";
 
 import {
+  hermesNamespace,
+  hermesStatefulSet,
+  parseHermesHold,
+  readHermesHoldAnnotation,
+} from "./hermes-hold.ts";
+import {
   check,
   command,
   confirmedRollbackPatch,
@@ -326,6 +332,34 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   );
 });
 
+const checkRollbackHold = Effect.fnUntraced(function* checkRollbackHold(
+  legacyHermes: boolean,
+  queue: string,
+  id: string,
+  live: string
+) {
+  if (!legacyHermes) {
+    return;
+  }
+  const annotation = yield* Effect.result(readHermesHoldAnnotation(live));
+  if (annotation._tag === "Failure") {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "Could not verify the legacy Hermes hold."
+    );
+  }
+  if (parseHermesHold(annotation.success)) {
+    return yield* finish(
+      queue,
+      id,
+      "failed",
+      "Legacy Hermes is held for cutover. Follow the Hermes desktop cutover runbook to release it."
+    );
+  }
+});
+
 export const rollbackProgram = Effect.gen(function* rollbackProgram() {
   let queue = yield* check(
     yield* command("kubectl", [
@@ -380,6 +414,8 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
     );
   }
   const [namespace = "", workload = ""] = target.stdout.trim().split(/\s+/u);
+  const legacyHermes =
+    namespace === hermesNamespace && workload === hermesStatefulSet;
   const gated = namespace === workNamespace && workload === workStatefulSet;
   let approval: Effect.Success<ReturnType<typeof claimWorkWindow>>;
   const authorizeWorkMutation = Effect.gen(function* authorizeWorkMutation() {
@@ -442,6 +478,7 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
       "The workload could not be read."
     );
   }
+  yield* checkRollbackHold(legacyHermes, queue, id, live.stdout);
   let current = live.stdout;
   const expectedUid = yield* jqValue(["-er", ".app.uid"], request);
   const same = yield* report(
