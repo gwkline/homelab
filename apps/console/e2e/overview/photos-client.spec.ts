@@ -43,7 +43,7 @@ test("browses, views, favorites and searches the library", async ({
         .evaluate((image: HTMLImageElement) => image.naturalWidth)
     )
     .toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Load more" }).click();
+  await tiles.last().scrollIntoViewIfNeeded();
   await expect(tiles).toHaveCount(130);
 
   const second = page.getByRole("button", { name: /^garden-lunch-2\.jpg/u });
@@ -91,6 +91,60 @@ test("browses, views, favorites and searches the library", async ({
     0
   );
 });
+
+for (const width of [390, 1440]) {
+  test(`scrolling for older photos recovers from a failed page at ${width}`, async ({
+    library,
+    page,
+  }, info) => {
+    await page.setViewportSize({ height: 900, width });
+    const fail = Promise.withResolvers<null>();
+    let nextPages = 0;
+    await page.route("**/api/photos/immich/assets?*", async (route) => {
+      if (new URL(route.request().url()).searchParams.has("cursor")) {
+        nextPages += 1;
+        if (nextPages === 1) {
+          await fail.promise;
+          await route.fulfill({ json: { state: "unreachable" }, status: 502 });
+          return;
+        }
+      }
+      await route.fallback();
+    });
+    await page.goto(`${library.url}/photos`);
+    const tiles = page.locator(".photos-tile");
+    const moreButton = page.getByRole("button", { name: "Load more" });
+    const retry = page.getByRole("button", { name: "Retry" });
+    await expect(tiles).toHaveCount(100);
+    await expect(moreButton).toHaveCount(0);
+    expect(nextPages).toBe(0);
+
+    await test
+      .step("keeps the current photos visible while loading", async () => {
+        await tiles.last().scrollIntoViewIfNeeded();
+        await expect(page.getByText("Loading more photos…")).toBeVisible();
+        await expect(tiles).toHaveCount(100);
+        await expect(retry).toHaveCount(0);
+      })
+      .finally(() => fail.resolve(null));
+
+    const error = page.getByText("More photos could not be loaded.");
+    await expect(error).toBeVisible();
+    await retry.scrollIntoViewIfNeeded();
+    await expect(retry).toBeInViewport();
+    expect(nextPages).toBe(1);
+    await page.screenshot({ path: info.outputPath("pagination-retry.png") });
+    await retry.click();
+    await expect(tiles).toHaveCount(130);
+    await expect(error).toHaveCount(0);
+    await expect(retry).toHaveCount(0);
+    await expect(moreButton).toHaveCount(0);
+    expect(nextPages).toBe(2);
+    await page.screenshot({
+      path: info.outputPath("pagination-recovered.png"),
+    });
+  });
+}
 
 test("losing owner access clears the open photo and stops library requests", async ({
   library,

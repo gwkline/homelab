@@ -68,7 +68,7 @@ it.effect("groups the timeline by capture day", () =>
     const text = yield* render({});
     assert.include(text, "Sunday, 20 December 2026");
     assert.include(text, "Saturday, 12 December 2026");
-    assert.include(text, "Load more");
+    assert.notInclude(text, "Load more");
     assert.include(text, "Favorites only");
   })
 );

@@ -18,6 +18,17 @@
   justify-self: center;
 }
 
+.photos-page-status {
+  justify-self: center;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.photos-page-status:empty {
+  position: absolute;
+}
+
 .photos-filters,
 .photos-steps {
   display: flex;
