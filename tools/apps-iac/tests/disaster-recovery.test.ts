@@ -159,9 +159,19 @@ it.each([
     "utf-8"
   );
   const section = markdown.split(`## ${heading}\n`)[1]?.split("\n## ")[0];
-  expect(section).toContain("known-empty");
-  expect(section).toMatch(/approval[\s\S]*one-time[\s\S]*`restic init`/u);
   expect(section).toContain("NAS backup failed (restic exit 10)");
+  expect(section).toContain(
+    "Restic exit 10 is not proof that the repository is empty."
+  );
+  expect(section).toContain(
+    "Separate operator approval is required for the one-time `restic init` before the first backup Job."
+  );
+  expect(section).toContain(
+    "Verify in B2 that the exact `restic-nas/` prefix in `gwkline-homelab-nas` contains zero objects. Stop if you find any object, the listing is incomplete, or access fails."
+  );
+  expect(section).toContain(
+    "The NAS backup Job targets `b2:gwkline-homelab-nas:/restic-nas`. Its credential references are `backblaze-b2/key_id`, `backblaze-b2/secret_key`, and `restic-nas/password`."
+  );
 });
 
 layer(RenderFixtures, renderFixtureOptions)(

@@ -6,9 +6,13 @@ Gavin or Homelabby owns the live checks and any approved changes below. Run from
 
 ## Initialize only a known-empty NAS repository
 
-The NAS backup Job intentionally does not run `restic init`. A first backup attempt against an uninitialized NAS repository exits 1 and logs `NAS backup failed (restic exit 10)`. That error alone does not establish that the target is empty.
+The NAS backup Job intentionally does not run `restic init`. A first backup attempt against an uninitialized NAS repository exits 1 and logs `NAS backup failed (restic exit 10)`. Restic exit 10 is not proof that the repository is empty.
 
-Before starting the first backup Job, independently verify the intended NAS repository location and confirm that it is **known-empty**. With separate approval for this one-time initialization, run `restic init` from a trusted operator session configured for the same repository and credentials as the NAS backup Job. Verify that the repository is readable with `restic snapshots` before starting the separately approved first backup Job.
+The NAS backup Job targets `b2:gwkline-homelab-nas:/restic-nas`. Its credential references are `backblaze-b2/key_id`, `backblaze-b2/secret_key`, and `restic-nas/password`.
+
+Verify in B2 that the exact `restic-nas/` prefix in `gwkline-homelab-nas` contains zero objects. Stop if you find any object, the listing is incomplete, or access fails.
+
+Separate operator approval is required for the one-time `restic init` before the first backup Job. Once the target is confirmed empty and initialization is approved, run `restic init` from a trusted operator session configured for that repository and those credential references. Verify readability with `restic snapshots` before starting the separately approved first backup Job.
 
 Skip initialization for an existing, readable repository. If a repository expected to be initialized returns an unexpected error, or if you cannot confirm that a new target is empty, stop and investigate. Do not run `restic init` as a recovery action.
 
