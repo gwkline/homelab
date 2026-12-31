@@ -3,10 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { expect, it } from "vitest";
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 
 const run = promisify(execFile);
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf-8");
@@ -45,6 +46,8 @@ ${prerequisites}`,
 const groupVersion = "networking.k8s.io/v1";
 const groupPath = `/apis/${groupVersion}`;
 const collection = `${groupPath}/namespaces/agents/ingresses`;
+const policyCollection = `${groupPath}/namespaces/agents/networkpolicies`;
+const policyPath = `${policyCollection}/allow-tailscale-to-console`;
 const version = { groupVersion, version: "v1" };
 const apiGroup = {
   name: "networking.k8s.io",
@@ -66,6 +69,13 @@ const discovery: Readonly<Record<string, object>> = {
         singularName: "ingress",
         verbs: ["create", "delete", "get", "patch"],
       },
+      {
+        kind: "NetworkPolicy",
+        name: "networkpolicies",
+        namespaced: true,
+        singularName: "networkpolicy",
+        verbs: ["get", "patch"],
+      },
     ],
   },
 };
@@ -86,12 +96,39 @@ const ingress = (profile: keyof typeof annotations) => ({
   spec: { ingressClassName: "tailscale" },
 });
 
+interface Manifest {
+  readonly metadata: { readonly annotations?: Record<string, string> };
+  readonly spec: Record<string, unknown>;
+}
+
+const renderConsole = async (profile: keyof typeof annotations) => {
+  const { stdout } = await run(process.execPath, [
+    fileURLToPath(
+      new URL("../../../scripts/ci/render-manifests.ts", import.meta.url)
+    ),
+    "--profile",
+    profile,
+    "console",
+  ]);
+  const [policy, route] = parseAllDocuments(stdout);
+  if (!policy || !route) {
+    throw new Error("missing Console policy or Ingress");
+  }
+  return {
+    policy: policy.toJSON() as Manifest,
+    route: route.toJSON() as Manifest,
+    yaml: stdout,
+  };
+};
+
 it.each([
-  ["ha", "standalone"],
-  ["standalone", "ha"],
+  ["ha", "standalone", false],
+  ["standalone", "ha", false],
+  ["ha", "standalone", true],
+  ["standalone", "ha", true],
 ] as const)(
-  "retires %s before previewing and creating %s",
-  async (from, to) => {
+  "switches %s to %s (reject Ingress creation: %s)",
+  async (from, to, rejectCreate) => {
     const retirement = section(
       "### Retire the old Ingress before changing profiles\n",
       "### Preview and apply the target profile\n"
@@ -119,8 +156,20 @@ it.each([
     if (from === "ha") {
       expect(remove).toMatch(/^KUBECONFIG=~\/kubeconfig-homelab kubectl /u);
     }
+    const [prior, next] = rejectCreate
+      ? await Promise.all([renderConsole(from), renderConsole(to)])
+      : [undefined, undefined];
+    const initial = prior
+      ? {
+          ...prior.route,
+          metadata: { ...prior.route.metadata, uid: "synthetic-console" },
+        }
+      : ingress(from);
+    const name = prior ? "console" : "executor";
     const dir = mkdtempSync(path.join(tmpdir(), "tailscale-cutover-"));
-    let current: unknown = ingress(from);
+    let current: unknown = initial;
+    let policy = prior?.policy;
+    let rejectNextCreate = rejectCreate;
     const changes: { method: string; object: unknown }[] = [];
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -136,31 +185,62 @@ it.each([
         status: "Failure",
       };
       if (req.method === "GET") {
-        const body =
-          url.pathname === `${collection}/executor`
-            ? current
-            : discovery[url.pathname];
+        let body = discovery[url.pathname];
+        if (url.pathname === `${collection}/${name}`) {
+          body = current;
+        } else if (url.pathname === policyPath) {
+          body = policy;
+        }
         reply(body ? 200 : 404, body ?? notFound);
         return;
       }
-      if (
-        req.method === "DELETE" &&
-        url.pathname === `${collection}/executor`
-      ) {
+      if (req.method === "DELETE" && url.pathname === `${collection}/${name}`) {
         changes.push({ method: "delete", object: current });
         reply(200, current);
         current = undefined;
         return;
       }
-      if (req.method === "POST" && url.pathname === collection && !current) {
+      const create =
+        req.method === "POST" && url.pathname === collection && !current;
+      if (
+        create ||
+        (req.method === "PATCH" && url.pathname === policyPath && policy)
+      ) {
         req.setEncoding("utf-8");
         let body = "";
         req.on("data", (chunk: string) => {
           body += chunk;
         });
         req.on("end", () => {
-          const object: unknown = JSON.parse(body);
+          const object = JSON.parse(body) as Manifest;
           const dryRun = url.searchParams.get("dryRun") === "All";
+          if (!create && policy) {
+            const patched = {
+              ...policy,
+              metadata: { ...policy.metadata, ...object.metadata },
+              spec: { ...policy.spec, ...object.spec },
+            };
+            changes.push({
+              method: dryRun ? "preview policy" : "patch policy",
+              object: patched,
+            });
+            if (!dryRun) {
+              policy = patched;
+            }
+            reply(200, patched);
+            return;
+          }
+          if (rejectNextCreate && !dryRun) {
+            rejectNextCreate = false;
+            changes.push({ method: "reject create", object });
+            reply(422, {
+              ...notFound,
+              code: 422,
+              message: "fixture rejected Ingress creation",
+              reason: "Invalid",
+            });
+            return;
+          }
           changes.push({ method: dryRun ? "preview" : "create", object });
           if (!dryRun) {
             current = object;
@@ -196,25 +276,71 @@ it.each([
           kind: "Config",
         })
       );
-      const manifest = path.join(dir, "ingress.json");
-      writeFileSync(manifest, JSON.stringify(ingress(to)));
+      const manifest = path.join(dir, "target.yaml");
+      writeFileSync(manifest, next?.yaml ?? JSON.stringify(ingress(to)));
       const execute = (script: string, kubeconfig = config) =>
         run("bash", ["-c", script], {
           env: { ...process.env, HOME: dir, KUBECONFIG: kubeconfig },
           timeout: 5000,
         });
-      const vars = "ns=agents ingress=executor\n";
+      const vars = `ns=agents ingress=${name}\n`;
       // The fixture implements resource discovery but not the OpenAPI schema.
       const kubectl =
-        'kubectl() { command kubectl "$@" --cache-dir "$HOME/cache"; }\n';
-      const k =
-        'k() { if [[ "$1" == apply ]]; then kubectl "$@" --validate=false; else kubectl "$@"; fi; }\n';
+        'kubectl() { if [[ " $* " == *" apply "* ]]; then command kubectl "$@" --validate=false --cache-dir "$HOME/cache"; else command kubectl "$@" --cache-dir "$HOME/cache"; fi; }\n';
+      const k = 'k() { kubectl "$@"; }\n';
       await execute(
         `${kubectl}${from === "ha" ? "" : k}${vars}${remove}`,
         from === "ha" ? path.join(dir, "unused-kubeconfig") : config
       );
       const applyScript = (block: string | undefined) =>
         `${kubectl}${k}route_file="${manifest}"\n${block}`;
+      if (prior && next) {
+        await expect(execute(applyScript(apply))).rejects.toThrow(
+          "fixture rejected Ingress creation"
+        );
+        expect(changes.map(({ method }) => method)).toEqual([
+          "delete",
+          "preview policy",
+          "preview",
+          "patch policy",
+          "reject create",
+        ]);
+        expect(changes[0]?.object).toEqual(initial);
+        expect(current).toBeUndefined();
+        expect(policy?.spec).toEqual(next.policy.spec);
+        expect(policy?.spec).not.toEqual(prior.policy.spec);
+
+        const [restorePreview, restoreDiff, restore] = snippets(
+          section(
+            "#### Recover an interrupted profile switch\n",
+            "#### Roll back to standalone ingress\n"
+          )
+        );
+        expect(restorePreview).toBeDefined();
+        expect(restoreDiff).toMatch(/kubectl .*diff -f "\$saved_route_file"/u);
+        expect(restore).toBeDefined();
+        const saved = path.join(dir, "prior.yaml");
+        writeFileSync(saved, prior.yaml);
+        const recover = (block: string | undefined) =>
+          execute(
+            `${kubectl}saved_route_file="${saved}"\n${block}`,
+            path.join(dir, "unused-kubeconfig")
+          );
+        await recover(restorePreview);
+        expect(current).toBeUndefined();
+        expect(policy?.spec).toEqual(next.policy.spec);
+        await recover(restore);
+        expect(changes.slice(5).map(({ method }) => method)).toEqual([
+          "preview policy",
+          "preview",
+          "patch policy",
+          "create",
+        ]);
+        expect(current).toMatchObject(prior.route);
+        expect(current).not.toMatchObject(next.route);
+        expect(policy?.spec).toEqual(prior.policy.spec);
+        return;
+      }
       const previewed = await execute(applyScript(preview));
       await execute(applyScript(apply));
       const target = {

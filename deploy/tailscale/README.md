@@ -104,7 +104,7 @@ The deployer does not apply these classes, Ingresses or the Console NetworkPolic
 | `email-classifier` | `email-agent` | `email-classifier` | `email-classifier` |
 | `knowledge` | `agents` | `knowledge` | `knowledge-retrieval-http` |
 
-Save the route's prior desired Ingress and Console policy (if applicable) from its deployment revision. Note the current assigned hostname privately. Verify backend placement and ready Service endpoints before changing anything. Budget an interruption when switching profiles: the Console policy permits only the selected profile's proxy.
+Save the route's prior desired Ingress and Console policy (if applicable) together in one local YAML file from its deployment revision. Keep this file separate from the target render. Note the current assigned hostname privately. Verify backend placement and ready Service endpoints before changing anything. Budget an interruption when switching profiles: the Console policy permits only the selected profile's proxy.
 
 ```sh
 app=executor ns=agents ingress=executor service=executor
@@ -148,14 +148,16 @@ Stop if the dry run fails. Then review the diff:
 k diff -f "$route_file"
 ```
 
-Diff exit 1 means differences; stop on any other nonzero exit or an unexpected diff. For a profile switch, expect a new Ingress with only the target proxy annotation. Tags, TLS host and backend must stay the same.
+Diff exit 1 means differences; stop on any other nonzero exit or an unexpected diff. For a profile switch, expect a new Ingress with only the target proxy annotation. Tags, TLS host and backend must stay the same. If preview fails after starting retirement, see [Recover an interrupted profile switch](#recover-an-interrupted-profile-switch).
 
-After completing the applicable checks, apply the reviewed render. Stop if any command fails:
+After completing the applicable checks, apply the reviewed render:
 
 ```sh
 k apply --dry-run=server --validate=strict -f "$route_file" &&
 k apply -f "$route_file"
 ```
+
+If apply fails, stop. An apply can change the Console NetworkPolicy before failing to create the Ingress. Use [Recover an interrupted profile switch](#recover-an-interrupted-profile-switch) rather than restoring just the Ingress.
 
 After a successful apply, remove the temporary file:
 
@@ -226,6 +228,32 @@ For each route confirm Ready replica hosts, service advertisement and approval i
 ### Roll back one route
 
 For a standalone placement change, server-dry-run, diff and restore only the saved standalone Ingress and matching Console policy. Keep its TLS host, tags and backend. Confirm the original hostname and auth and repeat the placement, readiness and HTTPS checks before moving on.
+
+#### Recover an interrupted profile switch
+
+Check the current Ingress and Console NetworkPolicy before restoring anything. Do not assume a failed apply left both unchanged. If the target Ingress exists, do not overwrite it with the prior profile; retire it using the [profile switch procedure](#retire-the-old-ingress-before-changing-profiles) first.
+
+Do not recreate either Ingress while retirement is pending. Confirm that the retired Ingress is gone and its HA Service has withdrawn or its standalone proxy device has been removed, as applicable. If cleanup stalls, stop and diagnose operator health, OAuth permissions or tailnet cleanup. Do not strip finalizers or remove the ProxyGroup to unblock cleanup.
+
+Once retirement is confirmed, set `saved_route_file` to the saved YAML containing the prior Ingress and its matching Console NetworkPolicy (if applicable). Preview those resources together:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl --request-timeout=195s apply --dry-run=server --validate=strict -f "$saved_route_file" -o yaml
+```
+
+Stop if the dry run fails. Review the diff:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl --request-timeout=195s diff -f "$saved_route_file"
+```
+
+Diff exit 1 means differences. Stop on any other nonzero exit or if the diff does not restore the prior proxy annotation and matching policy. Apply the same file, not the Ingress alone:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl --request-timeout=195s apply -f "$saved_route_file"
+```
+
+If restoration fails, stop and inspect both resources again. After it succeeds, verify proxy readiness, backend endpoints, DNS and authorized HTTPS for the restored route before continuing.
 
 #### Roll back to standalone ingress
 
