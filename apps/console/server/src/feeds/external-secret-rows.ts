@@ -21,17 +21,17 @@ const holderOf = (rows: readonly Row[], uid: string) => {
   );
 };
 
-// Anonymous rows are interchangeable, so only their number is kept right.
+// Nothing tells anonymous rows apart, so no event can prove one is gone: they
+// stay until the next snapshot.
 const applyAnonymous = (
   rows: readonly Row[],
   type: "ADDED" | "MODIFIED" | "DELETED",
   value: Row
 ) => {
-  const at = rows.findIndex(anonymous);
-  if (type === "DELETED") {
-    return rows.filter((_, index) => index !== at);
+  if (type === "DELETED" || (type === "MODIFIED" && rows.some(anonymous))) {
+    return rows;
   }
-  return type === "MODIFIED" && at !== -1 ? rows : [...rows, value];
+  return [...rows, value];
 };
 
 export const applySecretEvent = (

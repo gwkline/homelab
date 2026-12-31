@@ -7,13 +7,14 @@ import { Cause, Clock, Effect, Option, Queue } from "effect";
 
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
-import { CONFLICT, identify } from "./identities.ts";
+import { identify, NAMELESS } from "./identities.ts";
 import type { Identities } from "./identities.ts";
 import type { WatchItem } from "./watch-event.ts";
 
 // Without progress, not in all: a large collection takes as long as it takes.
-// Progress is an object added or deleted for the first time, which a
-// collection runs out of; repeats and updates could go on for ever.
+// Progress is an object that decodes, added or deleted for the first time,
+// which a collection runs out of; repeats, updates and objects no decoder
+// reads could go on for ever.
 const IDLE_MS = 10_000;
 
 // The snapshot as of the end marker. A server that never sends the marker,
@@ -51,8 +52,11 @@ export const initialSnapshot = <A>(
     let item = yield* takeBefore(progressed + IDLE_MS);
     while (item.type !== "INITIAL_END") {
       const identified = identify(identities, item);
-      if (identified._tag === "conflict") {
-        return yield* unfinished(CONFLICT);
+      if (identified._tag === "refused") {
+        return yield* unfinished(identified.reason);
+      }
+      if (item.type === "DELETED" && !item.ref.uid) {
+        return yield* unfinished("sent a deletion that proves nothing");
       }
       // Skipping an addition that neither decodes nor says which object it
       // is loses nothing; any other unnamed change might.
@@ -60,12 +64,12 @@ export const initialSnapshot = <A>(
         identified._tag === "unnamed" &&
         !(item.type === "ADDED" && Option.isNone(item.value))
       ) {
-        return yield* unfinished("sent a change that names no object");
+        return yield* unfinished(NAMELESS);
       }
       if (identified._tag === "object") {
         const { key } = identified;
         const mark = `${item.type === "DELETED"} ${item.ref.uid ?? ""} ${key}`;
-        if (!seen.has(mark)) {
+        if (item.type !== "MODIFIED" && item.readable && !seen.has(mark)) {
           seen.add(mark);
           progressed = yield* Clock.currentTimeMillis;
         }

@@ -178,6 +178,32 @@ describe.each(KINDS)("%s", (label, watched, body) => {
     );
   }
 
+  for (const type of ["ADDED", "MODIFIED", "DELETED"]) {
+    it.effect(`drops a live ${type} of a held name without a uid`, () =>
+      Effect.gen(function* () {
+        const { published, statuses } = yield* watching([
+          line("ADDED"),
+          end,
+          line(type, "a", ""),
+        ]);
+        assert.deepEqual(shape(published), [1]);
+        assert.deepEqual(statuses, ["live", "reconnecting"]);
+      })
+    );
+  }
+
+  it.effect("drops a live delete that names nothing", () =>
+    Effect.gen(function* () {
+      const { published, statuses } = yield* watching([
+        line("ADDED"),
+        end,
+        { object: { metadata: {} }, type: "DELETED" },
+      ]);
+      assert.deepEqual(shape(published), [1]);
+      assert.deepEqual(statuses, ["live", "reconnecting"]);
+    })
+  );
+
   it.effect("skips an addition that neither decodes nor names itself", () =>
     Effect.gen(function* () {
       if (label === "externalSecrets") {

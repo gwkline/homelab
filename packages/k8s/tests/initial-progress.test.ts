@@ -85,3 +85,32 @@ it.effect("an ExternalSecret that repeats without decoding is dropped", () =>
     assert.deepEqual(statuses, ["reconnecting"]);
   })
 );
+
+for (const [label, spec, status] of [
+  ["Namespace", namespaceSpec, undefined],
+  ["ExternalSecret", externalSecretSpec, 7],
+] as const) {
+  for (const type of ["ADDED", "MODIFIED"]) {
+    it.effect(`distinct unreadable ${label} ${type} events time out`, () =>
+      Effect.gen(function* () {
+        const { published, send, statuses } = yield* heldWatch(
+          kind<unknown>(spec)
+        );
+        for (let second = 0; second < 10; second += 1) {
+          assert.deepEqual(statuses, []);
+          yield* send({
+            object: {
+              metadata: identity(`n-${second}`, `uid-${second}`),
+              status,
+            },
+            type,
+          });
+          yield* TestClock.adjust("1 second");
+        }
+        yield* delivered;
+        assert.deepEqual(published, []);
+        assert.deepEqual(statuses, ["reconnecting"]);
+      })
+    );
+  }
+}

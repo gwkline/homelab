@@ -83,7 +83,12 @@ it.effect("a change that names no object publishes no snapshot", () =>
       KubernetesError | Cause.Done
     >();
     yield* Queue.offerAll(items, [
-      { ref: { uid: "a" }, type: "MODIFIED", value: Option.some("unreadable") },
+      {
+        ref: { uid: "a" },
+        type: "MODIFIED",
+        readable: true,
+        value: Option.some("unreadable"),
+      },
       { type: "INITIAL_END" },
     ]);
     const error = yield* Effect.flip(

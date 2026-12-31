@@ -14,12 +14,7 @@ import { apiRequest, connect } from "./endpoint.ts";
 import type { Connected, Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
-import {
-  CONFLICT,
-  identify,
-  noIdentities,
-  releaseUnnamed,
-} from "./identities.ts";
+import { identify, noIdentities, releaseUnnamed } from "./identities.ts";
 import type { Identities } from "./identities.ts";
 import { initialSnapshot } from "./initial-events.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
@@ -144,9 +139,12 @@ const liveEvent = <A>(
     return Effect.succeed(null);
   }
   const identified = identify(identities, item);
-  if (identified._tag === "conflict") {
+  if (identified._tag === "refused") {
     return Effect.fail(
-      kubernetesError("watch", `the watch stream for ${path} ${CONFLICT}`)
+      kubernetesError(
+        "watch",
+        `the watch stream for ${path} ${identified.reason}`
+      )
     );
   }
   if (identified._tag === "unnamed") {
@@ -187,7 +185,7 @@ const openAttempt = <A>(
         Stream.decodeText(),
         Stream.splitLines,
         Stream.filter((line) => line.trim() !== ""),
-        Stream.mapEffect((line) => eventFor(line, spec.decode)),
+        Stream.mapEffect((line) => eventFor(line, spec.decode, spec.readable)),
         Stream.filter((item) => item !== null)
       );
       const items = yield* Stream.toQueue(lines, { capacity: 16 });

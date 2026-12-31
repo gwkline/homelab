@@ -49,9 +49,31 @@ const keyOf = <A>({ ref, type }: Change<A>): string | undefined => {
 export type Identified =
   | { readonly _tag: "object"; readonly key: string }
   | { readonly _tag: "unnamed" }
-  | { readonly _tag: "conflict" };
+  | { readonly _tag: "refused"; readonly reason: string };
 
-export const CONFLICT = "sent two identities for one object";
+const CONFLICT = {
+  _tag: "refused",
+  reason: "sent two identities for one object",
+} as const;
+
+export const NAMELESS = "sent a change that names no object";
+
+// A change without a name speaks for an object only through its uid, and not
+// from another namespace than that object's.
+const unnamed = <A>(
+  { owners }: Identities,
+  { ref, type }: Change<A>
+): Identified => {
+  if (type === "DELETED" && !ref.uid) {
+    return { _tag: "refused", reason: NAMELESS };
+  }
+  const owner = ref.uid ? owners.get(ref.uid) : undefined;
+  return owner?.startsWith("name:") &&
+    ref.namespace !== undefined &&
+    !owner.startsWith(`name:${ref.namespace}/`)
+    ? CONFLICT
+    : { _tag: "unnamed" };
+};
 
 export const identify = <A>(
   identities: Identities,
@@ -59,7 +81,7 @@ export const identify = <A>(
 ): Identified => {
   const key = keyOf(change);
   if (key === undefined) {
-    return { _tag: "unnamed" };
+    return unnamed(identities, change);
   }
   const { uids, owners } = identities;
   const uid = change.ref.uid || undefined;
@@ -68,10 +90,13 @@ export const identify = <A>(
     (uids.has(key) && uids.get(key) !== uid) ||
     (owner !== undefined && owner !== key)
   ) {
-    return { _tag: "conflict" };
+    return CONFLICT;
   }
   if (change.type === "DELETED") {
-    release(identities, key, uid);
+    // Without a uid a delete proves nothing, so the name stays held.
+    if (uid !== undefined) {
+      release(identities, key, uid);
+    }
   } else {
     uids.set(key, uid);
     if (uid !== undefined) {

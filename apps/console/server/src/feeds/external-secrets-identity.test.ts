@@ -117,7 +117,7 @@ it.live("a uid-only update and delete follow their one named row", () =>
   })
 );
 
-it.live("rows with neither name nor uid do not inflate or linger", () =>
+it.live("rows with neither name nor uid do not inflate or clear", () =>
   Effect.gen(function* () {
     const anonymous = resource({}, null);
     const changes: Change[] = [
@@ -125,9 +125,10 @@ it.live("rows with neither name nor uid do not inflate or linger", () =>
       ["MODIFIED", anonymous],
     ];
     assert.deepEqual(yield* countsAfter([], changes), [1, 0, 1]);
+    // Nothing proves which row a delete without identity means.
     assert.deepEqual(
       yield* countsAfter([], [...changes, ["DELETED", anonymous]]),
-      [0, 0, 0]
+      [1, 0, 1]
     );
     assert.deepEqual(
       yield* countsAfter([anonymous, anonymous], [["MODIFIED", anonymous]]),

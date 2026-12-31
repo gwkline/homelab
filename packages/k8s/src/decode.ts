@@ -8,7 +8,7 @@ import {
 // file is the one place in the package allowed to touch JSON.parse and
 // sync schema decodes; everything downstream receives typed values or
 // typed failures.
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, Predicate } from "effect";
 
 import type { KubernetesError } from "./errors.ts";
 import { kubernetesError } from "./errors.ts";
@@ -123,22 +123,30 @@ export const WatchLineJson = Schema.Union([
 ]);
 export type WatchLine = typeof WatchLineJson.Type;
 
-// What identifies a watched object, whatever its kind.
+// What identifies a watched object, whatever its kind. Each field is read on
+// its own: one bad field must not hide what the others say.
 const RefJson = Schema.Struct({
-  metadata: Schema.Struct({
-    name: Schema.optional(Schema.String),
-    namespace: Schema.optional(Schema.String),
-    uid: Schema.optional(Schema.String),
-  }),
+  metadata: Schema.Record(Schema.String, Schema.Unknown),
 });
-export type ObjectRef = (typeof RefJson.Type)["metadata"];
+export interface ObjectRef {
+  readonly name?: string | undefined;
+  readonly namespace?: string | undefined;
+  readonly uid?: string | undefined;
+}
 
 const refOption = Schema.decodeUnknownOption(RefJson);
+
+const textOf = (value: unknown): string | undefined =>
+  Predicate.isString(value) ? value : undefined;
 
 export const objectRef = (object: unknown): ObjectRef =>
   Option.match(refOption(object), {
     onNone: () => ({}),
-    onSome: ({ metadata }) => metadata,
+    onSome: ({ metadata }) => ({
+      name: textOf(metadata["name"]),
+      namespace: textOf(metadata["namespace"]),
+      uid: textOf(metadata["uid"]),
+    }),
   });
 
 const NODE_ROLE = /^node-role\.kubernetes\.io\/(?<role>\S+)$/u;

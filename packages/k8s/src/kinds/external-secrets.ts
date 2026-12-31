@@ -27,8 +27,8 @@ const Store = Schema.Struct({
 });
 const Sync = Schema.Struct({
   metadata: Schema.Struct({
-    name: Schema.String,
-    namespace: Schema.String,
+    name: Schema.NonEmptyString,
+    namespace: Schema.NonEmptyString,
     uid: Schema.String,
   }),
   spec: Schema.optionalKey(
@@ -155,6 +155,7 @@ export const externalSecretSpec: KindSpec<ExternalSecretHealth> = {
     ),
   name: "externalsecrets",
   path: `${externalSecretsApi}/externalsecrets`,
+  readable: (json) => Option.isSome(Schema.decodeUnknownOption(Sync)(json)),
 };
 
 export const clusterSecretStoreSpec: KindSpec<SecretStoreHealth> = {
