@@ -367,7 +367,8 @@ export const fakeCommand = (
   args: readonly string[],
   scenario: string,
   trace: string,
-  stdin: () => string
+  stdin: () => string,
+  previousPass?: string
 ) => {
   let output = "";
   let stderr = "";
@@ -600,8 +601,20 @@ export const fakeCommand = (
               stdout("{");
               break;
             }
+            if (
+              scenario.endsWith("-incomplete-live") &&
+              resource === "--ignore-not-found"
+            ) {
+              json({ metadata: {} });
+              break;
+            }
             if (hermesDeploy) {
               const preApply = resource === "--ignore-not-found";
+              const liveHold =
+                scenario === "hermes-deploy-hold-during-diff" &&
+                count('"diff"') > 0
+                  ? '{"id":"late-hold","reason":"fixture cutover"}'
+                  : hold;
               json({
                 ...live,
                 kind: "StatefulSet",
@@ -610,9 +623,9 @@ export const fakeCommand = (
                   name: "hermes",
                   annotations: {
                     ...live.metadata.annotations,
-                    ...(hold === undefined
+                    ...(liveHold === undefined
                       ? {}
-                      : { "deployer.homelab/hermes-legacy-hold": hold }),
+                      : { "deployer.homelab/hermes-legacy-hold": liveHold }),
                   },
                 },
                 spec: { ...live.spec, replicas: preApply ? 0 : 1 },
@@ -623,7 +636,14 @@ export const fakeCommand = (
           if (resource === "--ignore-not-found") {
             break;
           }
-          if (resource === "configmap" && scenario.startsWith("pass-")) {
+          if (resource === "configmap" && previousPass !== undefined) {
+            json({
+              data: { outcome: "{}" },
+              metadata: {
+                annotations: { "deployer.homelab/pass": previousPass },
+              },
+            });
+          } else if (resource === "configmap" && scenario.startsWith("pass-")) {
             json({
               data: { outcome: "{}" },
               metadata: {

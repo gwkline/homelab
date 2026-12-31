@@ -155,7 +155,8 @@ const outputStream = (text: string) =>
 const fixtureSpawner = (
   scenario: string,
   trace: string,
-  kind: "deploy" | "rollback"
+  kind: "deploy" | "rollback",
+  previousPass?: string
 ) =>
   Layer.effect(
     ChildProcessSpawner,
@@ -181,7 +182,14 @@ const fixtureSpawner = (
               : "";
             const result = yield* Effect.promise(() =>
               Promise.resolve(
-                fakeCommand(command.command, args, scenario, trace, () => stdin)
+                fakeCommand(
+                  command.command,
+                  args,
+                  scenario,
+                  trace,
+                  () => stdin,
+                  previousPass
+                )
               )
             );
             if (
@@ -221,12 +229,13 @@ const runInProcess = (
   scenario: string,
   kind: "deploy" | "rollback",
   signal: AbortSignal,
-  now?: number
+  now?: number,
+  previousPass?: string
 ) => {
   const trace = path.join(tmp, "trace");
   writeFileSync(trace, "");
   const runtime = ProcessLive.pipe(
-    Layer.provideMerge(fixtureSpawner(scenario, trace, kind)),
+    Layer.provideMerge(fixtureSpawner(scenario, trace, kind, previousPass)),
     Layer.merge(NodeFileSystem.layer),
     Layer.merge(fixtureHttp(scenario, trace))
   );
@@ -519,6 +528,7 @@ for (const [scenario, message] of [
 for (const [scenario, error] of [
   ["forbidden", /Forbidden.*statefulset\/hermes/u],
   ["invalid-live", /cannot verify legacy Hermes hold; applying nothing/u],
+  ["incomplete-live", /cannot verify legacy Hermes hold; applying nothing/u],
 ] as const) {
   test(`legacy Hermes deploy hold fails closed: ${scenario}`, (t) => {
     const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-live-"));
@@ -529,12 +539,77 @@ for (const [scenario, error] of [
       "deploy",
       t.signal
     ).then(({ status, stderr, trace }) => {
-      assert.equal(status, 1, stderr);
-      assert.match(stderr, error);
       assert.doesNotMatch(trace, /"diff"|"reconcile"|"rollout"/u);
+      assert.equal(
+        status,
+        1,
+        `expected a failed pass, got ${status}: ${stderr}`
+      );
+      assert.match(stderr, error);
     });
   });
 }
+
+test("a due pass clears the previous Hermes hold record after release", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-release-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const lastPass = (trace: string) => {
+    const line = trace
+      .trimEnd()
+      .split("\n")
+      .findLast((entry) => entry.includes('"patch","configmap"'));
+    assert.ok(line, "expected a pass state patch");
+    const { argv } = JSON.parse(line);
+    const patch = JSON.parse(argv[argv.indexOf("-p") + 1]);
+    return patch.metadata.annotations["deployer.homelab/pass"] as string;
+  };
+  return runInProcess(
+    tmp,
+    "hermes-deploy-held",
+    "deploy",
+    t.signal,
+    Date.parse("2026-01-01T12:00:00Z")
+  )
+    .then((held) => {
+      assert.equal(held.status, 0, held.stderr);
+      const previousPass = lastPass(held.trace);
+      assert.equal(JSON.parse(previousPass).legacyHermes, "held");
+      return runInProcess(
+        tmp,
+        "hermes-deploy-absent",
+        "deploy",
+        t.signal,
+        Date.parse("2026-01-01T12:11:00Z"),
+        previousPass
+      );
+    })
+    .then((released) => {
+      assert.equal(released.status, 0, released.stderr);
+      assert.match(released.trace, /"reconcile","regular"[^\n]+hermes/u);
+      const recorded = JSON.parse(lastPass(released.trace));
+      assert.equal(recorded.legacyHermes, undefined);
+    });
+});
+
+test("a hold added during diff does not stop an already-running pass", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-late-hold-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "hermes-deploy-hold-during-diff",
+    "deploy",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    assert.equal(status, 0, stderr);
+    const check = trace.indexOf(
+      '"get","--ignore-not-found","statefulset/hermes"'
+    );
+    const diff = trace.indexOf('"diff"');
+    assert.ok(check !== -1 && check < diff);
+    assert.match(trace, /"diff"[^\n]+hermes/u);
+    assert.match(trace, /"reconcile","regular"[^\n]+hermes/u);
+  });
+});
 
 for (const [scenario, failure] of [
   ["held", /Legacy Hermes is held/u],

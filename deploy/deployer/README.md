@@ -26,9 +26,28 @@ The personal `agents/t3code-desktop` StatefulSet is a separate batch. The deploy
 
 The Console's Apps detail shows the Git revision that last changed each workload and when that rollout was confirmed. The deployer records the two most recent distinct healthy pod templates on the workload itself; a failed rollout does not replace the last known-good template. History starts after an updated deployer runs, and a workload recreated with a new identity starts with no history.
 
-The live `agents/statefulset/hermes` opts in to a hold via the `deployer.homelab/hermes-legacy-hold` annotation. Its value is JSON with nonblank `id` and `reason` strings. Any nonempty value, even malformed JSON, excludes Hermes from regular deploys and blocks its rollback requests. An absent or empty annotation leaves normal behavior unchanged, even at zero replicas. If the deployer cannot read the StatefulSet to verify the hold, it applies nothing. The pass record reports `legacyHermes: "held"` when Hermes is excluded; the rollback ConfigMap does not control the hold.
+The live `agents/statefulset/hermes` opts in to a hold via the `deployer.homelab/hermes-legacy-hold` annotation. Its value is JSON with nonblank `id` and `reason` strings. Any nonempty value, even malformed JSON, excludes Hermes from regular deploys and blocks its rollback requests. An absent or empty annotation leaves normal behavior unchanged, even at zero replicas. If the deployer cannot read the StatefulSet to verify the hold, it applies nothing. Unlike #1183, this backport also rejects a returned object unless its kind, namespace, and name match and it has a nonblank UID. The pass record reports `legacyHermes: "held"` when Hermes is excluded; the rollback ConfigMap does not control the hold.
 
-The hold does not scale Hermes or protect it from direct applies. While held, do not delete or replace the StatefulSet or apply manifests that include it. Restore the intended replicas before removing the annotation. Both workers must use the hold-aware image before an operator relies on the hold.
+The hold does not scale Hermes or protect it from direct applies. While held, do not delete or replace the StatefulSet or apply manifests that include it: this includes `clusters/home`, `deploy/hermes/base`, and the app stack with deployer targets enabled. Both workers must use the hold-aware image before an operator relies on the hold.
+
+### Operator build for the pinned backport
+
+**Activation is blocked.** An operator-key signature on this `ops` image will be rejected by the cluster's current admission policy. It trusts only the allowlisted `main` workflow identities. How this backport gets admitted is an open owner decision; do not install it or change or bypass admission.
+
+This branch is based on `944bc1dd049cc79933b5fe01e771b97438b1be4d`, not for merge into `main`. The old `ops` digest, `sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7`, identifies that SHA in its Cosign workflow certificate and OCI BuildKit provenance. Gavin verified it with Cosign. A PR validation build does not publish or sign an image.
+
+To produce a review artifact, the operator verifies the exact reviewed commit and diffs it against the pin, checking that the seven deployer targets, Dockerfile, RBAC, and workflows are unchanged. From a clean checkout of the reviewed commit, use Buildx with the BuildKit image pinned in the baseline CI, `--platform linux/amd64 --file images/ops/Dockerfile --provenance=mode=max`, and the repository root as context. Record the reviewed SHA, resolved inputs and result digest; `apk add` uses a moving package repository, so the unchanged Dockerfile alone does not guarantee byte-for-byte reproducibility. Verify the build provenance names the reviewed SHA, not the old baseline SHA. The operator can publish a review artifact to an approved location, sign its immutable digest with their own Cosign key, and verify it with the corresponding trusted public key. This is not admission verification or permission to activate the image.
+
+Compared with newer workers, this baseline has no rollout exception for an absent pinned node: that rollout can time out and fail the pass. It also has no Work T3 maintenance gate: deploy or rollback can change Work T3 without an approved window.
+
+### Hold and release procedure (only after activation is approved)
+
+The deployer reads the hold once before diff and reconcile; the rollback worker checks it before preparing the rollback. Setting or clearing it after a worker's check does not stop or change that in-flight operation. Suspend and drain **both** workers before setting or clearing the hold, and keep them suspended until readback is complete.
+
+1. Record the existing suspension settings for `agents/deployer` and `agents/deployer-rollback`. Suspend both and wait for all their active Jobs to finish.
+2. If updating the workers, stage only the two CronJobs from the `deploy/deployer/base` render. Replace each inline container image pin with the same verified, admission-approved `ops@sha256:…` digest and set `spec.suspend: true` explicitly on each. Review and apply the staged CronJobs, not the raw base: the raw render retains the older digest and omits suspension.
+3. Before resuming either worker, read back both CronJobs. Verify explicit `spec.suspend: true`, the approved digest on both, and commands `/usr/local/lib/deployer/deploy` and `/usr/local/lib/deployer/rollback` respectively. Stop on any mismatch or pending Hermes rollback.
+4. While both are suspended and drained, set the hold on the live StatefulSet and read back its exact value before scaling down. To release, restore the intended replica count first, remove the hold, and read back the replica count and annotation absence. Restore the prior suspension settings only after these checks. On the next due full pass, confirm the held StatefulSet was excluded, or that a released StatefulSet reconciles normally.
 
 ## Alerts
 

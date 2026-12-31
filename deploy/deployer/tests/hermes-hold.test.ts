@@ -9,11 +9,16 @@ import {
   readHermesHoldAnnotation,
 } from "../src/hermes-hold.ts";
 
+const metadata = { namespace: "agents", name: "hermes", uid: "fixture-uid" };
+const kind = "StatefulSet";
+
 test("the live annotation, not the live replica count, opts Hermes in", () => {
   const raw = '{"id":"test","reason":"cutover"}';
   assert.equal(
     Effect.runSync(
-      readHermesHoldAnnotation('{"metadata":{},"spec":{"replicas":0}}')
+      readHermesHoldAnnotation(
+        JSON.stringify({ kind, metadata, spec: { replicas: 0 } })
+      )
     ),
     undefined
   );
@@ -21,7 +26,11 @@ test("the live annotation, not the live replica count, opts Hermes in", () => {
     Effect.runSync(
       readHermesHoldAnnotation(
         JSON.stringify({
-          metadata: { annotations: { [hermesHoldAnnotation]: raw } },
+          kind,
+          metadata: {
+            ...metadata,
+            annotations: { [hermesHoldAnnotation]: raw },
+          },
           spec: { replicas: 1 },
         })
       )
@@ -30,6 +39,21 @@ test("the live annotation, not the live replica count, opts Hermes in", () => {
   );
   assert.throws(() => Effect.runSync(readHermesHoldAnnotation("{")));
 });
+
+for (const [label, workload] of [
+  ["missing identity", { metadata: {} }],
+  ["missing UID", { kind, metadata: { namespace: "agents", name: "hermes" } }],
+  ["empty UID", { kind, metadata: { ...metadata, uid: "" } }],
+  ["wrong kind", { kind: "Deployment", metadata }],
+  ["wrong namespace", { kind, metadata: { ...metadata, namespace: "work" } }],
+  ["wrong name", { kind, metadata: { ...metadata, name: "t3code" } }],
+] as const) {
+  test(`live Hermes hold rejects ${label}`, () => {
+    assert.throws(() =>
+      Effect.runSync(readHermesHoldAnnotation(JSON.stringify(workload)))
+    );
+  });
+}
 
 test("an absent or empty annotation leaves legacy Hermes unheld", () => {
   assert.equal(parseHermesHold(), undefined);

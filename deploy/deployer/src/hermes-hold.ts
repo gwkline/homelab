@@ -13,10 +13,14 @@ const decodeHold = Schema.decodeUnknownOption(
 const decodeLiveHold = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
+      kind: Schema.Literal("StatefulSet"),
       metadata: Schema.Struct({
         annotations: Schema.optionalKey(
           Schema.Record(Schema.String, Schema.String)
         ),
+        name: Schema.Literal(hermesName),
+        namespace: Schema.Literal(hermesNamespace),
+        uid: nonblank,
       }),
     })
   )
