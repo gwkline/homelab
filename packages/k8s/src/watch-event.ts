@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 
 import { decodeWatchLine, objectRef } from "./decode.ts";
 import type { ObjectRef } from "./decode.ts";
@@ -13,19 +13,15 @@ interface InitialEnd {
 export interface Change<A> {
   readonly ref: ObjectRef;
   readonly type: "ADDED" | "MODIFIED" | "DELETED";
-  readonly value: A;
+  // None for an object the kind's decoder rejects.
+  readonly value: Option.Option<A>;
 }
 
-// An object the kind's decoder rejects.
-interface Undecodable {
-  readonly type: "UNDECODABLE";
-}
-
-export type WatchItem<A> = Change<A> | InitialEnd | Undecodable;
+export type WatchItem<A> = Change<A> | InitialEnd;
 
 // A watch line becomes an event, an ERROR envelope becomes a typed
-// failure, and a single undecodable object is logged and marked: the initial
-// events refuse it, while a live watch skips it rather than end or loop.
+// failure, and a single undecodable object is logged and keeps only its
+// identity: one malformed object must not end or loop the watch.
 export const eventFor = <A>(
   line: string,
   decode: (json: unknown) => Effect.Effect<A, KubernetesError>
@@ -61,20 +57,20 @@ export const eventFor = <A>(
               )
             );
       }
+      const change = (value: Option.Option<A>): Change<A> => ({
+        ref: objectRef(watch.object),
+        type: watch.type,
+        value,
+      });
       return Effect.matchEffect(decode(watch.object), {
         onFailure: (error) =>
           Effect.as(
             Effect.logWarning(
               `skipping an undecodable object: ${error.message}`
             ),
-            { type: "UNDECODABLE" } satisfies WatchItem<A>
+            change(Option.none<A>())
           ),
-        onSuccess: (value) =>
-          Effect.succeed<Change<A>>({
-            ref: objectRef(watch.object),
-            type: watch.type,
-            value,
-          }),
+        onSuccess: (value) => Effect.succeed(change(Option.some(value))),
       });
     }
   );

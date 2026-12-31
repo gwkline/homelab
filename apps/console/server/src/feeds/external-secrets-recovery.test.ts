@@ -142,6 +142,44 @@ it.live("a row known only by uid is updated in place and deleted", () =>
   })
 );
 
+for (const type of ["ADDED", "MODIFIED"]) {
+  it.live(`a live ${type} under another uid keeps the incident`, () =>
+    Effect.gen(function* () {
+      const metadata = { name: "secret", namespace: "synthetic" };
+      const script: Script = {
+        granted: true,
+        items: [resource({ ...metadata, uid: "one" })],
+        lines: [
+          {
+            object: {
+              metadata: { ...metadata, uid: "two" },
+              status: { conditions: [{ status: "True", type: "Ready" }] },
+            },
+            type,
+          },
+        ],
+        watches: 0,
+      };
+      const { port } = yield* fakeApi(script);
+      const context = yield* Layer.build(
+        ExternalSecretsState.layer.pipe(Layer.provide(kubernetesFor(port)))
+      );
+      const unknown: number[] = [];
+      yield* Context.get(context, ExternalSecretsState).changes.pipe(
+        Stream.filter(({ secrets }) => secrets.status === "live"),
+        Stream.runForEach((state) =>
+          Effect.sync(() => {
+            unknown.push(credentialSyncOf(state).unknown);
+          })
+        ),
+        Effect.timeoutOption("500 millis")
+      );
+      assert.isAtLeast(script.watches, 2);
+      assert.deepEqual([...new Set(unknown)], [1]);
+    })
+  );
+}
+
 it.live("an immediately expired watch is never live", () =>
   Effect.gen(function* () {
     const script: Script = {

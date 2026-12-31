@@ -1,11 +1,12 @@
 // The one rule for a WatchList's initial events, held against every kind the
 // shared watch serves: what cannot be read or told apart is never live, and
-// only progress keeps an unfinished snapshot waiting.
+// an object that does not decode costs a feed nothing but that object.
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { assert, describe } from "vitest";
 
+import type { ResourceEvent } from "../src/errors.ts";
 import { cronJobSpec } from "../src/kinds/cronjob.ts";
 import { deploymentSpec } from "../src/kinds/deployment.ts";
 import { eventSpec } from "../src/kinds/event.ts";
@@ -98,11 +99,7 @@ describe.each(KINDS)("%s", (label, watched, body) => {
 
   const refused = (lines: readonly unknown[]) =>
     Effect.gen(function* () {
-      const { published, send, statuses } = yield* heldWatch(watched);
-      for (const sent of [...lines, end]) {
-        yield* send(sent);
-      }
-      yield* delivered;
+      const { published, statuses } = yield* watching([...lines, end]);
       assert.deepEqual(published, []);
       assert.deepEqual(statuses, ["reconnecting"]);
     });
@@ -122,19 +119,102 @@ describe.each(KINDS)("%s", (label, watched, body) => {
     })
   );
 
+  // The object no decoder reads keeps its identity and nothing else.
+  const unread = (type: string, name = "a", uid = "uid-a") => ({
+    object: { metadata: identity(name, uid) },
+    type,
+  });
+  const read = label === "externalSecrets" ? 1 : 0;
+  const watching = (lines: readonly unknown[]) =>
+    Effect.gen(function* () {
+      const watch = yield* heldWatch(watched);
+      for (const sent of lines) {
+        yield* watch.send(sent);
+      }
+      yield* delivered;
+      return watch;
+    });
+  const shape = (published: readonly ResourceEvent<unknown>[]) =>
+    published.map((event) =>
+      event.type === "SYNC" ? event.values.length : event.type
+    );
+
   for (const type of ["ADDED", "MODIFIED", "DELETED"]) {
     it.effect(`refuses a ${type} that changes an object's uid`, () =>
       refused([line("ADDED"), line(type, "a", "uid-b")])
     );
-    // An ExternalSecret that does not decode is a row that reads unknown.
-    if (label !== "externalSecrets") {
-      it.effect(`refuses an undecodable ${type}`, () =>
-        refused([
+
+    it.effect(`drops a live ${type} that changes an object's uid`, () =>
+      Effect.gen(function* () {
+        const { published, statuses } = yield* watching([
           line("ADDED"),
-          { object: { metadata: identity("a", "uid-a") }, type },
-        ])
-      );
-    }
+          end,
+          line(type, "a", "uid-b"),
+        ]);
+        assert.deepEqual(shape(published), [1]);
+        assert.deepEqual(statuses, ["live", "reconnecting"]);
+      })
+    );
+
+    it.effect(`stays live past an undecodable ${type}`, () =>
+      Effect.gen(function* () {
+        const before = type === "DELETED" ? 0 : 1;
+        const { published, statuses } = yield* watching([
+          line("ADDED"),
+          unread("ADDED", "b", "uid-b"),
+          unread(type),
+          end,
+          unread(type, "b", "uid-b"),
+          line("ADDED", "c", "uid-c"),
+        ]);
+        // An ExternalSecret that does not decode is a row that reads unknown.
+        assert.deepEqual(shape(published), [
+          before + read,
+          ...(read ? [type] : []),
+          "ADDED",
+        ]);
+        assert.notInclude(statuses, "reconnecting");
+      })
+    );
+  }
+
+  it.effect("skips an addition that neither decodes nor names itself", () =>
+    Effect.gen(function* () {
+      if (label === "externalSecrets") {
+        return;
+      }
+      const junk = { object: { metadata: { name: 7 } }, type: "ADDED" };
+      const { published } = yield* watching([junk, line("ADDED"), end, junk]);
+      assert.deepEqual(shape(published), [1]);
+    })
+  );
+
+  it.effect("lets a deleted name come back with a new uid", () =>
+    Effect.gen(function* () {
+      const { published, statuses } = yield* watching([
+        line("ADDED"),
+        end,
+        line("BOOKMARK"),
+        line("DELETED"),
+        line("ADDED", "a", "uid-b"),
+        line("MODIFIED", "a", "uid-b"),
+      ]);
+      assert.deepEqual(shape(published), [1, "DELETED", "ADDED", "MODIFIED"]);
+      assert.notInclude(statuses, "reconnecting");
+    })
+  );
+
+  for (const before of [true, false]) {
+    it.effect(`fails on an ERROR ${before ? "before" : "after"} the end`, () =>
+      Effect.gen(function* () {
+        const error = { object: { code: 410 }, type: "ERROR" };
+        const { published, statuses } = yield* watching(
+          before ? [line("ADDED"), error] : [line("ADDED"), end, error]
+        );
+        assert.deepEqual(shape(published), before ? [] : [1]);
+        assert.strictEqual(statuses.at(-1), "reconnecting");
+      })
+    );
   }
 
   it.effect("refuses one uid under two names", () =>
@@ -160,40 +240,3 @@ describe.each(KINDS)("%s", (label, watched, body) => {
     })
   );
 });
-
-it.effect("a snapshot that never settles is dropped after a minute", () =>
-  Effect.gen(function* () {
-    const { published, send, statuses } = yield* heldWatch(kind(namespaceSpec));
-    const metadata = identity("a", "uid-a");
-    for (let step = 0; step < 12; step += 1) {
-      assert.deepEqual(statuses, []);
-      yield* send({
-        object: {
-          metadata,
-          status: { phase: step % 2 === 0 ? "Active" : "Terminating" },
-        },
-        type: "MODIFIED",
-      });
-      yield* TestClock.adjust("5 seconds");
-    }
-    yield* delivered;
-    assert.deepEqual(published, []);
-    assert.deepEqual(statuses, ["reconnecting"]);
-  })
-);
-
-it.effect("an ExternalSecret that repeats without decoding is dropped", () =>
-  Effect.gen(function* () {
-    const { published, send, statuses } = yield* heldWatch(
-      kind(externalSecretSpec)
-    );
-    const broken = { metadata: identity("a", "uid-a"), status: 7 };
-    for (let second = 0; second < 10; second += 1) {
-      yield* send({ object: broken, type: "ADDED" });
-      yield* TestClock.adjust("1 second");
-    }
-    yield* delivered;
-    assert.deepEqual(published, []);
-    assert.deepEqual(statuses, ["reconnecting"]);
-  })
-);

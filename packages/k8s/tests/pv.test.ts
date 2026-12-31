@@ -199,7 +199,7 @@ it.live(
       api.lists.push(
         { body: listBody([ssd], "1"), status: 200 },
         { body: listBody([ssd], "1"), status: 200 },
-        { body: listBody([ssd, provisioned], "2"), status: 200 }
+        { body: listBody([ssd, provisioned, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],

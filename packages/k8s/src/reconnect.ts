@@ -4,7 +4,7 @@ import type { KubernetesError } from "./errors.ts";
 import { isPermanent } from "./errors.ts";
 
 // A dropped connection retries forever, backing off from the base to the
-// cap with jitter; a connection that stayed healthy for resetAfter resets
+// cap with jitter; a connection that published and lasted resetAfter resets
 // the backoff to the base, so a long-lived watch that eventually drops
 // reconnects fast instead of waiting out a grown delay. A refused list or
 // credential fails through. A refused watch is reported as permanent but
@@ -45,16 +45,24 @@ export const delayFor = (
     return Math.min(raw * jitter, policy.capMs);
   });
 
-// A connection that stayed healthy for resetAfter resets the growth: the
-// measurement covers both dropped and cleanly-closed attempts, because
-// the watch stream ends rather than fails when the server hangs up.
+interface Attempt {
+  readonly startedAt: number;
+  published: boolean;
+}
+
+// A connection that published and then stayed up for resetAfter resets the
+// growth; one that only took a long time to fail has not been healthy. The
+// measurement covers both dropped and cleanly-closed attempts, because the
+// watch stream ends rather than fails when the server hangs up.
 const nextFailures = (
-  startedAt: number,
+  attempt: Attempt,
   failures: number,
   policy: ReconnectPolicy
 ): Effect.Effect<number> =>
   Effect.map(Clock.currentTimeMillis, (now) =>
-    now - startedAt >= policy.resetAfterMs ? 0 : failures + 1
+    attempt.published && now - attempt.startedAt >= policy.resetAfterMs
+      ? 0
+      : failures + 1
   );
 
 const sleepBackoff = (
@@ -92,14 +100,14 @@ export const withReconnectTuned = <A, R>(
   const attemptLive = () => Stream.tap(open(), () => report({ _tag: "live" }));
 
   const backoff = (
-    startedAt: number,
+    attempt: Attempt,
     failures: number,
     reason: string,
     refused = false
   ): Stream.Stream<A, KubernetesError, R> =>
     Stream.flatMap(
       Stream.fromEffect(
-        Effect.flatMap(nextFailures(startedAt, failures, policy), (next) =>
+        Effect.flatMap(nextFailures(attempt, failures, policy), (next) =>
           Effect.as(
             Effect.tap(sleepBackoff(policy, next), () =>
               Effect.logWarning(`kubernetes watch retrying after ${reason}`)
@@ -112,7 +120,7 @@ export const withReconnectTuned = <A, R>(
     );
 
   const refusedWatch = (
-    startedAt: number,
+    attempt: Attempt,
     failures: number,
     error: KubernetesError,
     wasRefused: boolean
@@ -122,7 +130,7 @@ export const withReconnectTuned = <A, R>(
         wasRefused
           ? Effect.void
           : report({ _tag: "permanent", reason: error.message }),
-        backoff(startedAt, failures, error.message, true)
+        backoff(attempt, failures, error.message, true)
       )
     );
 
@@ -134,22 +142,22 @@ export const withReconnectTuned = <A, R>(
     Stream.unwrap(
       Effect.map(Clock.currentTimeMillis, (startedAt) => {
         // Data since the last refusal makes the next one news again.
-        let published = false;
+        const attempt: Attempt = { published: false, startedAt };
         return Stream.concat(
           Stream.catchTag(
             Stream.tap(attemptLive(), () =>
               Effect.sync(() => {
-                published = true;
+                attempt.published = true;
               })
             ),
             "KubernetesError",
             (error: KubernetesError) => {
               if (error.kind === "watch" && error.status === 403) {
                 return refusedWatch(
-                  startedAt,
+                  attempt,
                   failures,
                   error,
-                  wasRefused && !published
+                  wasRefused && !attempt.published
                 );
               }
               return isPermanent(error)
@@ -162,7 +170,7 @@ export const withReconnectTuned = <A, R>(
                 : Stream.unwrap(
                     Effect.as(
                       report({ _tag: "reconnecting", reason: error.message }),
-                      backoff(startedAt, failures, error.message)
+                      backoff(attempt, failures, error.message)
                     )
                   );
             }
@@ -175,7 +183,7 @@ export const withReconnectTuned = <A, R>(
                 _tag: "reconnecting",
                 reason: "the watch stream closed",
               }),
-              backoff(startedAt, failures, "the watch stream closed")
+              backoff(attempt, failures, "the watch stream closed")
             )
           )
         );

@@ -5,7 +5,7 @@
 // (SP-11) so a new kind is one KindSpec — path plus decoder — and
 // nothing else: every kind shares this one story.
 import type { FileSystem } from "effect";
-import { Cause, Effect, Schedule, Stream } from "effect";
+import { Cause, Effect, Schedule, Stream, Option } from "effect";
 import type { HttpClient } from "effect/http";
 import { HttpClientResponse } from "effect/http";
 
@@ -14,11 +14,19 @@ import { apiRequest, connect } from "./endpoint.ts";
 import type { Connected, Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
+import {
+  CONFLICT,
+  identify,
+  noIdentities,
+  releaseUnnamed,
+} from "./identities.ts";
+import type { Identities } from "./identities.ts";
 import { initialSnapshot } from "./initial-events.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
 import type { ReconnectHooks, ReconnectPolicy } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
 import { eventFor } from "./watch-event.ts";
+import type { WatchItem } from "./watch-event.ts";
 
 const REQUEST_TIMEOUT = "10 seconds";
 
@@ -125,6 +133,31 @@ const openWatch = (
   );
 };
 
+// A live change holds to the identities the snapshot was built from: one that
+// contradicts them ends the attempt, and the next one reads the truth afresh.
+const liveEvent = <A>(
+  identities: Identities,
+  item: WatchItem<A>,
+  path: string
+): Effect.Effect<ResourceEvent<A> | null, KubernetesError> => {
+  if (item.type === "INITIAL_END") {
+    return Effect.succeed(null);
+  }
+  const identified = identify(identities, item);
+  if (identified._tag === "conflict") {
+    return Effect.fail(
+      kubernetesError("watch", `the watch stream for ${path} ${CONFLICT}`)
+    );
+  }
+  if (identified._tag === "unnamed") {
+    releaseUnnamed(identities, item);
+  }
+  const { type, value } = item;
+  return Effect.succeed(
+    Option.isSome(value) ? { type, value: value.value } : null
+  );
+};
+
 // One watch attempt, scoped to its connection: the fresh snapshot first,
 // then the live lines. The stream ENDS (typed failure) when the server
 // closes the watch, so the reconnect loop sees a drop.
@@ -158,15 +191,13 @@ const openAttempt = <A>(
         Stream.filter((item) => item !== null)
       );
       const items = yield* Stream.toQueue(lines, { capacity: 16 });
-      const initial = yield* initialSnapshot(items, spec.path);
+      const identities = noIdentities();
+      const initial = yield* initialSnapshot(items, spec.path, identities);
       return Stream.succeed(initial).pipe(
         Stream.concat(
           Stream.fromQueue(items).pipe(
-            Stream.filter(
-              (item) =>
-                item.type !== "INITIAL_END" && item.type !== "UNDECODABLE"
-            ),
-            Stream.map(({ type, value }): ResourceEvent<A> => ({ type, value }))
+            Stream.mapEffect((item) => liveEvent(identities, item, spec.path)),
+            Stream.filter((event) => event !== null)
           )
         ),
         Stream.concat(

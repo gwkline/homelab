@@ -106,3 +106,35 @@ it.live("a permission failure fails through instead of retrying", () =>
     assert.isTrue(Exit.isFailure(exit));
   })
 );
+
+it.live(
+  "a long attempt that published nothing does not reset the backoff",
+  () =>
+    Effect.gen(function* () {
+      const slow = policy.resetAfterMs + 20;
+      const started: number[] = [];
+      const stream = withReconnectTuned(
+        (): Stream.Stream<number, KubernetesError> => {
+          if (started.length === 3) {
+            return Stream.succeed(0);
+          }
+          return Stream.unwrap(
+            Effect.map(Clock.currentTimeMillis, (at) => {
+              started.push(at);
+              return Stream.drain(Stream.fromEffect(Effect.sleep(slow))).pipe(
+                Stream.concat(
+                  Stream.fail(kubernetesError("watch", "fixture drop"))
+                )
+              );
+            })
+          );
+        },
+        policy
+      );
+
+      yield* Stream.runCollect(Stream.take(stream, 1));
+      const [first = 0, second = 0, third = 0] = started;
+      assert.isTrue(second - first - slow >= 16, "the first delay");
+      assert.isTrue(third - second - slow >= 32, "the delay did not grow");
+    })
+);

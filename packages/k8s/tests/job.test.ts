@@ -241,7 +241,7 @@ it.live(
       api.lists.push(
         { body: listBody([orchestrator], "1"), status: 200 },
         { body: listBody([orchestrator], "1"), status: 200 },
-        { body: listBody([orchestrator, worker], "2"), status: 200 }
+        { body: listBody([orchestrator, worker, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],

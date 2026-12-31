@@ -187,7 +187,7 @@ it.live(
       api.lists.push(
         { body: listBody([crashy], "1"), status: 200 },
         { body: listBody([crashy], "1"), status: 200 },
-        { body: listBody([crashy, builder], "2"), status: 200 }
+        { body: listBody([crashy, builder, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],

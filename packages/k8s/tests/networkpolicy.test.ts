@@ -222,7 +222,7 @@ it.live(
       api.lists.push(
         { body: listBody([console], "1"), status: 200 },
         { body: listBody([console], "1"), status: 200 },
-        { body: listBody([console, knowledge], "2"), status: 200 }
+        { body: listBody([console, knowledge, MALFORMED], "2"), status: 200 }
       );
       api.watches.push(
         [],

@@ -1,12 +1,13 @@
 // How the shared watch folds a WatchList's initial events, over a response
 // the test writes line by line under the test clock.
 import { it } from "@effect/vitest";
-import { Effect, Queue, Schema } from "effect";
+import { Effect, Option, Queue, Schema } from "effect";
 import type { Cause } from "effect";
 import { TestClock } from "effect/testing";
 import { assert } from "vitest";
 
 import type { KubernetesError } from "../src/errors.ts";
+import { noIdentities } from "../src/identities.ts";
 import { initialSnapshot } from "../src/initial-events.ts";
 import { namespaceSpec } from "../src/kinds/namespace.ts";
 import type { WatchItem } from "../src/watch-event.ts";
@@ -82,10 +83,12 @@ it.effect("a change that names no object publishes no snapshot", () =>
       KubernetesError | Cause.Done
     >();
     yield* Queue.offerAll(items, [
-      { ref: { uid: "a" }, type: "MODIFIED", value: "unreadable" },
+      { ref: { uid: "a" }, type: "MODIFIED", value: Option.some("unreadable") },
       { type: "INITIAL_END" },
     ]);
-    const error = yield* Effect.flip(initialSnapshot(items, "/fixture"));
+    const error = yield* Effect.flip(
+      initialSnapshot(items, "/fixture", noIdentities())
+    );
     assert.include(error.message, "names no object");
   })
 );
