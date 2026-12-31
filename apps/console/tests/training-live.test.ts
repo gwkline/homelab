@@ -225,8 +225,18 @@ it.skipIf(!database)(
       expect(malformed).not.toHaveProperty("releaseBlockedReason");
       expect(await production(change(rollback))).toBe("applied");
       expect(serving.version).toBe("mock-v1");
-      const malformedWithoutRollback = await production(read);
-      expect(malformedWithoutRollback).toEqual({ _tag: "failed" });
+      expect(await production(read)).toMatchObject({
+        _tag: "available",
+        promotionBlockedReason:
+          "Email reconciliation did not complete successfully.",
+        releases: [
+          {
+            previousRunId: null,
+            servingRunId: "current",
+            servingVerified: true,
+          },
+        ],
+      });
       await db(setTrainingSchemaVersion(1));
       await db(clearAudit(trainingSourceId));
       expect(await production(read)).toMatchObject({

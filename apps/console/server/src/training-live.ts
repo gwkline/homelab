@@ -95,7 +95,7 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
           pending !== null &&
           pending.from_id === servingId &&
           canRecoverRelease(pending, actual);
-        if (!rollback && !recoverable && (blocked || !run)) {
+        if (!active && !recoverable && (blocked || !run)) {
           return {
             _tag: blocked ?? "empty",
             ...(freshness === undefined ? {} : { freshness }),
