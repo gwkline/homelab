@@ -10,8 +10,9 @@ import type { HttpClient } from "effect/http";
 
 import { arbiter } from "./arbiter.ts";
 import type { Contender } from "./arbiter.ts";
+import { confirms } from "./confirmation.ts";
 import type { Endpoint } from "./endpoint.ts";
-import { isUnconfirmed } from "./errors.ts";
+import { isPermanent, isUnconfirmed, kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
 import { noIdentities } from "./identities.ts";
 import type { Identities } from "./identities.ts";
@@ -67,7 +68,19 @@ const listingWatch = <A>(
       const lines = yield* openWatch(client, endpoint, spec, WATCH_LIST);
       const items = yield* Stream.toQueue(lines, { capacity: 16 });
       const identities = noIdentities();
-      const objects = yield* initialSnapshot(items, spec.path, identities, end);
+      const { marker, objects } = yield* initialSnapshot(
+        items,
+        spec.path,
+        identities,
+        end
+      );
+      // Without one the marker does not say what the snapshot is current to.
+      if (!confirms(marker, [], spec.clusterScoped === true)) {
+        return yield* kubernetesError(
+          "watch",
+          "the initial events ended without a resourceVersion"
+        );
+      }
       if (!(yield* claim)) {
         return Stream.empty;
       }
@@ -113,11 +126,12 @@ const eitherWatch = <A>(
           if (race.winner() === undefined) {
             failures.push(error);
           }
-          if (race.winner() === watch || failures.length === 2) {
+          if (race.winner() === watch) {
+            return Stream.fail(error);
+          }
+          if (failures.length === 2) {
             // A refusal is what the attempt reports, whichever came last.
-            return Stream.fail(
-              failures.find(({ status }) => status === 403) ?? error
-            );
+            return Stream.fail(failures.find(isPermanent) ?? error);
           }
           return Stream.fromEffectDrain(Effect.logWarning(error.message));
         });
@@ -143,6 +157,24 @@ const eitherWatch = <A>(
     })
   );
 
+// A completed list is current to its resourceVersion, as a bookmark would be.
+const polled = <A>(
+  spec: KindSpec<A>,
+  { objects, resourceVersion }: Listed<A>,
+  confirmed: Confirmed<A>
+): ResourceEvent<A> => {
+  const mark = { resourceVersion, type: "BOOKMARK" } as const;
+  if (!confirms(mark, [], spec.clusterScoped === true)) {
+    return {
+      type: "SYNC",
+      unconfirmed: true,
+      values: overConfirmed(confirmed.objects, objects),
+    };
+  }
+  confirmed.objects = objects;
+  return { type: "SYNC", values: valuesOf(objects) };
+};
+
 // One attempt. The stream ENDS (typed failure) when the server closes the
 // watch, so the reconnect loop sees a drop.
 const openAttempt = <A>(
@@ -154,12 +186,8 @@ const openAttempt = <A>(
   const poll = spec.pollInterval;
   if (poll !== undefined) {
     return Stream.fromEffectSchedule(
-      Effect.map(
-        snapshot(client, endpoint, spec),
-        ({ objects }): ResourceEvent<A> => ({
-          type: "SYNC",
-          values: valuesOf(objects),
-        })
+      Effect.map(snapshot(client, endpoint, spec), (listed): ResourceEvent<A> =>
+        polled(spec, listed, confirmed)
       ),
       Schedule.spaced(poll)
     );

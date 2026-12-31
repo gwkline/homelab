@@ -9,10 +9,9 @@ import { isUnconfirmed } from "../src/errors.ts";
 import type { ResourceEvent } from "../src/errors.ts";
 import { lineOf, named, Shape, vouches } from "./confirmation-shapes.ts";
 import { delivered, end } from "./held-watch.ts";
+import { listingOf, Lists } from "./listing-watch.ts";
 import { relisting } from "./relisting-watch.ts";
 import { KINDS } from "./watched-kinds.ts";
-
-const Lists = Schema.Literals(["empty", "populated", "retained"]);
 
 const confirmedOf = (published: readonly ResourceEvent<unknown>[]) =>
   published.filter((event) => !isUnconfirmed(event));
@@ -21,25 +20,7 @@ for (const [label, watched, body] of KINDS) {
   const rows = (slots: readonly number[]) =>
     slots.map((slot) => ({ ...body, metadata: named(label, slot) }));
 
-  // A watch whose current list is empty or not, over confirmed rows or not.
-  const listing = (lists: typeof Lists.Type) =>
-    Effect.gen(function* () {
-      const held = lists === "populated" ? [0, 1] : [];
-      const watch = yield* relisting(watched, "ignores", [
-        ...(lists === "retained" ? [rows([0, 1])] : []),
-        rows(held),
-      ]);
-      if (lists === "retained") {
-        yield* watch.send({
-          object: { metadata: { resourceVersion: "2" } },
-          type: "BOOKMARK",
-        });
-        yield* watch.close;
-        yield* TestClock.adjust("2 seconds");
-      }
-      yield* delivered;
-      return { before: watch.published.length, held, watch };
-    });
+  const listing = listingOf(watched, rows);
 
   describe(label, () => {
     it.effect.prop(

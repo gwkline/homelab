@@ -4,10 +4,9 @@ import type { LogLine } from "@homelab/domain/logline";
 import { LogLine as LogLineSchema } from "@homelab/domain/logline";
 import type { FileSystem } from "effect";
 import { Effect, Schema, Stream } from "effect";
-import type { HttpClient } from "effect/http";
-import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { apiRequest, connect } from "./endpoint.ts";
+import { apiRequest, connect, releasedOnFailure } from "./endpoint.ts";
 import type { Connected, Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError } from "./errors.ts";
@@ -181,13 +180,14 @@ const openAttempt = (
       const connected = yield* connect(endpoint);
       const path = logPath(options);
       const labels = labelsFor(options);
-      const response = yield* client
+      const response = yield* HttpClient.withScope(client)
         .execute(logRequest(connected, options))
         .pipe(
           Effect.mapError(() =>
             kubernetesError("watch", `cannot open the log stream for ${path}`)
           ),
-          Effect.flatMap((answer) => checkedStatus(answer, path))
+          Effect.flatMap((answer) => checkedStatus(answer, path)),
+          releasedOnFailure
         );
       // The status is checked above, before the body is read: the body's
       // only failures now are transport breaks, so remapping them cannot

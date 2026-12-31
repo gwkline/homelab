@@ -1,7 +1,6 @@
 // One list of a kind: what is polled, and what a watch starts from.
 import { Cause, Effect } from "effect";
-import type { HttpClient } from "effect/http";
-import { HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { ListJson, objectRef } from "./decode.ts";
 import { apiRequest, connect } from "./endpoint.ts";
@@ -46,7 +45,7 @@ const listOnce = (
   const timedOut = () =>
     Effect.fail(kubernetesError("list", `timed out listing ${path}`));
   return apiRequest(connected, path).pipe(
-    client.execute,
+    HttpClient.withScope(client).execute,
     // Before the timeout check: a timeout must stay a timeout, not be
     // relabelled as unreachable by the transport-error mapping below.
     Effect.mapError(() =>
@@ -61,7 +60,9 @@ const listOnce = (
         ),
         Effect.timeoutOrElse({ duration: BODY_TIMEOUT, orElse: timedOut })
       )
-    )
+    ),
+    // Aborts a refused answer's body, which nothing reads.
+    Effect.scoped
   );
 };
 

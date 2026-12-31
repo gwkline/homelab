@@ -47,6 +47,8 @@ export interface Answer {
   readonly plain?: readonly unknown[];
   // What every list after the first holds.
   readonly relisted?: readonly unknown[];
+  // What every WatchList after the first sends.
+  readonly rewatched?: readonly unknown[];
   readonly status?: number;
 }
 
@@ -107,7 +109,8 @@ export const fakeApi = (answer: Answer) =>
           "content-type": "application/json",
         });
         response.flushHeaders();
-        for (const line of answer.lines) {
+        const later = watches.length > 1 ? answer.rewatched : undefined;
+        for (const line of later ?? answer.lines) {
           response.write(`${encodeJson(line)}\n`);
         }
         if (answer.ends || answer.status !== undefined) {

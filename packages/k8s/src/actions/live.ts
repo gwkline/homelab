@@ -59,24 +59,27 @@ const perform = (
         )
       )
     );
-    const response: HttpClientResponse.HttpClientResponse = yield* client
-      .execute(build(connected))
-      .pipe(
-        Effect.mapError(() =>
-          actionError(
-            "transport",
-            `cannot reach the API server while ${action}`
+    const response: HttpClientResponse.HttpClientResponse =
+      yield* HttpClient.withScope(client)
+        .execute(build(connected))
+        .pipe(
+          Effect.mapError(() =>
+            actionError(
+              "transport",
+              `cannot reach the API server while ${action}`
+            )
+          ),
+          // Before the status check: a timeout stays a transport failure, not a
+          // refusal the server never made.
+          Effect.timeoutOption(REQUEST_TIMEOUT),
+          Effect.flatMap((answer) =>
+            answer._tag === "None"
+              ? Effect.fail(
+                  actionError("transport", `timed out while ${action}`)
+                )
+              : Effect.succeed(answer.value)
           )
-        ),
-        // Before the status check: a timeout stays a transport failure, not a
-        // refusal the server never made.
-        Effect.timeoutOption(REQUEST_TIMEOUT),
-        Effect.flatMap((answer) =>
-          answer._tag === "None"
-            ? Effect.fail(actionError("transport", `timed out while ${action}`))
-            : Effect.succeed(answer.value)
-        )
-      );
+        );
     if (response.status < 200 || response.status >= 300) {
       return yield* actionErrorForStatus(response.status, action);
     }
@@ -88,7 +91,8 @@ const perform = (
         )
       )
     );
-  });
+    // Scoped, so a refused answer's unread body is aborted with it.
+  }).pipe(Effect.scoped);
 
 const jobsPath = (namespace: string): string =>
   `/apis/batch/v1/namespaces/${encodeURIComponent(namespace)}/jobs`;

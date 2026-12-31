@@ -1,8 +1,8 @@
 // One watch connection, as the items its lines carry.
 import { Effect, Stream } from "effect";
-import type { HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 
-import { apiRequest, connect } from "./endpoint.ts";
+import { apiRequest, connect, releasedOnFailure } from "./endpoint.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import { identify } from "./identities.ts";
@@ -23,13 +23,14 @@ export const openWatch = <A>(
     const unopened = () =>
       kubernetesError("watch", `cannot open the watch connection for ${path}`);
     const response = yield* apiRequest(connected, `${path}?${query}`).pipe(
-      client.execute,
+      HttpClient.withScope(client).execute,
       Effect.mapError(unopened),
       Effect.timeoutOrElse({
         duration: REQUEST_TIMEOUT,
         orElse: () => Effect.fail(unopened()),
       }),
-      Effect.flatMap((opened) => checkedStatus(opened, "watch", path))
+      Effect.flatMap((opened) => checkedStatus(opened, "watch", path)),
+      releasedOnFailure
     );
     return response.stream.pipe(
       Stream.mapError(() =>

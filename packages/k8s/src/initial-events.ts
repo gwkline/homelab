@@ -49,14 +49,14 @@ const fold = <A>(
   );
 };
 
-// The snapshot as of the end marker. A server that never sends the marker,
-// such as one that ignores WatchList, leaves it to the plain watch.
+// The snapshot as of the end marker, and the marker. A server that never sends
+// the marker, such as one that ignores WatchList, leaves it to the plain watch.
 export const initialSnapshot = <A>(
   items: Queue.Dequeue<WatchItem<A>, KubernetesError | Cause.Done>,
   path: string,
   identities: Identities,
   deadline: number
-): Effect.Effect<Objects<A>, KubernetesError> => {
+) => {
   const unfinished = (how: string) =>
     Effect.fail(
       kubernetesError(
@@ -93,6 +93,6 @@ export const initialSnapshot = <A>(
       }
       item = yield* nextBefore(deadline);
     }
-    return objects;
+    return { marker: item, objects };
   });
 };

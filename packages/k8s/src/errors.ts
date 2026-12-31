@@ -20,12 +20,16 @@ export type ResourceEvent<A> =
 export const isUnconfirmed = (event: ResourceEvent<unknown>): boolean =>
   event.type === "SYNC" && event.unconfirmed === true;
 
-// What a feed's status becomes on an event: only confirmed data is live, and
-// unconfirmed rows do not paper over a refused watch.
+// What a feed's status becomes on an event: only a confirmed reading makes it
+// live, a change leaves it as it was, and unconfirmed rows do not paper over a
+// refused watch.
 export const statusAfter = (
   event: ResourceEvent<unknown>,
   current: "live" | "permission-denied" | "reconnecting" | "unconfirmed"
 ) => {
+  if (event.type !== "SYNC") {
+    return current;
+  }
   if (!isUnconfirmed(event)) {
     return "live";
   }

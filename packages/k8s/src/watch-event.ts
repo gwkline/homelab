@@ -49,18 +49,10 @@ export const eventFor = <A>(
         const ends =
           watch.object.metadata.annotations?.["k8s.io/initial-events-end"];
         const { resourceVersion } = watch.object.metadata;
-        if (ends !== "true") {
-          return Effect.succeed({ resourceVersion, type: "BOOKMARK" });
-        }
-        // Without one the marker does not say what the snapshot is current to.
-        return resourceVersion
-          ? Effect.succeed({ resourceVersion, type: "INITIAL_END" })
-          : Effect.fail(
-              kubernetesError(
-                "watch",
-                "the initial events ended without a resourceVersion"
-              )
-            );
+        return Effect.succeed({
+          resourceVersion,
+          type: ends === "true" ? "INITIAL_END" : "BOOKMARK",
+        });
       }
       const change = (value: Option.Option<A>): Change<A> => ({
         ref: objectRef(watch.object),

@@ -1,5 +1,5 @@
-// The one rule for what confirms a list from a plain watch. The rows go live
-// on it, so a line that is short of anything here only shows what it says.
+// The one rule for what confirms rows, whichever way they were read. They go
+// live on it, so anything short of what is asked here only shows what it says.
 import type { ObjectRef } from "./decode.ts";
 import type { WatchItem } from "./watch-event.ts";
 
