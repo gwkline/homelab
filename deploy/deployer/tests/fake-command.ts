@@ -271,32 +271,51 @@ export const fakeCommand = (
     const [, field] = scenario.split(`unverified-${stage}-`);
     return field?.replace(/-approved$/u, "");
   };
+  // A field is a name ("kind") or a shape such as "idmacm": one letter each for
+  // apiVersion, kind, namespace and name, saying whether the answer matches the
+  // request (m), leaves the field out (a) or contradicts it (c). A trailing "b"
+  // also makes the annotations unreadable.
   const misnamed = <
     T extends { apiVersion: string; kind: string; metadata: object },
   >(
     value: T,
     field: string | undefined
-  ) => ({
-    ...value,
-    ...(field === "apiVersion" ? { apiVersion: "apps/v9" } : {}),
-    ...(field === "kind"
-      ? { kind: value.kind === "Deployment" ? "StatefulSet" : "Deployment" }
-      : {}),
-    metadata: {
-      ...value.metadata,
-      ...(field === "name" ? { name: "fixture-other" } : {}),
-      ...(field === "namespace"
-        ? {
-            namespace:
-              "namespace" in value.metadata &&
-              value.metadata.namespace === "work"
-                ? "agents"
-                : "work",
-          }
-        : {}),
-      ...(field === "uid" ? { uid: "replacement" } : {}),
-    },
-  });
+  ) => {
+    const shaped = /^id(?<states>[mac]{4})(?<unreadable>b?)$/u.exec(
+      field ?? ""
+    )?.groups;
+    const state = (index: number, name: string) => {
+      if (shaped) {
+        return shaped.states?.[index - 1];
+      }
+      return field === name ? "c" : "m";
+    };
+    const namespace =
+      "namespace" in value.metadata && value.metadata.namespace === "work"
+        ? "agents"
+        : "work";
+    const pick = (index: number, name: string, other: object) => {
+      const kept = state(index, name);
+      if (kept === "m") {
+        return {};
+      }
+      return kept === "c" ? other : { [name]: undefined };
+    };
+    return {
+      ...value,
+      ...pick(1, "apiVersion", { apiVersion: "apps/v9" }),
+      ...pick(2, "kind", {
+        kind: value.kind === "Deployment" ? "StatefulSet" : "Deployment",
+      }),
+      metadata: {
+        ...value.metadata,
+        ...(shaped?.unreadable ? { annotations: { unreadable: 7 } } : {}),
+        ...pick(4, "name", { name: "fixture-other" }),
+        ...pick(3, "namespace", { namespace }),
+        ...(field === "uid" ? { uid: "replacement" } : {}),
+      },
+    };
+  };
   const workContainer = {
     name: "app",
     image: `${image}worker@sha256:${"3".repeat(64)}`,
@@ -644,49 +663,49 @@ export const fakeCommand = (
             if (scenario === "pause-denied") {
               stop(1, "fixture: cannot read schedule\n");
             }
-            json({
-              apiVersion: "batch/v1",
-              kind: unverified("schedule") === "kind" ? "Job" : "CronJob",
-              metadata: {
-                name:
-                  unverified("schedule") === "name"
-                    ? "fixture-other"
-                    : "deployer",
-                namespace:
-                  unverified("schedule") === "namespace" ? "work" : "agents",
-              },
-              spec: { suspend: scenario !== "unpaused" },
-              status: { active: [] },
-            });
+            json(
+              misnamed(
+                {
+                  apiVersion: "batch/v1",
+                  kind: "CronJob",
+                  metadata: { name: "deployer", namespace: "agents" },
+                  spec: { suspend: scenario !== "unpaused" },
+                  status: { active: [] },
+                },
+                unverified("schedule")
+              )
+            );
           } else if (resource === "pods") {
             json({
               items: scenario.startsWith("stalled-")
                 ? (stalledPods[scenario] ?? [])
                 : [
-                    {
-                      apiVersion: "v1",
-                      kind: unverified("pods") === "kind" ? "Node" : "Pod",
-                      metadata: {
-                        name:
-                          unverified("pods") === "name"
-                            ? "../../work/pods/app-0"
-                            : "app-0",
-                        namespace:
-                          unverified("pods") === "namespace"
-                            ? "work"
-                            : shape.metadata.namespace,
-                        uid: "pod-uid",
-                        resourceVersion: "9",
-                        labels: { "controller-revision-hash": "bad" },
-                        ownerReferences: [
-                          {
-                            controller: true,
-                            kind: "StatefulSet",
-                            uid: "app-uid",
-                          },
-                        ],
+                    misnamed(
+                      {
+                        apiVersion: "v1",
+                        kind: "Pod",
+                        metadata: {
+                          name:
+                            unverified("pods") === "name"
+                              ? "../../work/pods/app-0"
+                              : "app-0",
+                          namespace: shape.metadata.namespace,
+                          uid: "pod-uid",
+                          resourceVersion: "9",
+                          labels: { "controller-revision-hash": "bad" },
+                          ownerReferences: [
+                            {
+                              controller: true,
+                              kind: "StatefulSet",
+                              uid: "app-uid",
+                            },
+                          ],
+                        },
                       },
-                    },
+                      unverified("pods") === "name"
+                        ? undefined
+                        : unverified("pods")
+                    ),
                   ],
             });
           } else if (scenario === "stale-generation" && foundGet > 0) {

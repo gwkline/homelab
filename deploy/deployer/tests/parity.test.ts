@@ -1081,14 +1081,36 @@ const writeUnverified =
   "The rollback write was sent, but Kubernetes then answered with something other than the requested workload, so the result could not be verified. Check the workload before retrying.";
 const workloadPatch = /"patch","(?:statefulset|deployment)\//u;
 const identityFields = ["apiVersion", "kind", "namespace", "name"] as const;
+// Every way an answer can match (m), omit (a) or contradict (c) apiVersion,
+// kind, namespace and name, in that order, except the fully matching answer.
+const identityStates = ["m", "a", "c"] as const;
+const identityShapes = identityStates
+  .flatMap((apiVersion) =>
+    identityStates.flatMap((kind) =>
+      identityStates.flatMap((namespace) =>
+        identityStates.map(
+          (name) => `id${apiVersion}${kind}${namespace}${name}`
+        )
+      )
+    )
+  )
+  .filter((shape) => shape !== "idmmmm");
+const identityCases = [...identityFields, ...identityShapes];
+// A pod list item may carry any name, so only its other fields vary.
+const podCases = [
+  "kind",
+  "namespace",
+  "name",
+  ...identityShapes.filter((shape) => shape.endsWith("m")),
+];
 
 // Once the write is sent, every later response still has to name the requested
 // workload before it may steer a wait, a pod delete or the history patch.
 for (const [stage, fields, forbidden] of [
-  ["write", identityFields, /"wait"|"delete"|"rollout"/u],
-  ["read", identityFields, /"delete"|"rollout"/u],
-  ["pods", ["kind", "namespace", "name"], /"delete"|"rollout"/u],
-  ["confirm", identityFields, /"never"/u],
+  ["write", identityCases, /"wait"|"delete"|"rollout"/u],
+  ["read", identityCases, /"delete"|"rollout"/u],
+  ["pods", podCases, /"delete"|"rollout"/u],
+  ["confirm", identityCases, /"never"/u],
 ] as const) {
   for (const field of fields) {
     test(`rollback stops when a response after the write is not the requested workload: ${stage} ${field}`, (t) => {
@@ -1166,7 +1188,7 @@ test("rollback does not write when the dry run answers with another UID", (t) =>
 
 // The regular worker applies manifests from git, but live reads still steer the
 // revision it keeps, the history patch and the Work approval.
-for (const field of identityFields) {
+for (const field of identityCases) {
   test(`deploy stops before recording a rollout read from another workload: ${field}`, (t) => {
     const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
     t.after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -1229,7 +1251,10 @@ for (const field of identityFields) {
   });
 
   for (const stage of ["work", "projected"] as const) {
-    test(`Work T3 deploy spends no approval when the ${stage} answer is another workload: ${field}`, (t) => {
+    // An answer with no contradicting field is only unverified, so Work still
+    // waits for its approval instead of stopping the pass.
+    const contradicts = !field.startsWith("id") || field.includes("c");
+    test(`Work T3 deploy ${contradicts ? "spends no approval when" : "still needs approval when no field contradicts and"} the ${stage} answer is not the requested workload: ${field}`, (t) => {
       const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
       t.after(() => rmSync(tmp, { recursive: true, force: true }));
       return runInProcess(
@@ -1239,16 +1264,21 @@ for (const field of identityFields) {
         t.signal,
         workFixtureTime
       ).then(({ status, stderr, trace }) => {
+        const stopped =
+          /Kubernetes returned a different workload than work\/statefulset\/work-t3code; applying nothing to it/u;
+        if (!contradicts) {
+          assert.doesNotMatch(stderr, stopped);
+          assert.match(trace, /"patch","configmap".*maintenance-consumed/u);
+          assert.match(trace, /"reconcile","workT3code"/u);
+          return;
+        }
         assert.equal(status, 1, stderr);
         assert.doesNotMatch(trace, /"reconcile","workT3code"/u);
         assert.doesNotMatch(
           trace,
           /"patch","configmap".*maintenance-consumed/u
         );
-        assert.match(
-          stderr,
-          /Kubernetes returned a different workload than work\/statefulset\/work-t3code; applying nothing to it/u
-        );
+        assert.match(stderr, stopped);
       });
     });
   }
@@ -1276,9 +1306,75 @@ for (const field of identityFields) {
   }
 }
 
+// The pass record is only used when its annotations can be read, but an answer
+// with unreadable ones that names another object still stops the pass.
+for (const shape of identityShapes) {
+  const contradicts = shape.includes("c");
+  test(`deploy ${contradicts ? "applies nothing" : "runs without a pass record"} when an unreadable queue answer ${contradicts ? "contradicts" : "omits part of"} the queue identity: ${shape}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-queue-${shape}b`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      const stopped =
+        /Kubernetes returned something other than the rollback queue/u;
+      if (!contradicts) {
+        assert.doesNotMatch(stderr, stopped);
+        assert.match(trace, /"reconcile"/u);
+        return;
+      }
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(
+        trace,
+        /"clone"|"diff"|"reconcile"|"apply"|"rollout"|"patch"/u
+      );
+      assert.match(stderr, stopped);
+    });
+  });
+}
+
+// The rollback's first live read and its dry-run answer, over every shape.
+for (const [stage, forbidden] of [
+  ["sync", /"apply"/u],
+  ["dry-run", /"wait"|"delete"|"rollout"/u],
+] as const) {
+  for (const shape of identityShapes) {
+    test(`rollback writes nothing when the ${stage === "sync" ? "live read" : "dry run"} is not the requested workload: ${shape}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `stateful-unverified-${stage}-${shape}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        assert.equal(status, 1, stderr);
+        assert.doesNotMatch(trace, forbidden);
+        assert.doesNotMatch(trace, workloadPatch);
+        assert.ok(
+          trace
+            .split("\n")
+            .filter((line) => line.includes('"apply"'))
+            .every((line) => line.includes("--dry-run=server")),
+          "unexpected rollback write"
+        );
+        const outcome = rollbackOutcome(trace);
+        assert.equal(outcome.state, "failed");
+        assert.equal(
+          outcome.message,
+          "Kubernetes returned a different workload than the one requested. The workload was not changed."
+        );
+      });
+    });
+  }
+}
+
 for (const [stage, fields] of [
-  ["queue", ["apiVersion", "kind", "namespace", "name"]],
-  ["schedule", ["kind", "namespace", "name"]],
+  ["queue", identityCases],
+  ["schedule", identityCases],
 ] as const) {
   for (const field of fields) {
     test(`rollback stops before any change when a control response is not the requested object: ${stage} ${field}`, (t) => {
@@ -1307,32 +1403,34 @@ for (const [stage, fields] of [
   }
 }
 
-test("Work T3 rollback stops when the approval claim answers with another object", (t) => {
-  const tmp = mkdtempSync(path.join(tmpdir(), "rollback-work-"));
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
-  return runInProcess(
-    tmp,
-    "work-rollback-unverified-claim-name-approved",
-    "rollback",
-    t.signal,
-    workFixtureTime
-  ).then(({ status, stderr, trace }) => {
-    assert.equal(status, 1, stderr);
-    assert.ok(
-      trace
-        .split("\n")
-        .filter((line) => line.includes('"apply"'))
-        .every((line) => line.includes("--dry-run=server")),
-      "unexpected rollback write"
-    );
-    assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
-    assert.doesNotMatch(trace, workloadPatch);
-    assert.match(
-      stderr,
-      /Kubernetes returned something other than the rollback queue/u
-    );
+for (const field of ["name", ...identityShapes]) {
+  test(`Work T3 rollback stops when the approval claim answers with another object: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "rollback-work-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `work-rollback-unverified-claim-${field}-approved`,
+      "rollback",
+      t.signal,
+      workFixtureTime
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.ok(
+        trace
+          .split("\n")
+          .filter((line) => line.includes('"apply"'))
+          .every((line) => line.includes("--dry-run=server")),
+        "unexpected rollback write"
+      );
+      assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned something other than the rollback queue/u
+      );
+    });
   });
-});
+}
 
 for (const [scenario, allowed] of [
   ["missing", false],

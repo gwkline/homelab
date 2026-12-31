@@ -201,18 +201,61 @@ const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
   };
 });
 
-const objectIdentity = Schema.decodeUnknownOption(
+const identityFields = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      apiVersion: Schema.String,
-      kind: Schema.String,
-      metadata: Schema.Struct({
-        name: Schema.String,
-        namespace: Schema.String,
-      }),
+      apiVersion: Schema.optionalKey(Schema.Unknown),
+      kind: Schema.optionalKey(Schema.Unknown),
+      metadata: Schema.optionalKey(Schema.Unknown),
     })
   )
 );
+const identityNames = Schema.decodeUnknownOption(
+  Schema.Struct({
+    name: Schema.optionalKey(Schema.Unknown),
+    namespace: Schema.optionalKey(Schema.Unknown),
+  })
+);
+
+/**
+ * How a kubectl response relates to the object that was asked for. A field
+ * that is present and differs makes the answer another object whichever other
+ * fields are missing, so a partial answer cannot hide a mismatch.
+ */
+const requestedIdentity = (
+  input: string,
+  apiVersion: string,
+  kind: string,
+  namespace: string,
+  name: string
+) => {
+  const returned = identityFields(input);
+  if (returned._tag === "None") {
+    return "unreadable";
+  }
+  const names = identityNames(returned.value.metadata);
+  const metadata = names._tag === "Some" ? names.value : {};
+  const returnedKind = returned.value.kind;
+  const fields = [
+    [returned.value.apiVersion, returned.value.apiVersion === apiVersion],
+    [
+      returnedKind,
+      typeof returnedKind === "string" &&
+        returnedKind !== "" &&
+        returnedKind.toLowerCase() === kind.toLowerCase(),
+    ],
+    [metadata.namespace, metadata.namespace === namespace],
+    [metadata.name, metadata.name === name],
+  ] as const;
+  if (
+    fields.some(
+      ([value, same]) => !same && value !== undefined && value !== null
+    )
+  ) {
+    return "another";
+  }
+  return fields.every(([, same]) => same) ? "requested" : "unreadable";
+};
 
 /**
  * True when a kubectl response is the object that was asked for. A response
@@ -224,28 +267,17 @@ export const isRequestedObject = (
   kind: string,
   namespace: string,
   name: string
-) => {
-  const returned = objectIdentity(input);
-  return (
-    returned._tag === "Some" &&
-    returned.value.apiVersion === apiVersion &&
-    returned.value.kind.toLowerCase() === kind.toLowerCase() &&
-    returned.value.kind !== "" &&
-    returned.value.metadata.namespace === namespace &&
-    returned.value.metadata.name === name
-  );
-};
+) =>
+  requestedIdentity(input, apiVersion, kind, namespace, name) === "requested";
 
-/** True when a response names a complete identity that is not the one asked for. */
+/** True when any identity field a response carries is not the one asked for. */
 export const isAnotherObject = (
   input: string,
   apiVersion: string,
   kind: string,
   namespace: string,
   name: string
-) =>
-  objectIdentity(input)._tag === "Some" &&
-  !isRequestedObject(input, apiVersion, kind, namespace, name);
+) => requestedIdentity(input, apiVersion, kind, namespace, name) === "another";
 
 const liveWorkload = Schema.decodeUnknownOption(
   Schema.fromJsonString(

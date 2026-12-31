@@ -3,6 +3,7 @@ import { DateTime, Effect, Schema } from "effect";
 
 import { command, err, fail } from "./shared.ts";
 import {
+  isAnotherQueue,
   isWorkQueue,
   notWorkQueue,
   openWindow,
@@ -85,7 +86,10 @@ export const passState = Effect.gen(function* readPassState() {
   const queue = exitCode === 0 ? decodeQueue(stdout) : undefined;
   // The last pass and the desktop window come from this object, so another
   // object's answer must not decide whether or what this pass applies.
-  if (queue?._tag === "Some" && !isWorkQueue(stdout)) {
+  if (
+    exitCode === 0 &&
+    (isAnotherQueue(stdout) || (queue?._tag === "Some" && !isWorkQueue(stdout)))
+  ) {
     return yield* fail(notWorkQueue);
   }
   const value = queue?._tag === "Some" ? queue.value : undefined;
