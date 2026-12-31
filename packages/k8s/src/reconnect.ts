@@ -42,7 +42,7 @@ export const delayFor = (
   Effect.map(Random.nextBetween(JITTER_MIN, JITTER_MAX), (jitter) => {
     const growth = failures === 0 ? 0 : failures - 1;
     const raw = Math.min(policy.baseMs * 2 ** growth, policy.capMs);
-    return raw * jitter;
+    return Math.min(raw * jitter, policy.capMs);
   });
 
 // A connection that stayed healthy for resetAfter resets the growth: the
@@ -132,14 +132,25 @@ export const withReconnectTuned = <A, R>(
     wasRefused: boolean
   ): Stream.Stream<A, KubernetesError, R> =>
     Stream.unwrap(
-      Effect.map(Clock.currentTimeMillis, (startedAt) =>
-        Stream.concat(
+      Effect.map(Clock.currentTimeMillis, (startedAt) => {
+        // Data since the last refusal makes the next one news again.
+        let published = false;
+        return Stream.concat(
           Stream.catchTag(
-            attemptLive(),
+            Stream.tap(attemptLive(), () =>
+              Effect.sync(() => {
+                published = true;
+              })
+            ),
             "KubernetesError",
             (error: KubernetesError) => {
               if (error.kind === "watch" && error.status === 403) {
-                return refusedWatch(startedAt, failures, error, wasRefused);
+                return refusedWatch(
+                  startedAt,
+                  failures,
+                  error,
+                  wasRefused && !published
+                );
               }
               return isPermanent(error)
                 ? Stream.unwrap(
@@ -167,8 +178,8 @@ export const withReconnectTuned = <A, R>(
               backoff(startedAt, failures, "the watch stream closed")
             )
           )
-        )
-      )
+        );
+      })
     );
 
   return loop(0, false);

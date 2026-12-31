@@ -75,31 +75,30 @@ const invalid = () =>
 const parseTime = Schema.decodeUnknownOption(Schema.DateTimeUtcFromString);
 const text = (value: unknown) => (Predicate.isString(value) ? value : "");
 
+// The API server writes RFC 3339; the parser reads much more.
+const RFC_3339 =
+  /^(?<day>\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
+
 // The parser rolls February 30th over into March.
-const isCalendarDay = (time: string) => {
-  const day = /^\d{4}-\d{2}-\d{2}/u.exec(time)?.[0];
-  return (
-    day === undefined ||
-    Option.exists(DateTime.make(day), (date) =>
-      DateTime.formatIso(date).startsWith(day)
-    )
+const isTimestamp = (time: string) => {
+  const day = RFC_3339.exec(time)?.groups?.["day"];
+  return Option.exists(DateTime.make(day ?? ""), (date) =>
+    DateTime.formatIso(date).startsWith(day ?? "")
   );
 };
 
-// Re-formatted, because the parser accepts trailing text the API server
-// never wrote. Year 1 is the controller's "never".
+// Year 1 is the controller's "never".
 const refreshedAt = (time: string | null | undefined) =>
   Option.getOrNull(
     Option.filter(
       Option.map(parseTime(time), DateTime.formatIso),
-      (iso) => /^(?!0001)\d{4}-/u.test(iso) && isCalendarDay(text(time))
+      (iso) => /^(?!0001)\d{4}-/u.test(iso) && isTimestamp(text(time))
     )
   );
 
 const Identity = Schema.Struct({
   metadata: Schema.Record(Schema.String, Schema.Unknown),
 });
-let unidentified = 0;
 
 // A resource that does not decode still exists: dropping it would report
 // fewer resources and clear an active failure.
@@ -110,14 +109,13 @@ const undecodable = (json: unknown): ExternalSecretHealth => {
   );
   const uid = text(metadata["uid"]);
   const name = text(metadata["name"]);
-  if (name === "" && uid === "") {
-    unidentified += 1;
-  }
+  const namespace = text(metadata["namespace"]);
   return {
     condition: "unknown",
     lastSync: null,
-    name: name || `#${uid || unidentified}`,
-    namespace: text(metadata["namespace"]),
+    // "#" is in no Kubernetes name, so a placeholder matches no real row.
+    name: name && namespace ? name : `#${uid}`,
+    namespace,
     reason: null,
     refreshInterval: null,
     refreshPolicy: "Periodic",

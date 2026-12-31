@@ -224,7 +224,7 @@ it.live(
             watchLine("MODIFIED", panel),
             watchLine("DELETED", worker),
           ],
-          [],
+          [watchLine("ADDED", panel)],
         ]
       );
       const endpoint: Endpoint = {

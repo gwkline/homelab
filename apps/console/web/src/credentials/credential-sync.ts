@@ -1,6 +1,6 @@
 import type { CredentialSync } from "@homelab/api/external-secrets";
 import type { DeploymentInventory } from "@homelab/api/workloads";
-import { Clock, DateTime, Effect, Option, Stream } from "effect";
+import { Clock, DateTime, Effect, Option, Schedule, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 import { readStream } from "../data/reading.ts";
@@ -13,20 +13,17 @@ export const credentialSyncId = "credential-sync";
 // API server can hold a quiet one for an hour.
 const staleAfterMs = 90 * 60 * 1000;
 
-const millisLeft = (timestamp: string | null, now: number) =>
-  Option.match(Option.flatMap(Option.fromNullishOr(timestamp), DateTime.make), {
-    onNone: () => 0,
-    onSome: (at) => {
-      const age = now - DateTime.toEpochMillis(at);
-      return Math.abs(age) <= staleAfterMs ? staleAfterMs - age + 1 : 0;
-    },
-  });
+const isRecentAt = (timestamp: string | null, now: number) =>
+  Option.exists(
+    Option.flatMap(Option.fromNullishOr(timestamp), DateTime.make),
+    (at) => Math.abs(now - DateTime.toEpochMillis(at)) <= staleAfterMs
+  );
 
 const isRecent = (timestamp: string | null) =>
-  millisLeft(timestamp, DateTime.toEpochMillis(DateTime.nowUnsafe())) > 0;
+  isRecentAt(timestamp, DateTime.toEpochMillis(DateTime.nowUnsafe()));
 
-// Nothing redraws a quiet page, so the watch itself says when its last live
-// frame stops being current.
+// Nothing redraws a quiet page, and the wall clock can jump without firing a
+// timer, so a live frame's age is reread on a short period.
 export const expireStale = <E, R>(
   watch: Stream.Stream<CredentialSync, E, R>
 ): Stream.Stream<CredentialSync, E, R> =>
@@ -36,18 +33,12 @@ export const expireStale = <E, R>(
         return Stream.succeed(data);
       }
       const expired: CredentialSync = { ...data, status: "reconnecting" };
-      return Stream.unwrap(
-        Effect.map(Clock.currentTimeMillis, (now) => {
-          const left = millisLeft(data.lastUpdatedAt, now);
-          return left === 0
-            ? Stream.succeed(expired)
-            : Stream.succeed(data).pipe(
-                Stream.concat(
-                  Stream.fromEffect(Effect.as(Effect.sleep(left), expired))
-                )
-              );
-        })
-      );
+      return Stream.fromEffectSchedule(
+        Effect.map(Clock.currentTimeMillis, (now) =>
+          isRecentAt(data.lastUpdatedAt, now) ? data : expired
+        ),
+        Schedule.spaced("5 seconds")
+      ).pipe(Stream.changesWith((a, b) => a.status === b.status));
     })
   );
 

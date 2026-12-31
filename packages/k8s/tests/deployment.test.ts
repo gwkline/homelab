@@ -162,7 +162,7 @@ it.live(
             watchLine("MODIFIED", deployment("console", 43)),
             watchLine("DELETED", deployment("grafana", 6)),
           ],
-          [],
+          [watchLine("ADDED", deployment("console", 43))],
         ]
       );
       const logs: string[] = [];

@@ -210,7 +210,7 @@ it.live("a reconnect's SYNC replaces the snapshot", () =>
       body: listBody([apiStatefulSet("t3code")], "2"),
       status: 200,
     });
-    api.watches.push([]);
+    api.watches.push([watchLine("ADDED", apiStatefulSet("t3code"))]);
 
     const kubernetes = yield* Effect.provide(
       Kubernetes,

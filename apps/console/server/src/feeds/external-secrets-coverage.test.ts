@@ -66,7 +66,7 @@ it.effect("a refresh time cannot carry text to the browser", () =>
         },
       },
     ]);
-    assert.equal(aggregate.lastSuccessAt, "2026-12-01T00:00:00.000Z");
+    assert.isNull(aggregate.lastSuccessAt);
     assert.notInclude(encodeJson(aggregate), marker);
     const distant = yield* aggregateOf([
       {
@@ -82,6 +82,18 @@ it.effect("a refresh time cannot carry text to the browser", () =>
       },
     ]);
     assert.isNull(impossible.lastSuccessAt);
+    for (const [refreshTime, expected] of [
+      ["30 Feb 2026 00:00:00 GMT", null],
+      ["2026-12-01", null],
+      ["2026-02-28T25:00:00Z", null],
+      ["2026-12-01T02:00:00+02:00", "2026-12-01T00:00:00.000Z"],
+      ["2026-12-01T00:00:00.123456Z", "2026-12-01T00:00:00.123Z"],
+    ] as const) {
+      const read = yield* aggregateOf([
+        { ...failed, status: { ...failed.status, refreshTime } },
+      ]);
+      assert.equal(read.lastSuccessAt, expected, refreshTime);
+    }
   })
 );
 

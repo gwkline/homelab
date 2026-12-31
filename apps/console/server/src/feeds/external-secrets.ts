@@ -29,6 +29,8 @@ import { FetchHttpClient } from "effect/http";
 import type { HttpClient, HttpRouter } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
+import { applySecretEvent } from "./external-secret-rows.ts";
+
 const initial = {
   lastUpdatedAt: null,
   rows: [],
@@ -40,18 +42,6 @@ const rbacBackoff = Schedule.exponential("1 second").pipe(
     Effect.succeed(Duration.min(duration, Duration.seconds(30)))
   )
 );
-
-const apply = <A>(
-  rows: readonly A[],
-  event: ResourceEvent<A>,
-  same: (row: A, other: A) => boolean
-) => {
-  if (event.type === "SYNC") {
-    return event.values;
-  }
-  const kept = rows.filter((row) => !same(row, event.value));
-  return event.type === "DELETED" ? kept : [...kept, event.value];
-};
 
 export class ExternalSecretsState extends Context.Service<
   ExternalSecretsState,
@@ -73,10 +63,10 @@ export class ExternalSecretsState extends Context.Service<
       const watch = <K extends keyof ExternalSecretsWatch>(
         source: K,
         spec: KindSpec<ExternalSecretsWatch[K]["rows"][number]>,
-        same: (
-          row: ExternalSecretsWatch[K]["rows"][number],
-          other: ExternalSecretsWatch[K]["rows"][number]
-        ) => boolean
+        apply: (
+          rows: ExternalSecretsWatch[K]["rows"],
+          event: ResourceEvent<ExternalSecretsWatch[K]["rows"][number]>
+        ) => ExternalSecretsWatch[K]["rows"]
       ) => {
         const update = (
           f: (
@@ -109,7 +99,7 @@ export class ExternalSecretsState extends Context.Service<
               Effect.map(DateTime.now, (now) => ({
                 ...current,
                 lastUpdatedAt: DateTime.formatIso(now),
-                rows: apply(current.rows, event, same),
+                rows: apply(current.rows, event),
                 status: "live",
               }))
             )
@@ -124,18 +114,10 @@ export class ExternalSecretsState extends Context.Service<
           Effect.forkScoped
         );
       };
-      yield* watch(
-        "secrets",
-        externalSecretSpec,
-        // A malformed update may keep only the uid, or only the name.
-        (row, other) =>
-          (row.uid !== "" && row.uid === other.uid) ||
-          (row.namespace === other.namespace && row.name === other.name)
-      );
-      yield* watch(
-        "stores",
-        clusterSecretStoreSpec,
-        (row, other) => row.name === other.name
+      yield* watch("secrets", externalSecretSpec, applySecretEvent);
+      // Polled, so every event is a whole snapshot.
+      yield* watch("stores", clusterSecretStoreSpec, (rows, event) =>
+        event.type === "SYNC" ? event.values : rows
       );
       return ExternalSecretsState.of({ changes: Stream.fromPubSub(bus) });
     })

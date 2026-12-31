@@ -15,6 +15,7 @@ import { credentialSyncOf, ExternalSecretsState } from "./external-secrets.ts";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 interface Script {
+  readonly ends?: boolean;
   granted: boolean;
   readonly items: readonly unknown[];
   readonly lines: readonly unknown[];
@@ -47,6 +48,9 @@ const fakeApi = (script: Script) =>
         response.flushHeaders();
         for (const line of script.lines) {
           response.write(`${encodeJson(line)}\n`);
+        }
+        if (script.ends) {
+          response.end();
         }
       });
       server.listen(0, "127.0.0.1", () => {
@@ -126,6 +130,33 @@ it.live("an immediately expired watch is never live", () =>
       granted: true,
       items: [],
       lines: [{ object: { code: 410 }, type: "ERROR" }],
+      watches: 0,
+    };
+    const { port } = yield* fakeApi(script);
+    const context = yield* Layer.build(
+      NamespacesState.layer.pipe(Layer.provide(kubernetesFor(port)))
+    );
+    const seen: string[] = [];
+    yield* Context.get(context, NamespacesState).changes.pipe(
+      Stream.runForEach(({ status }) =>
+        Effect.sync(() => {
+          seen.push(status);
+        })
+      ),
+      Effect.timeoutOption("500 millis")
+    );
+    assert.isAtLeast(script.watches, 2);
+    assert.notInclude(seen, "live");
+  })
+);
+
+it.live("a watch that closes without an event is never live", () =>
+  Effect.gen(function* () {
+    const script: Script = {
+      ends: true,
+      granted: true,
+      items: [],
+      lines: [],
       watches: 0,
     };
     const { port } = yield* fakeApi(script);

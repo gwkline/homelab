@@ -43,7 +43,7 @@ it.live(
       // During the gap the second node is deleted: the second list serves
       // only the survivor, and no delete event ever arrives.
       api.lists.push({ status: 200, body: listBody(["server"], "2") });
-      api.watches.push([]);
+      api.watches.push([watchLine("ADDED", "server")]);
 
       const kubernetes = yield* Effect.provide(
         Kubernetes,
@@ -206,7 +206,7 @@ it.live("an ERROR envelope reconnects with a fresh snapshot", () =>
     api.lists.push({ status: 200, body: listBody(["server"], "1") });
     api.watches.push([GONE_LINE]);
     api.lists.push({ status: 200, body: listBody(["server"], "2") });
-    api.watches.push([]);
+    api.watches.push([watchLine("ADDED", "server")]);
 
     const kubernetes = yield* Effect.provide(
       Kubernetes,
@@ -232,7 +232,7 @@ it.live("the service-account token is re-read on every connection", () =>
     const tokenFile = yield* isolatedTokenFile();
     writeFileSync(tokenFile, "token-one");
     api.lists.push({ status: 200, body: listBody(["server"], "1") });
-    api.watches.push([]);
+    api.watches.push([watchLine("ADDED", "server")]);
 
     const kubernetes = yield* Effect.provide(
       Kubernetes,
@@ -243,8 +243,12 @@ it.live("the service-account token is re-read on every connection", () =>
       (q) => Queue.shutdown(q)
     );
     const drain = yield* Effect.forkScoped(
-      Stream.runForEach(kubernetes.watchNodes(), (event) =>
-        Queue.offer(queue, event)
+      Stream.runForEach(
+        Stream.filter(
+          kubernetes.watchNodes(),
+          (event) => event.type === "SYNC"
+        ),
+        (event) => Queue.offer(queue, event)
       )
     );
 
@@ -255,7 +259,7 @@ it.live("the service-account token is re-read on every connection", () =>
     // the new value without a restart.
     writeFileSync(tokenFile, "token-two");
     api.lists.push({ status: 200, body: listBody(["server"], "2") });
-    api.watches.push([]);
+    api.watches.push([watchLine("ADDED", "server")]);
     yield* takeSync(queue, "second sync never arrived");
 
     yield* Fiber.interrupt(drain);

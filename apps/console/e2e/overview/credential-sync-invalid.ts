@@ -83,6 +83,50 @@ export const invalidFrameJourneys = () => {
     await expect(source).not.toContainText("Live");
   });
 
+  test("a live watch that is then refused loses its all-clear", async ({
+    console,
+    page,
+  }) => {
+    const watch = await synthetic(page, sync());
+    const allClear = page.getByText(
+      "No credential sync failures at the last check."
+    );
+    await page.goto(`${console.url}/issues?selected=credential-sync`);
+    await expect(allClear).toBeVisible();
+    watch(sync({ status: "permission-denied" }));
+    await expect(
+      page.getByText(/^No access to credential sync data/u)
+    ).toBeVisible();
+    await expect(allClear).toHaveCount(0);
+  });
+
+  test("a quiet page follows wall-clock jumps", async ({ console, page }) => {
+    await page.clock.install();
+    const minute = 60 * 1000;
+    const written = new Date();
+    written.setTime(written.getTime() - 89 * minute);
+    await synthetic(page, sync({ lastUpdatedAt: written.toISOString() }));
+    const allClear = page.getByText(
+      "No credential sync failures at the last check."
+    );
+    await page.goto(`${console.url}/issues?selected=credential-sync`);
+    await expect(allClear).toBeVisible();
+    // Moves the wall clock without firing a timer, then lets 6 seconds pass.
+    const jumpTo = async (age: number) => {
+      await page.clock.setSystemTime(written.getTime() + age * minute);
+      await page.clock.runFor("00:06");
+    };
+    await jumpTo(91);
+    await expect(
+      page.getByText(/^Credential sync updates paused/u)
+    ).toBeVisible();
+    await expect(allClear).toHaveCount(0);
+    await jumpTo(31);
+    await expect(allClear).toBeVisible();
+    await page.clock.runFor("02:00");
+    await expect(allClear).toBeVisible();
+  });
+
   // The server's side of an expired version, a refused watch and a row known
   // only by uid, as frames.
   for (const [name, interruption, notice] of [

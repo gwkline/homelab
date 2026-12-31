@@ -281,7 +281,7 @@ it.live("an expired watch re-lists into a fresh snapshot", () =>
           status: 200,
         },
       ],
-      watches: [[DELIVERED, EXPIRED], []],
+      watches: [[DELIVERED, EXPIRED], [DELIVERED]],
     });
     const [first, , second] = [...(yield* collect(api.endpoint, 3))];
     assert.isTrue(first?.type === "SYNC" && second?.type === "SYNC");

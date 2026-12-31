@@ -112,7 +112,8 @@ const snapshot = <A>(
   });
 
 // An expired resourceVersion is accepted and then answered with an ERROR
-// envelope at once. A quiet watch sends nothing, so the wait is bounded.
+// envelope. A quiet watch sends nothing, so the wait is bounded: an error
+// after it follows a published snapshot.
 const REJECTION_WINDOW = "500 millis";
 
 const openWatch = (
@@ -184,8 +185,14 @@ const openAttempt = <A>(
       const events = yield* Stream.toQueue(lines, { capacity: 16 });
       yield* Queue.peek(events).pipe(
         Effect.timeoutOption(REJECTION_WINDOW),
-        // Closed without a line: the snapshot still stands.
-        Effect.catchTag("Done", () => Effect.void)
+        Effect.catchTag("Done", () =>
+          Effect.fail(
+            kubernetesError(
+              "watch",
+              `the watch stream for ${spec.path} closed before any event`
+            )
+          )
+        )
       );
       return Stream.succeed<ResourceEvent<A>>({
         type: "SYNC",

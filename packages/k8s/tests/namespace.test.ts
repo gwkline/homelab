@@ -250,6 +250,8 @@ it.live(
     })
 );
 
+const SANDBOX_ADDED = JSON.stringify({ type: "ADDED", object: sandbox });
+
 it.live("an ERROR envelope resyncs with a fresh namespace snapshot", () =>
   Effect.gen(function* () {
     const api = yield* startFakeApi();
@@ -260,7 +262,7 @@ it.live("an ERROR envelope resyncs with a fresh namespace snapshot", () =>
       body: listBody([{ ...sandbox, status: { phase: "Terminating" } }], "2"),
       status: 200,
     });
-    api.watches.push([]);
+    api.watches.push([SANDBOX_ADDED]);
 
     const kubernetes = yield* Effect.provide(
       Kubernetes,

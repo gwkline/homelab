@@ -67,7 +67,12 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
       for (const line of lines) {
         res.write(`${line}\n`);
       }
-      res.end();
+      // A quiet watch stays open; [""] is one that closes without an event.
+      if (lines.length > 0 || watchRefusals.length > 0) {
+        res.end();
+        return;
+      }
+      res.flushHeaders();
     });
 
     return Effect.acquireRelease(
@@ -84,7 +89,11 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
               resolve({
                 port,
                 close: Effect.promise(
-                  () => new Promise<void>((done) => server.close(() => done()))
+                  () =>
+                    new Promise<void>((done) => {
+                      server.close(() => done());
+                      server.closeAllConnections();
+                    })
                 ),
                 tokens,
                 lists,

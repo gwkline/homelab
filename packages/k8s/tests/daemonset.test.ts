@@ -270,7 +270,7 @@ it.live("an expired resourceVersion re-lists and emits a fresh SYNC", () =>
         "2"
       )
     );
-    api.watches.push([]);
+    api.watches.push([DELIVERED]);
 
     const client = yield* HttpClient.HttpClient;
     const fs = yield* FileSystem.FileSystem;
