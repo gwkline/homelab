@@ -761,6 +761,20 @@ const advanceGmailHistoryId = (
   return !baselineNumeric && candidateNumeric ? candidate : baseline;
 };
 
+const selectNextGmailHistoryId = (
+  fetched: string | null,
+  existing: string | null | undefined,
+  configured: string | null | undefined
+): string | null | undefined => {
+  if (fetched !== null) {
+    return fetched;
+  }
+  if (existing !== null && existing !== undefined && /^\d+$/u.test(existing)) {
+    return existing;
+  }
+  return configured ?? existing;
+};
+
 const buildNextCursor = (params: {
   readonly cursorKey: string;
   readonly deferredObservationCursor?: Prediction | null;
@@ -1114,10 +1128,11 @@ export const runEmailReconciliation = Effect.fn(
         : null,
       existingCursor,
       finalResolved,
-      gmailHistoryId:
-        fetchedGmailHistoryId ??
-        config.gmailHistoryId ??
+      gmailHistoryId: selectNextGmailHistoryId(
+        fetchedGmailHistoryId,
         existingCursor?.gmailHistoryId,
+        config.gmailHistoryId
+      ),
       nextOffset,
       now,
       rotation: observationBatch.rotation,

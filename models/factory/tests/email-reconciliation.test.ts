@@ -1400,7 +1400,9 @@ it.effect(
       expect(first.status).toBe("succeeded");
       expect(first.cursor?.inputLineOffset).toBe(4);
 
-      const rotatedJsonl = JSON.stringify({
+      const rotatedJsonl = Schema.encodeSync(
+        Schema.fromJsonString(Schema.Unknown)
+      )({
         confidence: 0.9,
         from: "sender@example.test",
         message_id: "m-rotated-1",
@@ -1515,5 +1517,29 @@ it.effect(
       });
       expect(repaired.status).toBe("succeeded");
       expect(repaired.cursor?.gmailHistoryId).toBe("105");
+
+      // A valid numeric checkpoint must not advance to a higher configured seed
+      // when live observations are deferred across batches.
+      yield* runEmailReconciliation({
+        asOf: now,
+        horizonDays: 7,
+        inputJsonl: sampleJsonl,
+        mode: "live",
+        optIn: true,
+        runId: "seed-deferred-gmail",
+        sourceProvenance: validProvenance,
+      });
+      const deferred = yield* runEmailReconciliation({
+        asOf: now,
+        gmailHistoryId: "200",
+        horizonDays: 7,
+        maxBatchSize: 1,
+        mode: "live",
+        optIn: true,
+        runId: "deferred-gmail-batch",
+        sourceProvenance: validProvenance,
+      });
+      expect(deferred.status).toBe("succeeded");
+      expect(deferred.cursor?.gmailHistoryId).toBe("105");
     }).pipe(Effect.provide(reconciliationLayers))
 );
