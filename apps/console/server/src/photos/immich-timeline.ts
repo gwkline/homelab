@@ -9,6 +9,7 @@ import {
   Asset,
   ImmichTimeBucket,
   ImmichTimeBucketAssets,
+  MonthBucket,
   photoAsset,
   photoBucketAssets,
 } from "./immich-decode.ts";
@@ -21,7 +22,7 @@ const TimelineQuery = Schema.Struct({
 });
 const BucketQuery = Schema.Struct({
   ...TimelineQuery.fields,
-  timeBucket: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u)),
+  timeBucket: MonthBucket,
 });
 
 const timelineParams = (query: typeof TimelineQuery.Type) => ({
