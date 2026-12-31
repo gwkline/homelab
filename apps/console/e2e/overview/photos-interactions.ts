@@ -68,6 +68,11 @@ export const zoomOnMonth = async (page: Page, timeline: Locator) => {
 };
 
 export const focalWheel = async (page: Page, timeline: Locator) => {
+  await timeline.focus();
+  await timeline.evaluate((node) =>
+    node.scrollTo({ behavior: "instant", top: 1200 })
+  );
+  await expect.poll(() => scrollTop(timeline)).toBe(1200);
   const photo = await timeline.evaluate((node) => {
     const bounds = node.getBoundingClientRect();
     const tiles = [...node.querySelectorAll<HTMLElement>("[data-photo-id]")];
@@ -79,15 +84,16 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
       return null;
     }
     const { height, left, top, width } = tile.getBoundingClientRect();
+    const y = top + height / 2;
     return {
       id: tile.dataset.photoId,
+      offset: y - bounds.top,
       x: left + width / 2,
-      y: top + height / 2,
+      y,
     };
   });
   expect(photo).not.toBeNull();
-  const { id, x, y } = photo ?? { id: "", x: 0, y: 0 };
-  await timeline.focus();
+  const { id, offset, x, y } = photo ?? { id: "", offset: 0, x: 0, y: 0 };
   await page.mouse.move(x, y);
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -100);
@@ -96,10 +102,13 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
   const tile = timeline.locator(`[data-photo-id="${id}"]`);
   await expect
     .poll(async () => {
-      const bounds = await tile.boundingBox();
-      return bounds === null
+      const [bounds, viewport] = await Promise.all([
+        tile.boundingBox(),
+        timeline.boundingBox(),
+      ]);
+      return bounds === null || viewport === null
         ? Infinity
-        : Math.abs(bounds.y + bounds.height / 2 - y);
+        : Math.abs(bounds.y + bounds.height / 2 - viewport.y - offset);
     })
     .toBeLessThan(12);
 };
