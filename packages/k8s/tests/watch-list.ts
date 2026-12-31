@@ -7,7 +7,7 @@ import { ListJson } from "../src/decode.ts";
 const listJson = Schema.decodeOption(Schema.fromJsonString(ListJson));
 const lineJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-export const END_LINE = lineJson({
+const END_LINE = lineJson({
   object: {
     metadata: { annotations: { "k8s.io/initial-events-end": "true" } },
   },
