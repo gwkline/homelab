@@ -45,7 +45,7 @@ def discover(root):
                 continue
             profile = "homelab" if relative.is_relative_to(PROFILES["homelab"]) else "default"
             path = relative.relative_to(PROFILES[profile]).as_posix()
-            if not metadata.st_size or not valid_inventory_path(profile, path):
+            if not valid_inventory_path(profile, path):
                 problems.append("Needs manual resolution: " + name)
                 continue
             candidates.append(f"{profile} {path}")

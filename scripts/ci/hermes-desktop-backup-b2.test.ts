@@ -954,7 +954,7 @@ with tempfile.TemporaryDirectory() as tmp:
             path.parent.mkdir(exist_ok=True)
             path.write_text(marker)
         # Keep the two local fixture sessions in the built-in state database.
-        (profile / "SOUL.md").write_text(marker)
+        (profile / "SOUL.md").write_text("" if profile == state else marker)
         for relative in ("state.db", *durable[1:]):
             with closing(sqlite3.connect(profile / relative)) as db:
                 assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
@@ -1002,6 +1002,7 @@ with tempfile.TemporaryDirectory() as tmp:
     inventory.write_text("\n".join(candidates) + "\n")
     run(backup)
     assert "8 SQLite databases checked" in run(verify).stdout
+    assert (target / "SOUL.md").read_bytes() == b""
     for profile in (target, target / "profiles/homelab"):
         for relative in (*scaffolds, *ephemeral, *excluded):
             assert not (profile / relative).exists(), relative
