@@ -154,7 +154,15 @@ test("losing owner access clears the open photo and stops library requests", asy
   });
   await page.goto(`${library.url}/photos`);
   await page.locator(fixturePhoto(2)).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const viewer = page.getByRole("dialog");
+  await expect(viewer).toHaveAccessibleName("garden-lunch-2.jpg");
+  await expect
+    .poll(() =>
+      viewer
+        .locator(".photos-media")
+        .evaluate((image: HTMLImageElement) => image.naturalWidth)
+    )
+    .toBeGreaterThan(0);
   owner = false;
   await page.clock.fastForward(61_000);
   await expect(
