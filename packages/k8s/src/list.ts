@@ -1,5 +1,5 @@
 // One list of a kind: what is polled, and what a watch starts from.
-import { Cause, Effect } from "effect";
+import { Effect } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { ListJson, objectRef } from "./decode.ts";
@@ -83,9 +83,9 @@ export const snapshot = <A>(
     for (const item of listed.items) {
       const ref = objectRef(item);
       const value = yield* spec.decode(item).pipe(
-        Effect.tapCause((cause) =>
+        Effect.tapError((error) =>
           Effect.logWarning(
-            `skipping an undecodable object in the ${spec.path} snapshot: ${Cause.squash(cause)}`
+            `skipping an undecodable object in the ${spec.path} snapshot: ${error.message}`
           )
         ),
         Effect.option
