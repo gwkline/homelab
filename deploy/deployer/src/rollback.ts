@@ -1,6 +1,12 @@
 import { Effect } from "effect";
 
 import {
+  hermesNamespace,
+  hermesStatefulSet,
+  parseHermesHold,
+  readHermesHoldAnnotation,
+} from "./hermes-hold.ts";
+import {
   check,
   command,
   confirmedRollbackPatch,
@@ -404,6 +410,27 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
       "failed",
       "The workload could not be read."
     );
+  }
+  if (namespace === hermesNamespace && workload === hermesStatefulSet) {
+    const annotation = yield* Effect.result(
+      readHermesHoldAnnotation(live.stdout)
+    );
+    if (annotation._tag === "Failure") {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "Could not verify the legacy Hermes hold."
+      );
+    }
+    if (parseHermesHold(annotation.success)) {
+      return yield* finish(
+        queue,
+        id,
+        "failed",
+        "Legacy Hermes is held for cutover."
+      );
+    }
   }
   let current = live.stdout;
   const expectedUid = yield* jqValue(["-er", ".app.uid"], request);

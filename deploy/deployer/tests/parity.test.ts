@@ -464,6 +464,111 @@ for (const [scenario, time, status] of [
   });
 }
 
+test("baseline deployer does not render or read the forbidden email classifier", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-email-boundary-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(tmp, "email-agent-forbidden", "deploy", t.signal).then(
+    ({ status, stderr, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(trace, /"reconcile","regular"/u);
+      assert.doesNotMatch(trace, /email-agent|email-classifier/u);
+    }
+  );
+});
+
+for (const [scenario, message] of [
+  ["absent", undefined],
+  ["empty", undefined],
+  ["held", /fixture-hold.*fixture cutover/u],
+  ["malformed", /invalid .* annotation/u],
+] as const) {
+  test(`legacy Hermes deploy hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(trace, /"kustomize","deploy\/hermes\/base"/u);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
+      const diff = /"diff"[^\n]+hermes/u;
+      const reconcile = /"reconcile","regular"[^\n]+hermes/u;
+      const rollout = /"rollout","status","statefulset\/hermes"/u;
+      const pass = /"patch","configmap"[^\n]+legacyHermes[^\n]+held/u;
+      if (message) {
+        assert.match(stdout, /holding agents\/statefulset\/hermes:/u);
+        assert.match(stdout, message);
+        assert.doesNotMatch(trace, diff);
+        assert.doesNotMatch(trace, reconcile);
+        assert.doesNotMatch(trace, rollout);
+        assert.match(trace, pass);
+      } else {
+        assert.doesNotMatch(stdout, /holding/u);
+        assert.match(trace, /"diff"[^\n]+hermes[^\n]+replicas[^\n]+: 1/u);
+        assert.match(trace, reconcile);
+        assert.match(trace, rollout);
+        assert.doesNotMatch(trace, pass);
+      }
+    });
+  });
+}
+
+for (const [scenario, error] of [
+  ["forbidden", /Forbidden.*statefulset\/hermes/u],
+  ["invalid-live", /cannot verify legacy Hermes hold; applying nothing/u],
+] as const) {
+  test(`legacy Hermes deploy hold fails closed: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-live-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.match(stderr, error);
+      assert.doesNotMatch(trace, /"diff"|"reconcile"|"rollout"/u);
+    });
+  });
+}
+
+for (const [scenario, failure] of [
+  ["held", /Legacy Hermes is held/u],
+  ["malformed", /Legacy Hermes is held/u],
+  ["invalid-live", /Could not verify the legacy Hermes hold/u],
+  ["forbidden", /The workload could not be read/u],
+  ["absent", undefined],
+  ["empty", undefined],
+] as const) {
+  test(`legacy Hermes rollback hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "rollback-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-rollback-${scenario}`,
+      "rollback",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, failure ? 1 : 0, stderr);
+      if (failure) {
+        assert.doesNotMatch(trace, /"apply"|"rollout"|"delete"/u);
+        assert.match(trace, /"patch","configmap"[^\n]+failed/u);
+        assert.match(trace, failure);
+        if (scenario === "forbidden") {
+          assert.match(stderr, /Forbidden.*statefulset\/hermes/u);
+        }
+      } else {
+        assert.match(trace, /"apply"/u);
+        assert.match(trace, /"patch","configmap"[^\n]+applied/u);
+      }
+    });
+  });
+}
+
 for (const [scenario, time, expected] of [
   ["desktop-window-closed", "2026-01-01T07:59:59Z", "not submitted"],
   ["desktop-window-open", "2026-01-01T08:00:00Z", "applied"],

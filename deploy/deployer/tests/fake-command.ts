@@ -392,7 +392,17 @@ export const fakeCommand = (
     );
   const image = "ghcr.io/gwkline/homelab/";
   const id = "aaaa0000-1111-2222-3333-444444444444";
-  const stateful = scenario.startsWith("stateful");
+  const hermesDeploy = scenario.startsWith("hermes-deploy-");
+  const hermesRollback = scenario.startsWith("hermes-rollback-");
+  const stateful = hermesRollback || scenario.startsWith("stateful");
+  let hold: string | undefined;
+  if (scenario.endsWith("-held")) {
+    hold = '{"id":"fixture-hold","reason":"fixture cutover"}';
+  } else if (scenario.endsWith("-malformed")) {
+    hold = "{";
+  } else if (scenario.endsWith("-empty")) {
+    hold = "";
+  }
   const kind = stateful ? "StatefulSet" : "Deployment";
   const revision = "deployer.homelab/revision";
   const history = "deployer.homelab/history";
@@ -401,8 +411,8 @@ export const fakeCommand = (
   const shape = {
     apiVersion: "apps/v1",
     kind,
-    metadata: { namespace: "agents", name: "app" },
-    spec: { replicas: 3 },
+    metadata: { namespace: "agents", name: hermesRollback ? "hermes" : "app" },
+    spec: { replicas: hermesRollback ? 0 : 3 },
   };
   const template = (name: string) => ({
     metadata: {},
@@ -421,6 +431,9 @@ export const fakeCommand = (
       generation: 11,
       resourceVersion: "99",
       annotations: {
+        ...(hold === undefined || !hermesRollback
+          ? {}
+          : { "deployer.homelab/hermes-legacy-hold": hold }),
         [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
         [intent]: JSON.stringify(shape),
         [history]: JSON.stringify({
@@ -493,11 +506,29 @@ export const fakeCommand = (
       const foundGet = count('"get","deployment/app"');
       const foundPatch = count('"patch","deployment/app"');
       record(args, input);
+      if (
+        scenario === "email-agent-forbidden" &&
+        verb === "get" &&
+        ns === "email-agent"
+      ) {
+        stop(1, "Error from server (Forbidden): email-classifier\n");
+      }
       switch (verb) {
         case "kustomize": {
           if (resource === "deploy/factory/base") {
             stdout(
               `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: factory-profile-fixture\n  namespace: agents\ndata:\n  profile.json: |\n    {"image":"${image}factory/worker:latest","fixture":true}\n  nested: |\n    kind: Role\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: skipped\n  namespace: agents\n  annotations:\n    image: ${image}skip:latest\n`
+            );
+          } else if (resource === "deploy/hermes/base" && hermesDeploy) {
+            stdout(
+              `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: hermes\n  namespace: agents\nspec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+            );
+          } else if (
+            resource === "deploy/email-classifier/base" &&
+            scenario === "email-agent-forbidden"
+          ) {
+            stdout(
+              `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: email-classifier\n  namespace: email-agent\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
             );
           } else if (resource === "deploy/knowledge/base") {
             if (scenario === "render-failed") {
@@ -561,6 +592,34 @@ export const fakeCommand = (
           break;
         }
         case "get": {
+          if (ns === "agents" && args.includes("statefulset/hermes")) {
+            if (scenario.endsWith("-forbidden")) {
+              stop(1, "Error from server (Forbidden): statefulset/hermes\n");
+            }
+            if (scenario.endsWith("-invalid-live")) {
+              stdout("{");
+              break;
+            }
+            if (hermesDeploy) {
+              const preApply = resource === "--ignore-not-found";
+              json({
+                ...live,
+                kind: "StatefulSet",
+                metadata: {
+                  ...live.metadata,
+                  name: "hermes",
+                  annotations: {
+                    ...live.metadata.annotations,
+                    ...(hold === undefined
+                      ? {}
+                      : { "deployer.homelab/hermes-legacy-hold": hold }),
+                  },
+                },
+                spec: { ...live.spec, replicas: preApply ? 0 : 1 },
+              });
+              break;
+            }
+          }
           if (resource === "--ignore-not-found") {
             break;
           }
@@ -582,7 +641,10 @@ export const fakeCommand = (
           } else if (resource === "configmap") {
             const app = {
               namespace: "agents",
-              name: scenario === "rollback-ineligible" ? "console" : "app",
+              name:
+                scenario === "rollback-ineligible"
+                  ? "console"
+                  : shape.metadata.name,
               kind,
               uid: "app-uid",
             };

@@ -26,6 +26,10 @@ The personal `agents/t3code-desktop` StatefulSet is a separate batch. The deploy
 
 The Console's Apps detail shows the Git revision that last changed each workload and when that rollout was confirmed. The deployer records the two most recent distinct healthy pod templates on the workload itself; a failed rollout does not replace the last known-good template. History starts after an updated deployer runs, and a workload recreated with a new identity starts with no history.
 
+The live `agents/statefulset/hermes` opts in to a hold via the `deployer.homelab/hermes-legacy-hold` annotation. Its value is JSON with nonblank `id` and `reason` strings. Any nonempty value, even malformed JSON, excludes Hermes from regular deploys and blocks its rollback requests. An absent or empty annotation leaves normal behavior unchanged, even at zero replicas. If the deployer cannot read the StatefulSet to verify the hold, it applies nothing. The pass record reports `legacyHermes: "held"` when Hermes is excluded; the rollback ConfigMap does not control the hold.
+
+The hold does not scale Hermes or protect it from direct applies. While held, do not delete or replace the StatefulSet or apply manifests that include it. Restore the intended replicas before removing the annotation. Both workers must use the hold-aware image before an operator relies on the hold.
+
 ## Alerts
 
 A failed pass fails its Job. The Job log says which step failed.
