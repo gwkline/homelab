@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { ConfigProvider, Effect, Layer } from "effect";
+import { FetchHttpClient } from "effect/http";
 import { expect } from "vitest";
 
 import { hourMs } from "../src/eval.ts";
@@ -8,6 +9,7 @@ import {
   GmailInboxHistoryLive,
   MailTransportError,
   makeGmailInboxHistory,
+  OAuthReadOnlyMailTransport,
   ReadOnlyMailTransport,
 } from "../src/gmail-history.ts";
 import type {
@@ -41,6 +43,121 @@ const makePrediction = (id: string, messageId = id): Prediction => ({
   senderDomain: "example.test",
   taskId: "email-classifier",
 });
+
+const gmailBase = "https://gmail.googleapis.com/gmail/v1/users/me";
+
+for (const route of [
+  "/../other/history",
+  "/%2e%2e/other/history",
+  "/messages/..%2fother",
+  "/messages/send",
+  "/messages/batchDelete",
+  "/threads/thread-id/trash",
+]) {
+  it.effect(`blocks a GET outside the read-only Gmail paths: ${route}`, () =>
+    Effect.gen(function* blockedGmailRoute() {
+      const result = yield* Effect.result(
+        assertReadOnlyGmailRequest("GET", `${gmailBase}${route}`)
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "write-forbidden" },
+      });
+    })
+  );
+}
+
+it.effect("allows Gmail reads and opaque encoded history page tokens", () =>
+  Effect.gen(function* allowedGmailRoutes() {
+    for (const route of [
+      "/profile",
+      "/history?startHistoryId=100&pageToken=fixture%2Ftoken",
+      "/messages/synthetic-msg-1?format=minimal",
+      "/threads/synthetic-thread-1?format=metadata&metadataHeaders=Date",
+    ]) {
+      const result = yield* Effect.result(
+        assertReadOnlyGmailRequest("GET", `${gmailBase}${route}`)
+      );
+      expect(result._tag).toBe("Success");
+    }
+  })
+);
+
+for (const payload of [
+  { history: "invalid", historyId: "102" },
+  { historyId: "102", nextPageToken: 42 },
+]) {
+  it.effect("rejects malformed Gmail pagination metadata: %j", () =>
+    Effect.gen(function* malformedPage() {
+      const transport = yield* ReadOnlyMailTransport;
+      const result = yield* Effect.result(
+        transport.listHistory({ maxResults: 10, startHistoryId: "100" })
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "parse" },
+      });
+    }).pipe(
+      Effect.provide(
+        OAuthReadOnlyMailTransport.pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(
+            Layer.succeed(FetchHttpClient.Fetch, (url) =>
+              Promise.resolve(
+                Response.json(
+                  String(url).includes("/token")
+                    ? { access_token: "fixture" }
+                    : payload
+                )
+              )
+            )
+          ),
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromUnknown({
+                GMAIL_CLIENT_ID: "fixture",
+                GMAIL_CLIENT_SECRET: "fixture",
+                GMAIL_REFRESH_TOKEN: "fixture",
+              })
+            )
+          )
+        )
+      )
+    )
+  );
+}
+
+it.effect("does not infer mark-read when Gmail cannot find the thread", () =>
+  Effect.gen(function* missingThread() {
+    const history = yield* makeGmailInboxHistory({
+      coverage: { coveredFrom: day * 9, coveredThrough: day * 18 },
+      initialStateByMessageId: new Map([
+        ["msg", { inInbox: true, isRead: true }],
+      ]),
+      sourceProvenance: validProvenance,
+      startHistoryId: "100",
+    });
+    const result = yield* history.observeDetailed(
+      makePrediction("msg"),
+      baseWindow
+    );
+    expect(result.observation).toBeNull();
+  }).pipe(
+    Effect.provideService(ReadOnlyMailTransport, {
+      getMessageMetadata: () =>
+        Effect.succeed({
+          id: "msg",
+          internalDateMs: day * 10,
+          labelIds: [],
+          threadId: "missing",
+        }),
+      getProfile: () => Effect.succeed({ historyId: "102" }),
+      getThread: () => Effect.succeed(null),
+      listHistory: () =>
+        Effect.succeed({ history: [], historyId: "102", nextPageToken: null }),
+    })
+  )
+);
 
 it.effect(
   "paginates history across multiple pages and enforces zero write requests",

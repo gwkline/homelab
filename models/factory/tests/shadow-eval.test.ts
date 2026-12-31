@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { expect } from "vitest";
@@ -10,6 +14,8 @@ import type { ResolvedPrediction } from "../src/reconcile.ts";
 import {
   assertLocalInferenceUrl,
   evaluateEmailShadow,
+  HttpLocalShadowScorerLive,
+  LocalShadowScorer,
   satisfiesAutoArchiveBoundary,
   STRICT_RESPOND_THRESHOLD,
 } from "../src/shadow-eval.ts";
@@ -17,6 +23,20 @@ import { taskSpecs } from "../src/tasks.ts";
 
 const day = 24 * hourMs;
 const now = Date.UTC(2026, 7, 1, 12);
+
+for (const userInfo of ["user:pass", "user", ":pass"]) {
+  it.effect("rejects a local inference URL containing user information", () =>
+    Effect.gen(function* rejectInferenceCredentials() {
+      const result = yield* Effect.result(
+        assertLocalInferenceUrl(`http://${userInfo}@localhost`)
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "remote-forbidden" },
+      });
+    })
+  );
+}
 
 const currentArtifact: ArtifactRecord = {
   artifactId: "email-v1",
@@ -91,12 +111,194 @@ const makeMatchedRows = (
     };
   });
 
+const listenLoopback = (server: Server) =>
+  Effect.acquireRelease(
+    Effect.promise(() => {
+      const listening = once(server, "listening");
+      server.listen(0, "127.0.0.1");
+      return listening;
+    }),
+    () => Effect.promise(() => server[Symbol.asyncDispose]())
+  ).pipe(
+    Effect.map(() => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        throw new Error("Expected a loopback TCP listener");
+      }
+      return `http://127.0.0.1:${address.port}`;
+    })
+  );
+
+it.effect("rejects an out-of-range shadow HTTP probability", () =>
+  Effect.gen(function* invalidHttpScores() {
+    const url = yield* listenLoopback(
+      createServer((request, response) => {
+        request.resume();
+        response.end(
+          '{"label":"archive","probabilities":{"archive":1.5,"respond":-0.1}}'
+        );
+      })
+    );
+    const scorer = yield* LocalShadowScorer;
+    const result = yield* Effect.result(
+      scorer.score(url, {
+        from: "sender@example.test",
+        messageId: "score-fixture",
+        snippet: "fixture",
+        subject: "fixture",
+      })
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "parse" },
+    });
+  }).pipe(Effect.scoped, Effect.provide(HttpLocalShadowScorerLive))
+);
+
+for (const respondScore of [-0.1, Number.NEGATIVE_INFINITY]) {
+  it(`does not auto-archive with invalid score ${respondScore}`, () => {
+    const [row] = makeMatchedRows(1, candidateArtifact);
+    if (row === undefined) {
+      throw new Error("Missing fixture row");
+    }
+    expect(
+      satisfiesAutoArchiveBoundary({
+        ...row.prediction,
+        predicted: "archive",
+        respondScore,
+      })
+    ).toBe(false);
+  });
+}
+
+const evaluateScores = (candidateResolved: readonly ResolvedPrediction[]) =>
+  evaluateEmailShadow({
+    candidateArtifact,
+    candidateResolved,
+    currentArtifact,
+    currentResolved: makeMatchedRows(120, currentArtifact),
+    frozenSamples: makeFrozenSamples(40),
+    horizonDays: 7,
+    now,
+    window: { from: now - 14 * day, through: now },
+  }).comparison;
+
+for (const respondScore of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
+  it(`counts missing score ${respondScore} and blocks promotion`, () => {
+    const comparison = evaluateScores(
+      makeMatchedRows(120, candidateArtifact).map((row) => ({
+        ...row,
+        prediction: { ...row.prediction, respondScore },
+      }))
+    );
+    expect(comparison.candidate.missingScores).toBe(120);
+    expect(comparison.promotionEligible).toBe(false);
+  });
+}
+
+it("handles conflicting duplicate prediction IDs independently of arrival order", () => {
+  const rows = makeMatchedRows(120, candidateArtifact);
+  const [first] = rows;
+  if (first === undefined) {
+    throw new Error("Missing fixture row");
+  }
+  const duplicate = {
+    ...first,
+    prediction: { ...first.prediction, respondScore: null },
+  };
+  const comparison = evaluateScores([duplicate, ...rows]);
+  expect(comparison).toEqual(evaluateScores([...rows, duplicate]));
+  expect(comparison.blockReasons).toContain("duplicate-predictions");
+});
+
+it.effect("does not resend synthetic mail to a loopback redirect target", () =>
+  Effect.gen(function* testRedirect() {
+    let redirectedPosts = 0;
+    const targetUrl = yield* listenLoopback(
+      createServer((request, response) => {
+        if (request.method === "POST") {
+          redirectedPosts += 1;
+        }
+        request.resume();
+        response.end(JSON.stringify({ label: "respond" }));
+      })
+    );
+    let initialPosts = 0;
+    const originUrl = yield* listenLoopback(
+      createServer((request, response) => {
+        if (request.method === "POST") {
+          initialPosts += 1;
+        }
+        request.resume();
+        response.writeHead(307, { location: targetUrl });
+        response.end();
+      })
+    );
+    const scorer = yield* LocalShadowScorer;
+    const result = yield* Effect.result(
+      scorer.score(originUrl, {
+        from: "sender@example.test",
+        messageId: "fixture-message",
+        snippet: "Synthetic snippet",
+        subject: "Synthetic subject",
+      })
+    );
+    expect(initialPosts).toBe(1);
+    expect(redirectedPosts).toBe(0);
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "network" },
+    });
+  }).pipe(Effect.scoped, Effect.provide(HttpLocalShadowScorerLive))
+);
+
+it("excludes passing pairs predicted before the report window", () => {
+  const result = evaluateEmailShadow({
+    candidateArtifact,
+    candidateResolved: makeMatchedRows(120, candidateArtifact),
+    currentArtifact,
+    currentResolved: makeMatchedRows(120, currentArtifact),
+    frozenSamples: makeFrozenSamples(40),
+    horizonDays: 7,
+    now,
+    window: { from: now - 2 * day, through: now },
+  });
+  expect(result.comparison.matchedEligibleCount).toBe(0);
+  expect(result.comparison.promotionEligible).toBe(false);
+});
+
+it("matches only pairs whose two predictions and available outcomes fit the report window", () => {
+  const from = now - 2 * day;
+  const inputsFor = (
+    artifact: ArtifactRecord,
+    predictedTimes: readonly number[]
+  ) =>
+    makeMatchedRows(predictedTimes.length, artifact).map((row, index) => ({
+      ...row,
+      observedAt: index === 3 ? now + 1 : now,
+      prediction: {
+        ...row.prediction,
+        predictedAt: predictedTimes[index] ?? from,
+      },
+    }));
+  const { comparison } = evaluateEmailShadow({
+    candidateArtifact,
+    candidateResolved: inputsFor(candidateArtifact, [now, from, now + 1, from]),
+    currentArtifact,
+    currentResolved: inputsFor(currentArtifact, [from, from - 1, from, from]),
+    frozenSamples: [],
+    horizonDays: 7,
+    now,
+    window: { from, through: now },
+  });
+  expect(comparison.matchedEligibleCount).toBe(1);
+  expect(comparison.promotionEligible).toBe(false);
+});
+
 it("passes paired shadow comparison on matched eligible rows when frozen, rolling, and baseline gates pass", () => {
   const result = evaluateEmailShadow({
     candidateArtifact,
-    candidateResolved: makeMatchedRows(120, candidateArtifact, {
-      missingScoreCount: 2,
-    }),
+    candidateResolved: makeMatchedRows(120, candidateArtifact),
     currentArtifact,
     currentResolved: makeMatchedRows(120, currentArtifact, { missCount: 2 }),
     frozenSamples: makeFrozenSamples(40),
@@ -111,7 +313,7 @@ it("passes paired shadow comparison on matched eligible rows when frozen, rollin
   expect(result.comparison.leakageChecked).toBe(true);
   expect(result.comparison.leakageDetected).toBe(false);
   expect(result.comparison.matchedEligibleCount).toBe(120);
-  expect(result.comparison.candidate.missingScores).toBe(2);
+  expect(result.comparison.candidate.missingScores).toBe(0);
   expect(result.comparison.current.missedReplies).toBe(2);
   expect(result.comparison.current.falseArchives).toBe(2);
   expect(

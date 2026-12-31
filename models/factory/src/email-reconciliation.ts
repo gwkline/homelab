@@ -20,9 +20,11 @@ import {
   InboxHistory,
   ingestTriageLog,
   newestTriagePredictions,
+  parseTriageLog,
   reconcileTriage,
   respondRecallSamples,
   triageDrift,
+  triageLogPredictions,
 } from "./reconcile.ts";
 import type { ResolvedPrediction } from "./reconcile.ts";
 import { ReconciliationStateStore } from "./reconciliation-store.ts";
@@ -30,6 +32,7 @@ import type {
   OutcomeCorrection,
   ReconciliationCursor,
 } from "./reconciliation-store.ts";
+import { inRange } from "./records.ts";
 import type { Prediction } from "./records.ts";
 import {
   evaluateEmailShadow,
@@ -41,6 +44,7 @@ import {
   admitDedicatedPersonalSource,
   SourceProvenanceSchema,
 } from "./source-provenance.ts";
+import type { SourceId } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability } from "./specs.ts";
 import type { TaskSpec } from "./specs.ts";
 import { OutcomeStore } from "./store.ts";
@@ -168,12 +172,37 @@ const retryWithBackoff = <A, E, R>(
     }
   });
 
+const limitHistoryObservations = (
+  history: InboxHistory["Service"],
+  maxBatchSize: number
+) => {
+  const selected = new Set<string>();
+  let deferred = false;
+  return {
+    hasDeferred: () => deferred,
+    service: InboxHistory.of({
+      observe: (prediction, window) =>
+        Effect.suspend(() => {
+          if (selected.size >= maxBatchSize && !selected.has(prediction.id)) {
+            deferred = true;
+            return Effect.succeed(null);
+          }
+          selected.add(prediction.id);
+          return history.observe(prediction, window);
+        }),
+    }),
+  };
+};
+
 const latestCorrectionFor = (
   prediction: Prediction,
   corrections: readonly OutcomeCorrection[]
 ): OutcomeCorrection | null => {
   let matched: OutcomeCorrection | null = null;
   for (const correction of corrections) {
+    if (correction.sourceId !== prediction.sourceId) {
+      continue;
+    }
     const matchesPrediction =
       correction.predictionId !== null &&
       correction.predictionId === prediction.id;
@@ -449,10 +478,8 @@ interface ResolvedReconciliationParams {
   readonly thresholds: readonly number[];
 }
 
-export const scopeKeyForSource = (key: string, sourceId: string): string => {
-  const segments = key.split(":");
-  return segments.includes(sourceId) ? key : `${sourceId}:${key}`;
-};
+export const scopeKeyForSource = (key: string, sourceId: string): string =>
+  JSON.stringify([sourceId, key]);
 
 const scopeOutcomeStoreForSource = (
   store: OutcomeStore["Service"],
@@ -467,8 +494,6 @@ const scopeOutcomeStoreForSource = (
           predictions.filter((prediction) => prediction.sourceId === sourceId)
         )
       ),
-  recordPrediction: (prediction) =>
-    store.recordPrediction({ ...prediction, sourceId }),
 });
 
 const resolveParams = (
@@ -509,7 +534,10 @@ const sliceInputBatch = (
       : inputJsonl.split(/\r?\n/u).filter((line) => line.trim() !== "");
   // If the file was rotated/replaced with fewer lines than the previous offset,
   // restart from 0 (ingestTriageLog is idempotent on prediction.id).
-  const startOffset = existingOffset > allLines.length ? 0 : existingOffset;
+  const startOffset =
+    allLines.length > 0 && existingOffset > allLines.length
+      ? 0
+      : existingOffset;
   const batchLines = allLines.slice(startOffset, startOffset + maxBatchSize);
   const batchJsonl = batchLines.join("\n");
   return {
@@ -517,23 +545,56 @@ const sliceInputBatch = (
     batchJsonl,
     batchLength: batchLines.length,
     nextOffset: startOffset + batchLines.length,
+    startOffset,
   };
 };
+
+const loadInputBatch = Effect.fnUntraced(function* loadInputBatch(
+  inputJsonl: string | undefined,
+  existingOffset: number,
+  maxBatchSize: number,
+  sourceId: SourceId,
+  isDryRun: boolean
+) {
+  const batch = sliceInputBatch(inputJsonl, existingOffset, maxBatchSize);
+  if (isDryRun) {
+    const rows = yield* parseTriageLog(inputJsonl ?? "");
+    return {
+      ...batch,
+      importedPredictions: 0,
+      previewPredictions: triageLogPredictions(
+        rows.slice(batch.startOffset, batch.nextOffset),
+        sourceId
+      ),
+    };
+  }
+  return {
+    ...batch,
+    importedPredictions:
+      batch.batchLength > 0
+        ? yield* ingestTriageLog(batch.batchJsonl, sourceId)
+        : 0,
+    previewPredictions: [],
+  };
+});
 
 const loadDryRunReconcile = (
   from: number,
   now: number,
   maxBatchSize: number,
-  thresholds: readonly number[]
+  thresholds: readonly number[],
+  previewPredictions: readonly Prediction[]
 ) =>
   Effect.gen(function* dryRunReconcile() {
     const store = yield* OutcomeStore;
-    const existing = newestTriagePredictions(
-      yield* store.listPredictions("email-classifier", {
-        from,
-        through: now,
-      })
-    ).slice(0, maxBatchSize);
+    const range = { from, through: now };
+    const persisted = yield* store.listPredictions("email-classifier", range);
+    const predictions = newestTriagePredictions([
+      ...persisted,
+      ...previewPredictions.filter(({ predictedAt }) =>
+        inRange(predictedAt, range)
+      ),
+    ]).slice(0, maxBatchSize);
     const outcomes = new Map(
       (yield* store.listOutcomes(
         "email-classifier",
@@ -543,7 +604,7 @@ const loadDryRunReconcile = (
     );
     const resolved: ResolvedPrediction[] = [];
     const pending: Prediction[] = [];
-    for (const pred of existing) {
+    for (const pred of predictions) {
       const found = outcomes.get(pred.id);
       if (
         found !== undefined &&
@@ -571,6 +632,21 @@ const loadOptionalArtifact = (artifactId: string | null | undefined) =>
     const store = yield* OutcomeStore;
     return yield* store.getArtifact(artifactId);
   });
+
+const advanceGmailHistoryId = (
+  previous: string | null | undefined,
+  next: string | null | undefined
+): string | null => {
+  const baseline = previous ?? null;
+  const candidate = next ?? null;
+  return baseline !== null &&
+    candidate !== null &&
+    /^\d+$/u.test(baseline) &&
+    /^\d+$/u.test(candidate) &&
+    BigInt(candidate) < BigInt(baseline)
+    ? baseline
+    : (candidate ?? baseline);
+};
 
 const buildNextCursor = (params: {
   readonly cursorKey: string;
@@ -600,15 +676,26 @@ const buildNextCursor = (params: {
       (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
     )
     .at(-1);
+  const advancePrediction =
+    lastPrediction !== undefined &&
+    (existingCursor === null ||
+      lastPrediction.predictedAt > existingCursor.lastPredictedAt ||
+      (lastPrediction.predictedAt === existingCursor.lastPredictedAt &&
+        lastPrediction.id.localeCompare(existingCursor.lastPredictionId) > 0));
 
   return {
     cursorKey,
-    gmailHistoryId: gmailHistoryId ?? existingCursor?.gmailHistoryId ?? null,
+    gmailHistoryId: advanceGmailHistoryId(
+      existingCursor?.gmailHistoryId,
+      gmailHistoryId
+    ),
     inputLineOffset: nextOffset,
-    lastPredictedAt:
-      lastPrediction?.predictedAt ?? existingCursor?.lastPredictedAt ?? 0,
-    lastPredictionId:
-      lastPrediction?.id ?? existingCursor?.lastPredictionId ?? "",
+    lastPredictedAt: advancePrediction
+      ? lastPrediction.predictedAt
+      : (existingCursor?.lastPredictedAt ?? 0),
+    lastPredictionId: advancePrediction
+      ? lastPrediction.id
+      : (existingCursor?.lastPredictionId ?? ""),
     lastRunId: runId,
     taskId: "email-classifier",
     updatedAt: now,
@@ -617,6 +704,12 @@ const buildNextCursor = (params: {
 
 const nextLockOwner = (runId: string): string =>
   `${runId}:${randomBytes(12).toString("hex")}`;
+
+const duplicateRun = () =>
+  new ReconciliationConfigError({
+    code: "invalid-config",
+    message: "A reconciliation run with this ID already exists for the source",
+  });
 
 export const runEmailReconciliation = Effect.fn(
   "ModelFactory.runEmailReconciliation"
@@ -671,6 +764,15 @@ export const runEmailReconciliation = Effect.fn(
   const stateStore = yield* ReconciliationStateStore;
 
   const isDryRun = config.mode === "dry-run";
+  const checkReplay = isDryRun
+    ? Effect.void
+    : stateStore
+        .hasAggregateRun(admittedSource.sourceId, runId)
+        .pipe(
+          Effect.flatMap((exists) =>
+            exists ? Effect.fail(duplicateRun()) : Effect.void
+          )
+        );
   const lockOwner = nextLockOwner(runId);
   let lockAcquired = false;
 
@@ -678,10 +780,11 @@ export const runEmailReconciliation = Effect.fn(
     lockAcquired = yield* stateStore.acquireLock(
       lockKey,
       lockOwner,
-      now,
+      yield* Clock.currentTimeMillis,
       lockTtlMs
     );
     if (!lockAcquired) {
+      yield* checkReplay;
       const skipAudit: AggregateAuditEntry = {
         actor,
         at: now,
@@ -715,37 +818,44 @@ export const runEmailReconciliation = Effect.fn(
   );
 
   const executePipeline = Effect.gen(function* executePipeline() {
+    yield* checkReplay;
     const existingCursor = yield* stateStore.getCursor(
       "email-classifier",
       cursorKey
     );
 
     // Step 1: Bounded private JSONL import (never treats auto_archive as approval).
-    const { autoArchivedIds, batchJsonl, batchLength, nextOffset } =
-      sliceInputBatch(
-        config.inputJsonl,
-        existingCursor?.inputLineOffset ?? 0,
-        maxBatchSize
-      );
-
-    const importedPredictions =
-      batchLength > 0 && !isDryRun
-        ? yield* ingestTriageLog(batchJsonl).pipe(
-            Effect.provideService(OutcomeStore, scopedOutcomeStore)
-          )
-        : 0;
+    const {
+      autoArchivedIds,
+      importedPredictions,
+      nextOffset,
+      previewPredictions,
+    } = yield* loadInputBatch(
+      config.inputJsonl,
+      existingCursor?.inputLineOffset ?? 0,
+      maxBatchSize,
+      admittedSource.sourceId,
+      isDryRun
+    );
+    const history = limitHistoryObservations(yield* InboxHistory, maxBatchSize);
 
     // Step 2: Reconcile predictions within [from, now] with retry/backoff,
     // strictly scoped to predictions tagged with the admitted sourceId (#993).
     const reconcileReport = yield* retryWithBackoff(
       (isDryRun
-        ? loadDryRunReconcile(from, now, maxBatchSize, thresholds)
+        ? loadDryRunReconcile(
+            from,
+            now,
+            maxBatchSize,
+            thresholds,
+            previewPredictions
+          )
         : reconcileTriage({
             asOf: now,
             from,
             thresholds,
             windowDays: horizonDays,
-          })
+          }).pipe(Effect.provideService(InboxHistory, history.service))
       ).pipe(Effect.provideService(OutcomeStore, scopedOutcomeStore)),
       maxRetries,
       retryBackoffMs
@@ -754,8 +864,10 @@ export const runEmailReconciliation = Effect.fn(
     // Step 3: Apply explicit manual corrections effective at or before `now`
     // with precedence and provenance (model_outcomes remains immutable for
     // point-in-time --as-of queries).
-    const allCorrections =
-      yield* stateStore.listCorrections("email-classifier");
+    const allCorrections = yield* stateStore.listCorrections(
+      "email-classifier",
+      admittedSource.sourceId
+    );
     const corrections = allCorrections.filter((c) => c.correctedAt <= now);
     const {
       confirmedFromHistory,
@@ -846,7 +958,7 @@ export const runEmailReconciliation = Effect.fn(
 
     const aggregate = yield* assertSanitizedAggregate(rawAggregate);
     const fetchedGmailHistoryId =
-      runtime.getLatestGmailHistoryId === undefined
+      runtime.getLatestGmailHistoryId === undefined || history.hasDeferred()
         ? null
         : yield* runtime.getLatestGmailHistoryId();
     const nextCursor = buildNextCursor({
@@ -879,6 +991,14 @@ export const runEmailReconciliation = Effect.fn(
     // consumed, record audit, and advance durable cursor ONLY after commit.
     const consumedCount = yield* stateStore.withCommitBoundary(
       Effect.gen(function* commitRun() {
+        yield* stateStore.saveCursor(nextCursor, {
+          expectedCursor: existingCursor,
+          lockKey,
+          lockOwner,
+        });
+        if (!(yield* stateStore.publishAggregateRun(aggregate))) {
+          return yield* duplicateRun();
+        }
         const consumed =
           consumedCorrectionIds.length > 0
             ? yield* stateStore.markCorrectionsConsumed(
@@ -887,7 +1007,6 @@ export const runEmailReconciliation = Effect.fn(
                 now
               )
             : 0;
-        yield* stateStore.publishAggregateRun(aggregate);
         yield* stateStore.appendAudit({
           actor,
           at: now,
@@ -900,7 +1019,6 @@ export const runEmailReconciliation = Effect.fn(
           summary: `Reconciled ${outcomes.confirmedTotal} confirmed, ${stillPending.length} pending, ${outcomes.proxyAutoArchived} proxy`,
           taskId: "email-classifier",
         });
-        yield* stateStore.saveCursor(nextCursor);
         return consumed;
       })
     );

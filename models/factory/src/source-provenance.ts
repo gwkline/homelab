@@ -3,14 +3,18 @@ import { Effect, Schema } from "effect";
 
 import { EpochMs, NonEmpty } from "./specs.ts";
 
+const DOMAIN_LIKE_SOURCE_ID =
+  /(?:^|[_:])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\.?(?=$|[_:])/u;
+
 // Opaque, non-identifying source namespace (never an email address, domain, or OAuth identity).
 export const SourceIdSchema = NonEmpty.check(
   Schema.makeFilter(
     (value) =>
-      !value.includes("@") && /^[a-z0-9][a-z0-9._:-]{1,63}$/u.test(value),
+      /^[a-z0-9][a-z0-9._:-]{1,63}$/u.test(value) &&
+      !DOMAIN_LIKE_SOURCE_ID.test(value),
     {
       description:
-        "Opaque lowercase source identifier (2-64 chars, no email addresses or raw identities)",
+        "Opaque lowercase source identifier (2-64 chars, no email addresses, domains, or raw identities)",
     }
   )
 );
@@ -95,7 +99,7 @@ export const admitDedicatedPersonalSource = (
       new SourceProvenanceError({
         code: "invalid-source-id",
         message:
-          "Refusing reconciliation: sourceId must be an opaque non-identifying slug (no email addresses or raw identities)",
+          "Refusing reconciliation: sourceId must be an opaque non-identifying slug (no email addresses, domains, or raw identities)",
       })
     );
   }
@@ -159,11 +163,14 @@ export const admitDedicatedPersonalSource = (
     );
   }
 
+  const { establishedBy, establishedAt } = provenance;
+  const attestation =
+    typeof establishedBy === "string" ? establishedBy.trim().toLowerCase() : "";
   if (
-    provenance.establishedBy.trim() === "" ||
-    provenance.establishedBy.trim().toLowerCase() === "unset" ||
-    !Number.isSafeInteger(provenance.establishedAt) ||
-    provenance.establishedAt <= 0
+    attestation === "" ||
+    attestation === "unset" ||
+    !Number.isSafeInteger(establishedAt) ||
+    establishedAt <= 0
   ) {
     return Effect.fail(
       new SourceProvenanceError({
@@ -176,8 +183,8 @@ export const admitDedicatedPersonalSource = (
 
   return Effect.succeed({
     corpusKind: "dedicated-personal-log",
-    establishedAt: provenance.establishedAt,
-    establishedBy: provenance.establishedBy,
+    establishedAt,
+    establishedBy,
     isolationStatus: "verified-isolated",
     scope: "dedicated-personal",
     sourceId: provenance.sourceId,

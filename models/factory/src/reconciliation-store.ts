@@ -1,12 +1,22 @@
 // oxlint-disable max-classes-per-file -- ReconciliationStateStore and its typed error belong to one store module.
 import type { PostgresError } from "@homelab/pg/errors";
 import { Postgres } from "@homelab/pg/postgres";
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Exit,
+  Layer,
+  Ref,
+  Schema,
+  Semaphore,
+} from "effect";
 import type { SqlError } from "effect/sql/SqlError";
 
 import {
   assertSanitizedAggregate,
   EmailAggregateRunRecordSchema,
+  sanitizeAggregateAuditEntry,
 } from "./aggregate-contract.ts";
 import type {
   AggregateAuditEntry,
@@ -14,8 +24,13 @@ import type {
   EmailAggregateRunRecord,
 } from "./aggregate-contract.ts";
 import { TriageLabelSchema } from "./records.ts";
+import { SourceIdSchema } from "./source-provenance.ts";
+import type { SourceId } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, TaskIdSchema } from "./specs.ts";
 import type { TaskId } from "./specs.ts";
+
+const runMapKey = (sourceId: SourceId, runId: string): string =>
+  JSON.stringify([sourceId, runId]);
 
 export const ReconciliationCursorSchema = Schema.Struct({
   cursorKey: NonEmpty,
@@ -41,6 +56,7 @@ export const OutcomeCorrectionSchema = Schema.Struct({
   predictionId: Schema.NullOr(NonEmpty),
   reason: Schema.String,
   source: NonEmpty,
+  sourceId: SourceIdSchema,
   taskId: TaskIdSchema,
 });
 export type OutcomeCorrection = typeof OutcomeCorrectionSchema.Type;
@@ -51,11 +67,41 @@ export interface RetentionResult {
   readonly predictionsDeleted: number;
 }
 
+// oxlint-disable-next-line unicorn/throw-new-error -- TaggedError is a class factory, not a constructor.
+export class ReconciliationCheckpointError extends Schema.TaggedError<ReconciliationCheckpointError>()(
+  "ReconciliationCheckpointError",
+  { message: Schema.String }
+) {}
+
+interface CheckpointGuard {
+  readonly expectedCursor: ReconciliationCursor | null;
+  readonly lockKey: string;
+  readonly lockOwner: string;
+}
+
+const sameCheckpoint = (
+  current: ReconciliationCursor | null,
+  expected: ReconciliationCursor | null
+): boolean =>
+  current?.lastRunId === expected?.lastRunId &&
+  current?.updatedAt === expected?.updatedAt &&
+  current?.lastPredictedAt === expected?.lastPredictedAt &&
+  current?.lastPredictionId === expected?.lastPredictionId &&
+  current?.gmailHistoryId === expected?.gmailHistoryId &&
+  current?.inputLineOffset === expected?.inputLineOffset;
+
+const checkpointRejected = () =>
+  new ReconciliationCheckpointError({
+    message:
+      "Reconciliation lease expired, was lost, or the checkpoint changed",
+  });
+
 export type ReconciliationStoreError =
   | SqlError
   | PostgresError
   | Schema.SchemaError
-  | AggregateSanitizationError;
+  | AggregateSanitizationError
+  | ReconciliationCheckpointError;
 
 export interface ReconciliationStateStoreShape {
   readonly acquireLock: (
@@ -75,8 +121,13 @@ export interface ReconciliationStateStoreShape {
     taskId: TaskId,
     cursorKey: string
   ) => Effect.Effect<ReconciliationCursor | null, ReconciliationStoreError>;
+  readonly hasAggregateRun: (
+    sourceId: SourceId,
+    runId: string
+  ) => Effect.Effect<boolean, ReconciliationStoreError>;
   readonly listCorrections: (
-    taskId: TaskId
+    taskId: TaskId,
+    sourceId: SourceId
   ) => Effect.Effect<readonly OutcomeCorrection[], ReconciliationStoreError>;
   readonly markCorrectionsConsumed: (
     ids: readonly string[],
@@ -98,7 +149,8 @@ export interface ReconciliationStateStoreShape {
     ownerRunId: string
   ) => Effect.Effect<void, ReconciliationStoreError>;
   readonly saveCursor: (
-    cursor: ReconciliationCursor
+    cursor: ReconciliationCursor,
+    guard: CheckpointGuard
   ) => Effect.Effect<void, ReconciliationStoreError>;
   readonly withCommitBoundary: <A, E, R>(
     effect: Effect.Effect<A, E, R>
@@ -146,6 +198,7 @@ const decodeCorrectionRows = Schema.decodeUnknownEffect(
       prediction_id: Schema.NullOr(NonEmpty),
       reason: Schema.String,
       source: NonEmpty,
+      source_id: SourceIdSchema,
       task_id: TaskIdSchema,
     })
   )
@@ -170,12 +223,15 @@ export const makePostgresReconciliationStateStore = Effect.gen(
             RETURNING lock_key`;
           return rows.length === 1;
         }),
-      appendAudit: (entry) =>
-        sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
+      appendAudit: (input) =>
+        Effect.gen(function* appendAudit() {
+          const entry = yield* sanitizeAggregateAuditEntry(input);
+          const rows =
+            yield* sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
         VALUES (${entry.id}, ${entry.runId}, ${entry.taskId}, ${entry.sourceId}, ${entry.sourceScope}, ${entry.at}, ${entry.mode}, ${entry.status}, ${entry.summary}, ${entry.actor})
-        ON CONFLICT (id) DO NOTHING RETURNING id`.pipe(
-          Effect.map((rows) => rows.length === 1)
-        ),
+        ON CONFLICT (id) DO NOTHING RETURNING id`;
+          return rows.length === 1;
+        }),
       deleteByMessageId: (taskId, messageId) =>
         transaction(
           Effect.gen(function* deleteMessage() {
@@ -224,13 +280,18 @@ export const makePostgresReconciliationStateStore = Effect.gen(
             } satisfies ReconciliationCursor;
           })
         ),
-      listCorrections: (taskId) =>
+      hasAggregateRun: (sourceId, runId) =>
+        sql`SELECT run_id FROM model_reconciliation_runs
+          WHERE source_id = ${sourceId} AND run_id = ${runId}`.pipe(
+          Effect.map((rows) => rows.length > 0)
+        ),
+      listCorrections: (taskId, sourceId) =>
         sql`SELECT id, idempotency_key, task_id, message_id, prediction_id,
-            correct_label, actor, source, reason,
+            correct_label, actor, source, source_id, reason,
             corrected_at::text AS corrected_at,
             consumed_at::text AS consumed_at, consumed_run_id
         FROM model_outcome_corrections
-        WHERE task_id = ${taskId}
+        WHERE task_id = ${taskId} AND source_id = ${sourceId}
         ORDER BY corrected_at ASC, id ASC`.pipe(
           Effect.flatMap(decodeCorrectionRows),
           Effect.map((rows) =>
@@ -246,6 +307,7 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               predictionId: row.prediction_id,
               reason: row.reason,
               source: row.source,
+              sourceId: row.source_id,
               taskId: row.task_id,
             }))
           )
@@ -303,10 +365,10 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           )(correction);
           const rows = yield* sql`
             INSERT INTO model_outcome_corrections
-              (id, idempotency_key, task_id, message_id, prediction_id, correct_label, actor, source, reason, corrected_at, consumed_at, consumed_run_id)
+              (id, idempotency_key, task_id, source_id, message_id, prediction_id, correct_label, actor, source, reason, corrected_at, consumed_at, consumed_run_id)
             VALUES
-              (${valid.id}, ${valid.idempotencyKey}, ${valid.taskId}, ${valid.messageId}, ${valid.predictionId}, ${valid.correctLabel}, ${valid.actor}, ${valid.source}, ${valid.reason}, ${valid.correctedAt}, ${valid.consumedAt}, ${valid.consumedRunId})
-            ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`;
+              (${valid.id}, ${valid.idempotencyKey}, ${valid.taskId}, ${valid.sourceId}, ${valid.messageId}, ${valid.predictionId}, ${valid.correctLabel}, ${valid.actor}, ${valid.source}, ${valid.reason}, ${valid.correctedAt}, ${valid.consumedAt}, ${valid.consumedRunId})
+            ON CONFLICT (task_id, source_id, idempotency_key) DO NOTHING RETURNING id`;
           return rows.length === 1;
         }),
       releaseLock: (lockKey, ownerRunId) =>
@@ -314,23 +376,46 @@ export const makePostgresReconciliationStateStore = Effect.gen(
         WHERE lock_key = ${lockKey} AND owner_run_id = ${ownerRunId}`.pipe(
           Effect.asVoid
         ),
-      saveCursor: (cursor) =>
+      saveCursor: (cursor, { expectedCursor, lockKey, lockOwner }) =>
         Effect.gen(function* upsertCursor() {
           const valid = yield* Schema.decodeUnknownEffect(
             ReconciliationCursorSchema
           )(cursor);
-          yield* sql`
+          const rows = yield* sql`
+            WITH owned_lease AS MATERIALIZED (
+              SELECT expires_at FROM model_reconciliation_locks
+              WHERE lock_key = ${lockKey} AND owner_run_id = ${lockOwner}
+              FOR UPDATE
+            )
             INSERT INTO model_reconciliation_cursors
               (task_id, cursor_key, last_predicted_at, last_prediction_id, gmail_history_id, input_line_offset, last_run_id, updated_at)
-            VALUES
-              (${valid.taskId}, ${valid.cursorKey}, ${valid.lastPredictedAt}, ${valid.lastPredictionId}, ${valid.gmailHistoryId}, ${valid.inputLineOffset}, ${valid.lastRunId}, ${valid.updatedAt})
+            SELECT
+              ${valid.taskId}, ${valid.cursorKey}, ${valid.lastPredictedAt}::bigint,
+              ${valid.lastPredictionId}, ${valid.gmailHistoryId}, ${valid.inputLineOffset}::bigint,
+              ${valid.lastRunId}, ${valid.updatedAt}::bigint
+            FROM owned_lease
+            WHERE expires_at > floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
+              AND (${expectedCursor === null}::boolean OR EXISTS (
+                SELECT 1 FROM model_reconciliation_cursors
+                WHERE task_id = ${valid.taskId} AND cursor_key = ${valid.cursorKey}
+              ))
             ON CONFLICT (task_id, cursor_key) DO UPDATE
             SET last_predicted_at = EXCLUDED.last_predicted_at,
                 last_prediction_id = EXCLUDED.last_prediction_id,
                 gmail_history_id = EXCLUDED.gmail_history_id,
                 input_line_offset = EXCLUDED.input_line_offset,
                 last_run_id = EXCLUDED.last_run_id,
-                updated_at = EXCLUDED.updated_at`;
+                updated_at = EXCLUDED.updated_at
+            WHERE model_reconciliation_cursors.last_run_id = ${expectedCursor?.lastRunId ?? null}
+              AND model_reconciliation_cursors.updated_at = ${expectedCursor?.updatedAt ?? null}
+              AND model_reconciliation_cursors.last_predicted_at = ${expectedCursor?.lastPredictedAt ?? null}
+              AND model_reconciliation_cursors.last_prediction_id = ${expectedCursor?.lastPredictionId ?? null}
+              AND model_reconciliation_cursors.gmail_history_id IS NOT DISTINCT FROM ${expectedCursor?.gmailHistoryId ?? null}
+              AND model_reconciliation_cursors.input_line_offset = ${expectedCursor?.inputLineOffset ?? null}
+            RETURNING cursor_key`;
+          if (rows.length !== 1) {
+            return yield* checkpointRejected();
+          }
         }),
       withCommitBoundary: (effect) => transaction(effect),
     });
@@ -367,29 +452,35 @@ const initialMemoryState = (): InMemoryReconciliationState => ({
 export const makeInMemoryReconciliationStateStore = Effect.gen(
   function* makeInMemoryReconciliationStateStore() {
     const ref = yield* Ref.make(initialMemoryState());
+    const commitGate = yield* Semaphore.make(1);
     const cursorMapKey = (taskId: TaskId, cursorKey: string) =>
       `${taskId}:${cursorKey}`;
 
     const service = ReconciliationStateStore.of({
       acquireLock: (lockKey, ownerRunId, now, ttlMs) =>
-        Ref.modify(ref, (state) => {
-          const existing = state.locks.get(lockKey);
-          if (existing !== undefined && existing.expiresAt > now) {
-            return [false, state];
-          }
-          const nextLocks = new Map(state.locks).set(lockKey, {
-            acquiredAt: now,
-            expiresAt: now + ttlMs,
-            ownerRunId,
+        commitGate.withPermit(
+          Ref.modify(ref, (state) => {
+            const existing = state.locks.get(lockKey);
+            if (existing !== undefined && existing.expiresAt > now) {
+              return [false, state];
+            }
+            const nextLocks = new Map(state.locks).set(lockKey, {
+              acquiredAt: now,
+              expiresAt: now + ttlMs,
+              ownerRunId,
+            });
+            return [true, { ...state, locks: nextLocks }];
+          })
+        ),
+      appendAudit: (input) =>
+        Effect.gen(function* appendAudit() {
+          const entry = yield* sanitizeAggregateAuditEntry(input);
+          return yield* Ref.modify(ref, (state) => {
+            if (state.audit.some(({ id }) => id === entry.id)) {
+              return [false, state];
+            }
+            return [true, { ...state, audit: [entry, ...state.audit] }];
           });
-          return [true, { ...state, locks: nextLocks }];
-        }),
-      appendAudit: (entry) =>
-        Ref.modify(ref, (state) => {
-          if (state.audit.some(({ id }) => id === entry.id)) {
-            return [false, state];
-          }
-          return [true, { ...state, audit: [entry, ...state.audit] }];
         }),
       deleteByMessageId: (taskId, messageId) =>
         Ref.modify(ref, (state) => {
@@ -417,11 +508,18 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
               cursors.get(cursorMapKey(taskId, cursorKey)) ?? null
           )
         ),
-      listCorrections: (taskId) =>
+      hasAggregateRun: (sourceId, runId) =>
+        Ref.get(ref).pipe(
+          Effect.map(({ runs }) => runs.has(runMapKey(sourceId, runId)))
+        ),
+      listCorrections: (taskId, sourceId) =>
         Ref.get(ref).pipe(
           Effect.map(({ corrections }) =>
             [...corrections.values()]
-              .filter((entry) => entry.taskId === taskId)
+              .filter(
+                (entry) =>
+                  entry.taskId === taskId && entry.sourceId === sourceId
+              )
               .toSorted(
                 (a, b) =>
                   a.correctedAt - b.correctedAt || a.id.localeCompare(b.id)
@@ -467,7 +565,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
       publishAggregateRun: (run) =>
         Effect.gen(function* publishInMemory() {
           const sanitized = yield* assertSanitizedAggregate(run);
-          const compositeKey = `${sanitized.sourceId}:${sanitized.runId}`;
+          const compositeKey = runMapKey(sanitized.sourceId, sanitized.runId);
           return yield* Ref.modify(ref, (state) => {
             if (state.runs.has(compositeKey)) {
               return [false, state];
@@ -483,8 +581,12 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
           )(correction);
           return yield* Ref.modify(ref, (state) => {
             if (
+              state.corrections.has(valid.id) ||
               [...state.corrections.values()].some(
-                (entry) => entry.idempotencyKey === valid.idempotencyKey
+                (entry) =>
+                  entry.taskId === valid.taskId &&
+                  entry.sourceId === valid.sourceId &&
+                  entry.idempotencyKey === valid.idempotencyKey
               )
             ) {
               return [false, state];
@@ -494,40 +596,54 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
           });
         }),
       releaseLock: (lockKey, ownerRunId) =>
-        Ref.update(ref, (state) => {
-          const existing = state.locks.get(lockKey);
-          if (existing?.ownerRunId !== ownerRunId) {
-            return state;
-          }
-          const nextLocks = new Map(state.locks);
-          nextLocks.delete(lockKey);
-          return { ...state, locks: nextLocks };
-        }),
-      saveCursor: (cursor) =>
+        commitGate.withPermit(
+          Ref.update(ref, (state) => {
+            const existing = state.locks.get(lockKey);
+            if (existing?.ownerRunId !== ownerRunId) {
+              return state;
+            }
+            const nextLocks = new Map(state.locks);
+            nextLocks.delete(lockKey);
+            return { ...state, locks: nextLocks };
+          })
+        ),
+      saveCursor: (cursor, { expectedCursor, lockKey, lockOwner }) =>
         Effect.gen(function* saveInMemory() {
           const valid = yield* Schema.decodeUnknownEffect(
             ReconciliationCursorSchema
           )(cursor);
-          yield* Ref.update(ref, (state) => {
-            const nextCursors = new Map(state.cursors).set(
-              cursorMapKey(valid.taskId, valid.cursorKey),
-              valid
-            );
-            return { ...state, cursors: nextCursors };
+          const now = yield* Clock.currentTimeMillis;
+          const key = cursorMapKey(valid.taskId, valid.cursorKey);
+          const saved = yield* Ref.modify(ref, (state) => {
+            const lease = state.locks.get(lockKey);
+            const current = state.cursors.get(key) ?? null;
+            if (
+              lease?.ownerRunId !== lockOwner ||
+              lease.expiresAt <= now ||
+              !sameCheckpoint(current, expectedCursor)
+            ) {
+              return [false, state];
+            }
+            const nextCursors = new Map(state.cursors).set(key, valid);
+            return [true, { ...state, cursors: nextCursors }];
           });
+          if (!saved) {
+            return yield* checkpointRejected();
+          }
         }),
       // In-memory commit boundary: snapshots state before running the effect
       // and rolls back on failure so cursor/run state never advances on partial failure.
       withCommitBoundary: (effect) =>
-        Effect.gen(function* atomicInMemory() {
-          const snapshot = yield* Ref.get(ref);
-          const result = yield* Effect.result(effect);
-          if (result._tag === "Failure") {
-            yield* Ref.set(ref, snapshot);
-            return yield* Effect.fail(result.failure);
-          }
-          return result.success;
-        }),
+        commitGate.withPermit(
+          Effect.gen(function* atomicInMemory() {
+            const snapshot = yield* Ref.get(ref);
+            return yield* effect.pipe(
+              Effect.onExit((exit) =>
+                Exit.isFailure(exit) ? Ref.set(ref, snapshot) : Effect.void
+              )
+            );
+          })
+        ),
     });
 
     return { ref, service };

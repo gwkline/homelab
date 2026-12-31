@@ -1,6 +1,6 @@
 // oxlint-disable max-classes-per-file -- LocalShadowScorer and its typed error form one local inference boundary.
 import { Context, Effect, Layer, Result, Schema } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import type {
   AggregateGateResult,
@@ -18,8 +18,9 @@ import {
   triageDrift,
 } from "./reconcile.ts";
 import type { ResolvedPrediction } from "./reconcile.ts";
-import { TriageLabelSchema } from "./records.ts";
-import type { Prediction, TriageLabel } from "./records.ts";
+import { inRange, TriageLabelSchema } from "./records.ts";
+import type { Prediction, TimeRange, TriageLabel } from "./records.ts";
+import { Probability } from "./specs.ts";
 import type { TaskSpec } from "./specs.ts";
 import { taskSpecs } from "./tasks.ts";
 
@@ -74,6 +75,12 @@ export const assertLocalInferenceUrl = (
         message: `Unsupported inference protocol: ${parsed.protocol}`,
       });
     }
+    if (parsed.username !== "" || parsed.password !== "") {
+      return yield* new LocalInferenceError({
+        code: "remote-forbidden",
+        message: "Local inference URLs must not contain credentials",
+      });
+    }
     const host = parsed.hostname.toLowerCase();
     const isLocalHost =
       host === "localhost" ||
@@ -121,6 +128,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isTriageLabel = Schema.is(TriageLabelSchema);
+const isProbability = Schema.is(Probability);
+const probabilitiesSchema = Schema.Record(Schema.String, Probability);
+const isProbabilities = Schema.is(probabilitiesSchema);
 
 export const HttpLocalShadowScorerLive = Layer.effect(
   LocalShadowScorer,
@@ -149,6 +159,9 @@ export const HttpLocalShadowScorerLive = Layer.effect(
             )
           );
           const response = yield* http.execute(request).pipe(
+            Effect.provideService(FetchHttpClient.RequestInit, {
+              redirect: "error",
+            }),
             Effect.timeout("10 seconds"),
             Effect.mapError(
               (error) =>
@@ -190,17 +203,13 @@ export const HttpLocalShadowScorerLive = Layer.effect(
               message: "Local inference response missing valid triage label",
             });
           }
-          const probabilities = isRecord(parsed.probabilities)
-            ? parsed.probabilities
-            : {};
-          const pArchive =
-            typeof probabilities.archive === "number"
-              ? probabilities.archive
-              : null;
-          const pRespond =
-            typeof probabilities.respond === "number"
-              ? probabilities.respond
-              : null;
+          const { probabilities } = parsed;
+          if (probabilities !== undefined && !isProbabilities(probabilities)) {
+            return yield* new LocalInferenceError({
+              code: "parse",
+              message: "Local inference response has invalid probabilities",
+            });
+          }
           const modelVersion =
             typeof parsed.model_version === "string" &&
             parsed.model_version !== ""
@@ -208,21 +217,21 @@ export const HttpLocalShadowScorerLive = Layer.effect(
               : "local-unknown";
           return {
             modelVersion,
-            pArchive,
-            pRespond,
+            pArchive: probabilities?.archive ?? null,
+            pRespond: probabilities?.respond ?? null,
             predicted: parsed.label,
           };
         }),
     });
   })
-);
+).pipe(Layer.provide(FetchHttpClient.layer));
 
 // Check whether a prediction satisfies the strict neural-only P(respond) < 0.05
 // auto-archive safety boundary (keeping existing guard semantics intact).
 export const satisfiesAutoArchiveBoundary = (prediction: Prediction): boolean =>
   prediction.predicted === "archive" &&
   (prediction.modelVersion ?? "").startsWith(NEURAL_PREFIX) &&
-  prediction.respondScore !== null &&
+  isProbability(prediction.respondScore) &&
   prediction.respondScore < STRICT_RESPOND_THRESHOLD;
 
 export const toAggregateGateResults = (
@@ -253,7 +262,14 @@ const summarizeShadowModel = (
   restoredMessageIds: ReadonlySet<string>,
   thresholds: readonly number[]
 ): AggregateShadowModelSummary => {
-  const drift = triageDrift(rows, thresholds);
+  const drift = triageDrift(
+    rows.map((row) =>
+      isProbability(row.prediction.respondScore)
+        ? row
+        : { ...row, prediction: { ...row.prediction, respondScore: null } }
+    ),
+    thresholds
+  );
   let missingScores = 0;
   let missedReplies = 0;
   let falseArchives = 0;
@@ -261,7 +277,7 @@ const summarizeShadowModel = (
   let inboxReductionCount = 0;
 
   for (const { actual, prediction } of rows) {
-    if (prediction.respondScore === null) {
+    if (!isProbability(prediction.respondScore)) {
       missingScores += 1;
     }
     if (actual === "respond" && prediction.predicted !== "respond") {
@@ -313,7 +329,7 @@ export interface ShadowEvalInput {
   readonly restoredMessageIds?: ReadonlySet<string>;
   readonly spec?: TaskSpec;
   readonly thresholds?: readonly number[];
-  readonly window: { readonly from: number; readonly through: number };
+  readonly window: TimeRange;
 }
 
 export interface ShadowEvalOutput {
@@ -324,11 +340,28 @@ export interface ShadowEvalOutput {
 
 const indexNewestByMessage = (
   rows: readonly ResolvedPrediction[],
-  artifactId: string
-): ReadonlyMap<string, ResolvedPrediction> => {
+  artifactId: string,
+  window: TimeRange
+) => {
+  const byPredictionId = new Map<string, ResolvedPrediction>();
+  const duplicates = new Set<string>();
   const byMsg = new Map<string, ResolvedPrediction>();
   for (const row of rows) {
-    if (row.prediction.artifactId !== artifactId) {
+    if (
+      row.prediction.artifactId !== artifactId ||
+      !inRange(row.prediction.predictedAt, window) ||
+      row.observedAt > window.through
+    ) {
+      continue;
+    }
+    if (byPredictionId.has(row.prediction.id)) {
+      duplicates.add(row.prediction.id);
+    } else {
+      byPredictionId.set(row.prediction.id, row);
+    }
+  }
+  for (const [id, row] of byPredictionId) {
+    if (duplicates.has(id)) {
       continue;
     }
     const existing = byMsg.get(row.prediction.messageId);
@@ -341,14 +374,16 @@ const indexNewestByMessage = (
       byMsg.set(row.prediction.messageId, row);
     }
   }
-  return byMsg;
+  return { byMsg, hasDuplicates: duplicates.size > 0 };
 };
 
 const collectBlockReasons = (params: {
   readonly baselinePassed: boolean;
+  readonly candidateMissingScores: number;
   readonly dedupedCandidateCount: number;
   readonly dedupedCurrentCount: number;
   readonly frozenPassed: boolean;
+  readonly hasDuplicatePredictions: boolean;
   readonly leakageDetected: boolean;
   readonly lineageValid: boolean;
   readonly matchedCount: number;
@@ -358,6 +393,12 @@ const collectBlockReasons = (params: {
   const reasons: string[] = [];
   if (params.leakageDetected) {
     reasons.push("leakage-detected");
+  }
+  if (params.hasDuplicatePredictions) {
+    reasons.push("duplicate-predictions");
+  }
+  if (params.candidateMissingScores > 0) {
+    reasons.push("missing-candidate-scores");
   }
   if (
     params.dedupedCandidateCount !== params.matchedCount ||
@@ -401,14 +442,18 @@ export const evaluateEmailShadow = (
   // Deduplicate predictions per artifact+message, then intersect on identical
   // private eligible messageIds so current and candidate are compared on the
   // exact same rows.
-  const currentByMsg = indexNewestByMessage(
+  const current = indexNewestByMessage(
     input.currentResolved,
-    input.currentArtifact.artifactId
+    input.currentArtifact.artifactId,
+    input.window
   );
-  const candidateByMsg = indexNewestByMessage(
+  const candidate = indexNewestByMessage(
     input.candidateResolved,
-    input.candidateArtifact.artifactId
+    input.candidateArtifact.artifactId,
+    input.window
   );
+  const { byMsg: currentByMsg } = current;
+  const { byMsg: candidateByMsg } = candidate;
 
   const matchedIds = [...candidateByMsg.keys()]
     .filter((messageId) => currentByMsg.has(messageId))
@@ -424,7 +469,7 @@ export const evaluateEmailShadow = (
   });
 
   // Leakage detection: reject if any frozen holdout subject overlaps with the
-  // shadow/rolling eligible messages or if duplicate predictions snuck in.
+  // shadow/rolling eligible messages.
   const frozenSubjectIds = new Set(
     input.frozenSamples
       .filter(({ source }) => source.kind === "frozen")
@@ -483,11 +528,20 @@ export const evaluateEmailShadow = (
       now: input.now,
     }
   );
+  const candidateSummary = summarizeShadowModel(
+    input.candidateArtifact,
+    "candidate",
+    matchedCandidate,
+    restoredIds,
+    thresholds
+  );
   const blockReasons = collectBlockReasons({
     baselinePassed: baseline.passed,
+    candidateMissingScores: candidateSummary.missingScores,
     dedupedCandidateCount: dedupedCandidate.length,
     dedupedCurrentCount: dedupedCurrent.length,
     frozenPassed: rawFrozenGates.every(({ status }) => status === "passed"),
+    hasDuplicatePredictions: candidate.hasDuplicates || current.hasDuplicates,
     leakageDetected,
     lineageValid: validateLineage(
       spec,
@@ -506,14 +560,6 @@ export const evaluateEmailShadow = (
     restoredIds,
     thresholds
   );
-  const candidateSummary = summarizeShadowModel(
-    input.candidateArtifact,
-    "candidate",
-    matchedCandidate,
-    restoredIds,
-    thresholds
-  );
-
   return {
     comparison: {
       blockReasons,

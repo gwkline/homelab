@@ -25,8 +25,9 @@ CREATE TABLE IF NOT EXISTS model_reconciliation_locks (
 -- Takes precedence over automated history reconstruction during reconciliation.
 CREATE TABLE IF NOT EXISTS model_outcome_corrections (
     id text PRIMARY KEY,
-    idempotency_key text NOT NULL UNIQUE,
+    idempotency_key text NOT NULL,
     task_id text NOT NULL,
+    source_id text NOT NULL,
     message_id text NOT NULL,
     prediction_id text REFERENCES model_predictions (id) ON DELETE CASCADE,
     correct_label text NOT NULL CHECK (correct_label IN ('respond', 'archive', 'mark-read')),
@@ -35,13 +36,14 @@ CREATE TABLE IF NOT EXISTS model_outcome_corrections (
     reason text NOT NULL DEFAULT '',
     corrected_at bigint NOT NULL CHECK (corrected_at >= 0),
     consumed_at bigint CHECK (consumed_at IS NULL OR consumed_at >= corrected_at),
-    consumed_run_id text
+    consumed_run_id text,
+    UNIQUE (task_id, source_id, idempotency_key)
 );
 
 CREATE INDEX IF NOT EXISTS model_outcome_corrections_task_msg_idx
-    ON model_outcome_corrections (task_id, message_id, corrected_at DESC);
+    ON model_outcome_corrections (task_id, source_id, message_id, corrected_at DESC);
 CREATE INDEX IF NOT EXISTS model_outcome_corrections_unconsumed_idx
-    ON model_outcome_corrections (task_id, corrected_at)
+    ON model_outcome_corrections (task_id, source_id, corrected_at)
     WHERE consumed_at IS NULL;
 
 -- Sanitized aggregate run snapshots published for Console (#972).
@@ -97,7 +99,14 @@ SELECT
     data->>'stage' AS stage,
     (data->>'createdAt')::bigint AS created_at,
     (data->>'stageStartedAt')::bigint AS stage_started_at,
-    data->'metrics' AS metrics
+    COALESCE((
+        SELECT jsonb_object_agg(key, value)
+        FROM jsonb_each(CASE WHEN jsonb_typeof(data->'metrics') = 'object'
+            THEN data->'metrics' ELSE '{}'::jsonb END)
+        WHERE key IN ('respond-recall', 'rubric-score', 'draft-accepted')
+          AND jsonb_typeof(value) = 'number'
+          AND value BETWEEN '0'::jsonb AND '1'::jsonb
+    ), '{}'::jsonb) AS metrics
 FROM model_artifacts;
 
 COMMIT;

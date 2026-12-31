@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { expect } from "vitest";
 
 import {
@@ -9,7 +9,10 @@ import {
 } from "../src/aggregate-contract.ts";
 import type { EmailAggregateRunRecord } from "../src/aggregate-contract.ts";
 import { runCli } from "../src/cli.ts";
-import { runEmailReconciliation } from "../src/email-reconciliation.ts";
+import {
+  runEmailReconciliation,
+  scopeKeyForSource,
+} from "../src/email-reconciliation.ts";
 import {
   makeGmailInboxHistory,
   ReadOnlyMailTransport,
@@ -19,12 +22,61 @@ import {
   InMemoryReconciliationStateStore,
   ReconciliationStateStore,
 } from "../src/reconciliation-store.ts";
-import { admitDedicatedPersonalSource } from "../src/source-provenance.ts";
+import {
+  admitDedicatedPersonalSource,
+  SourceIdSchema,
+} from "../src/source-provenance.ts";
 import type { SourceProvenance } from "../src/source-provenance.ts";
 import { InMemoryOutcomeStore, OutcomeStore } from "../src/store.ts";
 
 const now = 1_770_000_000_000;
 const day = 24 * 3_600_000;
+
+const directProvenance = {
+  corpusKind: "dedicated-personal-log",
+  establishedAt: now,
+  isolationStatus: "verified-isolated",
+  scope: "dedicated-personal",
+  sourceId: "synthetic-source.v1",
+} as const;
+
+it.effect("rejects domain-like source IDs at schema and direct admission", () =>
+  Effect.gen(function* rejectDomainSourceId() {
+    const provenance = {
+      ...directProvenance,
+      establishedBy: "operator",
+      sourceId: "sender.example.test",
+    };
+    const result = yield* Effect.result(
+      admitDedicatedPersonalSource(provenance)
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "invalid-source-id" },
+    });
+    expect(Schema.is(SourceIdSchema)(provenance.sourceId)).toBe(false);
+    expect(Schema.is(SourceIdSchema)(directProvenance.sourceId)).toBe(true);
+  })
+);
+
+it.effect(
+  "rejects omitted attestation with a typed direct admission error",
+  () =>
+    Effect.gen(function* rejectMissingAttestation() {
+      for (const provenance of [
+        directProvenance,
+        { ...directProvenance, establishedBy: undefined },
+      ]) {
+        const result = yield* Effect.result(
+          admitDedicatedPersonalSource(provenance as SourceProvenance)
+        );
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { code: "unverified-isolation" },
+        });
+      }
+    })
+);
 
 const sampleInputJsonl = JSON.stringify({
   auto_archive: false,
@@ -330,7 +382,7 @@ it.effect(
       expect(
         yield* stateStore.getCursor(
           "email-classifier",
-          "email-classifier:default:personal-mail-v1"
+          scopeKeyForSource("email-classifier:default", "personal-mail-v1")
         )
       ).toBeNull();
     }).pipe(Effect.provide(layers));

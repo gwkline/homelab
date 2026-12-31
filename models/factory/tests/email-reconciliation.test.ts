@@ -4,7 +4,16 @@ import path from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { fakeLayer, fakePostgres } from "@homelab/pg/fake";
-import { Effect, Layer, Schema } from "effect";
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Ref,
+  Schema,
+} from "effect";
+import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 
 import {
@@ -13,11 +22,19 @@ import {
   PostgresAggregateReadStore,
 } from "../src/aggregate-contract.ts";
 import { runCli } from "../src/cli.ts";
-import { runEmailReconciliation } from "../src/email-reconciliation.ts";
+import {
+  runEmailReconciliation,
+  scopeKeyForSource,
+} from "../src/email-reconciliation.ts";
 import { hourMs } from "../src/eval.ts";
+import {
+  makeGmailInboxHistory,
+  ReadOnlyMailTransport,
+} from "../src/gmail-history.ts";
 import { InboxHistory } from "../src/reconcile.ts";
 import {
   InMemoryReconciliationStateStore,
+  makeInMemoryReconciliationStateStore,
   PostgresReconciliationStateStore,
   ReconciliationStateStore,
 } from "../src/reconciliation-store.ts";
@@ -78,6 +95,506 @@ const sampleJsonl = [
   }),
 ].join("\n");
 
+const liveConfig = {
+  asOf: now,
+  mode: "live",
+  optIn: true,
+  sourceProvenance: validProvenance,
+} as const;
+
+const reconciliationLayers = Layer.mergeAll(
+  InMemoryOutcomeStore,
+  InMemoryReconciliationStateStore,
+  Layer.succeed(InboxHistory, { observe: () => Effect.succeed(null) })
+);
+
+const defaultCursorKey = () =>
+  scopeKeyForSource("email-classifier:default", validProvenance.sourceId);
+
+const cliSource = [
+  "--as-of",
+  String(now),
+  "--source-id",
+  validProvenance.sourceId,
+  "--source-scope",
+  validProvenance.scope,
+  "--source-corpus",
+  validProvenance.corpusKind,
+  "--source-isolation",
+  validProvenance.isolationStatus,
+  "--source-established-by",
+  validProvenance.establishedBy,
+  "--source-established-at",
+  String(validProvenance.establishedAt),
+];
+
+const fixtureCli = (args: readonly string[], input = sampleJsonl) =>
+  runCli([...cliSource, ...args]).pipe(
+    Effect.provide(
+      FileSystem.layerNoop({ readFileString: () => Effect.succeed(input) })
+    )
+  );
+
+const [fixtureRow = ""] = sampleJsonl.split("\n");
+for (const [index, input] of [
+  "{not-json",
+  "{}",
+  ...["NaN", "Infinity", "-0.1", "1.5"].map((score) =>
+    fixtureRow.replace('"p_respond":0.02', `"p_respond":${score}`)
+  ),
+].entries()) {
+  it.effect(`rejects malformed dry-run CLI input variant ${index}`, () =>
+    Effect.gen(function* invalidDryInput() {
+      const result = yield* Effect.result(
+        fixtureCli(["--dry-run", "--input", "fixture"], input)
+      );
+      expect(result._tag).toBe("Failure");
+    })
+  );
+}
+
+for (const args of [
+  ["--dr-run"],
+  ["--input"],
+  ["--batch-size"],
+  ...["oops", "NaN", "Infinity", "1.5", "0", "9007199254740992"].map((size) => [
+    "--batch-size",
+    size,
+  ]),
+  ["--dry-run", "--live"],
+]) {
+  it.effect(`rejects invalid CLI arguments ${args.join(" ")}`, () =>
+    Effect.gen(function* invalidFlags() {
+      const result = yield* Effect.result(fixtureCli(args));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "invalid-config" },
+      });
+    })
+  );
+}
+
+it.effect(
+  "dry-run previews eligible input without persisting predictions or reconciliation state",
+  () =>
+    Effect.gen(function* dryRunInput() {
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+      const store = yield* OutcomeStore;
+      const preview = yield* runEmailReconciliation({
+        ...liveConfig,
+        inputJsonl: sampleJsonl,
+        mode: "dry-run",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
+      expect(preview.aggregate?.coverage.eligiblePredictions).toBe(3);
+      expect(preview.importedPredictions).toBe(0);
+      expect(
+        yield* store.listPredictions("email-classifier", {
+          from: 0,
+          through: now,
+        })
+      ).toEqual([]);
+      const state = yield* Ref.get(ref);
+      expect(
+        state.cursors.size +
+          state.runs.size +
+          state.audit.length +
+          state.locks.size
+      ).toBe(0);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "rejects or reuses a replayed run without advancing the checkpoint",
+  () =>
+    Effect.gen(function* replayRun() {
+      const first = yield* runEmailReconciliation({
+        ...liveConfig,
+        inputJsonl: sampleJsonl,
+        maxBatchSize: 2,
+        runId: "partial",
+      });
+      const replay = yield* Effect.result(
+        runEmailReconciliation({
+          ...liveConfig,
+          inputJsonl: sampleJsonl,
+          maxBatchSize: 3,
+          runId: "partial",
+        })
+      );
+      if (replay._tag === "Success") {
+        expect(replay.success.aggregate).toEqual(first.aggregate);
+      }
+      const state = yield* ReconciliationStateStore;
+      expect(
+        yield* state.getCursor("email-classifier", defaultCursorKey())
+      ).toEqual(first.cursor);
+      const lockKey = scopeKeyForSource(
+        "email-classifier:reconcile",
+        validProvenance.sourceId
+      );
+      yield* TestClock.setTime(now);
+      expect(yield* state.acquireLock(lockKey, "other", now, 1000)).toBe(true);
+      const overlappingReplay = yield* Effect.result(
+        runEmailReconciliation({ ...liveConfig, runId: "partial" })
+      );
+      expect(overlappingReplay._tag).toBe("Failure");
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("keeps the input offset on an empty invocation", () =>
+  Effect.gen(function* emptyInput() {
+    const first = yield* runEmailReconciliation({
+      ...liveConfig,
+      inputJsonl: sampleJsonl,
+      runId: "seed-offset",
+    });
+    const empty = yield* runEmailReconciliation({
+      ...liveConfig,
+      runId: "empty-offset",
+    });
+    expect(first.cursor?.inputLineOffset).toBe(4);
+    expect(empty.cursor?.inputLineOffset).toBe(4);
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("bounds live observations of stored unresolved predictions", () =>
+  Effect.gen(function* boundedObservations() {
+    yield* runEmailReconciliation({
+      ...liveConfig,
+      inputJsonl: sampleJsonl,
+      runId: "seed-pending",
+    });
+    let observed = 0;
+    const second = yield* runEmailReconciliation(
+      { ...liveConfig, maxBatchSize: 1, runId: "batch-one" },
+      { getLatestGmailHistoryId: () => Effect.succeed("102") }
+    ).pipe(
+      Effect.provideService(InboxHistory, {
+        observe: () =>
+          Effect.sync(() => {
+            observed += 1;
+            return null;
+          }),
+      })
+    );
+    expect(observed).toBe(1);
+    expect(second.aggregate?.coverage.pendingCount).toBe(3);
+    expect(second.cursor?.gmailHistoryId).toBeNull();
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "restores all reconciliation state when a commit defects after writing",
+  () =>
+    Effect.gen(function* rollbackDefect() {
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+      const before = yield* Ref.get(ref);
+      const result = yield* Effect.exit(
+        runEmailReconciliation({
+          ...liveConfig,
+          runId: "defect",
+        }).pipe(
+          Effect.provideService(ReconciliationStateStore, {
+            ...service,
+            appendAudit: (entry) =>
+              service
+                .appendAudit(entry)
+                .pipe(Effect.andThen(Effect.die("commit defect"))),
+          })
+        )
+      );
+      expect(result._tag).toBe("Failure");
+      expect(yield* Ref.get(ref)).toEqual(before);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it("limits the public artifact metrics projection to factory metric keys", () => {
+  const migration = readFileSync(
+    new URL(
+      "../migrations/002_model_factory_email_reconciliation.sql",
+      import.meta.url
+    ),
+    "utf-8"
+  );
+  const [, artifactView] = migration.split(
+    "CREATE OR REPLACE VIEW model_artifacts_public AS"
+  );
+  expect(artifactView).not.toMatch(/data->'metrics' AS metrics/u);
+  expect(artifactView).toContain(
+    "WHERE key IN ('respond-recall', 'rubric-score', 'draft-accepted')"
+  );
+  expect(artifactView).toContain("jsonb_typeof(value) = 'number'");
+});
+
+it.effect("does not store actor PII in the reconciliation audit", () =>
+  Effect.gen(function* testAuditPrivacy() {
+    const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+    yield* runEmailReconciliation({
+      ...liveConfig,
+      actor: "actor@example.test",
+      runId: "audit-privacy",
+    }).pipe(Effect.provideService(ReconciliationStateStore, service));
+    const { audit } = yield* Ref.get(ref);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.actor).toBe("operator");
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+for (const runId of [
+  "sender.example.test",
+  "message ID 18c81bdbc123abcd",
+  "A.b.0",
+  ['{"alg":"HS256"}', '{"sub":"fixture"}', "synthetic-signature"]
+    .map((segment) => Buffer.from(segment).toString("base64url"))
+    .join("."),
+]) {
+  it.effect(`rejects private text in the aggregate run ID: ${runId}`, () =>
+    Effect.gen(function* testPrivateRunId() {
+      const safe = yield* runEmailReconciliation({
+        ...liveConfig,
+        mode: "dry-run",
+        runId: "safe-run",
+      });
+      if (safe.aggregate === null) {
+        throw new Error("Expected a dry-run aggregate");
+      }
+      const result = yield* Effect.result(
+        assertSanitizedAggregate({ ...safe.aggregate, runId })
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "AggregateSanitizationError", field: "runId" },
+      });
+    }).pipe(Effect.provide(reconciliationLayers))
+  );
+}
+
+for (const maxPages of [1, 5]) {
+  it.effect(
+    `retains the Gmail cursor on incomplete pagination (limit ${maxPages})`,
+    () =>
+      Effect.gen(function* testIncompleteCheckpoint() {
+        const first = yield* runEmailReconciliation({
+          ...liveConfig,
+          gmailHistoryId: "100",
+          runId: "seed",
+        });
+        expect(first.cursor?.gmailHistoryId).toBe("100");
+        const adapter = yield* makeGmailInboxHistory({
+          coverage: { coveredFrom: now - 30 * day, coveredThrough: now },
+          maxPages,
+          sourceProvenance: validProvenance,
+          startHistoryId: "100",
+        });
+        const result = yield* runEmailReconciliation(
+          { ...liveConfig, inputJsonl: sampleJsonl, runId: "incomplete" },
+          { getLatestGmailHistoryId: adapter.latestHistoryId }
+        ).pipe(Effect.provideService(InboxHistory, adapter.service));
+        const stateStore = yield* ReconciliationStateStore;
+        const saved = yield* stateStore.getCursor(
+          "email-classifier",
+          defaultCursorKey()
+        );
+        expect(result.aggregate?.outcomes.confirmedTotal).toBe(0);
+        expect(saved?.gmailHistoryId).toBe("100");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            reconciliationLayers,
+            Layer.succeed(ReadOnlyMailTransport, {
+              getMessageMetadata: () => Effect.succeed(null),
+              getProfile: () => Effect.succeed({ historyId: "102" }),
+              getThread: () => Effect.succeed(null),
+              listHistory: () =>
+                Effect.succeed({
+                  history: [],
+                  historyId: "102",
+                  nextPageToken: "repeat",
+                }),
+            })
+          )
+        )
+      )
+  );
+}
+
+it.effect("rejects a superseded worker's checkpoint", () =>
+  Effect.gen(function* testLeaseFencing() {
+    const paused = yield* Deferred.make<null>();
+    const resume = yield* Deferred.make<null>();
+    yield* TestClock.setTime(now);
+    const older = yield* runEmailReconciliation(
+      {
+        ...liveConfig,
+        inputJsonl: sampleJsonl,
+        lockTtlMs: 1000,
+        maxBatchSize: 1,
+        runId: "older",
+      },
+      {
+        getLatestGmailHistoryId: () =>
+          Deferred.succeed(paused, null).pipe(
+            Effect.andThen(Deferred.await(resume))
+          ),
+      }
+    ).pipe(Effect.result, Effect.forkChild);
+    yield* Deferred.await(paused);
+    yield* TestClock.adjust(1000);
+    const newer = yield* runEmailReconciliation({
+      ...liveConfig,
+      asOf: now + 1000,
+      inputJsonl: sampleJsonl,
+      lockTtlMs: 1000,
+      maxBatchSize: 2,
+      runId: "newer",
+    });
+    expect(newer.cursor?.inputLineOffset).toBe(2);
+    yield* Deferred.succeed(resume, null);
+    const oldResult = yield* Fiber.join(older);
+    const stateStore = yield* ReconciliationStateStore;
+    const saved = yield* stateStore.getCursor(
+      "email-classifier",
+      defaultCursorKey()
+    );
+    expect([saved?.inputLineOffset, saved?.lastRunId]).toEqual([2, "newer"]);
+    expect(oldResult).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "ReconciliationCheckpointError" },
+    });
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("applies a message correction only to the issuing source", () =>
+  Effect.gen(function* testCorrectionIsolation() {
+    const stateStore = yield* ReconciliationStateStore;
+    yield* stateStore.recordCorrection({
+      actor: "operator",
+      consumedAt: null,
+      consumedRunId: null,
+      correctLabel: "respond",
+      correctedAt: now - day,
+      id: "correction",
+      idempotencyKey: "correction",
+      messageId: "m-archive",
+      predictionId: null,
+      reason: "",
+      source: "console-feedback",
+      sourceId: "fixture-a",
+      taskId: "email-classifier",
+    });
+    const other = yield* runEmailReconciliation({
+      ...liveConfig,
+      inputJsonl: sampleJsonl,
+      runId: "other",
+      sourceProvenance: { ...validProvenance, sourceId: "fixture-b" },
+    });
+    expect(other.aggregate?.outcomes.confirmedFromManualCorrection).toBe(0);
+    const issuing = yield* runEmailReconciliation({
+      ...liveConfig,
+      inputJsonl: sampleJsonl,
+      runId: "issuing",
+      sourceProvenance: { ...validProvenance, sourceId: "fixture-a" },
+    });
+    expect(issuing.aggregate?.outcomes.confirmedFromManualCorrection).toBe(1);
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("imports identical predictions independently for each source", () =>
+  Effect.gen(function* testPredictionIsolation() {
+    const results = yield* Effect.forEach(
+      ["fixture-a", "fixture-b"],
+      (sourceId) =>
+        runEmailReconciliation({
+          ...liveConfig,
+          inputJsonl: sampleJsonl,
+          maxBatchSize: 1,
+          runId: "source-isolation",
+          sourceProvenance: { ...validProvenance, sourceId },
+        })
+    );
+    expect(
+      results.flatMap((r) => [
+        r.importedPredictions,
+        r.aggregate?.coverage.eligiblePredictions,
+      ])
+    ).toEqual([1, 1, 1, 1]);
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("does not let a custom cursor or lock key alias another source", () =>
+  Effect.gen(function* testKeyIsolation() {
+    const stateStore = yield* ReconciliationStateStore;
+    const customKey = "fixture-a:fixture-b:custom";
+    expect(scopeKeyForSource("c", "fixture-a:b")).not.toBe(
+      scopeKeyForSource("b:c", "fixture-a")
+    );
+    yield* TestClock.setTime(now);
+    expect(
+      yield* stateStore.acquireLock(
+        scopeKeyForSource(customKey, "fixture-a"),
+        "worker-a",
+        now,
+        60_000
+      )
+    ).toBe(true);
+    const other = yield* runEmailReconciliation({
+      ...liveConfig,
+      cursorKey: customKey,
+      lockKey: customKey,
+      runId: "worker-b",
+      sourceProvenance: { ...validProvenance, sourceId: "fixture-b" },
+    });
+    expect(other.status).toBe("succeeded");
+    expect(
+      yield* stateStore.getCursor(
+        "email-classifier",
+        scopeKeyForSource(customKey, "fixture-a")
+      )
+    ).toBeNull();
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "rejects a checkpoint when the guarded SQL upsert writes no row",
+  () => {
+    const fake = fakePostgres(({ text: query }) => {
+      expect(query).toContain("owner_run_id =");
+      expect(query).toContain("FOR UPDATE");
+      expect(query).toContain("expires_at >");
+      expect(query).toContain(
+        "model_reconciliation_cursors.input_line_offset ="
+      );
+      return { _tag: "rows", columns: [], rows: [] };
+    });
+    return Effect.gen(function* testSqlCheckpointGuard() {
+      const stateStore = yield* ReconciliationStateStore;
+      const result = yield* Effect.result(
+        stateStore.saveCursor(
+          {
+            cursorKey: defaultCursorKey(),
+            gmailHistoryId: null,
+            inputLineOffset: 0,
+            lastPredictedAt: 0,
+            lastPredictionId: "",
+            lastRunId: "newer",
+            taskId: "email-classifier",
+            updatedAt: now,
+          },
+          { expectedCursor: null, lockKey: "lock", lockOwner: "owner" }
+        )
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ReconciliationCheckpointError" },
+      });
+    }).pipe(
+      Effect.provide(
+        PostgresReconciliationStateStore.pipe(Layer.provide(fakeLayer(fake)))
+      )
+    );
+  }
+);
+
 it.effect(
   "requires explicit opt-in for live mode and performs zero writes in dry-run",
   () => {
@@ -124,10 +641,7 @@ it.effect(
         })
       ).toEqual([]);
       expect(
-        yield* stateStore.getCursor(
-          "email-classifier",
-          "email-classifier:default"
-        )
+        yield* stateStore.getCursor("email-classifier", defaultCursorKey())
       ).toBeNull();
     }).pipe(Effect.provide(layers));
   }
@@ -190,6 +704,7 @@ it.effect(
           predictionId: null,
           reason: "actually needed a reply",
           source: "console-feedback",
+          sourceId: validProvenance.sourceId,
           taskId: "email-classifier",
         })
       ).toBe(true);
@@ -207,6 +722,7 @@ it.effect(
           predictionId: null,
           reason: "duplicate",
           source: "console-feedback",
+          sourceId: validProvenance.sourceId,
           taskId: "email-classifier",
         })
       ).toBe(false);
@@ -254,7 +770,11 @@ it.effect(
       expect(rerun.manualCorrectionsConsumed).toBe(0);
 
       // Overlap protection: when another run holds the lock, new run skips safely.
-      const lockKey = "personal-mail-v1:email-classifier:reconcile";
+      const lockKey = scopeKeyForSource(
+        "email-classifier:reconcile",
+        validProvenance.sourceId
+      );
+      yield* TestClock.setTime(now);
       expect(
         yield* stateStore.acquireLock(lockKey, "other-run", now, 60_000)
       ).toBe(true);
@@ -288,30 +808,41 @@ it.effect(
     });
     return Effect.gen(function* testPartialFailure() {
       const stateStore = yield* ReconciliationStateStore;
+      yield* TestClock.setTime(now);
+      expect(
+        yield* stateStore.acquireLock("test-lock", "test-owner", now, 1000)
+      ).toBe(true);
       const failed = yield* Effect.result(
         stateStore.withCommitBoundary(
           Effect.gen(function* failMidCommit() {
-            yield* stateStore.saveCursor({
-              cursorKey: "email-classifier:default",
-              gmailHistoryId: "999",
-              inputLineOffset: 10,
-              lastPredictedAt: now,
-              lastPredictionId: "p-10",
-              lastRunId: "failed-run",
-              taskId: "email-classifier",
-              updatedAt: now,
-            });
+            yield* stateStore.saveCursor(
+              {
+                cursorKey: defaultCursorKey(),
+                gmailHistoryId: "999",
+                inputLineOffset: 10,
+                lastPredictedAt: now,
+                lastPredictionId: "p-10",
+                lastRunId: "failed-run",
+                taskId: "email-classifier",
+                updatedAt: now,
+              },
+              {
+                expectedCursor: null,
+                lockKey: "test-lock",
+                lockOwner: "test-owner",
+              }
+            );
             return yield* Effect.fail("simulated-db-failure" as const);
           })
         )
       );
-      expect(failed._tag).toBe("Failure");
+      expect(failed).toMatchObject({
+        _tag: "Failure",
+        failure: "simulated-db-failure",
+      });
       // Cursor must NOT have advanced because commit boundary rolled back.
       expect(
-        yield* stateStore.getCursor(
-          "email-classifier",
-          "email-classifier:default"
-        )
+        yield* stateStore.getCursor("email-classifier", defaultCursorKey())
       ).toBeNull();
     }).pipe(
       Effect.provide(

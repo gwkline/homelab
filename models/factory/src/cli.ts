@@ -48,6 +48,66 @@ const flagValue = (
   return index === -1 ? undefined : argv[index + 1];
 };
 
+const switchFlags = new Set(["--dry-run", "--live", "--print-json"]);
+const valueFlags = new Set([
+  "--as-of",
+  "--batch-size",
+  "--candidate-artifact-id",
+  "--current-artifact-id",
+  "--cursor-key",
+  "--from",
+  "--gmail-history-id",
+  "--horizon-days",
+  "--input",
+  "--run-id",
+  "--source-corpus",
+  "--source-established-at",
+  "--source-established-by",
+  "--source-id",
+  "--source-isolation",
+  "--source-scope",
+]);
+
+const invalidArguments = (message: string) =>
+  new ReconciliationConfigError({ code: "invalid-config", message });
+
+const validateArguments = Effect.fnUntraced(function* validateArguments(
+  argv: readonly string[]
+) {
+  const seen = new Set<string>();
+  const args = argv.values();
+  for (const flag of args) {
+    if (!switchFlags.has(flag) && !valueFlags.has(flag)) {
+      return yield* invalidArguments("Unrecognized reconciliation argument");
+    }
+    if (seen.has(flag)) {
+      return yield* invalidArguments(`Duplicate flag ${flag}`);
+    }
+    seen.add(flag);
+    if (valueFlags.has(flag)) {
+      const { value } = args.next();
+      if (value === undefined || value === "" || value.startsWith("--")) {
+        return yield* invalidArguments(`Expected a value for ${flag}`);
+      }
+      if (
+        flag === "--batch-size" &&
+        (!/^\d+$/u.test(value) ||
+          !Number.isSafeInteger(Number(value)) ||
+          Number(value) < 1)
+      ) {
+        return yield* invalidArguments(
+          "--batch-size must be a positive safe integer"
+        );
+      }
+    }
+  }
+  if (seen.has("--dry-run") && seen.has("--live")) {
+    return yield* invalidArguments(
+      "--dry-run and --live are mutually exclusive"
+    );
+  }
+});
+
 const parseOptionalInt = (raw: string | undefined): number | undefined => {
   if (raw === undefined) {
     return undefined;
@@ -178,12 +238,13 @@ const formatResultLine = (
   }
   const confirmed = result.aggregate?.outcomes.confirmedTotal ?? 0;
   return result.mode === "dry-run"
-    ? `email-reconcile dry-run ok: run=${result.runId} confirmed=${confirmed} pending=${result.aggregate?.coverage.pendingCount ?? 0} proxy=${result.aggregate?.outcomes.proxyAutoArchived ?? 0}`
+    ? `email-reconcile dry-run ok: run=${result.runId} eligible=${result.aggregate?.coverage.eligiblePredictions ?? 0} confirmed=${confirmed} pending=${result.aggregate?.coverage.pendingCount ?? 0} proxy=${result.aggregate?.outcomes.proxyAutoArchived ?? 0}`
     : `email-reconcile live ${result.status}: run=${result.runId} imported=${result.importedPredictions} confirmed=${confirmed}`;
 };
 
 export const runCli = (argv: readonly string[]) =>
   Effect.gen(function* runEmailReconcileCli() {
+    yield* validateArguments(argv);
     const mode = argv.includes("--live")
       ? ("live" as const)
       : ("dry-run" as const);

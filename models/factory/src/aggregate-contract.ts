@@ -281,19 +281,23 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
   "token",
 ]);
 
-const EMAIL_OR_SECRET_PATTERN =
-  /(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|ya29\.|1\/\/0[0-9a-zA-Z_-]+|Bearer\s+\S+)/iu;
+const PRIVATE_TEXT_PATTERNS = [
+  /(?:[a-z0-9._%+-]+@[a-z0-9.-]+|ya29\.|1\/\/0[0-9a-z_-]+|Bearer\s+\S+)/iu,
+  /(?:^|[^a-z0-9-])(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}(?![a-z0-9-])/iu,
+  /(?:^|[^a-z0-9])[0-9a-f]{16}(?![a-z0-9])/iu,
+  /(?:^|[^a-z0-9_-])[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+(?![a-z0-9_-])/iu,
+];
 
 const scanSanitized = (
   value: unknown,
   path: string
 ): AggregateSanitizationError | null => {
   if (typeof value === "string") {
-    if (EMAIL_OR_SECRET_PATTERN.test(value)) {
+    if (PRIVATE_TEXT_PATTERNS.some((pattern) => pattern.test(value))) {
       return new AggregateSanitizationError({
         field: path,
         reason:
-          "String value matches forbidden email address or credential pattern",
+          "String value matches a private address, mail identifier, or credential pattern",
       });
     }
     return null;
@@ -328,22 +332,30 @@ const scanSanitized = (
   return null;
 };
 
-export const assertSanitizedAggregate = (
-  record: EmailAggregateRunRecord
-): Effect.Effect<
-  EmailAggregateRunRecord,
-  AggregateSanitizationError | Schema.SchemaError
-> =>
-  Effect.gen(function* validateAggregate() {
-    const decoded = yield* Schema.decodeUnknownEffect(
-      EmailAggregateRunRecordSchema
-    )(record);
-    const violation = scanSanitized(decoded, "");
-    if (violation !== null) {
-      return yield* violation;
-    }
-    return decoded;
-  });
+const assertSanitized = <A>(
+  decoded: A
+): Effect.Effect<A, AggregateSanitizationError> => {
+  const violation = scanSanitized(decoded, "");
+  return violation === null ? Effect.succeed(decoded) : Effect.fail(violation);
+};
+
+export const assertSanitizedAggregate = (record: EmailAggregateRunRecord) =>
+  Schema.decodeUnknownEffect(EmailAggregateRunRecordSchema)(record).pipe(
+    Effect.flatMap(assertSanitized)
+  );
+
+export const sanitizeAggregateAuditEntry = (entry: AggregateAuditEntry) =>
+  Schema.decodeUnknownEffect(AggregateAuditEntrySchema)(entry).pipe(
+    Effect.flatMap((decoded) =>
+      assertSanitized({
+        ...decoded,
+        actor:
+          decoded.actor === "email-reconciler"
+            ? "email-reconciler"
+            : "operator",
+      })
+    )
+  );
 
 export interface AggregateReadOptions {
   readonly limit?: number;
@@ -352,7 +364,10 @@ export interface AggregateReadOptions {
   readonly staleAfterMs?: number;
 }
 
-export type AggregateReadError = SqlError | Schema.SchemaError;
+export type AggregateReadError =
+  | SqlError
+  | Schema.SchemaError
+  | AggregateSanitizationError;
 
 export interface AggregateReadStoreShape {
   readonly listAudit: (
@@ -443,7 +458,7 @@ export const makePostgresAggregateReadStore = Effect.gen(
       LIMIT ${limit}`
       ).pipe(
         Effect.flatMap(decodeRunRows),
-        Effect.map((rows) => rows.map(({ data }) => data))
+        Effect.flatMap(Effect.forEach(({ data }) => assertSanitized(data)))
       );
 
     const listAudit = (limit?: number, sourceId?: SourceId) => {
@@ -465,19 +480,21 @@ export const makePostgresAggregateReadStore = Effect.gen(
       LIMIT ${effectiveLimit}`
       ).pipe(
         Effect.flatMap(decodeAuditRows),
-        Effect.map((rows) =>
-          rows.map((row): AggregateAuditEntry => ({
-            actor: row.actor,
-            at: row.at,
-            id: row.id,
-            mode: row.mode,
-            runId: row.run_id,
-            sourceId: row.source_id,
-            sourceScope: row.source_scope,
-            status: row.status,
-            summary: row.summary,
-            taskId: row.task_id,
-          }))
+        Effect.flatMap(
+          Effect.forEach((row) =>
+            sanitizeAggregateAuditEntry({
+              actor: row.actor,
+              at: row.at,
+              id: row.id,
+              mode: row.mode,
+              runId: row.run_id,
+              sourceId: row.source_id,
+              sourceScope: row.source_scope,
+              status: row.status,
+              summary: row.summary,
+              taskId: row.task_id,
+            })
+          )
         )
       );
     };

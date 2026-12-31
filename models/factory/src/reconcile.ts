@@ -5,6 +5,7 @@ import { hourMs } from "./eval.ts";
 import type { EvaluationSample } from "./eval.ts";
 import { TriageLabelSchema } from "./records.ts";
 import type { Outcome, Prediction, TimeRange, TriageLabel } from "./records.ts";
+import type { SourceId } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability } from "./specs.ts";
 import { OutcomeStore } from "./store.ts";
 
@@ -25,38 +26,59 @@ const decodeLogRow = Schema.decodeUnknownEffect(Schema.fromJsonString(logRow));
 const triagePredictionId = (
   messageId: string,
   predictedAt: number,
-  modelVersion: string | null
+  modelVersion: string | null,
+  sourceId: SourceId | undefined
 ): string =>
-  JSON.stringify(["email-classifier", messageId, predictedAt, modelVersion]);
+  JSON.stringify(
+    sourceId === undefined
+      ? ["email-classifier", messageId, predictedAt, modelVersion]
+      : ["email-classifier", sourceId, messageId, predictedAt, modelVersion]
+  );
 const senderDomain = (from: string): string | null =>
   /@(?<domain>[\w-]+(?:\.[\w-]+)*)(?:\s*>\s*|\s*)$/u
     .exec(from)
     ?.groups?.domain?.toLowerCase() ?? null;
 
-export const ingestTriageLog = Effect.fn("ModelFactory.ingestTriageLog")(
-  function* ingestTriageLog(jsonl: string) {
-    const store = yield* OutcomeStore;
-    const rows = yield* Effect.forEach(
-      jsonl.split(/\r?\n/u).filter((line) => line.trim() !== ""),
-      (line) => decodeLogRow(line)
-    );
-    let inserted = 0;
-    for (const row of rows) {
-      if (row.auto_archive === true) {
-        continue;
-      }
+export const parseTriageLog = (jsonl: string) =>
+  Effect.forEach(
+    jsonl.split(/\r?\n/u).filter((line) => line.trim() !== ""),
+    (line) => decodeLogRow(line)
+  );
+
+export const triageLogPredictions = (
+  rows: readonly (typeof logRow.Type)[],
+  sourceId: SourceId | undefined
+): readonly Prediction[] =>
+  rows
+    .filter((row) => row.auto_archive !== true)
+    .map((row) => {
       const predictedAt = DateTime.toEpochMillis(row.ts);
-      const fresh = yield* store.recordPrediction({
+      return {
         artifactId: null,
-        id: triagePredictionId(row.message_id, predictedAt, row.model_version),
+        id: triagePredictionId(
+          row.message_id,
+          predictedAt,
+          row.model_version,
+          sourceId
+        ),
         messageId: row.message_id,
         modelVersion: row.model_version === "" ? null : row.model_version,
         predicted: row.predicted,
         predictedAt,
         respondScore: row.p_respond ?? null,
         senderDomain: senderDomain(row.from),
+        ...(sourceId === undefined ? {} : { sourceId }),
         taskId: "email-classifier",
-      });
+      };
+    });
+
+export const ingestTriageLog = Effect.fn("ModelFactory.ingestTriageLog")(
+  function* ingestTriageLog(jsonl: string, sourceId?: SourceId) {
+    const store = yield* OutcomeStore;
+    const rows = yield* parseTriageLog(jsonl);
+    let inserted = 0;
+    for (const prediction of triageLogPredictions(rows, sourceId)) {
+      const fresh = yield* store.recordPrediction(prediction);
       inserted += Number(fresh);
     }
     return inserted;

@@ -123,8 +123,17 @@ interface TokenCache {
   readonly token: string;
 }
 
-// Guard that guarantees the OAuth mail adapter can never issue a non-GET call
-// to gmail.googleapis.com.
+const GMAIL_READ_PATH =
+  /^\/(?:history|profile|(?:messages|threads)\/[A-Za-z0-9_-]+)$/u;
+const GMAIL_MESSAGE_ACTIONS = new Set([
+  "/messages/batchdelete",
+  "/messages/batchmodify",
+  "/messages/import",
+  "/messages/insert",
+  "/messages/send",
+]);
+
+// Match the raw path so URL normalization cannot hide traversal.
 export const assertReadOnlyGmailRequest = (
   method: string,
   url: string
@@ -142,6 +151,19 @@ export const assertReadOnlyGmailRequest = (
       new MailTransportError({
         code: "write-forbidden",
         message: "Refusing request outside read-only Gmail REST base",
+      })
+    );
+  }
+  const [path = ""] = url.slice(GMAIL_API_BASE.length).split(/[?#]/u, 1);
+  if (
+    !GMAIL_READ_PATH.test(path) ||
+    GMAIL_MESSAGE_ACTIONS.has(path.toLowerCase())
+  ) {
+    return Effect.fail(
+      new MailTransportError({
+        code: "write-forbidden",
+        message:
+          "Refusing Gmail request outside the read-only endpoint allowlist",
       })
     );
   }
@@ -273,10 +295,13 @@ export const OAuthReadOnlyMailTransport = Layer.effect(
               })
           )
         );
-        return {
-          body: isRecord(parsed) ? parsed : {},
-          status: response.status,
-        };
+        if (!isRecord(parsed)) {
+          return yield* new MailTransportError({
+            code: "parse",
+            message: "Gmail response was not a JSON object",
+          });
+        }
+        return { body: parsed, status: response.status };
       });
 
     const parseLabelChanges = (
@@ -387,7 +412,17 @@ export const OAuthReadOnlyMailTransport = Layer.effect(
               message: `Gmail historyId ${startHistoryId} expired or not found`,
             });
           }
-          const rawHistory = Array.isArray(body.history) ? body.history : [];
+          if (
+            (body.history !== undefined && !Array.isArray(body.history)) ||
+            (body.nextPageToken !== undefined &&
+              typeof body.nextPageToken !== "string")
+          ) {
+            return yield* new MailTransportError({
+              code: "parse",
+              message: "Gmail history response has invalid pagination fields",
+            });
+          }
+          const rawHistory = body.history ?? [];
           const history: GmailHistoryRecord[] = [];
           for (const entry of rawHistory) {
             if (!isRecord(entry) || typeof entry.id !== "string") {
@@ -440,6 +475,7 @@ export interface DetailedInboxObservation {
     | "coverage-gap"
     | "incomplete-pagination"
     | "missing-message"
+    | "missing-thread"
     | "stale-history";
   readonly restoredToInbox: boolean;
   readonly threadId: string | null;
@@ -759,6 +795,12 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
 
         const threadId = message.threadId === "" ? null : message.threadId;
         const thread = threadId === null ? null : yield* getThread(threadId);
+        if (threadId !== null && thread === null) {
+          return {
+            ...emptyDetailed("missing-thread", loaded.latestHistoryId),
+            threadId,
+          };
+        }
         const { automatedArchive, events, restoredToInbox, unprovableTiming } =
           reconstructEvents(
             prediction.messageId,
@@ -799,7 +841,9 @@ export const makeGmailInboxHistory = (config: GmailHistoryConfig) =>
     return {
       latestHistoryId: () =>
         Ref.get(cachedHistory).pipe(
-          Effect.map((loaded) => loaded?.latestHistoryId ?? null)
+          Effect.map((loaded) =>
+            loaded?.status === "complete" ? loaded.latestHistoryId : null
+          )
         ),
       observeDetailed,
       service,
