@@ -406,7 +406,7 @@ it.effect(
           sourceId: "personal-mail-a",
           sourceScope: "dedicated-personal",
           status: "succeeded",
-          summary: "Source A run",
+          summary: "reconciled",
           taskId: "email-classifier",
         },
         {
@@ -418,7 +418,7 @@ it.effect(
           sourceId: "personal-mail-b",
           sourceScope: "dedicated-personal",
           status: "succeeded",
-          summary: "Source B run",
+          summary: "reconciled",
           taskId: "email-classifier",
         },
       ],

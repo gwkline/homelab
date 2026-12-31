@@ -3,11 +3,13 @@ import { once } from "node:events";
 
 import type { ReleaseChange } from "@homelab/api/training";
 import { DEFAULT_PG_CONFIG } from "@homelab/pg/config";
+import { fakeLayer, fakePostgres } from "@homelab/pg/fake";
 import { layer } from "@homelab/pg/live";
-import type { Postgres } from "@homelab/pg/postgres";
+import { Postgres } from "@homelab/pg/postgres";
 import { ConfigProvider, Effect, Redacted } from "effect";
 import { expect, it } from "vitest";
 
+import { readTrainingAggregate } from "../server/src/training-aggregate.ts";
 import { TrainingSourceLive } from "../server/src/training-live.ts";
 import { TrainingSource } from "../server/src/training-source.ts";
 import {
@@ -28,6 +30,42 @@ import {
 import { syntheticServing } from "./support/training-serving.ts";
 // slop: Vitest entry explicitly opts into a disposable database.
 const database = process.env.CONSOLE_TRAINING_TEST_DATABASE_URL;
+it("reads the newest publication using the shared identifier shapes", async () => {
+  const at = 1_770_000_000_000;
+  let fixture: unknown;
+  const fake = fakePostgres(({ text, parameters }) => {
+    if (text.includes("INSERT INTO model_reconciliation_runs")) {
+      fixture = parameters.at(-1);
+      return { _tag: "rows", columns: [], rows: [] };
+    }
+    if (
+      text.includes("FROM model_reconciliation_runs") &&
+      typeof fixture === "string"
+    ) {
+      return { _tag: "rows", columns: [{ name: "data" }], rows: [[fixture]] };
+    }
+    return {
+      _tag: "rows",
+      columns: [{ name: "at" }, { name: "status" }],
+      rows: [],
+    };
+  });
+  // slop: Vitest is the program entry point.
+  const view = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* publishTrainingRun(at, at, 65);
+      const { sql } = yield* Postgres;
+      return yield* readTrainingAggregate(sql, at);
+    }).pipe(Effect.provide(fakeLayer(fake)))
+  );
+  expect(view.run?.runId).toBe("test-run");
+  expect(
+    fake
+      .queries()
+      .find(({ text }) => text.includes("FROM model_reconciliation_runs"))?.text
+  ).toContain("ORDER BY r.published_seq DESC NULLS LAST");
+});
+
 it("defaults to no training source", async () => {
   const read = Effect.flatMap(TrainingSource, (source) => source.read).pipe(
     Effect.provide(TrainingSourceLive),

@@ -7,6 +7,7 @@ CREATE TABLE model_reconciliation_runs (
     source_id text NOT NULL,
     source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     completed_at bigint NOT NULL CHECK (completed_at >= 0),
+    published_seq bigint GENERATED ALWAYS AS IDENTITY,
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     data jsonb NOT NULL,
     PRIMARY KEY (source_id, run_id),
@@ -18,7 +19,7 @@ CREATE TABLE model_reconciliation_runs (
 );
 
 CREATE INDEX model_reconciliation_runs_task_source_time_idx
-    ON model_reconciliation_runs (task_id, source_id, completed_at DESC, run_id DESC);
+    ON model_reconciliation_runs (task_id, source_id, published_seq DESC NULLS LAST);
 
 CREATE TABLE model_reconciliation_audit (
     id text PRIMARY KEY,

@@ -34,9 +34,6 @@ import type { TaskId } from "./specs.ts";
 const runMapKey = (sourceId: SourceId, runId: string): string =>
   JSON.stringify([sourceId, runId]);
 
-export const compareRunIds = (left: string, right: string): number =>
-  Buffer.compare(Buffer.from(left), Buffer.from(right));
-
 const ObservationPosition = Schema.Struct({
   id: Schema.String,
   predictedAt: EpochMs,
@@ -204,10 +201,6 @@ export interface ReconciliationStateStoreShape {
     sourceId: SourceId,
     runId: string
   ) => Effect.Effect<boolean, ReconciliationStoreError>;
-  readonly latestAggregateRunId: (
-    sourceId: SourceId,
-    cutoff: number
-  ) => Effect.Effect<string | undefined, ReconciliationStoreError>;
   readonly listCorrections: (
     taskId: TaskId,
     sourceId: SourceId
@@ -381,14 +374,6 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           WHERE source_id = ${sourceId} AND run_id = ${runId}`.pipe(
           Effect.map((rows) => rows.length > 0)
         ),
-      latestAggregateRunId: (sourceId, cutoff) =>
-        sql<{
-          readonly run_id: string;
-        }>`SELECT run_id FROM model_reconciliation_runs
-          WHERE task_id = 'email-classifier' AND source_id = ${sourceId} AND completed_at = ${cutoff}
-          ORDER BY run_id COLLATE "C" DESC LIMIT 1`.pipe(
-          Effect.map(([row]) => row?.run_id)
-        ),
       listCorrections: (taskId, sourceId) =>
         sql`SELECT id, idempotency_key, task_id, message_id, prediction_id,
             correct_label, actor, source, source_id, reason,
@@ -456,15 +441,19 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           })
         ),
       publishAggregateRun: (run) =>
-        Effect.gen(function* publishRun() {
-          const sanitized = yield* assertSanitizedAggregate(run);
-          const data = yield* encodeRun(sanitized);
-          const rows = yield* sql`
+        transaction(
+          Effect.gen(function* publishRun() {
+            const sanitized = yield* assertSanitizedAggregate(run);
+            const data = yield* encodeRun(sanitized);
+            // Hold publication order through the outer transaction's commit.
+            yield* sql`SELECT pg_advisory_xact_lock(1824786491, 1)`;
+            const rows = yield* sql`
             INSERT INTO model_reconciliation_runs (run_id, task_id, source_id, source_scope, completed_at, mode, data)
             VALUES (${sanitized.runId}, ${sanitized.taskId}, ${sanitized.sourceId}, ${sanitized.sourceScope}, ${sanitized.completedAt}, ${sanitized.mode}, ${data}::jsonb)
             ON CONFLICT (source_id, run_id) DO NOTHING RETURNING run_id`;
-          return rows.length === 1;
-        }),
+            return rows.length === 1;
+          })
+        ),
       recordCorrection: (correction) =>
         Effect.gen(function* insertCorrection() {
           const valid = yield* Schema.decodeUnknownEffect(
@@ -715,22 +704,6 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
       hasAggregateRun: (sourceId, runId) =>
         Ref.get(ref).pipe(
           Effect.map(({ runs }) => runs.has(runMapKey(sourceId, runId)))
-        ),
-      latestAggregateRunId: (sourceId, cutoff) =>
-        Ref.get(ref).pipe(
-          Effect.map(({ runs }) => {
-            let latest: string | undefined;
-            for (const run of runs.values()) {
-              if (
-                run.sourceId === sourceId &&
-                run.completedAt === cutoff &&
-                (latest === undefined || compareRunIds(run.runId, latest) > 0)
-              ) {
-                latest = run.runId;
-              }
-            }
-            return latest;
-          })
         ),
       listCorrections: (taskId, sourceId) =>
         Ref.get(ref).pipe(

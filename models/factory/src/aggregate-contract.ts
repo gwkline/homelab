@@ -4,10 +4,63 @@ import { Clock, Context, Effect, Layer, Ref, Schema } from "effect";
 import type { SqlError } from "effect/sql/SqlError";
 
 import type { ArtifactRecord } from "./promote.ts";
-import { SourceIdSchema } from "./source-provenance.ts";
 import type { SourceId } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability } from "./specs.ts";
 
+const DomainLike = /^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/iu;
+const DottedVersion =
+  /^(?:[a-z][a-z0-9-]*[.-])?v?\d+(?:\.\d+)+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?$/iu;
+const Identifier = Schema.String.check(
+  Schema.makeFilter(
+    (value) =>
+      !/^[a-f0-9]{16,}$/iu.test(value) &&
+      (!/^[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]*$/iu.test(value) ||
+        DottedVersion.test(value)) &&
+      !/^ya29\./iu.test(value) &&
+      (!DomainLike.test(value) || DottedVersion.test(value)),
+    {
+      description:
+        "A public identifier, not a raw mail identifier, credential, or domain",
+    }
+  )
+);
+export const AggregateRunIdSchema = Identifier.check(
+  Schema.isPattern(/^[\w][\w.-]{0,127}$/u)
+);
+const ArtifactId = Identifier.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9._-]{0,127}$/iu)
+);
+const ModelVersion = Identifier.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9._+-]{0,127}$/iu)
+);
+const AggregateSourceId = Identifier.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,127}$/iu)
+);
+const AuditId = AggregateRunIdSchema;
+const fixedVocabulary = (values: readonly string[]) =>
+  Schema.String.check(Schema.makeFilter((value) => values.includes(value)));
+const AuditSummary = fixedVocabulary([
+  "reconciled",
+  "skipped-overlap",
+  "failed",
+]);
+const GateMetric = fixedVocabulary(["respond-recall"]);
+const Registry = fixedVocabulary(["personal-models/email-classifier"]);
+const BlockReason = fixedVocabulary([
+  "baseline",
+  "duplicate-predictions",
+  "frozen-gates",
+  "invalid-lineage",
+  "invalid-metrics",
+  "invalid-shadow-pairs",
+  "invalid-transition",
+  "leakage-detected",
+  "missing-candidate-scores",
+  "rolling-gates",
+  "stage-samples",
+  "stage-window",
+  "unmatched-predictions",
+]);
 const Digest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/u));
 const GitSha = Schema.String.check(
   Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u)
@@ -36,7 +89,7 @@ export const AggregateGateResultSchema = Schema.Struct({
   count: Count,
   interval: Schema.NullOr(AggregateConfidenceIntervalSchema),
   kind: Schema.Literals(["frozen", "rolling"]),
-  metric: NonEmpty,
+  metric: GateMetric,
   minLowerBound: Probability,
   minSamples: Count,
   status: AggregateGateStatusSchema,
@@ -44,13 +97,13 @@ export const AggregateGateResultSchema = Schema.Struct({
 export type AggregateGateResult = typeof AggregateGateResultSchema.Type;
 
 export const AggregateLineageSchema = Schema.Struct({
-  artifactId: NonEmpty,
+  artifactId: ArtifactId,
   createdAt: EpochMs,
   datasetDigest: Digest,
   gitSha: GitSha,
-  modelVersion: NonEmpty,
-  parentArtifactId: Schema.NullOr(NonEmpty),
-  registryNamespace: NonEmpty,
+  modelVersion: ModelVersion,
+  parentArtifactId: Schema.NullOr(ArtifactId),
+  registryNamespace: Registry,
   specDigest: Digest,
   stage: Schema.Literals(["shadow", "canary", "promote", "rollback"]),
   stageStartedAt: EpochMs,
@@ -117,7 +170,7 @@ export type AggregateOutcomeBreakdown =
   typeof AggregateOutcomeBreakdownSchema.Type;
 
 export const AggregateShadowModelSummarySchema = Schema.Struct({
-  artifactId: NonEmpty,
+  artifactId: ArtifactId,
   falseArchives: Count,
   inboxReductionCount: Count,
   inboxReductionDenominator: Count,
@@ -127,7 +180,7 @@ export const AggregateShadowModelSummarySchema = Schema.Struct({
   matchedEligibleCount: Count,
   missedReplies: Count,
   missingScores: Count,
-  modelVersion: NonEmpty,
+  modelVersion: ModelVersion,
   perClass: AggregatePerClassSchema,
   respondThresholds: Schema.Array(AggregateRespondThresholdSchema),
   role: Schema.Literals(["current", "candidate"]),
@@ -140,14 +193,14 @@ export const AggregatePairedBaselineSchema = Schema.Struct({
   lowerDelta: Schema.NullOr(
     Schema.Finite.check(Schema.isBetween({ maximum: 1, minimum: -1 }))
   ),
-  metric: NonEmpty,
+  metric: GateMetric,
   minDelta: Schema.Finite.check(Schema.isBetween({ maximum: 1, minimum: -1 })),
   passed: Schema.Boolean,
 });
 export type AggregatePairedBaseline = typeof AggregatePairedBaselineSchema.Type;
 
 export const AggregateShadowComparisonSchema = Schema.Struct({
-  blockReasons: Schema.Array(NonEmpty),
+  blockReasons: Schema.Array(BlockReason),
   candidate: AggregateShadowModelSummarySchema,
   current: AggregateShadowModelSummarySchema,
   leakageChecked: Schema.Boolean,
@@ -168,7 +221,7 @@ export type AggregateShadowComparison =
 
 export const AggregateFreshnessSchema = Schema.Struct({
   cursorPredictedAt: Schema.NullOr(EpochMs),
-  gmailHistoryId: Schema.NullOr(NonEmpty),
+  gmailHistoryId: Schema.Null,
   horizonDays: Schema.Int.check(Schema.isBetween({ maximum: 365, minimum: 1 })),
   lastAttemptedRunAt: Schema.NullOr(EpochMs),
   lastCompletedRunAt: Schema.NullOr(EpochMs),
@@ -178,21 +231,21 @@ export const AggregateFreshnessSchema = Schema.Struct({
 export type AggregateFreshness = typeof AggregateFreshnessSchema.Type;
 
 export const AggregateAuditEntrySchema = Schema.Struct({
-  actor: NonEmpty,
+  actor: fixedVocabulary(["email-reconciler", "operator"]),
   at: EpochMs,
-  id: NonEmpty,
+  id: AuditId,
   mode: Schema.Literals(["dry-run", "live"]),
-  runId: NonEmpty,
-  sourceId: SourceIdSchema,
+  runId: AggregateRunIdSchema,
+  sourceId: AggregateSourceId,
   sourceScope: Schema.Literal("dedicated-personal"),
   status: Schema.Literals(["succeeded", "failed", "skipped-overlap"]),
-  summary: NonEmpty,
+  summary: AuditSummary,
   taskId: Schema.Literal("email-classifier"),
 });
 export type AggregateAuditEntry = typeof AggregateAuditEntrySchema.Type;
 
 export const EmailAggregateRunRecordSchema = Schema.Struct({
-  candidateVersion: Schema.NullOr(NonEmpty),
+  candidateVersion: Schema.NullOr(ModelVersion),
   completedAt: EpochMs,
   coverage: Schema.Struct({
     confirmedCount: Count,
@@ -201,7 +254,7 @@ export const EmailAggregateRunRecordSchema = Schema.Struct({
     pendingCount: Count,
     proxyCount: Count,
   }),
-  currentVersion: Schema.NullOr(NonEmpty),
+  currentVersion: Schema.NullOr(ModelVersion),
   frozenGates: Schema.Array(AggregateGateResultSchema),
   horizonDays: Schema.Int.check(Schema.isBetween({ maximum: 365, minimum: 1 })),
   lineage: Schema.Struct({
@@ -216,10 +269,10 @@ export const EmailAggregateRunRecordSchema = Schema.Struct({
   perClass: AggregatePerClassSchema,
   respondThresholds: Schema.Array(AggregateRespondThresholdSchema),
   rollingGates: Schema.Array(AggregateGateResultSchema),
-  runId: NonEmpty,
+  runId: AggregateRunIdSchema,
   schemaVersion: Schema.Literal(1),
   shadowComparison: Schema.NullOr(AggregateShadowComparisonSchema),
-  sourceId: SourceIdSchema,
+  sourceId: AggregateSourceId,
   sourceScope: Schema.Literal("dedicated-personal"),
   taskId: Schema.Literal("email-classifier"),
 });
@@ -231,7 +284,7 @@ export const EmailAggregateSnapshotSchema = Schema.Struct({
   lastCompletedRun: Schema.NullOr(EmailAggregateRunRecordSchema),
   runs: Schema.Array(EmailAggregateRunRecordSchema),
   schemaVersion: Schema.Literal(1),
-  sourceId: Schema.NullOr(SourceIdSchema),
+  sourceId: Schema.NullOr(AggregateSourceId),
   taskId: Schema.Literal("email-classifier"),
 });
 export type EmailAggregateSnapshot = typeof EmailAggregateSnapshotSchema.Type;
@@ -260,121 +313,31 @@ export class AggregateSanitizationError extends Schema.TaggedError<AggregateSani
   }
 ) {}
 
-const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
-  "access_token",
-  "accessToken",
-  "authorization",
-  "body",
-  "client_secret",
-  "clientSecret",
-  "from",
-  "messageId",
-  "message_id",
-  "perSenderDomain",
-  "refresh_token",
-  "refreshToken",
-  "senderDomain",
-  "snippet",
-  "subject",
-  "threadId",
-  "thread_id",
-  "token",
-]);
-
-const PRIVATE_TEXT_PATTERNS = [
-  /(?:[a-z0-9._%+-]+@[a-z0-9.-]+|ya29\.|1\/\/0[0-9a-z_-]+|Bearer\s+\S+)/iu,
-  /(?:^|[^a-z0-9-])(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}(?![a-z0-9-])/iu,
-  /(?:^|[^\p{L}\p{N}])(?:subject|(?:resent-)?(?:from|to|cc|bcc|date|sender|message-id)|reply-to|snippet|body|in-reply-to|references|delivered-to|return-path|received|mime-version|content-[a-z0-9-]+|list-[a-z0-9-]+|x-mailer)\s*:/iu,
-];
-const MAIL_ID_PATTERN = /(?:^|[^a-z0-9])[0-9a-f]{16,}(?![a-z0-9])/iu;
-const JWT_SHAPE =
-  /(?:^|[^a-z0-9_-])[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+(?![a-z0-9_-])/iu;
-const DOTTED_VERSION =
-  /^(?:[a-z][a-z0-9-]*(?:\.v|-v?)|v?)\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|dev|preview)(?:[.-]?\d+)*)?$/iu;
-const isDigest = Schema.is(Digest);
-const isGitSha = Schema.is(GitSha);
-
-const LINEAGE_HASH_FIELD =
-  /^(?:lineage\.(?:current|candidate)|shadowComparison\.(?:current|candidate)\.lineage)\.(?<field>gitSha|datasetDigest|specDigest)$/u;
-const isLineageHash = (path: string, value: string): boolean => {
-  const field = LINEAGE_HASH_FIELD.exec(path)?.groups?.field;
-  return field === "gitSha"
-    ? isGitSha(value)
-    : field !== undefined && isDigest(value);
-};
-
-const scanSanitized = (
-  value: unknown,
-  path: string
-): AggregateSanitizationError | null => {
-  if (typeof value === "string") {
-    if (
-      PRIVATE_TEXT_PATTERNS.some((pattern) => pattern.test(value)) ||
-      (MAIL_ID_PATTERN.test(value) && !isLineageHash(path, value)) ||
-      (JWT_SHAPE.test(value) && !DOTTED_VERSION.test(value))
-    ) {
-      return new AggregateSanitizationError({
-        field: path,
-        reason:
-          "String value matches a private address, mail identifier, or credential pattern",
-      });
-    }
-    return null;
-  }
-  if (Array.isArray(value)) {
-    for (let index = 0; index < value.length; index += 1) {
-      const violation = scanSanitized(value[index], `${path}[${index}]`);
-      if (violation !== null) {
-        return violation;
-      }
-    }
-    return null;
-  }
-  if (typeof value === "object" && value !== null) {
-    for (const [key, entry] of Object.entries(value)) {
-      const nextPath = path === "" ? key : `${path}.${key}`;
-      const isAllowedWindowFrom =
-        nextPath === "shadowComparison.window.from" &&
-        typeof entry === "number";
-      if (FORBIDDEN_KEYS.has(key) && !isAllowedWindowFrom) {
-        return new AggregateSanitizationError({
-          field: nextPath,
-          reason: `Forbidden private field "${key}" is not allowed in aggregate telemetry`,
-        });
-      }
-      const violation = scanSanitized(entry, nextPath);
-      if (violation !== null) {
-        return violation;
-      }
-    }
-  }
-  return null;
-};
-
-const assertSanitized = <A>(
-  decoded: A
-): Effect.Effect<A, AggregateSanitizationError> => {
-  const violation = scanSanitized(decoded, "");
-  return violation === null ? Effect.succeed(decoded) : Effect.fail(violation);
-};
+const isRunId = Schema.is(AggregateRunIdSchema);
+export const assertAggregateRunId = (
+  runId: string
+): Effect.Effect<string, AggregateSanitizationError> =>
+  isRunId(runId)
+    ? Effect.succeed(runId)
+    : Effect.fail(
+        new AggregateSanitizationError({
+          field: "runId",
+          reason: "Expected a public run identifier",
+        })
+      );
 
 export const assertSanitizedAggregate = (record: EmailAggregateRunRecord) =>
-  Schema.decodeUnknownEffect(EmailAggregateRunRecordSchema)(record).pipe(
-    Effect.flatMap(assertSanitized)
+  assertAggregateRunId(record.runId).pipe(
+    Effect.flatMap(() =>
+      Schema.decodeUnknownEffect(EmailAggregateRunRecordSchema)(record)
+    )
   );
 
 export const sanitizeAggregateAuditEntry = (entry: AggregateAuditEntry) =>
-  Schema.decodeUnknownEffect(AggregateAuditEntrySchema)(entry).pipe(
-    Effect.flatMap((decoded) =>
-      assertSanitized({
-        ...decoded,
-        actor:
-          decoded.actor === "email-reconciler"
-            ? "email-reconciler"
-            : "operator",
-      })
-    )
-  );
+  Schema.decodeUnknownEffect(AggregateAuditEntrySchema)({
+    ...entry,
+    actor: entry.actor === "email-reconciler" ? "email-reconciler" : "operator",
+  });
 
 export interface AggregateReadOptions {
   readonly limit?: number;
@@ -423,10 +386,10 @@ const decodeAuditRows = Schema.decodeUnknownEffect(
       id: NonEmpty,
       mode: Schema.Literals(["dry-run", "live"]),
       run_id: NonEmpty,
-      source_id: SourceIdSchema,
+      source_id: AggregateSourceId,
       source_scope: Schema.Literal("dedicated-personal"),
       status: Schema.Literals(["succeeded", "failed", "skipped-overlap"]),
-      summary: NonEmpty,
+      summary: AuditSummary,
       task_id: Schema.Literal("email-classifier"),
     })
   )
@@ -466,18 +429,18 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY completed_at DESC, run_id COLLATE "C" DESC
+      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
         : sql`SELECT data::text AS data
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY completed_at DESC, run_id COLLATE "C" DESC
+      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
       ).pipe(
         Effect.flatMap(decodeRunRows),
-        Effect.flatMap(Effect.forEach(({ data }) => assertSanitized(data)))
+        Effect.map((rows) => rows.map(({ data }) => data))
       );
 
     const listAudit = (limit?: number, sourceId?: SourceId) => {
@@ -556,6 +519,7 @@ export const PostgresAggregateReadStore = Layer.effect(
 
 export interface InMemoryAggregateData {
   readonly audit: readonly AggregateAuditEntry[];
+  /** Publications in commit order, oldest first. */
   readonly runs: readonly EmailAggregateRunRecord[];
 }
 
@@ -586,17 +550,11 @@ export const makeInMemoryAggregateReadStore = (
         Ref.get(ref).pipe(
           Effect.map(
             ({ runs }) =>
-              runs
-                .filter(
-                  (run) =>
-                    run.sourceScope === "dedicated-personal" &&
-                    (sourceId === undefined || run.sourceId === sourceId)
-                )
-                .toSorted(
-                  (a, b) =>
-                    b.completedAt - a.completedAt ||
-                    b.runId.localeCompare(a.runId)
-                )[0] ?? null
+              runs.findLast(
+                (run) =>
+                  run.sourceScope === "dedicated-personal" &&
+                  (sourceId === undefined || run.sourceId === sourceId)
+              ) ?? null
           )
         ),
       readSnapshot: (options = {}) =>
@@ -612,10 +570,7 @@ export const makeInMemoryAggregateReadStore = (
                 (options.sourceId === undefined ||
                   run.sourceId === options.sourceId)
             )
-            .toSorted(
-              (a, b) =>
-                b.completedAt - a.completedAt || b.runId.localeCompare(a.runId)
-            )
+            .toReversed()
             .slice(0, limit);
           const sortedAudit = audit
             .filter(

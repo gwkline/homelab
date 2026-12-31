@@ -311,6 +311,45 @@ const ReconcileOptions = Schema.Struct({
   )
 );
 
+const collapseSourceCopies = (
+  resolved: readonly ResolvedPrediction[],
+  pending: readonly Prediction[]
+) => {
+  const key = (prediction: Prediction) =>
+    JSON.stringify([prediction.artifactId, prediction.messageId]);
+  const preferred = (prediction: Prediction, previous: Prediction): boolean =>
+    (prediction.sourceId === undefined) === (previous.sourceId === undefined)
+      ? prediction.id > previous.id
+      : prediction.sourceId === undefined;
+  const winners = new Map<string, ResolvedPrediction>();
+  for (const row of resolved) {
+    const group = key(row.prediction);
+    const prior = winners.get(group);
+    if (prior === undefined || preferred(row.prediction, prior.prediction)) {
+      winners.set(group, row);
+    }
+  }
+  const unresolved = new Map<string, Prediction>();
+  for (const prediction of pending) {
+    const group = key(prediction);
+    if (winners.has(group)) {
+      continue;
+    }
+    const prior = unresolved.get(group);
+    if (prior === undefined || preferred(prediction, prior)) {
+      unresolved.set(group, prediction);
+    }
+  }
+  return {
+    pending: pending.filter(
+      (prediction) => unresolved.get(key(prediction)) === prediction
+    ),
+    resolved: resolved.filter(
+      (row) => winners.get(key(row.prediction)) === row
+    ),
+  };
+};
+
 const collectTriageReconciliation = Effect.fn("ModelFactory.reconcileTriage")(
   function* collectTriageReconciliation(
     input: typeof ReconcileOptions.Type,
@@ -385,8 +424,11 @@ const collectTriageReconciliation = Effect.fn("ModelFactory.reconcileTriage")(
         });
       }
     }
+    const report = stageWrites
+      ? { pending, resolved }
+      : collapseSourceCopies(resolved, pending);
     return {
-      report: { pending, resolved, ...triageDrift(resolved, thresholds) },
+      report: { ...report, ...triageDrift(report.resolved, thresholds) },
       stagedOutcomes,
     };
   }

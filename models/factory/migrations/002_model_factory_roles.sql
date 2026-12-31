@@ -41,6 +41,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
 TO model_factory_reconciler;
 
 GRANT SELECT (prediction_id), DELETE ON TABLE model_draft_edits TO model_factory_reconciler;
+GRANT USAGE ON SEQUENCE model_reconciliation_runs_published_seq TO model_factory_reconciler;
 
 -- Console reader role: strictly read-only on sanitized aggregate tables/views.
 -- Explicitly denied access to private prediction, outcome, draft-edit and

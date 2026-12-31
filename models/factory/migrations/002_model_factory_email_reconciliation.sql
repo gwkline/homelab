@@ -86,8 +86,14 @@ CREATE TABLE IF NOT EXISTS model_reconciliation_runs (
     CHECK ((data->>'completedAt')::bigint IS NOT DISTINCT FROM completed_at)
 );
 
-CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_source_time_idx
-    ON model_reconciliation_runs (task_id, source_id, completed_at DESC, run_id DESC);
+CREATE SEQUENCE IF NOT EXISTS model_reconciliation_runs_published_seq;
+ALTER TABLE model_reconciliation_runs ADD COLUMN IF NOT EXISTS published_seq bigint;
+ALTER TABLE model_reconciliation_runs ALTER COLUMN published_seq
+    SET DEFAULT nextval('model_reconciliation_runs_published_seq');
+ALTER SEQUENCE model_reconciliation_runs_published_seq OWNED BY model_reconciliation_runs.published_seq;
+
+CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_source_publish_idx
+    ON model_reconciliation_runs (task_id, source_id, published_seq DESC NULLS LAST);
 
 -- Sanitized operational audit log for reconciliation and shadow evaluation runs.
 CREATE TABLE IF NOT EXISTS model_reconciliation_audit (

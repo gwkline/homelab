@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Clock, Duration, Effect, Schema } from "effect";
 
 import {
+  assertAggregateRunId,
   assertSanitizedAggregate,
   toAggregateLineage,
 } from "./aggregate-contract.ts";
@@ -33,7 +34,6 @@ import {
   ReconciliationCheckpointError,
   ReconciliationStateStore,
   compareObservationPosition,
-  compareRunIds,
 } from "./reconciliation-store.ts";
 import type {
   OutcomeCorrection,
@@ -567,44 +567,13 @@ const scopeOutcomeStoreForSource = (
       ),
 });
 
-const DEFAULT_RUN_ORDER =
-  /^(?<prefix>.+)-t(?<stamp>\d{15})-s(?<sequence>\d{6})(?:-[a-z0-9_-]{11})?$/iu;
+const defaultRunId = () =>
+  `email-reconcile-${randomBytes(16).toString("base64url")}`;
 
-const nextDefaultRunId = (
-  cutoff: number,
-  wallClockMs: number,
-  previous?: string
-): string => {
-  const nonce = randomBytes(8).toString("base64url");
-  const format = (prefix: string, stamp: number, sequence: number) =>
-    `${prefix}-t${String(stamp).padStart(15, "0")}-s${String(sequence).padStart(6, "0")}-${nonce}`;
-  const prefix = `email-reconcile-${cutoff}`;
-  const candidate = format(prefix, wallClockMs, 0);
-  if (previous === undefined) {
-    return candidate;
-  }
-  const prior = DEFAULT_RUN_ORDER.exec(previous)?.groups;
-  if (
-    compareRunIds(candidate, previous) > 0 &&
-    (prior?.prefix !== prefix || Number(prior.stamp) !== wallClockMs)
-  ) {
-    return candidate;
-  }
-  if (prior?.prefix === undefined) {
-    const leadingZs = /^z+/u.exec(previous)?.[0].length ?? 0;
-    const zPrefix = `${"z".repeat(Math.min(leadingZs + 1, 16))}-${prefix}`;
-    const successor = format(zPrefix, wallClockMs, 0);
-    return compareRunIds(successor, previous) > 0
-      ? successor
-      : format(`${previous}-next`, wallClockMs, 0);
-  }
-  const previousStamp = Number(prior.stamp);
-  const nextSequence = Number(prior.sequence) + 1;
-  if (wallClockMs > previousStamp || nextSequence === 1_000_000) {
-    return format(prior.prefix, Math.max(previousStamp + 1, wallClockMs), 0);
-  }
-  return format(prior.prefix, previousStamp, nextSequence);
-};
+const auditId = (sourceId: string, runId: string, status: string): string =>
+  `audit-${createHash("sha256")
+    .update(JSON.stringify([sourceId, runId, status]))
+    .digest("hex")}`;
 
 const resolveParams = (
   config: EmailReconciliationConfig,
@@ -852,9 +821,6 @@ const buildNextCursor = (params: {
   };
 };
 
-const nextLockOwner = (runId: string): string =>
-  `${runId}:${randomBytes(12).toString("hex")}`;
-
 const duplicateRun = () =>
   new ReconciliationConfigError({
     code: "invalid-config",
@@ -912,27 +878,10 @@ export const runEmailReconciliation = Effect.fn(
   const frozenSamples = runtime.frozenSamples ?? [];
 
   const stateStore = yield* ReconciliationStateStore;
-  const resolveRunId = Effect.fnUntraced(function* resolveRunId(
-    cursor: ReconciliationCursor | null
-  ) {
-    if (config.runId !== undefined) {
-      return config.runId;
-    }
-    const latest = yield* stateStore.latestAggregateRunId(
-      admittedSource.sourceId,
-      now
-    );
-    const prior = cursor?.lastRunId;
-    const previous =
-      prior !== undefined &&
-      (latest === undefined || compareRunIds(prior, latest) > 0)
-        ? prior
-        : latest;
-    return nextDefaultRunId(now, wallClockMs, previous);
-  });
+  const runId = yield* assertAggregateRunId(config.runId ?? defaultRunId());
 
   const isDryRun = config.mode === "dry-run";
-  const checkReplay = (runId: string) =>
+  const checkReplay = () =>
     isDryRun
       ? Effect.void
       : stateStore
@@ -942,7 +891,7 @@ export const runEmailReconciliation = Effect.fn(
               exists ? Effect.fail(duplicateRun()) : Effect.void
             )
           );
-  const lockOwner = nextLockOwner(config.runId ?? "email-reconcile");
+  const lockOwner = randomBytes(16).toString("base64url");
   let lockAcquired = false;
 
   if (!isDryRun) {
@@ -953,23 +902,17 @@ export const runEmailReconciliation = Effect.fn(
       lockTtlMs
     );
     if (!lockAcquired) {
-      const previous =
-        config.runId === undefined
-          ? yield* stateStore.getCursor("email-classifier", cursorKey)
-          : null;
-      const runId = yield* resolveRunId(previous);
-      yield* checkReplay(runId);
+      yield* checkReplay();
       const skipAudit: AggregateAuditEntry = {
         actor,
         at: now,
-        id: `audit-${admittedSource.sourceId}-${runId}-overlap`,
+        id: auditId(admittedSource.sourceId, runId, "skipped-overlap"),
         mode: config.mode,
         runId,
         sourceId: admittedSource.sourceId,
         sourceScope: "dedicated-personal",
         status: "skipped-overlap",
-        summary:
-          "Skipped reconciliation because another active run holds the lock",
+        summary: "skipped-overlap",
         taskId: "email-classifier",
       };
       yield* stateStore.appendAudit(skipAudit);
@@ -1012,8 +955,7 @@ export const runEmailReconciliation = Effect.fn(
       "email-classifier",
       cursorKey
     );
-    const runId = yield* resolveRunId(existingCursor);
-    yield* checkReplay(runId);
+    yield* checkReplay();
 
     // Step 1: Bounded private JSONL import (never treats auto_archive as approval).
     const {
@@ -1209,9 +1151,6 @@ export const runEmailReconciliation = Effect.fn(
             lockKey,
             lockOwner,
           });
-          if (!(yield* stateStore.publishAggregateRun(aggregate))) {
-            return yield* duplicateRun();
-          }
           const consumed =
             consumedCorrectionIds.length > 0
               ? yield* stateStore.markCorrectionsConsumed(
@@ -1223,15 +1162,18 @@ export const runEmailReconciliation = Effect.fn(
           yield* stateStore.appendAudit({
             actor,
             at: now,
-            id: `audit-${admittedSource.sourceId}-${runId}`,
+            id: auditId(admittedSource.sourceId, runId, "succeeded"),
             mode: config.mode,
             runId,
             sourceId: admittedSource.sourceId,
             sourceScope: "dedicated-personal",
             status: "succeeded",
-            summary: `Reconciled ${outcomes.confirmedTotal} confirmed, ${stillPending.length} pending, ${outcomes.proxyAutoArchived} proxy`,
+            summary: "reconciled",
             taskId: "email-classifier",
           });
+          if (!(yield* stateStore.publishAggregateRun(aggregate))) {
+            return yield* duplicateRun();
+          }
           const { stagedOutcomes } = reconcileReport;
           if (
             stagedOutcomes.length > 0 &&

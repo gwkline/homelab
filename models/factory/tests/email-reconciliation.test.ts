@@ -19,6 +19,7 @@ import { expect } from "vitest";
 
 import {
   AggregateReadStore,
+  makeInMemoryAggregateReadStore,
   assertSanitizedAggregate,
   sanitizeAggregateAuditEntry,
   PostgresAggregateReadStore,
@@ -267,15 +268,15 @@ it.effect(
 );
 
 it.effect(
-  "generates an opaque default run ID ordered after a stored run from a later clock",
+  "generates an independent opaque default run ID after a clock rollback",
   () =>
     Effect.gen(function* olderProcessClock() {
       yield* TestClock.setTime(now - 1);
       const priorId = `email-reconcile-${now}-t${String(now).padStart(15, "0")}-s000000`;
       yield* runEmailReconciliation({ ...liveConfig, runId: priorId });
       const next = yield* runEmailReconciliation(liveConfig);
-      expect(next.runId > priorId).toBe(true);
-      expect(next.runId).toMatch(/-s\d{6}-[a-z0-9_-]{8,12}$/iu);
+      expect(next.runId).not.toEqual(priorId);
+      expect(next.runId).toMatch(/^email-reconcile-[a-z0-9_-]{22}$/iu);
     }).pipe(Effect.provide(reconciliationLayers))
 );
 
@@ -522,7 +523,7 @@ it.effect(
         inputJsonl: sampleJsonl,
         maxBatchSize: 2,
       });
-      expect(second.runId > first.runId).toBe(true);
+      expect(second.runId).not.toEqual(first.runId);
       expect(first.cursor?.inputLineOffset).toBe(2);
       expect(second.cursor?.inputLineOffset).toBe(4);
     }).pipe(Effect.provide(reconciliationLayers))
@@ -601,6 +602,11 @@ it.effect("does not store actor PII in the reconciliation audit", () =>
 );
 
 for (const runId of [
+  "subject= synthetic fixture",
+  "Ｓｕｂｊｅｃｔ： synthetic fixture",
+  "logsubject: synthetic fixture",
+  "=?UTF-8?Q?synthetic_fixture?=",
+  "synthetic fixture with no header",
   "sender.example.test",
   "message ID 18c81bdbc123abcd",
   "message ID 18c81bdbc123abcd0",
@@ -648,6 +654,22 @@ it.effect("allows dotted release versions in sanitized aggregate fields", () =>
   }).pipe(Effect.provide(reconciliationLayers))
 );
 
+it.effect("does not publish a live run with an invalid public ID", () =>
+  Effect.gen(function* rejectedPublication() {
+    const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+    const result = yield* Effect.result(
+      runEmailReconciliation({
+        ...liveConfig,
+        runId: "subject= synthetic fixture",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service))
+    );
+    expect(result._tag).toBe("Failure");
+    const state = yield* Ref.get(ref);
+    expect(state.runs.size).toBe(0);
+    expect(state.audit).toEqual([]);
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
 it.effect(
   "guards mail fields across positions, punctuation and nested aggregate data",
   () =>
@@ -666,7 +688,7 @@ it.effect(
         gitSha: "b".repeat(40),
         modelVersion: "v2.0.1-rc.1",
         parentArtifactId: null,
-        registryNamespace: "models",
+        registryNamespace: "personal-models/email-classifier",
         specDigest: `sha256:${"c".repeat(64)}`,
         stage: "shadow",
         stageStartedAt: now,
@@ -690,6 +712,11 @@ it.effect(
         "date:",
         "Content-Type:",
         "List-Unsubscribe:",
+        "subject=",
+        "Ｓｕｂｊｅｃｔ：",
+        "logsubject:",
+        "=?UTF-8?Q?synthetic_fixture?=",
+        "headerless",
       ]) {
         for (const prefix of [
           "",
@@ -770,6 +797,40 @@ it.effect(
     }).pipe(Effect.provide(reconciliationLayers))
 );
 
+it.effect("accepts build metadata and typed artifact identifiers", () =>
+  Effect.gen(function* acceptedMetadata() {
+    const { aggregate } = yield* runEmailReconciliation({
+      ...liveConfig,
+      mode: "dry-run",
+    });
+    if (aggregate === null) {
+      throw new Error("No aggregate");
+    }
+    yield* assertSanitizedAggregate({
+      ...aggregate,
+      currentVersion: "v1.2.3+build.7",
+    });
+    yield* assertSanitizedAggregate({
+      ...aggregate,
+      lineage: {
+        ...aggregate.lineage,
+        current: {
+          artifactId: "sha-0123456789abcdef",
+          createdAt: now,
+          datasetDigest: `sha256:${"a".repeat(64)}`,
+          gitSha: "b".repeat(40),
+          modelVersion: "v1.2.3",
+          parentArtifactId: null,
+          registryNamespace: "personal-models/email-classifier",
+          specDigest: `sha256:${"c".repeat(64)}`,
+          stage: "shadow",
+          stageStartedAt: now,
+        },
+      },
+    });
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
 it.effect("preserves legacy outcomes after source-scoped reimport", () =>
   Effect.gen(function* coexistence() {
     const log = fixtureRow.replace("m-archive", "aaa");
@@ -801,6 +862,29 @@ it.effect("preserves legacy outcomes after source-scoped reimport", () =>
     expect(report.resolved.map(({ prediction }) => prediction.id)).toContain(
       legacy.id
     );
+    yield* ingestTriageLog(log, "another-fixture");
+    const copies = yield* store.listPredictions("email-classifier", {
+      from: 0,
+      through: now,
+    });
+    expect(copies).toHaveLength(3);
+    for (const copy of copies.filter(({ id }) => id !== legacy.id)) {
+      yield* store.recordOutcome({
+        label: "respond",
+        observedAt: now - day,
+        predictionId: copy.id,
+      });
+    }
+    const resolvedCopies = yield* reconcileTriage({
+      asOf: now,
+      from: 0,
+      thresholds: [],
+      windowDays: 7,
+    });
+    expect(
+      resolvedCopies.resolved.map(({ prediction }) => prediction.id)
+    ).toEqual([legacy.id]);
+    expect(resolvedCopies.perClass.respond.falseNegative).toBe(1);
   }).pipe(Effect.provide(reconciliationLayers))
 );
 
@@ -866,37 +950,47 @@ it.effect("rejects malformed configured and fetched initial history IDs", () =>
 );
 
 it.effect(
-  "keeps default run IDs ordered across cursors for one source after clock rollback",
+  "keeps publications ordered across cursors for one source after clock rollback",
   () =>
     Effect.gen(function* crossCursorOrder() {
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
       yield* TestClock.setTime(now);
       const first = yield* runEmailReconciliation({
         ...liveConfig,
         cursorKey: "first",
-      });
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
       yield* TestClock.setTime(now - 500);
       const second = yield* runEmailReconciliation({
         ...liveConfig,
         cursorKey: "second",
-      });
-      expect(second.runId > first.runId).toBe(true);
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
       yield* runEmailReconciliation({
         ...liveConfig,
         cursorKey: "first",
-        runId: "fixture-\uE000",
-      });
+        runId: "z-fixture",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
       const latest = yield* runEmailReconciliation({
         ...liveConfig,
         cursorKey: "second",
-        runId: "fixture-\u{1F680}",
-      });
+        runId: "a-fixture",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
       const next = yield* runEmailReconciliation({
         ...liveConfig,
         cursorKey: "first",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
+      const state = yield* Ref.get(ref);
+      const reader = yield* makeInMemoryAggregateReadStore({
+        audit: state.audit,
+        runs: [...state.runs.values()],
       });
-      expect(
-        Buffer.compare(Buffer.from(next.runId), Buffer.from(latest.runId))
-      ).toBeGreaterThan(0);
+      const snapshot = yield* reader.service.readSnapshot();
+      expect(snapshot.runs.map(({ runId }) => runId)).toEqual([
+        next.runId,
+        latest.runId,
+        "z-fixture",
+        second.runId,
+        first.runId,
+      ]);
     }).pipe(Effect.provide(reconciliationLayers))
 );
 
@@ -1554,7 +1648,7 @@ it.effect(
               String(now),
               "live",
               "succeeded",
-              "Reconciled 1 confirmed",
+              "reconciled",
               "email-reconciler",
             ],
           ],
@@ -1585,6 +1679,21 @@ it.effect(
       expect(snapshot.lastCompletedRun?.runId).toBe("pg-run-1");
       expect(snapshot.lastCompletedRun?.lossAvailable).toBe(false);
       expect(snapshot.audit).toHaveLength(1);
+      const queries = fake.queries().map(({ text }) => text);
+      const publishLock = queries.findIndex((query) =>
+        query.includes("pg_advisory_xact_lock")
+      );
+      const publishInsert = queries.findIndex((query) =>
+        query.includes("INSERT INTO model_reconciliation_runs")
+      );
+      expect(publishLock).toBeGreaterThan(queries.indexOf("BEGIN"));
+      expect(publishInsert).toBeGreaterThan(publishLock);
+      expect(queries.indexOf("COMMIT")).toBeGreaterThan(publishInsert);
+      expect(
+        queries.find((query) =>
+          query.includes("FROM model_reconciliation_runs")
+        )
+      ).toContain("ORDER BY published_seq DESC NULLS LAST");
 
       // Sanitization rejects email addresses / credentials in aggregate fields.
       const dirty = yield* Effect.result(
@@ -1632,6 +1741,9 @@ it.effect(
       expect(migrationSql).toContain("model_reconciliation_locks");
       expect(migrationSql).toContain("model_outcome_corrections");
       expect(migrationSql).toContain("model_reconciliation_runs");
+      expect(migrationSql).toContain(
+        "SET DEFAULT nextval('model_reconciliation_runs_published_seq')"
+      );
       expect(migrationSql).toContain("model_reconciliation_audit");
       expect(migrationSql).toContain("model_artifacts_public");
 
@@ -1643,6 +1755,9 @@ it.effect(
         "utf-8"
       );
       expect(rolesSql).toContain("model_factory_reconciler");
+      expect(rolesSql).toContain(
+        "GRANT USAGE ON SEQUENCE model_reconciliation_runs_published_seq TO model_factory_reconciler"
+      );
       expect(rolesSql).toContain("model_factory_console_reader");
       expect(rolesSql).not.toContain("PASSWORD '");
     })
@@ -1808,7 +1923,7 @@ it.effect(
         horizonDays: 7,
         mode: "live",
         optIn: true,
-        runId: "smoke-1",
+        runId: "z".repeat(128),
         sourceProvenance: validProvenance,
       });
       expect(first.status).toBe("succeeded");
@@ -1822,8 +1937,52 @@ it.effect(
         sourceProvenance: validProvenance,
       });
       expect(second.status).toBe("succeeded");
-      expect(second.runId > first.runId).toBe(true);
       expect(/^[\w][\w.-]{0,127}$/u.test(second.runId)).toBe(true);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "ranks a previously paused run by when it publishes across distinct locks",
+  () =>
+    Effect.gen(function* distinctLocks() {
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+      const paused = yield* Deferred.make<null>();
+      const resume = yield* Deferred.make<null>();
+      const pausedRun = yield* runEmailReconciliation(
+        {
+          ...liveConfig,
+          cursorKey: "paused-cursor",
+          lockKey: "paused-lock",
+        },
+        {
+          getLatestGmailHistoryId: () =>
+            Deferred.succeed(paused, null).pipe(
+              Effect.andThen(Deferred.await(resume))
+            ),
+        }
+      ).pipe(
+        Effect.provideService(ReconciliationStateStore, service),
+        Effect.forkChild
+      );
+      yield* Deferred.await(paused);
+      const earlier = yield* runEmailReconciliation({
+        ...liveConfig,
+        cursorKey: "other-cursor",
+        lockKey: "other-lock",
+        runId: "z".repeat(128),
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
+      yield* Deferred.succeed(resume, null);
+      const later = yield* Fiber.join(pausedRun);
+      const state = yield* Ref.get(ref);
+      const reader = yield* makeInMemoryAggregateReadStore({
+        audit: state.audit,
+        runs: [...state.runs.values()],
+      });
+      const snapshot = yield* reader.service.readSnapshot();
+      expect(snapshot.runs.map(({ runId }) => runId)).toEqual([
+        later.runId,
+        earlier.runId,
+      ]);
     }).pipe(Effect.provide(reconciliationLayers))
 );
 
