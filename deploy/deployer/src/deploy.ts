@@ -195,6 +195,21 @@ const workflowState = (
   return latest.status === "completed" ? latest.conclusion : latest.status;
 };
 
+const newestRunPassed = (
+  records: readonly { sha: string; status: string; conclusion: string }[]
+) => {
+  const passed = new Map<string, boolean>();
+  for (const run of records) {
+    if (!passed.has(run.sha)) {
+      passed.set(
+        run.sha,
+        run.status === "completed" && run.conclusion === "success"
+      );
+    }
+  }
+  return passed;
+};
+
 const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
   object: KubeObject,
   cwd: string
@@ -756,33 +771,18 @@ const fullPass = (work: string, pass: PassState) =>
       )
     )).trim();
     const release = cutover ? yield* readRuns("release", pass) : [];
-    const published = new Set(
-      release
-        .filter(
-          ({ conclusion, status }) =>
-            status === "completed" && conclusion === "success"
-        )
-        .map(({ sha }) => sha)
-    );
+    const newestReleasePassed = newestRunPassed(release);
     const cutoverIndex = commits.indexOf(cutover);
     const imageEligible = (sha: string, index: number) =>
       !cutover ||
       (cutoverIndex !== -1 && index > cutoverIndex) ||
-      published.has(sha);
+      newestReleasePassed.get(sha) === true;
     const green = new Set(
       ci
         .filter(({ conclusion }) => conclusion === "success")
         .map(({ sha }) => sha)
     );
-    const newestE2ePassed = new Map<string, boolean>();
-    for (const run of e2e) {
-      if (!newestE2ePassed.has(run.sha)) {
-        newestE2ePassed.set(
-          run.sha,
-          run.status === "completed" && run.conclusion === "success"
-        );
-      }
-    }
+    const newestE2ePassed = newestRunPassed(e2e);
     const head = commits[0] ?? "";
     yield* out(
       `main @ ${short(head)}: newest ci run ${workflowState(head, ci)}\n`
