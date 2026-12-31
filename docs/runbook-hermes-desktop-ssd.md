@@ -126,12 +126,14 @@ Install the files as root with numeric ownership for the container. No host acco
   sudo test ! -L "$mnt/state/config.yaml"
   sudo test ! -e "$mnt/state/profiles/homelab/config.yaml"
   sudo test ! -L "$mnt/state/profiles/homelab/config.yaml"
-  printf 'webapp:\n  enabled: true\n  host: 0.0.0.0\n  port: 9120\n  public_url: %s\n' "$origin" |
+  printf '{"model":{"provider":"openai-codex"},"webapp":{"enabled":true,"host":"0.0.0.0","port":9120,"public_url":"%s"}}\n' "$origin" |
     sudo install -m 0600 -o 10000 -g 10000 /dev/stdin "$mnt/state/config.yaml"
-  printf '{}\n' |
+  printf '{"model":{"provider":"openai-codex"}}\n' |
     sudo install -m 0600 -o 10000 -g 10000 /dev/stdin "$mnt/state/profiles/homelab/config.yaml"
 )
 ```
+
+Before starting the gateway, use the approved subscription sign-in flow for the pinned image to provision a fresh `default` profile `auth.json`. Leave the `homelab` auth file absent to use the verified Codex OAuth grant fallback, or provision a distinct grant directly for `homelab`; never copy or symlink an auth store. For offline rehearsal, use synthetic auth and do not attempt model calls. The start gate checks auth file structure and rejects store copies; it does not verify OAuth validity or issuance. Keep both configs on `openai-codex` with no provider or model fallback and no paid API keys. JSON-form YAML works even without PyYAML.
 
 The pod mounts two read-only, in-memory `.env` files; restart the Deployment after approved credential changes. Keep backup credentials out of the pod. The optional Photon bindings preserve the default profile; the trial does not select either Discord bot. Do not enable production adapters while the old gateway is consuming. Confirm Photon sidecar startup with fixtures during rehearsal; use the [cutover runbook](runbook-hermes-desktop-cutover.md#2-verify-the-desktop-and-repoint-clients) for the approved live round trip. The manifest does not publish the sidecar port.
 
