@@ -7,16 +7,21 @@ import { describe, expect, it } from "@effect/vitest";
 import { GitHubLive } from "@homelab/github/client/live";
 import { GitHubTokenFromEnv } from "@homelab/github/client/token";
 import { GitHubIssues, GitHubIssuesLive } from "@homelab/github/issues";
-import { KubernetesError } from "@homelab/k8s/errors";
-import type { ResourceEvent } from "@homelab/k8s/errors";
+import type {
+  KubernetesError,
+  NodeEvent,
+  ResourceEvent,
+} from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import { KubernetesLive } from "@homelab/k8s/live";
+import type { ReconnectStatus } from "@homelab/k8s/reconnect";
 import { MetricsError } from "@homelab/victoriametrics/errors";
 import { VictoriaMetricsLive } from "@homelab/victoriametrics/live";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import {
   Cause,
   ConfigProvider,
+  Deferred,
   Effect,
   Exit,
   Layer,
@@ -157,17 +162,21 @@ describe("fixture servers: kubernetes", () => {
 
   it.live("api-denied: the refusal surfaces as itself, not silence", () =>
     withServer(kubernetesRoutes("api-denied"), (baseUrl) =>
-      failedWith(
-        machinesSnapshot(),
-        (error): error is KubernetesError => error instanceof KubernetesError
-      ).pipe(Effect.provide(kubernetesSession(baseUrl)))
-    ).pipe(
-      Effect.tap((failure) =>
-        Effect.sync(() => {
-          expect(failure.status).toBe(403);
-        })
-      ),
-      Effect.asVoid
+      Effect.gen(function* () {
+        const kubernetes = yield* Kubernetes;
+        const first = yield* Deferred.make<NodeEvent | ReconnectStatus>();
+        const onStatus = (status: ReconnectStatus) =>
+          Deferred.succeed(first, status);
+        yield* Effect.forkScoped(
+          Stream.runForEach(kubernetes.watchNodes({ onStatus }), (event) =>
+            Deferred.succeed(first, event)
+          )
+        );
+        expect(yield* Deferred.await(first)).toMatchObject({
+          _tag: "permanent",
+          reason: "the API server answered 403 for /api/v1/nodes",
+        });
+      }).pipe(Effect.provide(kubernetesSession(baseUrl)))
     )
   );
 });
