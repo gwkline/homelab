@@ -314,7 +314,7 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     target = root / "snapshot"
     inventory = root / "inventory.txt"
     inventory.write_text(
-        "default skill.md\ndefault damaged.sqlite\ndefault broken.db\n"
+        "default skill.md\n"
         "homelab memory.sqlite3\nhomelab nested/notes.md\n"
     )
     backup = [sys.executable, "-B", sys.argv[1], "--source", str(volume), "--output", str(target), "--inventory", str(inventory)]
@@ -384,8 +384,10 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
 
     damaged = state / "damaged.sqlite"
     damaged.write_bytes(b"SQLite format 3\0" + bytes(64))
+    inventory.write_text(reviewed + "default damaged.sqlite\n")
     failed_backup("Hermes snapshot failed")
     damaged.unlink()
+    inventory.write_text(reviewed)
 
     run(backup, 0)
     assert (target / "skill.md").read_text() == "fixture skill"
@@ -411,9 +413,11 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     unexpected.write_text("synthetic contents")
     run(verify, 1, 'Unlisted state paths: "unreviewed.md"')
     unexpected.unlink()
-    (target / "broken.db").write_bytes(b"SQLite format 3\0" + bytes(64))
+    extra_db = target / "profiles/homelab/memory.sqlite3"
+    valid_db = extra_db.read_bytes()
+    extra_db.write_bytes(b"SQLite format 3\0" + bytes(64))
     run(verify, 1, "Hermes restore drill failed")
-    (target / "broken.db").unlink()
+    extra_db.write_bytes(valid_db)
     (target / "profiles/homelab/state.db").unlink()
     run(verify, 1, "both Hermes profiles")
 `;
@@ -500,6 +504,8 @@ with tempfile.TemporaryDirectory() as tmp:
 it("rejects restores that do not pass both profiles' non-credential startup checks", () => {
   const fixture = String.raw`
 import ast
+import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -526,11 +532,12 @@ with tempfile.TemporaryDirectory() as tmp:
     volume = root / "volume"
     state = volume / "state"
     homelab = state / "profiles/homelab"
-    (homelab / "cron").mkdir(parents=True)
+    homelab.mkdir(parents=True)
     (volume / ".hermes-state").write_text("hermes-desktop\n")
     target = root / "snapshot"
     backup = [sys.executable, "-B", backup_script, "--source", volume, "--output", target]
-    verify = [sys.executable, "-B", verify_script, "--restore-dir", state]
+    restored = root / "restored"
+    verify = [sys.executable, "-B", verify_script, "--restore-dir", restored]
     safe_config = '{"model":{"provider":"openai-codex"}}'
     for directory in (state, homelab):
         (directory / "config.yaml").write_text(safe_config)
@@ -549,34 +556,50 @@ with tempfile.TemporaryDirectory() as tmp:
             assert result.returncode == 1 and message in result.stderr, result
         assert "sensitive fixture" not in result.stderr + result.stdout
 
-    check(verify)
+    def check_restore(message=None):
+        shutil.copytree(state, restored)
+        paths = sorted(path.relative_to(restored).as_posix() for path in restored.rglob("*") if path.is_file())
+        (restored / ".snapshot-manifest.json").write_text(json.dumps(paths))
+        check(verify, message)
+        shutil.rmtree(restored)
+
+    check_restore()
     for directory in (state, homelab):
         config = directory / "config.yaml"
         config.unlink()
-        check(verify, "config.yaml and state.db")
+        check_restore("config.yaml and state.db")
         check(backup, "config.yaml and state.db")
         assert not target.exists()
         config.write_text("")
-        check(verify, "Hermes restore drill failed")
+        check_restore("Hermes restore drill failed")
         check(backup, "Hermes snapshot failed")
         assert not target.exists()
         config.write_text('{"model":{"provider":"openai-codex","fallback":"sensitive fixture"}}')
-        check(verify, "fallback providers and models are not allowed")
+        check_restore("fallback providers and models are not allowed")
         config.write_text('{"model":{"provider":"openai-codex","api-key":"sensitive fixture"}}')
-        check(verify, "paid provider API key fields are not allowed")
+        check_restore("paid provider API key fields are not allowed")
         config.write_text(safe_config)
 
     for jobs in (state / "jobs.json", homelab / "cron/jobs.json"):
+        jobs.parent.mkdir(exist_ok=True)
         jobs.write_text('[{"enabled":false}]')
-        check(verify)
+        check_restore()
+        check(backup)
+        shutil.rmtree(target)
         jobs.write_text('[{"enabled":true}]')
-        check(verify, "cron jobs must be explicitly paused or disabled")
+        check_restore("cron jobs must be explicitly paused or disabled")
+        check(backup, "cron jobs must be explicitly paused or disabled")
+        assert not target.exists()
         jobs.unlink()
+        if jobs.parent.name == "cron":
+            jobs.parent.rmdir()
 
     profile_db = homelab / "state.db"
     with closing(sqlite3.connect(profile_db)) as db:
         db.execute("ALTER TABLE sessions RENAME COLUMN turn_started_at TO unavailable")
-    check(verify, "sessions.turn_started_at is missing")
+    check_restore("sessions.turn_started_at is missing")
+    check(backup, "sessions.turn_started_at is missing")
+    assert not target.exists()
 
     with closing(sqlite3.connect(profile_db)) as db:
         db.execute("ALTER TABLE sessions RENAME COLUMN unavailable TO turn_started_at")
@@ -590,7 +613,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with closing(sqlite3.connect(profile_db)) as db:
         assert any(row[1] == "turn_started_at" for row in db.execute("PRAGMA table_info(sessions)"))
         assert db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
-    check(verify, "SQLite integrity check failed")
+    check_restore("SQLite integrity check failed")
     check(backup, "SQLite integrity check failed")
     assert not target.exists()
 `;
@@ -606,3 +629,136 @@ with tempfile.TemporaryDirectory() as tmp:
     { cwd: root, encoding: "utf-8" }
   );
 });
+
+it.each(["hard links", "partial snapshots"])(
+  "fails closed on %s",
+  (scenario) => {
+    const fixture = String.raw`
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+backup_script, verify_script = map(Path, sys.argv[1:3])
+scenario = sys.argv[3]
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    volume = root / "volume"
+    state = volume / "state"
+    homelab = state / "profiles/homelab"
+    homelab.mkdir(parents=True)
+    (volume / ".hermes-state").write_text("hermes-desktop\n")
+    inventory = root / "inventory.txt"
+    inventory.write_text("")
+    target = root / "snapshot"
+    backup = [sys.executable, "-B", backup_script, "--inventory", inventory, "--source", volume, "--output", target]
+    verify = [sys.executable, "-B", verify_script, "--inventory", inventory, "--restore-dir", target]
+    safe_config = '{"model":{"provider":"openai-codex"}}'
+    for directory in (state, homelab):
+        (directory / "config.yaml").write_text(safe_config)
+        with closing(sqlite3.connect(directory / "state.db")) as db:
+            db.execute("CREATE TABLE sessions (turn_started_at INTEGER)")
+            db.commit()
+
+    def run(command, message=None):
+        result = subprocess.run(command, capture_output=True, text=True)
+        assert result.returncode == (0 if message is None else 1), result
+        if message is not None:
+            assert message in result.stderr, result
+        assert "synthetic marker" not in result.stdout + result.stderr, result
+
+    def reject_backup(message):
+        run(backup, message)
+        assert not target.exists()
+        assert not list(root.glob(".hermes-stage-*"))
+
+    if scenario == "hard links":
+        config = homelab / "config.yaml"
+        excluded = homelab / "credentials"
+        excluded.mkdir()
+        auth = excluded / "auth.json"
+        config.write_text('{"model":{"provider":"openai-codex"},"fixture":"synthetic marker"}')
+        auth.hardlink_to(config)
+        reject_backup('Hard-linked state file: "profiles/homelab/config.yaml"')
+
+        # Simulate two paths to one inode on a mount that reports just one link.
+        sys.path.insert(0, str(backup_script.absolute().parent))
+        from snapshot_policy import scan_files
+        original = Path.lstat
+        def single_count(path, **kwargs):
+            result = original(path, **kwargs)
+            return SimpleNamespace(st_mode=result.st_mode, st_dev=result.st_dev, st_ino=result.st_ino, st_nlink=1)
+
+        with patch.object(Path, "lstat", single_count):
+            try:
+                scan_files(state, inventory)
+            except ValueError as error:
+                assert str(error) == 'Hard-linked state file: "profiles/homelab/config.yaml"', error
+            else:
+                raise AssertionError("aliased inode passed the metadata scan")
+
+        auth.unlink()
+        config.write_text(safe_config)
+        auth.write_text("synthetic marker")
+        for name in ("service.pem.bak", "process.log.1", "disk-reserve.old", "worker.pid"):
+            (homelab / name).write_text("synthetic marker")
+        run(backup)
+        assert not (target / "profiles/homelab/credentials").exists()
+        assert not any(path.name in {"service.pem.bak", "process.log.1", "disk-reserve.old", "worker.pid"}
+                       for path in target.rglob("*"))
+        run(verify)
+        outside = root / "outside"
+        outside.hardlink_to(target / "profiles/homelab/config.yaml")
+        run(verify, 'Hard-linked state file: "profiles/homelab/config.yaml"')
+    else:
+        inventory.write_text("default notes.md\n")
+        note = state / "notes.md"
+        reject_backup('Missing inventoried state paths: "notes.md"')
+        note.write_text("synthetic marker")
+        jobs = state / "jobs.json"
+        jobs.write_text('[{"enabled":false}]')
+        manifest_name = ".snapshot-manifest.json"
+        (state / manifest_name).write_text("[]")
+        reject_backup('Unlisted state paths: ".snapshot-manifest.json"')
+        (state / manifest_name).unlink()
+        run(backup)
+        manifest = target / manifest_name
+        paths = json.loads(manifest.read_text())
+        assert paths == [
+            "config.yaml", "jobs.json", "notes.md", "profiles/homelab/config.yaml",
+            "profiles/homelab/state.db", "state.db",
+        ]
+        run(verify)
+        (target / "notes.md").unlink()
+        run(verify, 'Missing inventoried state paths: "notes.md"')
+        (target / "notes.md").write_text("synthetic marker")
+        (target / "jobs.json").unlink()
+        run(verify, "Snapshot manifest does not match restored file set")
+        (target / "jobs.json").write_text('[{"enabled":false}]')
+        (target / "profiles/homelab/jobs.json").write_text('[{"enabled":false}]')
+        run(verify, "Snapshot manifest does not match restored file set")
+        (target / "profiles/homelab/jobs.json").unlink()
+        manifest.unlink()
+        run(verify, "Snapshot manifest is missing")
+`;
+    execFileSync(
+      "python3",
+      [
+        "-B",
+        "-c",
+        fixture,
+        path.join(trial, "sqlite-backup-b2.py"),
+        path.join(trial, "verify-restore-b2.py"),
+        scenario,
+      ],
+      { cwd: root, encoding: "utf-8" }
+    );
+  }
+);

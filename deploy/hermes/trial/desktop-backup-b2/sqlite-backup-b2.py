@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import shutil
 import sqlite3
@@ -7,16 +8,21 @@ import tempfile
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from snapshot_policy import CONFIGS, DEFAULT_INVENTORY, check_integrity, database_file, scan_files
-from startup_policy import check_config
+from snapshot_policy import (
+    CONFIGS, DEFAULT_INVENTORY, JOBS, MANIFEST, STATE_DATABASES, check_integrity,
+    confirm_identity, database_file, manifest_paths, scan_files,
+)
+from startup_policy import check_config, check_jobs, check_session_schema
 
 
-def write_database(reader, target):
+def write_database(reader, target, state_database):
     with closing(sqlite3.connect(target)) as writer:
         reader.backup(writer, pages=256)
         if writer.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
             raise ValueError("Could not remove SQLite WAL dependency")
         check_integrity(writer)
+        if state_database:
+            check_session_schema(writer)
 
 
 def has_sidecars(source):
@@ -28,7 +34,7 @@ def version(metadata):
     return metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns
 
 
-def snapshot_database(source, target):
+def snapshot_database(source, target, state_database):
     with ExitStack() as resources:
         try:
             reader = resources.enter_context(closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)))
@@ -37,7 +43,7 @@ def snapshot_database(source, target):
             if error.sqlite_errorcode & 0xff != sqlite3.SQLITE_READONLY or has_sidecars(source):
                 raise
         else:
-            write_database(reader, target)
+            write_database(reader, target, state_database)
             return
 
     # Opening an idle WAL database can need writable sidecars even for a read.
@@ -51,20 +57,20 @@ def snapshot_database(source, target):
         if version(before) != version(source.lstat()) or has_sidecars(source):
             raise ValueError("SQLite source changed during copy")
         with closing(sqlite3.connect(copy)) as reader:
-            write_database(reader, target)
+            write_database(reader, target, state_database)
 
 
 def copy_state(source, stage, inventory):
-    for relative in scan_files(source, inventory):
+    files = scan_files(source, inventory)
+    for relative, identity in files.items():
         path = source / relative
-        original = path.lstat()
-        if not stat.S_ISREG(original.st_mode):
-            raise ValueError("Source is no longer a regular file")
         target = stage / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         with path.open("rb") as file:
+            original = os.fstat(file.fileno())
+            confirm_identity(original, relative, identity)
             if database_file(path, file):
-                snapshot_database(path, target)
+                snapshot_database(path, target, relative in STATE_DATABASES)
             else:
                 file.seek(0)
                 with target.open("wb") as out:
@@ -72,8 +78,12 @@ def copy_state(source, stage, inventory):
                 if version(os.fstat(file.fileno())) != version(original):
                     raise ValueError("Source changed during copy")
                 target.chmod(0o700 if original.st_mode & stat.S_IXUSR else 0o600)
+        confirm_identity(path.lstat(), relative, identity)
         if relative in CONFIGS:
             check_config(target)
+        elif relative in JOBS:
+            check_jobs(target)
+    (stage / MANIFEST).write_text(json.dumps(manifest_paths(files)) + "\n", encoding="utf-8")
 
 
 def publish_snapshot(volume, target, inventory):

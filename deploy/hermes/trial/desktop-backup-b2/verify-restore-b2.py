@@ -1,10 +1,12 @@
 import argparse
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 from snapshot_policy import (
-    CONFIGS, DEFAULT_INVENTORY, JOBS, STATE_DATABASES, check_integrity, database_file, scan_files,
+    CONFIGS, DEFAULT_INVENTORY, JOBS, STATE_DATABASES, check_integrity, confirm_identity,
+    database_file, scan_files,
 )
 from startup_policy import check_config, check_jobs, check_session_schema
 
@@ -13,13 +15,15 @@ def verify_restore(root, inventory):
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Restored state directory is missing or invalid")
     databases = 0
-    for relative in scan_files(root, inventory, restoring=True):
+    for relative, identity in scan_files(root, inventory, restoring=True).items():
         path = root / relative
+        confirm_identity(path.lstat(), relative, identity)
         if relative in CONFIGS:
             check_config(path)
         elif relative in JOBS:
             check_jobs(path)
         with path.open("rb") as file:
+            confirm_identity(os.fstat(file.fileno()), relative, identity)
             if not database_file(path, file):
                 continue
         uri = path.as_uri() + "?mode=ro&immutable=1"
