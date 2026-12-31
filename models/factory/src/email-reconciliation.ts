@@ -172,27 +172,73 @@ const retryWithBackoff = <A, E, R>(
     }
   });
 
+const isAfterCursor = (
+  prediction: Prediction,
+  cursor: ReconciliationCursor | null
+): boolean =>
+  cursor === null ||
+  prediction.predictedAt > cursor.lastPredictedAt ||
+  (prediction.predictedAt === cursor.lastPredictedAt &&
+    prediction.id.localeCompare(cursor.lastPredictionId) > 0);
+
+const selectObservationBatch = Effect.fnUntraced(
+  function* selectObservationBatch(
+    store: OutcomeStore["Service"],
+    from: number,
+    now: number,
+    horizonDays: number,
+    maxBatchSize: number,
+    existingCursor: ReconciliationCursor | null
+  ) {
+    const range = { from, through: now };
+    const predictions = newestTriagePredictions(
+      yield* store.listPredictions("email-classifier", range)
+    );
+    const known = new Set(
+      (yield* store.listOutcomes("email-classifier", range, now)).map(
+        ({ predictionId }) => predictionId
+      )
+    );
+    const eligible = predictions
+      .filter(
+        (prediction) =>
+          !known.has(prediction.id) &&
+          prediction.predictedAt + horizonDays * 24 * hourMs <= now
+      )
+      .toSorted(
+        (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
+      );
+    const after = eligible.filter((prediction) =>
+      isAfterCursor(prediction, existingCursor)
+    );
+    const beforeOrAt = eligible.filter(
+      (prediction) => !isAfterCursor(prediction, existingCursor)
+    );
+    const ordered = [...after, ...beforeOrAt];
+    const batch = ordered.slice(0, maxBatchSize);
+    return {
+      deferred: ordered.length > maxBatchSize,
+      lastSelected: batch.at(-1) ?? null,
+      selectedIds: new Set(batch.map(({ id }) => id)),
+    };
+  }
+);
+
 const limitHistoryObservations = (
   history: InboxHistory["Service"],
-  maxBatchSize: number
-) => {
-  const selected = new Set<string>();
-  let deferred = false;
-  return {
-    hasDeferred: () => deferred,
-    service: InboxHistory.of({
-      observe: (prediction, window) =>
-        Effect.suspend(() => {
-          if (selected.size >= maxBatchSize && !selected.has(prediction.id)) {
-            deferred = true;
-            return Effect.succeed(null);
-          }
-          selected.add(prediction.id);
-          return history.observe(prediction, window);
-        }),
-    }),
-  };
-};
+  selectedIds: ReadonlySet<string>,
+  deferred: boolean,
+  lastSelected: Prediction | null
+) => ({
+  hasDeferred: () => deferred,
+  lastObserved: () => lastSelected,
+  service: InboxHistory.of({
+    observe: (prediction, window) =>
+      selectedIds.has(prediction.id)
+        ? history.observe(prediction, window)
+        : Effect.succeed(null),
+  }),
+});
 
 const latestCorrectionFor = (
   prediction: Prediction,
@@ -650,6 +696,7 @@ const advanceGmailHistoryId = (
 
 const buildNextCursor = (params: {
   readonly cursorKey: string;
+  readonly deferredObservationCursor?: Prediction | null;
   readonly existingCursor: ReconciliationCursor | null;
   readonly finalResolved: readonly ResolvedPrediction[];
   readonly gmailHistoryId: string | null | undefined;
@@ -660,6 +707,7 @@ const buildNextCursor = (params: {
 }): ReconciliationCursor => {
   const {
     cursorKey,
+    deferredObservationCursor,
     existingCursor,
     finalResolved,
     gmailHistoryId,
@@ -682,6 +730,8 @@ const buildNextCursor = (params: {
       lastPrediction.predictedAt > existingCursor.lastPredictedAt ||
       (lastPrediction.predictedAt === existingCursor.lastPredictedAt &&
         lastPrediction.id.localeCompare(existingCursor.lastPredictionId) > 0));
+  const cursorPrediction =
+    deferredObservationCursor ?? (advancePrediction ? lastPrediction : null);
 
   return {
     cursorKey,
@@ -690,12 +740,10 @@ const buildNextCursor = (params: {
       gmailHistoryId
     ),
     inputLineOffset: nextOffset,
-    lastPredictedAt: advancePrediction
-      ? lastPrediction.predictedAt
-      : (existingCursor?.lastPredictedAt ?? 0),
-    lastPredictionId: advancePrediction
-      ? lastPrediction.id
-      : (existingCursor?.lastPredictionId ?? ""),
+    lastPredictedAt:
+      cursorPrediction?.predictedAt ?? existingCursor?.lastPredictedAt ?? 0,
+    lastPredictionId:
+      cursorPrediction?.id ?? existingCursor?.lastPredictionId ?? "",
     lastRunId: runId,
     taskId: "email-classifier",
     updatedAt: now,
@@ -837,7 +885,26 @@ export const runEmailReconciliation = Effect.fn(
       admittedSource.sourceId,
       isDryRun
     );
-    const history = limitHistoryObservations(yield* InboxHistory, maxBatchSize);
+    const observationBatch = isDryRun
+      ? {
+          deferred: false,
+          lastSelected: null,
+          selectedIds: new Set<string>(),
+        }
+      : yield* selectObservationBatch(
+          scopedOutcomeStore,
+          from,
+          now,
+          horizonDays,
+          maxBatchSize,
+          existingCursor
+        );
+    const history = limitHistoryObservations(
+      yield* InboxHistory,
+      observationBatch.selectedIds,
+      observationBatch.deferred,
+      observationBatch.lastSelected
+    );
 
     // Step 2: Reconcile predictions within [from, now] with retry/backoff,
     // strictly scoped to predictions tagged with the admitted sourceId (#993).
@@ -963,6 +1030,9 @@ export const runEmailReconciliation = Effect.fn(
         : yield* runtime.getLatestGmailHistoryId();
     const nextCursor = buildNextCursor({
       cursorKey,
+      deferredObservationCursor: history.hasDeferred()
+        ? history.lastObserved()
+        : null,
       existingCursor,
       finalResolved,
       gmailHistoryId:

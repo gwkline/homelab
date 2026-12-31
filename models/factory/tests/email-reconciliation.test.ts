@@ -284,6 +284,59 @@ it.effect("bounds live observations of stored unresolved predictions", () =>
 );
 
 it.effect(
+  "rotates bounded observations past unresolved older predictions",
+  () =>
+    Effect.gen(function* rotateBoundedObservations() {
+      yield* runEmailReconciliation({
+        ...liveConfig,
+        inputJsonl: sampleJsonl,
+        runId: "seed-rotate",
+      });
+      const observedMessages: string[] = [];
+      const historyLayer = Layer.succeed(InboxHistory, {
+        observe: (prediction, window) =>
+          Effect.sync(() => {
+            observedMessages.push(prediction.messageId);
+            if (prediction.messageId === "m-reply") {
+              return {
+                asOf: window.through,
+                events: [
+                  { at: prediction.predictedAt + hourMs, kind: "reply" },
+                ],
+                initialInInbox: true,
+                initialRead: false,
+              };
+            }
+            return null;
+          }),
+      });
+      const batch1 = yield* runEmailReconciliation({
+        ...liveConfig,
+        maxBatchSize: 1,
+        runId: "rotate-1",
+      }).pipe(Effect.provide(historyLayer));
+      const batch2 = yield* runEmailReconciliation({
+        ...liveConfig,
+        maxBatchSize: 1,
+        runId: "rotate-2",
+      }).pipe(Effect.provide(historyLayer));
+      const batch3 = yield* runEmailReconciliation({
+        ...liveConfig,
+        maxBatchSize: 1,
+        runId: "rotate-3",
+      }).pipe(Effect.provide(historyLayer));
+      expect(observedMessages).toEqual([
+        "m-archive",
+        "m-missing-score",
+        "m-reply",
+      ]);
+      expect(batch1.aggregate?.outcomes.confirmedTotal).toBe(0);
+      expect(batch2.aggregate?.outcomes.confirmedTotal).toBe(0);
+      expect(batch3.aggregate?.outcomes.confirmedTotal).toBe(1);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
   "restores all reconciliation state when a commit defects after writing",
   () =>
     Effect.gen(function* rollbackDefect() {
