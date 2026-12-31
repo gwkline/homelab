@@ -16,11 +16,16 @@ export interface Change<A> {
   readonly value: A;
 }
 
-export type WatchItem<A> = Change<A> | InitialEnd;
+// An object the kind's decoder rejects.
+interface Undecodable {
+  readonly type: "UNDECODABLE";
+}
+
+export type WatchItem<A> = Change<A> | InitialEnd | Undecodable;
 
 // A watch line becomes an event, an ERROR envelope becomes a typed
-// failure, and a single undecodable object is skipped with a warning: one
-// malformed object must not end or loop the watch.
+// failure, and a single undecodable object is logged and marked: the initial
+// events refuse it, while a live watch skips it rather than end or loop.
 export const eventFor = <A>(
   line: string,
   decode: (json: unknown) => Effect.Effect<A, KubernetesError>
@@ -62,7 +67,7 @@ export const eventFor = <A>(
             Effect.logWarning(
               `skipping an undecodable object: ${error.message}`
             ),
-            null
+            { type: "UNDECODABLE" } satisfies WatchItem<A>
           ),
         onSuccess: (value) =>
           Effect.succeed<Change<A>>({

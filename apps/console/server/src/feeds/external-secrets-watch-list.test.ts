@@ -32,6 +32,15 @@ const bookmark = (annotations: Record<string, string>) => ({
   type: "BOOKMARK",
 });
 const endOfInitial = bookmark({ "k8s.io/initial-events-end": "true" });
+const unversioned = (version: { readonly resourceVersion?: string }) => ({
+  object: {
+    metadata: {
+      annotations: { "k8s.io/initial-events-end": "true" },
+      ...version,
+    },
+  },
+  type: "BOOKMARK",
+});
 const expired = { object: { code: 410 }, type: "ERROR" };
 
 interface Answer {
@@ -153,21 +162,29 @@ it.effect(
     })
 );
 
-it.live("the first live reading holds every change sent before the end", () =>
-  Effect.gen(function* () {
-    const api = yield* fakeApi({ lines: [healthy, failed, endOfInitial] });
-    const changes = yield* feedFor(api.port);
-    const live = yield* changes.pipe(
-      Stream.filter(({ status }) => status === "live"),
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption)
-    );
-    assert.deepEqual(
-      live.rows.map((row) => row.condition),
-      ["failed"]
-    );
-  })
-);
+const nameless = { object: { metadata: { uid: "u" } }, type: "ADDED" };
+const folds = [
+  ["holds every change sent before the end", [healthy, failed], "failed"],
+  ["holds one row for a nameless object", [nameless, nameless], "unknown"],
+] as const;
+
+for (const [how, lines, condition] of folds) {
+  it.live(`the first live reading ${how}`, () =>
+    Effect.gen(function* () {
+      const api = yield* fakeApi({ lines: [...lines, endOfInitial] });
+      const changes = yield* feedFor(api.port);
+      const live = yield* changes.pipe(
+        Stream.filter(({ status }) => status === "live"),
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption)
+      );
+      assert.deepEqual(
+        live.rows.map((row) => row.condition),
+        [condition]
+      );
+    })
+  );
+}
 
 it.live("a watch that expires at 780 ms is never live", () =>
   Effect.gen(function* () {
@@ -198,35 +215,28 @@ const unsupported: readonly (readonly [string, Answer, string])[] = [
   ["closes early", { ends: true, lines: [healthy] }, "reconnecting"],
   [
     "ends the initial events without a resourceVersion",
-    {
-      lines: [
-        healthy,
-        {
-          object: {
-            metadata: {
-              annotations: { "k8s.io/initial-events-end": "true" },
-            },
-          },
-          type: "BOOKMARK",
-        },
-        failed,
-      ],
-    },
+    { lines: [healthy, unversioned({}), failed] },
     "reconnecting",
   ],
   [
     "ends the initial events with an empty resourceVersion",
+    { lines: [unversioned({ resourceVersion: "" })] },
+    "reconnecting",
+  ],
+  [
+    "changes a failing object's uid during the initial events",
     {
       lines: [
+        failed,
         {
+          ...healthy,
           object: {
-            metadata: {
-              annotations: { "k8s.io/initial-events-end": "true" },
-              resourceVersion: "",
-            },
+            ...healthy.object,
+            metadata: { ...healthy.object.metadata, uid: "another" },
           },
-          type: "BOOKMARK",
+          type: "MODIFIED",
         },
+        endOfInitial,
       ],
     },
     "reconnecting",

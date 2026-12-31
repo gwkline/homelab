@@ -158,11 +158,14 @@ const openAttempt = <A>(
         Stream.filter((item) => item !== null)
       );
       const items = yield* Stream.toQueue(lines, { capacity: 16 });
-      const initial = yield* initialSnapshot(items, spec.path, REQUEST_TIMEOUT);
+      const initial = yield* initialSnapshot(items, spec.path);
       return Stream.succeed(initial).pipe(
         Stream.concat(
           Stream.fromQueue(items).pipe(
-            Stream.filter((item) => item.type !== "INITIAL_END"),
+            Stream.filter(
+              (item) =>
+                item.type !== "INITIAL_END" && item.type !== "UNDECODABLE"
+            ),
             Stream.map(({ type, value }): ResourceEvent<A> => ({ type, value }))
           )
         ),

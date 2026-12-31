@@ -235,7 +235,7 @@ it.live(
       api.lists.push(
         { body: listBody([collect], "1"), status: 200 },
         { body: listBody([collect], "1"), status: 200 },
-        { body: listBody([collect, medic, MALFORMED], "2"), status: 200 }
+        { body: listBody([collect, medic], "2"), status: 200 }
       );
       api.watches.push(
         [],

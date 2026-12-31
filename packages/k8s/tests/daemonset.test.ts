@@ -257,11 +257,9 @@ it.live(
 it.live("an expired resourceVersion re-lists and emits a fresh SYNC", () =>
   Effect.gen(function* () {
     const api = yield* startFakeApi();
-    // First snapshot: one DaemonSet and one object the API could never send.
-    api.lists.push(
-      listBody([daemonSetJson("kube-proxy", 5), { metadata: {} }], "1")
-    );
-    api.watches.push([DELIVERED, GONE]);
+    // First snapshot: one DaemonSet.
+    api.lists.push(listBody([daemonSetJson("kube-proxy", 5)], "1"));
+    api.watches.push([DELIVERED, MALFORMED, GONE]);
     // The reconnect re-lists: a second DaemonSet has now been created.
     api.lists.push(
       listBody(

@@ -152,7 +152,7 @@ it.live(
       const api = yield* startFakeApi();
       writeFileSync(TOKEN_FILE, "token-one");
       api.lists.push({
-        body: listBody([apiStatefulSet("hermes"), MALFORMED_OBJECT], "1"),
+        body: listBody([apiStatefulSet("hermes")], "1"),
         status: 200,
       });
       api.watches.push([

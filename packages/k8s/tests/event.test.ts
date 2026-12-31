@@ -33,7 +33,7 @@ const backOffJson = (name: string) => ({
     name,
     namespace: "sandbox",
     resourceVersion: "1082542",
-    uid: "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+    uid: `uid-${name}`,
   },
   reason: "BackOff",
   reportingComponent: "kubelet",
@@ -118,6 +118,17 @@ it.effect(
     })
 );
 
+it.effect("an Event the API sends without a message still decodes", () =>
+  Effect.gen(function* () {
+    const decoded = yield* decodeEvent({
+      ...backOffJson("agent-1.1830a1b2c3d4e5fa"),
+      message: undefined,
+      reason: "Starting",
+    });
+    assert.equal(decoded.message, "");
+  })
+);
+
 it.effect(
   "an unknown type, an impossible count or a non-Event object is a typed issue",
   () =>
@@ -176,7 +187,7 @@ it.live(
       api.lists.push(
         { body: listBody([crashy], "1"), status: 200 },
         { body: listBody([crashy], "1"), status: 200 },
-        { body: listBody([crashy, builder, MALFORMED], "2"), status: 200 }
+        { body: listBody([crashy, builder], "2"), status: 200 }
       );
       api.watches.push(
         [],

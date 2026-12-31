@@ -226,7 +226,7 @@ it.live(
       api.lists.push(
         { body: listBody([panelStats], "1"), status: 200 },
         { body: listBody([panelStats], "1"), status: 200 },
-        { body: listBody([panelStats, t3code, MALFORMED], "2"), status: 200 }
+        { body: listBody([panelStats, t3code], "2"), status: 200 }
       );
       api.watches.push(
         [],

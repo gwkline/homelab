@@ -201,7 +201,15 @@ it.live("a feed refused its watch recovers once the grant returns", () =>
   Effect.gen(function* () {
     const script: Script = {
       granted: false,
-      items: [{ metadata: { name: "synthetic" } }],
+      items: [
+        {
+          metadata: {
+            creationTimestamp: "2026-01-01T00:00:00Z",
+            name: "synthetic",
+          },
+          status: { phase: "Active" },
+        },
+      ],
       lines: [],
       watches: 0,
     };

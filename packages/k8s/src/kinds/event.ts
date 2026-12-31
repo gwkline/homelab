@@ -13,9 +13,11 @@ import { registerKind } from "../registry.ts";
 // An Event as the API sends it, reduced to what the timeline reads. count is
 // omitempty until the API aggregates an occurrence, and the timestamps are
 // optional because a metav1.Time zero value marshals as null; both stay
-// absent rather than becoming an invented count or time. metadata, the
-// involved object's identity, reason, message and type are always written,
-// so a stripped object is malformed rather than an empty event.
+// absent rather than becoming an invented count or time. message is omitempty
+// too: kube-proxy's "Starting" event has none, and one object that does not
+// decode keeps the whole feed from going live. metadata, the involved
+// object's identity, reason and type are required, so a stripped object is
+// malformed rather than an empty event.
 const EventJson = Schema.Struct({
   count: Schema.optional(Schema.Natural),
   eventTime: Schema.optional(Schema.NullOr(Schema.String)),
@@ -29,7 +31,7 @@ const EventJson = Schema.Struct({
     uid: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   lastTimestamp: Schema.optional(Schema.NullOr(Schema.String)),
-  message: Schema.String,
+  message: Schema.optional(Schema.String),
   metadata: Schema.Struct({
     creationTimestamp: Schema.String,
     name: Schema.String,
@@ -76,7 +78,7 @@ const eventFromJson = (json: ApiEvent): Event => ({
   lastSeen: presentOrNull(
     json.series?.lastObservedTime ?? json.eventTime ?? json.lastTimestamp
   ),
-  message: json.message,
+  message: json.message ?? "",
   name: json.metadata.name,
   namespace: json.metadata.namespace,
   reason: json.reason,
