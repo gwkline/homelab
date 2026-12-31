@@ -34,8 +34,10 @@ metadata:
     homelab.gwkline.io/kube-api-egress: "true"
 spec:
   podSelector:
-    matchLabels:
-      app: console
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [console, console-fleet-snapshot-publisher]
   policyTypes: [Egress]
   egress:
     - to:

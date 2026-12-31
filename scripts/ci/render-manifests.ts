@@ -13,6 +13,7 @@ import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as executor } from "../../deploy/executor/manifests.ts";
+import { manifests as githubRunners } from "../../deploy/github-runners/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
 import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
 import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
@@ -59,6 +60,7 @@ export const bases = {
   "email-classifier": emailClassifier,
   "email-triage": emailTriage,
   executor,
+  "github-runners": githubRunners,
   "github-tokens": githubTokens,
   hermes,
   "image-policy": imagePolicy,

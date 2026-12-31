@@ -24,7 +24,7 @@ it("allows agents/email-triage to reach the classifier's Service target port", (
 
   expect(triagePod.spec.containers[0].env).toContainEqual({
     name: "CLASSIFIER_URL",
-    value: `http://${service.metadata.name}.${service.metadata.namespace}.svc.cluster.local`,
+    value: `http://${service.metadata.name}.${service.metadata.namespace}.svc.cluster.local/predict`,
   });
   expect(servicePort?.port).toBe(80);
   expect(port).toBe(8080);

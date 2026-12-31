@@ -2,7 +2,7 @@ import type { JobsWatch } from "@homelab/api/jobs";
 import type { MachinesWatch } from "@homelab/api/machines";
 import type { WorkloadsWatch } from "@homelab/api/workloads";
 import { PageLayout } from "@homelab/design/PageLayout";
-import { DateTime, Layer } from "effect";
+import { DateTime, Layer, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
@@ -84,19 +84,20 @@ const sourcesOf = (
 };
 
 const Overview = OverviewDef.make({
-  init: () => ({ hover: null, version: 1 }),
+  init: () => ({ hover: null, photosDenied: false, version: 1 }),
   update: {
     Hovered: ($, { at, chart }) =>
       $.evolve({ hover: at === null ? null : { at, chart } }),
     Noop: ($) => $.model,
+    PhotosDenied: ($) => $.evolve({ photosDenied: true }),
   },
   view: (h, model) => {
     const machines = readStream(h.queries.machines);
     const workloads = readStream(h.queries.workloads);
     const batch = readStream(h.queries.batch);
-    const photos = AsyncResult.isSuccess(h.queries.photos)
-      ? h.queries.photos.value
-      : null;
+    const photos = model.photosDenied
+      ? ({ state: "denied" } as const)
+      : Option.getOrNull(AsyncResult.value(h.queries.photos));
     const evidence = readQuery(h.queries.evidence);
     const view = reduceOverviewIncidents(
       { batch, machines, photos, workloads },
@@ -125,7 +126,9 @@ const Overview = OverviewDef.make({
           (at, chart) => OverviewMessage.Hovered({ at, chart })
         ),
         photosPanel(h, photos, photosService(view.apps)),
-        recoveryPanel(h, photos?.recovery)
+        photos && "recovery" in photos
+          ? recoveryPanel(h, photos.recovery)
+          : null
       ),
       layout: "dashboard",
       title: h.props.title,

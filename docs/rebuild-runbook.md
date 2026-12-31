@@ -189,7 +189,9 @@ It fails on any of these:
 
 Workloads pinned to a node that has not joined (the `gkline-desktop` ones) and `email-classifier`, which waits for its model, only warn here and fail the manual phase, which also fails any pinned workload that is still not ready after its node joins.
 
-It also lists live objects the repo doesn't define, as a report rather than a failure. After 3.10, `node tools/host-ops/src/rebuild-check-main.ts --scope core` adds the checks that need the manual steps. Omit `--scope core` once you also want to require NAS evidence.
+It also lists live objects the repo doesn't define and reports exact Ingress Service backend and retired UI selector findings as warnings. See the [retired routes review plan](retired-routes-review-plan.md) before acting on any retirement finding.
+
+After 3.10, `node tools/host-ops/src/rebuild-check-main.ts --scope core` adds the checks that need the manual steps. Omit `--scope core` once you also want to require NAS evidence.
 
 ### 3.9 Knowledge
 

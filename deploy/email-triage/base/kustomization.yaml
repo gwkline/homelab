@@ -10,6 +10,9 @@ labels:
 resources:
   - cronjob.yaml
   - netpol.yaml
+  - storageclass.yaml
+  - pvc.yaml
+  - health.yaml
 
 components:
   - ../../components/labels
