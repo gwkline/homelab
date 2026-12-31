@@ -15,7 +15,6 @@ const aggregateColumns = [
   { name: "at" },
   { name: "status" },
   { name: "blocks_run", typeOid: 16 },
-  { name: "legacy_cutoff_in_future", typeOid: 16 },
 ];
 it("reads the newest publication using the shared identifier shapes", async () => {
   const at = 1_770_000_000_000;
@@ -35,7 +34,7 @@ it("reads the newest publication using the shared identifier shapes", async () =
       return {
         _tag: "rows",
         columns: aggregateColumns,
-        rows: [[selected ?? null, null, null, "\u0000", "\u0000"]],
+        rows: [[selected ?? null, null, null, "\u0000"]],
       };
     }
     return {
@@ -60,91 +59,80 @@ it("reads the newest publication using the shared identifier shapes", async () =
     fake
       .queries()
       .find(({ text }) => text.includes("FROM model_reconciliation_runs"))?.text
-  ).toContain("ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC");
+  ).toContain("ORDER BY r.published_seq DESC, r.completed_at DESC");
 });
 
-const auditResponse = (
-  text: string,
-  runAt: number,
-  runSeq: number | null,
-  auditSeq: number | null,
-  later: boolean,
-  succeeded: boolean | undefined,
-  hiddenLegacy: boolean | undefined
-) => {
-  const usesEitherNull =
-    /a\.published_seq IS NULL OR r\.published_seq IS NULL\s+THEN a\.at >= r\.completed_at/u.test(
-      text
-    );
-  const audit = {
-    at: runAt + (later ? 1000 : -500),
-    id: `audit-${"0".repeat(64)}`,
-    status: succeeded ? "succeeded" : "skipped-overlap",
-  };
-  const legacyAudits = [
-    {
-      at: audit.at - 1000,
-      id: `audit-${"a".repeat(64)}`,
-      status: "succeeded",
-    },
-    audit,
-  ];
-  const byTime = text.includes("at DESC, id DESC");
-  const latest =
-    auditSeq === null
-      ? (legacyAudits.toSorted(
-          (a, b) => (byTime ? b.at - a.at : 0) || b.id.localeCompare(a.id)
-        )[0] ?? audit)
-      : audit;
-  const legacyBlocks = usesEitherNull
-    ? latest.at >= runAt
-    : runSeq === null && (auditSeq !== null || latest.at >= runAt);
-  const blocks =
-    runSeq === null || auditSeq === null ? legacyBlocks : auditSeq > runSeq;
-  const legacyWouldBlock =
-    hiddenLegacy && text.includes("legacy_audit.at >= legacy_run.completed_at");
-  return [
-    String(latest.at),
-    latest.status,
-    legacyWouldBlock || (latest.status !== "succeeded" && blocks)
-      ? "\u0001"
-      : "\u0000",
-  ];
-};
-
 it.each([
-  { runSeq: 2, auditSeq: 1, later: true, blocked: false },
-  { runSeq: 2, auditSeq: 1, later: true, blocked: false, succeeded: true },
   {
-    runSeq: 2,
+    name: "older overlap despite later wall time",
     auditSeq: 1,
-    later: false,
-    blocked: true,
-    succeeded: true,
-    hiddenLegacy: true,
+    offset: 1000,
+    blocked: false,
+    status: "skipped-overlap",
+    freshness: "fresh",
+    live: "available",
+    result: "serving-unavailable",
+    health: 2,
   },
-  { runSeq: 2, auditSeq: 1, later: false, blocked: false, legacyFuture: true },
-  { runSeq: 2, auditSeq: 3, later: false, blocked: true },
-  { runSeq: 2, auditSeq: null, later: true, blocked: true },
-  { runSeq: 2, auditSeq: null, later: false, blocked: false },
-  { runSeq: null, auditSeq: 3, later: true, blocked: true },
-  { runSeq: null, auditSeq: 3, later: false, blocked: false },
-  { runSeq: null, auditSeq: null, later: true, blocked: true },
-  { runSeq: null, auditSeq: null, later: false, blocked: false },
+  {
+    name: "later overlap despite earlier wall time",
+    auditSeq: 3,
+    offset: -500,
+    blocked: true,
+    status: "skipped-overlap",
+    freshness: "fresh",
+    live: "pending",
+    result: "stale-evidence",
+    health: 0,
+  },
+  {
+    name: "later successful audit",
+    auditSeq: 3,
+    offset: 1000,
+    blocked: false,
+    status: "succeeded",
+    freshness: "fresh",
+    live: "available",
+    result: "serving-unavailable",
+    health: 2,
+  },
+  {
+    name: "post-reset empty evidence",
+    auditSeq: 0,
+    offset: 0,
+    blocked: false,
+    status: null,
+    freshness: "empty",
+    live: "empty",
+    result: "stale-evidence",
+    health: 0,
+  },
+  {
+    name: "future cutoff",
+    auditSeq: 0,
+    offset: 0,
+    blocked: false,
+    status: null,
+    freshness: "stale",
+    live: "available",
+    result: "stale-evidence",
+    health: 1,
+  },
 ])(
-  "gates release for run $runSeq and audit $auditSeq (later clock: $later)",
+  "gates release with $name",
   async ({
-    runSeq,
     auditSeq,
-    later,
+    offset,
     blocked,
-    succeeded,
-    hiddenLegacy,
-    legacyFuture,
+    status,
+    freshness,
+    live,
+    result,
+    health,
   }) => {
-    // slop: fixture cutoff is fresh relative to the release handler's clock.
-    const at = Date.now() - 1000;
-    const runAt = at - 500;
+    // slop: fixture cutoff is relative to the release handler's clock.
+    const now = Date.now();
+    const runAt = freshness === "stale" ? now + 60_000 : now - 1000;
     let fixture: string | null = null;
     const fake = fakePostgres(({ text, parameters }) => {
       if (text.includes("INSERT INTO model_reconciliation_runs")) {
@@ -158,31 +146,21 @@ it.each([
         };
       }
       if (text.includes("FROM model_reconciliation_runs")) {
-        expect(text).toContain(
-          "ORDER BY published_seq DESC NULLS LAST, at DESC, id DESC"
-        );
+        expect(text).toContain("ORDER BY published_seq DESC, at DESC, id DESC");
         expect(text).toContain("a.published_seq > r.published_seq");
-        expect(text).toMatch(
-          /FROM model_reconciliation_audit\s+WHERE legacy\.present = 1 AND task_id = 'email-classifier' AND mode = 'live'\s+AND published_seq IS NULL\s+ORDER BY at DESC, id DESC LIMIT 1\s+\) legacy_audit/u
+        expect(text).not.toMatch(
+          /published_seq IS NULL|legacy_audit|NULLS LAST/u
         );
+        const auditBlocks = status === "skipped-overlap" && auditSeq > 2;
         return {
           _tag: "rows",
           columns: aggregateColumns,
           rows: [
             [
               fixture,
-              ...auditResponse(
-                text,
-                runAt,
-                runSeq,
-                auditSeq,
-                later,
-                succeeded,
-                hiddenLegacy
-              ),
-              legacyFuture && text.includes("AS legacy_cutoff_in_future")
-                ? "\u0001"
-                : "\u0000",
+              status === null ? null : String(runAt + offset),
+              status,
+              auditBlocks ? "\u0001" : "\u0000",
             ],
           ],
         };
@@ -201,33 +179,27 @@ it.each([
     // slop: Vitest is the program entry point.
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
-        yield* publishTrainingRun(runAt, runAt, 65);
+        if (freshness !== "empty") {
+          yield* publishTrainingRun(runAt, runAt, 65);
+        }
         const postgres = yield* Postgres;
-        const view = yield* readTrainingAggregate(postgres.sql, runAt);
+        const view = yield* readTrainingAggregate(postgres.sql, now);
         const source = yield* TrainingSource;
-        const live = yield* source.read;
+        const liveView = yield* source.read;
         const releaseResult = yield* source.change(
           "synthetic-operator",
           promote
         );
-        return { live, view, releaseResult };
+        return { live: liveView, view, releaseResult };
       }).pipe(
         Effect.provide(sourceLayer.pipe(Layer.provideMerge(fakeLayer(fake))))
       )
     );
-    expect(outcome.view.audit?.status).toBe(
-      succeeded ? "succeeded" : "skipped-overlap"
-    );
+    expect(outcome.view.audit?.status ?? null).toBe(status);
     expect(outcome.view.auditBlocksRun).toBe(blocked);
-    expect(outcome.view.freshness.status).toBe(
-      legacyFuture ? "stale" : "fresh"
-    );
-    expect(outcome.live._tag).toBe(blocked ? "pending" : "available");
-    expect(outcome.releaseResult).toBe(
-      blocked || legacyFuture ? "stale-evidence" : "serving-unavailable"
-    );
-    expect(healthChecks).toBe(
-      Number(!blocked) + Number(!blocked && !legacyFuture)
-    );
+    expect(outcome.view.freshness.status).toBe(freshness);
+    expect(outcome.live._tag).toBe(live);
+    expect(outcome.releaseResult).toBe(result);
+    expect(healthChecks).toBe(health);
   }
 );

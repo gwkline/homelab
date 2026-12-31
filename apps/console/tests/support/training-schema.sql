@@ -21,7 +21,7 @@ CREATE TABLE model_reconciliation_runs (
 );
 
 CREATE INDEX model_reconciliation_runs_task_source_time_idx
-    ON model_reconciliation_runs (task_id, source_id, published_seq DESC NULLS LAST, completed_at DESC);
+    ON model_reconciliation_runs (task_id, source_id, published_seq DESC, completed_at DESC);
 
 CREATE TABLE model_reconciliation_audit (
     id text PRIMARY KEY,
@@ -38,7 +38,7 @@ CREATE TABLE model_reconciliation_audit (
 );
 
 CREATE INDEX model_reconciliation_audit_task_source_publish_order_idx
-    ON model_reconciliation_audit (task_id, source_id, published_seq DESC NULLS LAST, at DESC, id DESC);
+    ON model_reconciliation_audit (task_id, source_id, published_seq DESC, at DESC, id DESC);
 
 CREATE VIEW model_artifacts_public AS
 SELECT

@@ -405,7 +405,10 @@ const computeFreshness = (
   const horizonDays = lastRun?.horizonDays ?? DEFAULT_HORIZON_DAYS;
   let status: AggregateFreshness["status"] = "empty";
   if (lastCompletedRunAt !== null) {
-    status = now - lastCompletedRunAt > staleAfterMs ? "stale" : "fresh";
+    status =
+      lastCompletedRunAt > now || now - lastCompletedRunAt > staleAfterMs
+        ? "stale"
+        : "fresh";
   }
   return {
     cursorPredictedAt: null,
@@ -439,14 +442,16 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
+        AND mode = 'live'
+      ORDER BY published_seq DESC, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
         : sql`SELECT data::text AS data
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
+        AND mode = 'live'
+      ORDER BY published_seq DESC, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
       ).pipe(
         Effect.flatMap(decodeRunRows),
@@ -461,14 +466,16 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_audit
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY published_seq DESC NULLS LAST, model_reconciliation_audit.at DESC, id DESC
+        AND mode = 'live'
+      ORDER BY published_seq DESC, model_reconciliation_audit.at DESC, id DESC
       LIMIT ${effectiveLimit}`
           : sql`SELECT id, run_id, task_id, source_id, source_scope, at::text AS at, mode, status, summary, actor
       FROM model_reconciliation_audit
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY published_seq DESC NULLS LAST, model_reconciliation_audit.at DESC, id DESC
+        AND mode = 'live'
+      ORDER BY published_seq DESC, model_reconciliation_audit.at DESC, id DESC
       LIMIT ${effectiveLimit}`
       ).pipe(
         Effect.flatMap(decodeAuditRows),
@@ -551,6 +558,7 @@ export const makeInMemoryAggregateReadStore = (
               .filter(
                 (entry) =>
                   entry.sourceScope === "dedicated-personal" &&
+                  entry.mode === "live" &&
                   (sourceId === undefined || entry.sourceId === sourceId)
               )
               .slice(0, effectiveLimit)
@@ -565,6 +573,7 @@ export const makeInMemoryAggregateReadStore = (
               runs.findLast(
                 (run) =>
                   run.sourceScope === "dedicated-personal" &&
+                  run.mode === "live" &&
                   (sourceId === undefined || run.sourceId === sourceId)
               ) ?? null
           )
@@ -580,6 +589,7 @@ export const makeInMemoryAggregateReadStore = (
             .filter(
               (run) =>
                 run.sourceScope === "dedicated-personal" &&
+                run.mode === "live" &&
                 (sourceId === undefined || run.sourceId === sourceId)
             )
             .toReversed()
@@ -589,6 +599,7 @@ export const makeInMemoryAggregateReadStore = (
               .filter(
                 (entry) =>
                   entry.sourceScope === "dedicated-personal" &&
+                  entry.mode === "live" &&
                   (sourceId === undefined || entry.sourceId === sourceId)
               )
               .slice(0, DEFAULT_AUDIT_LIMIT),

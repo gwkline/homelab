@@ -14,7 +14,7 @@ Rollout counts only reconciled outcomes linked to the candidate artifact and exp
 
 ### 1. Migrations and Restricted DB Roles
 
-Migration 002 restores a shared publication order for legacy run and audit rows before making it mandatory. It orders runs before audits at the same timestamp so an overlap at the cutoff still blocks release. If that order would contradict known publication order or let legacy rows displace sequenced evidence of the same kind, the migration refuses without consuming sequence values. Preserve those rows and reconcile their order before retrying.
+Migration 002 supports the main-branch schema without reconciliation objects and replay on the final schema installed by this migration. It refuses earlier PR schemas and partial installations before changing objects or consuming sequence values. Do not edit the schema marker on the publication sequence to bypass this check.
 
 Apply migrations in order as the database owner (no live changes are run during development):
 
@@ -64,7 +64,7 @@ To verify against a bounded private slice after applying migrations:
 2. Run one bounded live pass with explicit opt-in (`--batch-size 10 --horizon-days 7 --run-id smoke-1`), then immediately rerun with the exact same input (`--batch-size 10 --horizon-days 7 --run-id smoke-2`).
 3. Verify the immediate rerun reports `imported=0`, adds zero duplicate rows in `model_predictions` / `model_outcomes`, and publishes a fresh sanitized row in `model_reconciliation_runs` readable by `model_factory_console_reader`.
 
-### 4. Rollback
+### 4. Reset an earlier PR schema or retire reconciliation
 
 1. Disable/stop invoking `reconcile:email` (set `MODEL_FACTORY_OPT_IN=false` or remove the scheduled trigger).
 2. Revoke role grants if retiring access:
@@ -72,14 +72,16 @@ To verify against a bounded private slice after applying migrations:
    REVOKE model_factory_reconciler FROM <reconciler_user>;
    REVOKE model_factory_console_reader FROM <console_reader_user>;
    ```
-3. To drop the reconciliation tables added in migration 002 without touching migration 001 tables:
+3. For a reset, take the experimental writers offline, resolve any pending Console release recovery, confirm the target database and schema, and back up anything that must be kept. With explicit operator approval, run the following as the database owner. It destroys the experimental reconciliation evidence, cursors, leases, and operator corrections, but does not touch migration 001 tables:
    ```sql
    BEGIN;
    DROP VIEW IF EXISTS model_artifacts_public;
    DROP TABLE IF EXISTS model_reconciliation_audit, model_reconciliation_runs,
      model_outcome_corrections, model_reconciliation_locks, model_reconciliation_cursors;
+   DROP SEQUENCE IF EXISTS model_reconciliation_runs_published_seq;
    COMMIT;
    ```
+4. To resume reconciliation, reapply migration 002 and its role grants using the commands above. Before restarting writers, verify that Console shows no reconciliation evidence and a new release request returns `stale-evidence` without checking serving health. Reset never creates fresh evidence; only a new live publication can do that.
 
 Offline tests: `npx vitest run --project @homelab/model-factory`.
 

@@ -564,7 +564,7 @@ it("limits the public artifact metrics projection to factory metric keys", () =>
     "utf-8"
   );
   const [, artifactView] = migration.split(
-    "CREATE OR REPLACE VIEW model_artifacts_public AS"
+    /CREATE (?:OR REPLACE )?VIEW model_artifacts_public AS/u
   );
   expect(artifactView).not.toMatch(/data->'metrics' AS metrics/u);
   expect(artifactView).toContain(
@@ -584,8 +584,8 @@ it("checks for incompatible reconciliation schema before applying migration DDL"
   expect(sql).toMatch(/^BEGIN;[\s\S]+COMMIT;\s*$/u);
   const [preflight] = sql.split("CREATE TABLE");
   expect(preflight).toMatch(/RAISE EXCEPTION/u);
-  expect(preflight).toContain("model_outcome_corrections");
-  expect(preflight).toContain("source_id");
+  expect(preflight).toContain("outcome_corrections");
+  expect(preflight).toContain("pg_get_constraintdef");
 });
 
 it("restricts public artifact lineage to typed registry metadata", () => {
@@ -597,7 +597,7 @@ it("restricts public artifact lineage to typed registry metadata", () => {
     "utf-8"
   );
   const [, view] = migration.split(
-    "CREATE OR REPLACE VIEW model_artifacts_public AS"
+    /CREATE (?:OR REPLACE )?VIEW model_artifacts_public AS/u
   );
   expect(view).toContain(
     "WHERE id COLLATE \"C\" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'"
@@ -1914,10 +1914,13 @@ it.effect(
 
     const fake = fakePostgres(({ text: query }) => {
       if (query.includes("FROM model_reconciliation_runs")) {
+        const selected = query.includes("mode = 'live'")
+          ? sampleRun
+          : { ...sampleRun, mode: "dry-run", runId: "newer-dry-run" };
         return {
           _tag: "rows",
           columns: [{ name: "data" }],
-          rows: [[JSON.stringify(sampleRun)]],
+          rows: [[JSON.stringify(selected)]],
         };
       }
       if (query.includes("FROM model_reconciliation_audit")) {
@@ -2005,13 +2008,13 @@ it.effect(
         queries.find((query) =>
           query.includes("FROM model_reconciliation_runs")
         )
-      ).toContain("ORDER BY published_seq DESC NULLS LAST, completed_at DESC");
+      ).toContain("ORDER BY published_seq DESC, completed_at DESC");
       expect(
         queries.find((query) =>
           query.includes("FROM model_reconciliation_audit")
         )
       ).toContain(
-        "ORDER BY published_seq DESC NULLS LAST, model_reconciliation_audit.at DESC, id DESC"
+        "ORDER BY published_seq DESC, model_reconciliation_audit.at DESC, id DESC"
       );
 
       const [auditEntry] = snapshot.audit;
@@ -2030,6 +2033,26 @@ it.effect(
       expect(auditLock).toBeGreaterThan(auditQueries.indexOf("BEGIN"));
       expect(auditInsert).toBeGreaterThan(auditLock);
       expect(auditQueries.indexOf("COMMIT")).toBeGreaterThan(auditInsert);
+
+      expect(
+        (yield* readStore.readSnapshot({ now: now - 1 })).freshness.status
+      ).toBe("stale");
+
+      const memory = yield* makeInMemoryAggregateReadStore({
+        runs: [
+          sampleRun,
+          { ...sampleRun, mode: "dry-run", runId: "newer-dry-run" },
+        ],
+        audit: snapshot.audit.map((entry) => ({ ...entry, mode: "dry-run" })),
+      });
+      expect((yield* memory.service.readLatestRun())?.runId).toBe("pg-run-1");
+      const memorySnapshot = yield* memory.service.readSnapshot({
+        now: now - 1,
+      });
+      expect(memorySnapshot.lastCompletedRun?.runId).toBe("pg-run-1");
+      expect(memorySnapshot.freshness.status).toBe("stale");
+      expect(memorySnapshot.audit).toEqual([]);
+      expect(yield* memory.service.listAudit()).toEqual([]);
 
       expect(
         (yield* Effect.result(
@@ -2083,21 +2106,12 @@ it.effect(
       expect(migrationSql).toContain("model_reconciliation_locks");
       expect(migrationSql).toContain("model_outcome_corrections");
       expect(migrationSql).toContain("model_reconciliation_runs");
-      expect(migrationSql).toContain(
-        "SET DEFAULT nextval('model_reconciliation_runs_published_seq')"
-      );
+      expect(
+        migrationSql.match(
+          /published_seq bigint NOT NULL DEFAULT nextval\('model_reconciliation_runs_published_seq'\)/gu
+        )
+      ).toHaveLength(2);
       expect(migrationSql).toContain("model_reconciliation_audit");
-      for (const table of [
-        "model_reconciliation_runs",
-        "model_reconciliation_audit",
-      ]) {
-        expect(migrationSql).toContain(
-          `ALTER TABLE ${table} ALTER COLUMN published_seq SET NOT NULL`
-        );
-      }
-      expect(migrationSql).toContain(
-        "legacy timestamps conflict with known publication order"
-      );
       expect(migrationSql).toContain("model_artifacts_public");
 
       const rolesSql = readFileSync(
@@ -2116,7 +2130,7 @@ it.effect(
     })
 );
 
-describe("legacy publication backfill", () => {
+describe("reconciliation migration replay", () => {
   const migration = readFileSync(
     new URL(
       "../migrations/002_model_factory_email_reconciliation.sql",
@@ -2125,36 +2139,21 @@ describe("legacy publication backfill", () => {
     "utf-8"
   );
 
-  it("ranks runs before audits at an equal cutoff while preserving known published_seq", () => {
-    expect(migration).toContain("SELECT completed_at AS event_at, 0 AS kind");
-    expect(migration).toContain("SELECT at, 1,");
-    expect(migration).toContain(
-      "ORDER BY event_at, published_seq NULLS LAST, kind,"
+  it("rejects unmarked or changed definitions before creating objects", () => {
+    const guard = migration.indexOf("IF manifest <> '{}'::jsonb THEN");
+    const create = migration.indexOf(
+      "CREATE TABLE model_reconciliation_cursors"
     );
-    expect(migration).toContain(
-      "published_seq IS NULL AND max(published_seq) OVER prior_history IS NOT NULL"
+    expect(guard).toBeGreaterThan(-1);
+    expect(create).toBeGreaterThan(guard);
+    expect(migration.slice(guard, create)).toContain(
+      "definitions differ for %"
     );
-  });
-
-  it("refuses a legacy run that could displace a sequenced publication", () => {
-    expect(migration).toContain(
-      "SELECT max(completed_at) FROM model_reconciliation_runs WHERE published_seq IS NULL"
+    expect(migration.slice(guard, create)).toContain("RETURN;");
+    expect(migration).not.toContain(":= nextval");
+    expect(migration).not.toMatch(
+      /UPDATE model_reconciliation_(?:runs|audit)/u
     );
-    expect(migration).toContain(
-      "SELECT min(completed_at) FROM model_reconciliation_runs WHERE published_seq IS NOT NULL"
-    );
-    expect(migration).toContain(
-      "legacy run cutoffs overlap sequenced run cutoffs"
-    );
-  });
-
-  it("validates the complete history before consuming a publication sequence", () => {
-    const validation = migration.indexOf("bool_or(conflict) OVER ()");
-    const guard = migration.indexOf("IF event.has_conflict THEN");
-    const allocation = migration.indexOf("next_publication := nextval");
-    expect(validation).toBeGreaterThan(-1);
-    expect(guard).toBeGreaterThan(validation);
-    expect(allocation).toBeGreaterThan(guard);
   });
 });
 

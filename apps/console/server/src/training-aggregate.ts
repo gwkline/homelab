@@ -70,7 +70,6 @@ const rows = Schema.decodeUnknownEffect(
       at: Schema.NullOr(Schema.FiniteFromString),
       blocks_run: Schema.Boolean,
       data: Schema.NullOr(Schema.fromJsonString(Run)),
-      legacy_cutoff_in_future: Schema.Boolean,
       status: Schema.NullOr(
         Schema.Literals(["succeeded", "failed", "skipped-overlap"])
       ),
@@ -87,48 +86,21 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
     yield* sql`SELECT r.data::text AS data, a.at::text AS at, a.status,
     COALESCE(a.status <> 'succeeded' AND (
       r.data IS NULL
-      OR CASE WHEN a.published_seq IS NULL OR r.published_seq IS NULL
-        THEN a.at >= r.completed_at
-        ELSE a.published_seq > r.published_seq
-      END
-    ), false)
-    OR COALESCE(legacy_audit.status <> 'succeeded' AND
-      (legacy_run.completed_at IS NULL OR legacy_audit.at >= legacy_run.completed_at), false) AS blocks_run,
-    COALESCE(legacy_run.completed_at > ${now}, false) AS legacy_cutoff_in_future
+      OR a.published_seq > r.published_seq
+    ), false) AS blocks_run
     FROM (VALUES (1)) AS anchor(n)
     LEFT JOIN LATERAL (
       SELECT r.data, r.completed_at, r.published_seq
       FROM model_reconciliation_runs r
       WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
-      ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1
+      ORDER BY r.published_seq DESC, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1
     ) r ON true
     LEFT JOIN LATERAL (
       SELECT at, status, published_seq
       FROM model_reconciliation_audit
       WHERE task_id = 'email-classifier' AND mode = 'live'
-      ORDER BY published_seq DESC NULLS LAST, at DESC, id DESC LIMIT 1
-    ) a ON true
-    LEFT JOIN LATERAL (
-      SELECT 1 AS present
-      WHERE EXISTS (
-        SELECT 1 FROM model_reconciliation_runs
-        WHERE task_id = 'email-classifier' AND mode = 'live' AND published_seq IS NULL
-      ) OR EXISTS (
-        SELECT 1 FROM model_reconciliation_audit
-        WHERE task_id = 'email-classifier' AND mode = 'live' AND published_seq IS NULL
-      )
-    ) legacy ON true
-    LEFT JOIN LATERAL (
-      SELECT completed_at FROM model_reconciliation_runs
-      WHERE legacy.present = 1 AND task_id = 'email-classifier' AND mode = 'live'
-      ORDER BY completed_at DESC LIMIT 1
-    ) legacy_run ON true
-    LEFT JOIN LATERAL (
-      SELECT at, status FROM model_reconciliation_audit
-      WHERE legacy.present = 1 AND task_id = 'email-classifier' AND mode = 'live'
-        AND published_seq IS NULL
-      ORDER BY at DESC, id DESC LIMIT 1
-    ) legacy_audit ON true`.pipe(Effect.flatMap(rows));
+      ORDER BY published_seq DESC, at DESC, id DESC LIMIT 1
+    ) a ON true`.pipe(Effect.flatMap(rows));
   const run = latest?.data ?? null;
   const audit =
     latest && latest.at !== null && latest.status !== null
@@ -139,9 +111,7 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
     if (completed === null) {
       return "empty";
     }
-    return latest?.legacy_cutoff_in_future ||
-      completed > now ||
-      now - completed > staleAfterMs
+    return completed > now || now - completed > staleAfterMs
       ? "stale"
       : "fresh";
   };
