@@ -1,9 +1,10 @@
+import { AggregateLineageSchema } from "@homelab/model-factory/aggregate-contract";
 import { Context, Effect, Schema } from "effect";
 import type { Redacted } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 const Ready = Schema.Struct({
-  model_version: Schema.String.check(Schema.isPattern(/^[\w][\w.-]{0,127}$/u)),
+  model_version: AggregateLineageSchema.fields.modelVersion,
   ok: Schema.Literal(true),
 });
 const decodeReady = Schema.decodeUnknownEffect(Ready);
