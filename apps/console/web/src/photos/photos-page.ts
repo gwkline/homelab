@@ -95,17 +95,12 @@ export const PhotosPageLive = PhotosPage.make({
       ) {
         return $.model;
       }
-      const next = moveViewport(archive, viewport);
+      const buckets = indexOf($.queries.buckets);
+      const next = moveViewport(archive, viewport, buckets);
       return $.evolve({
         archive:
           last.width !== viewport.width && viewport.top > 0
-            ? reposition(
-                indexOf($.queries.buckets),
-                archive,
-                next,
-                topFocus,
-                null
-              )
+            ? reposition(buckets, archive, next, topFocus, null)
             : next,
       });
     },

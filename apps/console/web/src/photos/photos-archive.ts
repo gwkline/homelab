@@ -84,6 +84,7 @@ const layoutCache = new WeakMap<
     readonly zoom: ZoomLevel;
   }
 >();
+const monthCacheLimit = 48;
 
 const rowsFor = (
   items: readonly BucketAsset[],
@@ -173,15 +174,26 @@ export const activeBlock = (
   blocks.find(({ key }) => key === state.selected) ??
   blockAt(blocks, state.viewport.top);
 
+const touchMonth = (state: ArchiveState, key: string | undefined) => {
+  const entry = key === undefined ? undefined : state.entries[key];
+  return key !== undefined && entry?.items
+    ? updateMonth(state.entries, key, entry)
+    : state.entries;
+};
+
 export const moveViewport = (
   state: ArchiveState,
-  viewport: Viewport
-): ArchiveState => ({
-  ...state,
-  selected:
-    Math.abs(state.viewport.top - viewport.top) > 1 ? null : state.selected,
-  viewport,
-});
+  viewport: Viewport,
+  buckets: readonly (typeof TimeBucket.Type)[]
+): ArchiveState => {
+  const moved = Math.abs(state.viewport.top - viewport.top) > 1;
+  const next = { ...state, selected: moved ? null : state.selected, viewport };
+  if (!moved || state.zoom === "years" || state.zoom === "months") {
+    return next;
+  }
+  const key = blockAt(archiveLayout(buckets, next).blocks, viewport.top)?.key;
+  return { ...next, entries: touchMonth(state, key) };
+};
 
 const photoAnchor = (block: ArchiveBlock, id: string | null, y: number) => {
   const row = id === null ? undefined : block.month?.photos.get(id);
@@ -211,6 +223,12 @@ const anchorOffset = (
   return target.key === origin.key ? Math.min(local, target.height - 1) : 0;
 };
 
+const zoomFocusY = (state: ArchiveState, height: number, y: number) =>
+  (state.zoom === "years" || state.zoom === "months") &&
+  state.viewport.top + y >= height
+    ? 0
+    : y;
+
 export const reposition = (
   buckets: readonly (typeof TimeBucket.Type)[],
   previous: ArchiveState,
@@ -220,9 +238,7 @@ export const reposition = (
 ): ArchiveState => {
   const before = archiveLayout(buckets, previous);
   const after = archiveLayout(buckets, next);
-  const overview = previous.zoom === "years" || previous.zoom === "months";
-  const focusY =
-    overview && previous.viewport.top + focus.y >= before.height ? 0 : focus.y;
+  const focusY = zoomFocusY(previous, before.height, focus.y);
   const origin = blockAt(before.blocks, previous.viewport.top + focusY);
   const requested =
     jump ?? (previous.zoom === next.zoom ? next.selected : null);
@@ -248,11 +264,16 @@ export const reposition = (
     Math.min(after.height - next.viewport.height, desired)
   );
   const selected = requested && top < target.top ? target.key : null;
+  const entries =
+    jump || previous.zoom !== next.zoom
+      ? touchMonth(next, target.key)
+      : next.entries;
   if (top === next.viewport.top) {
-    return selected === next.selected ? next : { ...next, selected };
+    return { ...next, entries, selected };
   }
   return {
     ...next,
+    entries,
     scroll: { sequence: (previous.scroll?.sequence ?? 0) + 1, top },
     selected,
     viewport: { ...next.viewport, top },
@@ -264,8 +285,11 @@ export const updateMonth = (
   key: string,
   value: ArchiveState["entries"][string]
 ) => {
+  if (Object.keys(entries).at(-1) === key && entries[key] === value) {
+    return entries;
+  }
   const recent = Object.entries(entries)
     .filter(([month]) => month !== key)
-    .slice(-11);
+    .slice(1 - monthCacheLimit);
   return Object.fromEntries([...recent, [key, value]]);
 };

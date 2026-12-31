@@ -57,6 +57,7 @@ it.effect("refuses everyone but the Photos owner on every route", () =>
     for (const route of [
       "/status",
       "/assets",
+      `/assets/${asset}`,
       "/buckets",
       "/bucket?timeBucket=2026-12-01",
       "/albums",

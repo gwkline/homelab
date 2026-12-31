@@ -113,17 +113,27 @@ export const crossMonthViewer = async (page: Page, url: string) => {
   await expect(date).toHaveAttribute("aria-valuetext", "October 2026");
 };
 
-export const scaleArchive = async (page: Page) => {
+export const scaleArchive = async (
+  page: Page,
+  shrinkNewest?: Promise<unknown>
+) => {
   const requested: string[] = [];
   await page.route("**/api/photos/immich/buckets?*", (route) =>
     route.fulfill({ json: { buckets, state: "ready" } })
   );
-  await page.route("**/api/photos/immich/bucket?*", (route) => {
+  await page.route("**/api/photos/immich/bucket?*", async (route) => {
     const timeBucket =
       new URL(route.request().url()).searchParams.get("timeBucket") ?? "";
     requested.push(timeBucket);
+    const items = generate(timeBucket);
+    if (shrinkNewest && timeBucket === "2026-12-01") {
+      await shrinkNewest;
+      return route.fulfill({
+        json: { items: items.slice(0, 1), state: "ready", timeBucket },
+      });
+    }
     return route.fulfill({
-      json: { items: generate(timeBucket), state: "ready", timeBucket },
+      json: { items, state: "ready", timeBucket },
     });
   });
   await page.route("**/api/photos/immich/assets/*/thumbnail", (route) => {
@@ -138,50 +148,114 @@ export const scaleArchive = async (page: Page) => {
   return requested;
 };
 
+export const anchorOnHydration = async (page: Page, url: string) => {
+  const newest = Promise.withResolvers<null>();
+  await page.setViewportSize({ height: 900, width: 1440 });
+  const requested = await scaleArchive(page, newest.promise);
+  const run = async () => {
+    await page.goto(`${url}/photos`);
+    const timeline = page.getByRole("region", {
+      name: "Photo archive timeline",
+    });
+    await expect.poll(() => requested).toContain("2026-12-01");
+    await page
+      .getByRole("combobox", { name: "Go to month or year" })
+      .selectOption("2026-11-01");
+    const anchor = timeline.locator('[data-month="2026-11-01"] h2');
+    await expect(
+      timeline.locator('[data-month="2026-11-01"] .photos-tile').first()
+    ).toBeVisible();
+    const top = await timeline.evaluate((node) => node.scrollTop);
+    const bounds = await anchor.boundingBox();
+    const y = bounds?.y ?? Infinity;
+    expect(top).toBeGreaterThan(1000);
+    newest.resolve(null);
+    await expect
+      .poll(() => timeline.evaluate((node) => node.scrollTop))
+      .toBeLessThan(top - 1000);
+    await expect
+      .poll(async () => {
+        const current = await anchor.boundingBox();
+        return Math.abs((current?.y ?? -Infinity) - y);
+      })
+      .toBeLessThan(4);
+  };
+  await run().finally(() => newest.resolve(null));
+};
+
+export const returnToCachedMonth = async (page: Page, requested: string[]) => {
+  const destination = "2017-01-01";
+  const picker = page.getByRole("combobox", { name: "Go to month or year" });
+  const visit = async (timeBucket: string) => {
+    await picker.selectOption(timeBucket);
+    await expect(
+      page.locator(`[data-month="${timeBucket}"] .photos-tile`).first()
+    ).toBeAttached();
+  };
+  const visits = requested.filter((key) => key === destination).length;
+  for (const month of buckets.slice(24, 38)) {
+    // oxlint-disable-next-line no-await-in-loop -- Wait for each month to enter the cache before leaving.
+    await visit(month.timeBucket);
+  }
+  await visit(destination);
+  expect(requested.filter((key) => key === destination)).toHaveLength(visits);
+};
+
 export const scrollMetrics = async (
   page: Page,
   viewport: Locator,
   width: number
 ) => {
   const session = await page.context().newCDPSession(page);
+  await session.send("HeapProfiler.collectGarbage");
+  const baseline = await session.send("Runtime.getHeapUsage");
   const metrics = await viewport.evaluate(async (node) => {
     const frames: number[] = [];
     const start = node.scrollTop;
-    const done = Promise.withResolvers<number>();
+    const done = Promise.withResolvers<null>();
     let last = 0;
     let peak = 0;
+    let domNodes = 0;
     const sample = (now: number) => {
       if (last !== 0) {
         frames.push(now - last);
       }
       last = now;
       peak = Math.max(peak, node.querySelectorAll(".photos-tile").length);
-      if (frames.length < 35) {
-        node.scrollTop = start - frames.length * 28;
+      domNodes = Math.max(domNodes, document.querySelectorAll("*").length);
+      if (frames.length < 140) {
+        node.scrollTop = start - frames.length * node.clientHeight * 1.1;
         requestAnimationFrame(sample);
       } else {
-        done.resolve(peak);
+        done.resolve(null);
       }
     };
     requestAnimationFrame(sample);
-    const maxTiles = await done.promise;
+    await done.promise;
     return {
-      domNodes: document.querySelectorAll("*").length,
-      maxTiles,
-      p95Ms: frames.toSorted((a, b) => a - b)[33],
+      distance: start - node.scrollTop,
+      domNodes,
+      maxTiles: peak,
+      p95Ms: frames.toSorted((a, b) => a - b)[132] ?? Infinity,
     };
   });
+  await session.send("HeapProfiler.collectGarbage");
   const heap = await session.send("Runtime.getHeapUsage");
   await session.detach();
+  const heapGrowth = Math.max(0, heap.usedSize - baseline.usedSize);
   process.stdout.write(
     `${JSON.stringify({
       archiveAssets: buckets.length * count,
+      heapGrowthMiB: Math.round((10 * heapGrowth) / 1_048_576) / 10,
       heapMiB: Math.round((10 * heap.usedSize) / 1_048_576) / 10,
       width,
       ...metrics,
     })}\n`
   );
-  expect(metrics.maxTiles).toBeLessThan(250);
+  expect(metrics.distance).toBeGreaterThan(50_000);
+  expect(metrics.maxTiles).toBeLessThanOrEqual(250);
   expect(metrics.maxTiles).toBeGreaterThan(0);
-  expect(heap.usedSize).toBeGreaterThan(0);
+  expect(metrics.domNodes).toBeLessThanOrEqual(2000);
+  expect(metrics.p95Ms).toBeLessThanOrEqual(150);
+  expect(heapGrowth).toBeLessThanOrEqual(64 * 1_048_576);
 };

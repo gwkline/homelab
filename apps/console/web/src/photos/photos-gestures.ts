@@ -20,6 +20,12 @@ const focusAt = (node: HTMLElement, x: number, y: number) => {
   };
 };
 
+const periodAt = (node: HTMLElement, x: number, y: number) =>
+  node.ownerDocument
+    .elementFromPoint(x, y)
+    ?.closest<HTMLElement>(".photos-period")
+    ?.closest<HTMLElement>("[data-month]")?.dataset.month ?? null;
+
 const pinch = (event: TouchEvent) => {
   const [a, b] = [...event.touches];
   return a && b && event.touches.length === 2
@@ -133,6 +139,31 @@ const keyListener =
     }
   };
 
+const watchTileFocus = (node: HTMLElement, opts: AddEventListenerOptions) => {
+  const document = node.ownerDocument;
+  let tile: Element | null = null;
+  document.addEventListener(
+    "focusin",
+    ({ target }) => {
+      tile =
+        target instanceof Element && node.contains(target)
+          ? target.closest("[data-photo-id]")
+          : null;
+    },
+    opts
+  );
+  const observer = new MutationObserver(() => {
+    if (tile !== null && !node.contains(tile)) {
+      tile = null;
+      if (document.activeElement === document.body && !blocked(node)) {
+        node.focus({ preventScroll: true });
+      }
+    }
+  });
+  observer.observe(node, { childList: true, subtree: true });
+  return observer;
+};
+
 const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
   const document = node.ownerDocument;
   const window = document.defaultView;
@@ -141,7 +172,11 @@ const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
   const change: Change = (level, x, y) => {
     if (level !== zoomOf(node)) {
       emit(
-        Message.Zoomed({ focus: focusAt(node, x, y), jump: null, zoom: level })
+        Message.Zoomed({
+          focus: focusAt(node, x, y),
+          jump: periodAt(node, x, y),
+          zoom: level,
+        })
       );
     }
   };
@@ -174,12 +209,14 @@ const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
   node.addEventListener("touchend", touch, opts);
   node.addEventListener("touchcancel", touch, opts);
   document.addEventListener("keydown", keyListener(node, change), opts);
+  const preserveFocus = watchTileFocus(node, opts);
   const observer = new ResizeObserver(schedule);
   observer.observe(node);
   schedule();
   return () => {
     stop.abort();
     observer.disconnect();
+    preserveFocus.disconnect();
     if (frame) {
       window?.cancelAnimationFrame(frame);
     }

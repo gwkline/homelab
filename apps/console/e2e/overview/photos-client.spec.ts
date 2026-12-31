@@ -2,11 +2,8 @@ import { expect } from "playwright/test";
 
 import type { ConsoleServer } from "../parity/fixture-types.ts";
 import { startConsole, test as base } from "../parity/harness.ts";
-import {
-  crossMonthViewer,
-  scaleArchive,
-  scrollMetrics,
-} from "./photos-scale.ts";
+import { exerciseScaleArchive } from "./photos-scale-journey.ts";
+import { anchorOnHydration, crossMonthViewer } from "./photos-scale.ts";
 
 const fixturePhoto = (id: number) =>
   `[data-photo-id="b0000000-0000-4000-8000-${String(id).padStart(12, "0")}"]`;
@@ -149,71 +146,17 @@ test("steps across unloaded months in the viewer, including retry", ({
   page,
 }) => crossMonthViewer(page, library.url));
 
+test("anchors a month while a bucket above it finishes loading", ({
+  library,
+  page,
+}) => anchorOnHydration(page, library.url));
+
 for (const width of [390, 1440]) {
   test(`zooms and scrubs a 100,800-photo archive at ${width}px`, async ({
     library,
     page,
   }, info) => {
-    await page.setViewportSize({ height: 900, width });
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    const requested = await scaleArchive(page);
-    await page.goto(`${library.url}/photos`);
-    if (width === 1440) {
-      await page.getByRole("button", { exact: true, name: "Panel" }).click();
-    }
-    await expect(page.getByText("100,800 items")).toBeVisible();
-    const timeline = page.getByRole("region", {
-      name: "Photo archive timeline",
-    });
-    const tiles = timeline.locator(".photos-tile");
-    await expect(tiles.first()).toBeVisible();
-    await page.getByRole("button", { exact: true, name: "Years" }).click();
-    await expect(timeline).toHaveAttribute("data-zoom", "years");
-    await expect(
-      timeline.getByRole("button", { name: /2026.*10,080 items/u })
-    ).toBeVisible();
-    await page.screenshot({ path: info.outputPath("archive-years.png") });
-    await timeline.getByRole("button", { name: /2026.*10,080 items/u }).click();
-    await expect(timeline).toHaveAttribute("data-zoom", "months");
-    await page.screenshot({ path: info.outputPath("archive-months.png") });
-    const date = page.getByRole("slider", { name: "Jump to date" });
-    await date.press("ArrowRight");
-    await expect(date).toHaveAttribute("aria-valuetext", "November 2026");
-    await date.press("ArrowLeft");
-    await expect(date).toHaveAttribute("aria-valuetext", "December 2026");
-    await timeline.getByRole("button", { name: /December 2026/u }).click();
-    await expect(timeline).toHaveAttribute("data-zoom", "days");
-    await page.keyboard.press("+");
-    await expect(timeline).toHaveAttribute("data-zoom", "cozy");
-    await timeline.focus();
-    await tiles.first().hover();
-    await page.keyboard.down("Control");
-    await page.mouse.wheel(0, -100);
-    await page.keyboard.up("Control");
-    await expect(timeline).toHaveAttribute("data-zoom", "dense");
-    await page.keyboard.press("0");
-    await expect(timeline).toHaveAttribute("data-zoom", "days");
-
-    const before = requested.length;
-    const scrubber = page.getByRole("slider", { name: "Jump to date" });
-    await scrubber.press("End");
-    await expect(timeline).toHaveAttribute("data-active-month", "2017-01-01");
-    await expect(
-      page.getByRole("combobox", { name: "Go to month or year" })
-    ).toHaveValue("2017-01-01");
-    await expect(
-      timeline.locator('[data-month="2017-01-01"] .photos-tile').first()
-    ).toBeAttached();
-    const jump = requested.slice(before);
-    expect(jump).toContain("2017-01-01");
-    expect(
-      jump.every((month) => ["2017-01-01", "2017-02-01"].includes(month))
-    ).toBe(true);
-    await scrubber.hover();
-    await page.screenshot({ path: info.outputPath("archive-timeline.png") });
-    await scrollMetrics(page, timeline, width);
-    await scrubber.press("Home");
-    await expect(scrubber).toHaveAttribute("aria-valuetext", "December 2026");
+    await exerciseScaleArchive(page, library.url, width, info);
   });
 
   test(`recovers a slow failed month at ${width}px`, async ({

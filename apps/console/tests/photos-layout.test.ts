@@ -7,6 +7,7 @@ import {
   initialArchive,
   moveViewport,
   reposition,
+  updateMonth,
 } from "../web/src/photos/photos-archive.ts";
 import {
   estimateBucketHeight,
@@ -167,11 +168,30 @@ it("keeps a clamped jump selected until the viewport scrolls elsewhere", () => {
   assert.strictEqual(after.viewport.top, 0);
   assert.strictEqual(activeBlock(blocks, after)?.key, key);
   assert.strictEqual(
-    moveViewport(after, { ...after.viewport, width: 480 }).selected,
+    moveViewport(after, { ...after.viewport, width: 480 }, buckets).selected,
     key
   );
-  assert.isNull(moveViewport(after, { ...after.viewport, top: 2 }).selected);
+  assert.isNull(
+    moveViewport(after, { ...after.viewport, top: 2 }, buckets).selected
+  );
   assert.isUndefined(activeBlock([], after));
+});
+
+it("retains a touched month and evicts the least recently used at the limit", () => {
+  const month = { items: [photo(0)], retry: 0, unavailable: false };
+  const keys = Array.from({ length: 49 }, (_, i) => `${2026 - i}-01-01`);
+  const [first = "", second = ""] = keys;
+  let { entries } = initialArchive("", "days");
+  for (const key of keys.slice(0, 48)) {
+    entries = updateMonth(entries, key, month);
+  }
+  const index = keys.map((timeBucket) => ({ count: 1, timeBucket }));
+  const initial = { ...initialArchive("", "days"), entries };
+  const visited = moveViewport(initial, { ...initial.viewport, top: 2 }, index);
+  const bounded = updateMonth(visited.entries, keys[48] ?? "", month);
+  assert.lengthOf(Object.keys(bounded), 48);
+  assert.strictEqual(bounded[first], month);
+  assert.notProperty(bounded, second);
 });
 
 it("indexes 100,800 photos and lays out a cold destination below a 60 Hz frame", () => {
