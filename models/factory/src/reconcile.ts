@@ -320,17 +320,25 @@ const collectTriageReconciliation = Effect.fn("ModelFactory.reconcileTriage")(
     const predictions = newestTriagePredictions(
       yield* store.listPredictions("email-classifier", range)
     );
+    const allOutcomes = yield* store.listOutcomes(
+      "email-classifier",
+      range,
+      Number.MAX_SAFE_INTEGER
+    );
+    const persistedIds = new Set(
+      allOutcomes.map(({ predictionId }) => predictionId)
+    );
     const known = new Map(
-      (yield* store.listOutcomes("email-classifier", range, asOf)).map(
-        (outcome) => [outcome.predictionId, outcome]
-      )
+      allOutcomes
+        .filter((outcome) => outcome.observedAt <= asOf)
+        .map((outcome) => [outcome.predictionId, outcome])
     );
     const resolved: ResolvedPrediction[] = [];
     const pending: Prediction[] = [];
     const stagedOutcomes: Outcome[] = [];
     for (const prediction of predictions) {
       let outcome: Outcome | undefined = known.get(prediction.id);
-      if (outcome === undefined) {
+      if (outcome === undefined && !persistedIds.has(prediction.id)) {
         const through = prediction.predictedAt + windowDays * 24 * hourMs;
         const window = { from: prediction.predictedAt, through };
         if (through <= asOf) {

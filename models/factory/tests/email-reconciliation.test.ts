@@ -1422,3 +1422,48 @@ it.effect("resets inputLineOffset cleanly when a shorter rotated log replaces th
     expect(afterRotate.cursor?.inputLineOffset).toBe(1);
   }).pipe(Effect.provide(reconciliationLayers))
 );
+
+it.effect(
+  "leaves predictions with newer outcomes pending on earlier-cutoff historical runs",
+  () =>
+    Effect.gen(function* testHistoricalEarlierCutoff() {
+      const historyLayer = Layer.succeed(InboxHistory, {
+        observe: (prediction, window) =>
+          Effect.succeed({
+            asOf: window.through,
+            events: [
+              { at: prediction.predictedAt + hourMs, kind: "reply" as const },
+            ],
+            initialInInbox: true,
+            initialRead: false,
+          }),
+      });
+      const initial = yield* runEmailReconciliation({
+        asOf: now,
+        horizonDays: 7,
+        inputJsonl: sampleJsonl,
+        mode: "live",
+        optIn: true,
+        runId: "hist-later",
+        sourceProvenance: validProvenance,
+      }).pipe(Effect.provide(historyLayer));
+      expect(initial.status).toBe("succeeded");
+      expect(initial.aggregate?.outcomes.confirmedFromHistory).toBe(3);
+
+      // Re-run historically at an earlier cutoff (now - 5d) with a shorter horizon (3d):
+      // the predictions at now - 10d already have persisted outcomes observed at now - 3d
+      // (after the earlier cutoff). The run must commit cleanly and leave them pending
+      // instead of colliding in recordOutcomesInCommit.
+      const historical = yield* runEmailReconciliation({
+        asOf: now - 5 * day,
+        horizonDays: 3,
+        mode: "live",
+        optIn: true,
+        runId: "hist-earlier",
+        sourceProvenance: validProvenance,
+      }).pipe(Effect.provide(historyLayer));
+      expect(historical.status).toBe("succeeded");
+      expect(historical.aggregate?.outcomes.confirmedFromHistory).toBe(0);
+      expect(historical.aggregate?.coverage.pendingCount).toBe(3);
+    }).pipe(Effect.provide(reconciliationLayers))
+);

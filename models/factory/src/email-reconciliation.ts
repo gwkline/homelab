@@ -200,9 +200,13 @@ const selectObservationBatch = Effect.fnUntraced(
       yield* store.listPredictions("email-classifier", range)
     );
     const known = new Set(
-      (yield* store.listOutcomes("email-classifier", range, now)).map(
-        ({ predictionId }) => predictionId
-      )
+      (
+        yield* store.listOutcomes(
+          "email-classifier",
+          range,
+          Number.MAX_SAFE_INTEGER
+        )
+      ).map(({ predictionId }) => predictionId)
     );
     const eligible = predictions
       .filter(
