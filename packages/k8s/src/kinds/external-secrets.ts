@@ -75,9 +75,9 @@ const invalid = () =>
 const parseTime = Schema.decodeUnknownOption(Schema.DateTimeUtcFromString);
 const text = (value: unknown) => (Predicate.isString(value) ? value : "");
 
-// The API server writes RFC 3339; the parser reads much more.
+// The API server writes RFC 3339; the parser reads much more, such as hour 24.
 const RFC_3339 =
-  /^(?<day>\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
+  /^(?<day>\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
 
 // The parser rolls February 30th over into March.
 const isTimestamp = (time: string) => {

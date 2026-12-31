@@ -135,3 +135,35 @@ it.live("rows with neither name nor uid do not inflate or linger", () =>
     );
   })
 );
+
+it.live("a delete that does not prove the object keeps the incident", () =>
+  Effect.gen(function* () {
+    const items = [
+      row("failed", "one", "False"),
+      row("healthy", "two", "True"),
+    ];
+    const unproven = { name: "failed", namespace: "synthetic" };
+    for (const object of [
+      resource(unproven, null),
+      resource(unproven, "False"),
+    ]) {
+      assert.deepEqual(
+        yield* countsAfter(items, [["DELETED", object]]),
+        [2, 1, 0]
+      );
+    }
+    assert.deepEqual(
+      yield* countsAfter(
+        [resource(unproven, "False")],
+        [["DELETED", row("failed", "one", "False")]]
+      ),
+      [1, 1, 0]
+    );
+    assert.deepEqual(
+      yield* countsAfter(items, [
+        ["DELETED", resource({ ...unproven, uid: "one" }, null)],
+      ]),
+      [1, 0, 0]
+    );
+  })
+);

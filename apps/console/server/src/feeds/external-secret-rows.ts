@@ -46,16 +46,17 @@ export const applySecretEvent = (
     return applyAnonymous(rows, type, value);
   }
   if (type === "DELETED") {
+    // A name is reused, so only the uid proves which object went. Without
+    // it the row stays until the next list.
+    if (value.uid === "") {
+      return rows;
+    }
     const held = named(value) ? undefined : holderOf(rows, value.uid);
     return rows.filter(
       (row) =>
         row !== held &&
         !placeholderFor(row, value.uid) &&
-        // A late delete of an earlier object must not remove its replacement.
-        !(
-          sameName(row, value) &&
-          (row.uid === value.uid || row.uid === "" || value.uid === "")
-        )
+        !(sameName(row, value) && row.uid === value.uid)
     );
   }
   if (named(value)) {
