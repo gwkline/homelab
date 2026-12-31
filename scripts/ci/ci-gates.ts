@@ -1264,7 +1264,7 @@ const releaseTriggerProblems = (workflow: Workflow) => {
 };
 const releaseStageRunner = `\${{ vars.HOMELAB_RUNNERS == 'true' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && 'homelab-runner' || 'ubuntu-latest' }}`;
 const releaseCheckoutProblems = (jobs: Jobs) =>
-  ["changes", "stage", "publish"].flatMap((job) =>
+  ["changes", "stage", "publish", "bind"].flatMap((job) =>
     checkoutStep(jobs[job])?.with?.ref ===
     `\${{ github.event.workflow_run.head_sha }}`
       ? []
@@ -1278,6 +1278,33 @@ const releasePublishGateProblems = (jobs: Jobs) =>
     ? []
     : ["publish must wait for stage"];
 
+const bindReleaseProblems = ({ bind }: Jobs) => {
+  const steps = bind?.steps ?? [];
+  const commands = steps.filter(({ run }) =>
+    run?.includes("release-digests.ts")
+  );
+  const [command] = commands;
+  return String(bind?.needs) === "changes,stage,publish" &&
+    bind?.if ===
+      "always() && !cancelled() && needs.changes.result == 'success' && (needs.publish.result == 'success' || (needs.changes.outputs.images == '[]' && needs.stage.result == 'skipped' && needs.publish.result == 'skipped'))" &&
+    !Object.hasOwn(bind, "continue-on-error") &&
+    commands.length === 1 &&
+    command?.run === "node scripts/ci/release-digests.ts" &&
+    !Object.hasOwn(command, "if") &&
+    !Object.hasOwn(command, "continue-on-error") &&
+    isDeepStrictEqual(command.env, {
+      ALL_IMAGES_JSON: `\${{ needs.changes.outputs.all_images }}`,
+      GH_TOKEN: `\${{ github.token }}`,
+      IMAGES_JSON: `\${{ needs.changes.outputs.images }}`,
+      RELEASE_BASE: `\${{ needs.changes.outputs.release_base }}`,
+      RELEASE_SHA: `\${{ github.event.workflow_run.head_sha }}`,
+    })
+    ? []
+    : [
+        "bind must record exact image digests only after publication or a no-image release",
+      ];
+};
+
 const stagedImageProblems = (workflow: Workflow) => {
   const { jobs = {} } = workflow;
   const steps = jobs.stage?.steps ?? [];
@@ -1290,6 +1317,7 @@ const stagedImageProblems = (workflow: Workflow) => {
     ...imageArtifactProblems(steps),
     ...releaseOutsidePublishProblems(jobs),
     ...releasePublishGateProblems(jobs),
+    ...bindReleaseProblems(jobs),
     ...publishReleaseProblems(jobs.publish),
     ...(jobs.stage?.["runs-on"] === releaseStageRunner
       ? []
@@ -2385,6 +2413,10 @@ const checkReleaseFixtures = (
       "stage push"
     );
   const stageChanges: readonly [(copy: Workflow) => unknown, string][] = [
+    [
+      (copy) => (jobOf(copy, "bind").if = "always()"),
+      "bind must record exact image digests only after publication",
+    ],
     [
       (copy) => (stagePush(copy).tags = "ghcr.io/example:latest"),
       "stage must push by digest",

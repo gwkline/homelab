@@ -34,7 +34,6 @@ const releaseRuns = Schema.fromJsonString(
       conclusion: Schema.String,
       displayTitle: Schema.String,
       status: Schema.String,
-      updatedAt: Schema.String,
     })
   )
 );
@@ -274,7 +273,8 @@ export const selectImages = (
 const imageScope = Effect.fnUntraced(function* imageScope(
   cwd: string,
   base: string | undefined,
-  outputPath?: string
+  outputPath?: string,
+  release = false
 ) {
   const git = (...args: string[]) => runCommand("git", args, { cwd });
   const paths = base
@@ -324,13 +324,27 @@ const imageScope = Effect.fnUntraced(function* imageScope(
       }
     }
   }
+  const withName = ({ dir }: Image) => ({
+    dir,
+    name: dir.replace(/^(?:apps|images)\//u, ""),
+  });
   const selected = selectImages(images, paths, (ref, path) =>
     manifests.get(`${ref}:${path}`)
-  ).map(({ dir }) => ({ dir, name: dir.replace(/^(?:apps|images)\//u, "") }));
+  ).map(withName);
   const json = yield* Schema.encodeEffect(imageSelection)(selected);
   yield* Console.log(json);
   if (outputPath !== undefined) {
     yield* fs.writeFileString(outputPath, `images=${json}\n`, { flag: "a" });
+    if (release) {
+      const all = yield* Schema.encodeEffect(imageSelection)(
+        images.map(withName)
+      );
+      yield* fs.writeFileString(
+        outputPath,
+        `all_images=${all}\nrelease_base=${base ?? ""}\n`,
+        { flag: "a" }
+      );
+    }
   }
 });
 
@@ -399,20 +413,15 @@ export const resolveReleaseBase = Effect.fnUntraced(
     const releases = yield* Schema.decodeEffect(releaseRuns)(
       yield* githubRuns(
         "release.yaml",
-        "displayTitle,status,conclusion,updatedAt",
+        "displayTitle,status,conclusion",
         "workflow_run"
       )
     );
-    const successful = new Map<string, boolean>();
-    for (const run of releases.toSorted((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt)
-    )) {
+    const successful = new Set<string>();
+    for (const run of releases) {
       const sha = releaseTitle.exec(run.displayTitle)?.groups?.sha;
-      if (sha && !successful.has(sha)) {
-        successful.set(
-          sha,
-          run.status === "completed" && run.conclusion === "success"
-        );
+      if (sha && run.status === "completed" && run.conclusion === "success") {
+        successful.add(sha);
       }
     }
     const lineage = (yield* git("rev-list", "--first-parent", "HEAD"))
@@ -426,7 +435,7 @@ export const resolveReleaseBase = Effect.fnUntraced(
     }
     const base = lineage
       .slice(1, cutoverIndex + 1)
-      .find((sha) => successful.get(sha));
+      .find((sha) => successful.has(sha));
     if (base) {
       return base;
     }
@@ -459,7 +468,12 @@ export const runImageScope = Effect.fnUntraced(function* runImageScope(
       base === "--release"
         ? yield* resolveReleaseBase(cwd, releaseEvent, runCommand)
         : base;
-    return yield* imageScope(cwd, selectedBase, outputPath);
+    return yield* imageScope(
+      cwd,
+      selectedBase,
+      outputPath,
+      base === "--release"
+    );
   }
   return yield* imageScope(cwd, command);
 });

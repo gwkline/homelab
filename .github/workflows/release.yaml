@@ -30,6 +30,8 @@ jobs:
       actions: read
     outputs:
       images: ${{ steps.diff.outputs.images }}
+      all_images: ${{ steps.diff.outputs.all_images }}
+      release_base: ${{ steps.diff.outputs.release_base }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -203,3 +205,42 @@ jobs:
           IMAGES_JSON: ${{ needs.changes.outputs.images }}
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/ci/publish.ts
+
+  bind:
+    needs: [changes, stage, publish]
+    if: >-
+      always() && !cancelled() && needs.changes.result == 'success' && (needs.publish.result == 'success' || (needs.changes.outputs.images == '[]' && needs.stage.result == 'skipped' && needs.publish.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: scripts/ci
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.changes.outputs.images != '[]'
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/staged
+      - name: Bind this release to its image digests
+        env:
+          ALL_IMAGES_JSON: ${{ needs.changes.outputs.all_images }}
+          GH_TOKEN: ${{ github.token }}
+          IMAGES_JSON: ${{ needs.changes.outputs.images }}
+          RELEASE_BASE: ${{ needs.changes.outputs.release_base }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/ci/release-digests.ts

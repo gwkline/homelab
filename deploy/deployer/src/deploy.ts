@@ -50,6 +50,7 @@ import {
 const repo = "gwkline/homelab";
 const depth = 100;
 const releaseWorkflow = ".github/workflows/release.yaml";
+const digestMapPath = "scripts/ci/release-digests.ts";
 const releaseTitle = /^release (?<sha>[a-f0-9]{40})$/u;
 const ssa = ["--server-side", "--field-manager=alchemy", "--force-conflicts"];
 const eastern = DateTime.zoneMakeNamedUnsafe("America/New_York");
@@ -102,8 +103,9 @@ const WorkflowRuns = Schema.Struct({
       display_title: Schema.optionalKey(Schema.String),
       event: Schema.optionalKey(Schema.String),
       head_sha: Schema.String,
+      id: Schema.Int,
+      run_attempt: Schema.optionalKey(Schema.Int),
       status: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      updated_at: Schema.optionalKey(Schema.String),
     })
   ),
 });
@@ -161,12 +163,9 @@ const readRuns = Effect.fnUntraced(function* readRuns(
       fail(`cannot parse ${label} runs from the GitHub API; applying nothing`)
     )
   );
-  const records =
-    workflow === "release"
-      ? runs.workflow_runs.toSorted((a, b) =>
-          (b.updated_at ?? "").localeCompare(a.updated_at ?? "")
-        )
-      : runs.workflow_runs;
+  const records = runs.workflow_runs.toSorted(
+    (a, b) => b.id - a.id || (b.run_attempt ?? 1) - (a.run_attempt ?? 1)
+  );
   return records
     .filter(
       ({ event }) =>
@@ -209,6 +208,63 @@ const newestRunPassed = (
   }
   return passed;
 };
+
+const DeployedRevisions = Schema.fromJsonString(
+  Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        metadata: Schema.Struct({
+          annotations: Schema.optionalKey(
+            Schema.Record(Schema.String, Schema.String)
+          ),
+        }),
+      })
+    ),
+  })
+);
+
+const requireForwardRevision = Effect.fnUntraced(
+  function* requireForwardRevision(sha: string, cwd: string) {
+    const revisions = new Set<string>();
+    for (const [namespace, kinds] of [
+      ["agents", "deployments,statefulsets"],
+      ["work", "statefulsets"],
+      ["email-agent", "deployments"],
+    ] as const) {
+      const live = yield* check(
+        yield* command(
+          "kubectl",
+          ["-n", namespace, "get", kinds, "-o", "json"],
+          { cwd }
+        )
+      );
+      const { items } = yield* Schema.decodeEffect(DeployedRevisions)(live);
+      for (const { metadata } of items) {
+        const revision = metadata.annotations?.["deployer.homelab/revision"];
+        if (revision && revision !== sha) {
+          revisions.add(revision);
+        }
+      }
+    }
+    for (const revision of revisions) {
+      if (!/^[0-9a-f]{40}$/u.test(revision)) {
+        return yield* fail(
+          "cannot verify a live workload revision; applying nothing"
+        );
+      }
+      const ancestry = yield* command(
+        "git",
+        ["merge-base", "--is-ancestor", revision, sha],
+        { cwd }
+      );
+      if (ancestry.exitCode !== 0) {
+        return yield* fail(
+          `${short(sha)} does not advance live revision ${short(revision)}; applying nothing`
+        );
+      }
+    }
+  }
+);
 
 const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
   object: KubeObject,
@@ -508,6 +564,49 @@ const ghcrDigest = Effect.fnUntraced(function* ghcrDigest(
   return digest;
 });
 
+const DigestIndex = Schema.Struct({
+  annotations: Schema.Record(Schema.String, Schema.String),
+});
+const decodeDigestMap = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Record(
+      Schema.String,
+      Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u))
+    )
+  )
+);
+
+const releaseDigestMap = Effect.fnUntraced(function* releaseDigestMap(
+  sha: string
+) {
+  const image = `${repo}/ops`;
+  const token = yield* ghcrToken(image);
+  const client = yield* http;
+  const missing = `cannot read the release digest map for ${short(sha)}; applying nothing`;
+  return yield* client
+    .get(`${registry}/v2/${image}/manifests/release-${sha}`, {
+      headers: { accept: manifestTypes, authorization: `Bearer ${token}` },
+    })
+    .pipe(
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(DigestIndex)),
+      Effect.flatMap(({ annotations }) =>
+        Effect.gen(function* decodeMap() {
+          if (annotations["io.homelab.release.revision"] !== sha) {
+            return yield* fail(missing);
+          }
+          return yield* decodeDigestMap(
+            annotations["io.homelab.release.digests"]
+          );
+        })
+      ),
+      Effect.catch(() => fail(missing))
+    );
+});
+
+type ImageSource =
+  | { candidates: readonly ImageCandidate[] }
+  | { digests: Readonly<Record<string, string>> };
+
 const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   ns: string,
   name: string,
@@ -581,15 +680,26 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
 
 const pinnedManifests = Effect.fnUntraced(function* pinnedManifests(
   objects: readonly KubeObject[],
-  candidates: readonly ImageCandidate[],
+  source: ImageSource,
   sha: string
 ) {
   const pins: Record<string, string> = {};
   for (const imageRepo of yield* deployerImageRepos(objects)) {
     const image = imageRepo.slice("ghcr.io/".length);
-    const tag = yield* imageTag(image, candidates);
-    const digest = yield* ghcrDigest(image, tag);
-    yield* out(`ghcr.io/${image}:${tag} -> ${digest}\n`);
+    let digest;
+    if ("digests" in source) {
+      digest = source.digests[imageRepo];
+      if (!digest) {
+        return yield* fail(
+          `release ${short(sha)} does not bind ${imageRepo}; applying nothing`
+        );
+      }
+      yield* out(`${imageRepo}@${digest} from release ${short(sha)}\n`);
+    } else {
+      const tag = yield* imageTag(image, source.candidates);
+      digest = yield* ghcrDigest(image, tag);
+      yield* out(`ghcr.io/${image}:${tag} -> ${digest}\n`);
+    }
     pins[imageRepo] = `${imageRepo}@${digest}`;
   }
 
@@ -602,7 +712,7 @@ const pinnedManifests = Effect.fnUntraced(function* pinnedManifests(
 
 const applyBatch = Effect.fnUntraced(function* applyBatch(
   objects: readonly KubeObject[],
-  candidates: readonly ImageCandidate[],
+  source: ImageSource,
   sha: string,
   work: string,
   cwd: string,
@@ -610,7 +720,7 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
 ) {
   const fs = yield* FileSystem;
   const pinned = path.join(work, "pinned.json");
-  const decorated = yield* pinnedManifests(objects, candidates, sha);
+  const decorated = yield* pinnedManifests(objects, source, sha);
   const keepLive = (object: KubeObject) => withLiveRevision(object, cwd);
   const manifests = yield* Effect.all(decorated.map(keepLive));
   yield* fs.writeFileString(
@@ -644,7 +754,7 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
 
 const applyWork = Effect.fnUntraced(function* applyWork(
   objects: readonly KubeObject[],
-  candidates: readonly ImageCandidate[],
+  source: ImageSource,
   sha: string,
   work: string,
   cwd: string,
@@ -653,7 +763,7 @@ const applyWork = Effect.fnUntraced(function* applyWork(
   if (objects.length === 0) {
     return [];
   }
-  const manifests = yield* pinnedManifests(objects, candidates, sha);
+  const manifests = yield* pinnedManifests(objects, source, sha);
   const [manifest] = manifests;
   if (
     manifests.length !== 1 ||
@@ -781,12 +891,19 @@ const fullPass = (work: string, pass: PassState) =>
       )
     )).trim();
     const release = cutover ? yield* readRuns("release", pass) : [];
-    const newestReleasePassed = newestRunPassed(release);
+    const published = new Set(
+      release
+        .filter(
+          ({ conclusion, status }) =>
+            status === "completed" && conclusion === "success"
+        )
+        .map(({ sha }) => sha)
+    );
     const cutoverIndex = commits.indexOf(cutover);
     const imageEligible = (sha: string, index: number) =>
       !cutover ||
       (cutoverIndex !== -1 && index > cutoverIndex) ||
-      newestReleasePassed.get(sha) === true;
+      published.has(sha);
     const green = new Set(
       ci
         .filter(({ conclusion }) => conclusion === "success")
@@ -819,6 +936,41 @@ const fullPass = (work: string, pass: PassState) =>
         `${short(sha)} has no successful release; applying nothing`
       );
     }
+    yield* requireForwardRevision(sha, cwd);
+    const digestMapCutover = cutover
+      ? (yield* check(
+          yield* command(
+            "git",
+            [
+              "log",
+              "--first-parent",
+              "-1",
+              "--diff-filter=A",
+              "--format=%H",
+              "HEAD",
+              "--",
+              digestMapPath,
+            ],
+            { cwd }
+          )
+        )).trim()
+      : "";
+    const digestMapIndex = commits.indexOf(digestMapCutover);
+    const source: ImageSource =
+      digestMapCutover && (digestMapIndex === -1 || index <= digestMapIndex)
+        ? { digests: yield* releaseDigestMap(sha) }
+        : {
+            candidates: commits.slice(index).flatMap((commit, offset) =>
+              green.has(commit)
+                ? [
+                    {
+                      eligible: imageEligible(commit, index + offset),
+                      tag: `sha-${short(commit)}`,
+                    },
+                  ]
+                : []
+            ),
+          };
     yield* out(
       `deploying ${short(sha)}: the newest commit with successful ci and e2e runs\n`
     );
@@ -853,20 +1005,10 @@ const fullPass = (work: string, pass: PassState) =>
         err(stderr).pipe(Effect.andThen(Effect.fail(new ExitCode(exitCode))))
       )
     );
-    const candidates = commits.slice(index).flatMap((commit, offset) =>
-      green.has(commit)
-        ? [
-            {
-              eligible: imageEligible(commit, index + offset),
-              tag: `sha-${short(commit)}`,
-            },
-          ]
-        : []
-    );
     const pending =
       regular.length === 0
         ? []
-        : yield* applyBatch(regular, candidates, sha, work, cwd);
+        : yield* applyBatch(regular, source, sha, work, cwd);
     const desktopResult = yield* Effect.result(
       Effect.gen(function* deployDesktop() {
         if (desktop.length === 0) {
@@ -878,7 +1020,7 @@ const fullPass = (work: string, pass: PassState) =>
         }
         return yield* applyBatch(
           desktop,
-          candidates,
+          source,
           sha,
           work,
           cwd,
@@ -890,7 +1032,7 @@ const fullPass = (work: string, pass: PassState) =>
       pending.push(...desktopResult.success);
     }
     const workResult = yield* Effect.result(
-      applyWork(workT3code, candidates, sha, work, cwd, pass)
+      applyWork(workT3code, source, sha, work, cwd, pass)
     );
     if (workResult._tag === "Success") {
       pending.push(...workResult.success);

@@ -1,0 +1,106 @@
+import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, it } from "vitest";
+
+const ops = "ghcr.io/example/repo/ops";
+const worker = "ghcr.io/example/repo/worker";
+const revision = "c".repeat(40);
+const base = "a".repeat(40);
+const inherited = `sha256:${"1".repeat(64)}`;
+const fresh = `sha256:${"2".repeat(64)}`;
+const script = fileURLToPath(new URL("release-digests.ts", import.meta.url));
+
+it.each([
+  { scenario: "published", status: 0, writes: true },
+  { scenario: "no-images", status: 0, writes: true },
+  { scenario: "already-bound", status: 0, writes: false },
+  { scenario: "legacy-base", status: 0, writes: true },
+  { scenario: "missing-base-map", status: 1, writes: false },
+  { scenario: "missing-staged-digest", status: 1, writes: false },
+])("binds the release: $scenario", ({ scenario, status, writes }) => {
+  const temp = mkdtempSync(path.join(tmpdir(), "release-digests-"));
+  try {
+    const trace = path.join(temp, "trace");
+    const bindPath = path.join(temp, "staged", "digest-worker");
+    const shim = `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { basename } from "node:path";
+const args = process.argv.slice(2);
+const tool = basename(process.argv[1]);
+const scenario = process.env.SCENARIO;
+appendFileSync(process.env.TRACE, JSON.stringify([tool, ...args]) + "\\n");
+if (tool === "git") {
+  if (args[0] === "ls-tree") {
+    if (scenario !== "legacy-base") console.log("scripts/ci/release-digests.ts");
+  } else {
+    console.log("${base}");
+  }
+} else if (tool === "gh") {
+  console.log(JSON.stringify([{event: "push", headSha: "${base}"}]));
+} else if (args[2] === "inspect") {
+  const ref = args.at(-1);
+  if (ref.endsWith(":sha-aaaaaaa") && scenario === "legacy-base") {
+    console.log("${inherited}");
+  } else if ((ref.endsWith(":release-${base}") && ["published", "no-images", "missing-staged-digest"].includes(scenario)) || (ref.endsWith(":release-${revision}") && scenario === "already-bound")) {
+    console.log(JSON.stringify({annotations: {
+      "io.homelab.release.revision": ref.split("release-")[1],
+      "io.homelab.release.digests": JSON.stringify({"${ops}": "${inherited}", "${worker}": "${inherited}"})
+    }}));
+  } else {
+    console.error(ref + ": not found");
+    process.exit(1);
+  }
+} else if (args[2] !== "create") {
+  process.exit(2);
+}
+`;
+    for (const tool of ["docker", "git", "gh"]) {
+      writeFileSync(path.join(temp, tool), shim, { mode: 0o755 });
+    }
+    if (scenario !== "missing-staged-digest" && scenario !== "no-images") {
+      mkdirSync(bindPath, { recursive: true });
+      writeFileSync(path.join(bindPath, "digest"), fresh);
+    }
+    const result = spawnSync(process.execPath, [script], {
+      encoding: "utf-8",
+      env: {
+        ALL_IMAGES_JSON: '[{"name":"ops"},{"name":"worker"}]',
+        GITHUB_REPOSITORY: "example/repo",
+        IMAGES_JSON: scenario === "no-images" ? "[]" : '[{"name":"worker"}]',
+        PATH: `${temp}:${process.env.PATH}`,
+        RELEASE_BASE: base,
+        RELEASE_SHA: revision,
+        RUNNER_TEMP: temp,
+        SCENARIO: scenario,
+        TRACE: trace,
+      },
+    });
+    expect(result.status, result.stderr).toBe(status);
+    const invocations = readFileSync(trace, "utf-8")
+      .trim()
+      .split("\n")
+      .map((value) => JSON.parse(value));
+    const create = invocations.find((args) => args.includes("create"));
+    if (writes) {
+      expect(create).toContain(`${ops}:release-${revision}`);
+      expect(create).toContain(`${ops}@${inherited}`);
+      expect(create).toContain(
+        `index:io.homelab.release.digests=${JSON.stringify({ [ops]: inherited, [worker]: scenario === "no-images" ? inherited : fresh })}`
+      );
+    } else {
+      expect(create).toBeUndefined();
+    }
+  } finally {
+    rmSync(temp, { force: true, recursive: true });
+  }
+});

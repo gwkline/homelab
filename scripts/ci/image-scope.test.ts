@@ -62,7 +62,7 @@ it.effect(
       );
     };
     return Effect.gen(function* checkReleaseBase() {
-      expect(yield* resolveReleaseBase(".", "push", exec)).toBe(released);
+      expect(yield* resolveReleaseBase(".", "push", exec)).toBe(failed);
     });
   }
 );

@@ -37,24 +37,24 @@ const deployCases = [
   ["e2e-missing", 1, "has green ci and e2e"],
   ["e2e-newest-failed", 1, "has green ci and e2e"],
   ["e2e-head-green", 0, "deploying 5555555"],
-  ["e2e-head-cancelled", 0, "deploying 3333333"],
+  ["e2e-head-cancelled", 1, "does not advance live revision 5555555"],
   ["e2e-head-missing", 0, "deploying 3333333"],
   ["e2e-full-page", 0, "deploying 3333333"],
   ["e2e-truncated", 1, "cannot parse E2E runs"],
   ["release-success", 0, "deploying 5555555"],
   ["release-not-needed", 0, "deploying 5555555"],
-  [
-    "release-inherited-rerun-failed",
-    1,
-    "sha-3333333 has no successful release",
-  ],
+  ["release-map-revert", 0, "worker@sha256:2222222"],
+  ["release-map-missing", 1, "cannot read the release digest map"],
+  ["release-inherited-rerun-failed", 0, "worker:sha-3333333"],
   ["release-pending", 1, "has no successful release"],
   ["release-cancelled", 1, "has no successful release"],
   ["release-failed", 1, "has no successful release"],
-  ["release-rerun-failed", 1, "has no successful release"],
-  ["release-rerun-pending", 1, "has no successful release"],
-  ["release-rerun-cancelled", 1, "has no successful release"],
+  ["release-rerun-failed", 0, "deploying 5555555"],
+  ["release-rerun-pending", 0, "deploying 5555555"],
+  ["release-rerun-cancelled", 0, "deploying 5555555"],
   ["release-rerun-success", 0, "deploying 5555555"],
+  ["release-rerun-tied", 0, "newest release run failure"],
+  ["release-rerun-tied-reversed", 0, "newest release run failure"],
   ["release-missing", 1, "has no successful release"],
   ["release-denied", 1, "cannot read RELEASE runs"],
   ["no-green", 1, "no commit in the last 100"],
@@ -308,9 +308,16 @@ const registerScenarios = () => {
           `${scenario}.json`
         );
         return runScenario(tmp, scenario, kind, t.signal).then((ts) => {
-          assert.equal(ts.status, status, ts.stderr);
+          assert.equal(ts.status, status, ts.stdout + ts.stderr);
           assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
           assert.deepEqual(ts, JSON.parse(readFileSync(goldenPath, "utf-8")));
+          if (scenario === "e2e-head-cancelled") {
+            assert.doesNotMatch(ts.trace, /"(?:checkout|apply|reconcile)"/u);
+          }
+          if (scenario === "release-map-revert") {
+            assert.match(ts.trace, /"reconcile"/u);
+            assert.doesNotMatch(ts.trace, /\/tags\/list|worker\/manifests\//u);
+          }
           if (kind === "deploy") {
             assert.doesNotMatch(ts.trace, /"tool":"(?:curl|jq)"/u);
           }
@@ -339,6 +346,7 @@ const registerScenarios = () => {
               "e2e-missing",
               "e2e-newest-failed",
               "release-pending",
+              "release-map-missing",
               "release-cancelled",
               "release-failed",
               "release-missing",
