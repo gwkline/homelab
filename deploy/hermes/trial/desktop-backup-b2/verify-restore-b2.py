@@ -1,47 +1,45 @@
 import argparse
-import os
 import sqlite3
-import stat
 from contextlib import closing
 from pathlib import Path
 
-from snapshot_policy import PROFILES, check_integrity, database_file, excluded, walk_error
+from snapshot_policy import (
+    CONFIGS, DEFAULT_INVENTORY, JOBS, STATE_DATABASES, check_integrity, database_file, scan_files,
+)
+from startup_policy import check_config, check_jobs, check_session_schema
 
 
-def verify_restore(root):
+def verify_restore(root, inventory):
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Restored state directory is missing or invalid")
-    databases = []
-    for directory, dirs, files in os.walk(root, onerror=walk_error):
-        parent = Path(directory)
-        for name in dirs + files:
-            if excluded(name):
-                raise ValueError("Restored state contains an excluded entry")
-            if (parent / name).is_symlink():
-                raise ValueError("Restored state contains a symlink")
-        for name in files:
-            path = parent / name
-            if not stat.S_ISREG(path.lstat().st_mode):
-                raise ValueError("Restored state contains a non-regular file")
-            with path.open("rb") as file:
-                if database_file(path, file):
-                    databases.append(path.relative_to(root))
-
-    if not PROFILES.issubset(databases):
-        raise ValueError("Expected a state.db for both Hermes profiles")
-    for relative in databases:
-        uri = (root / relative).as_uri() + "?mode=ro&immutable=1"
+    databases = 0
+    for relative in scan_files(root, inventory, restoring=True):
+        path = root / relative
+        if relative in CONFIGS:
+            check_config(path)
+        elif relative in JOBS:
+            check_jobs(path)
+        with path.open("rb") as file:
+            if not database_file(path, file):
+                continue
+        uri = path.as_uri() + "?mode=ro&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as connection:
             check_integrity(connection)
-    return len(databases)
+            if relative in STATE_DATABASES:
+                check_session_schema(connection)
+        databases += 1
+    return databases
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--restore-dir", type=lambda value: Path(value).absolute(), required=True)
+    parser.add_argument("--inventory", type=Path, default=DEFAULT_INVENTORY)
     args = parser.parse_args()
     try:
-        count = verify_restore(args.restore_dir)
+        count = verify_restore(args.restore_dir, args.inventory)
+    except UnicodeError:
+        parser.exit(1, "Hermes restore drill failed: expected UTF-8 state metadata\n")
     except ValueError as error:
         parser.exit(1, f"Hermes restore drill failed: {error}\n")
     except (OSError, sqlite3.Error):

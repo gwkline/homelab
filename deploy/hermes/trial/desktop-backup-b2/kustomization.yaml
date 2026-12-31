@@ -10,3 +10,5 @@ configMapGenerator:
       - sqlite-backup-b2.py
       - verify-restore-b2.py
       - snapshot_policy.py
+      - startup_policy.py
+      - extra-paths.txt

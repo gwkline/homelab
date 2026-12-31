@@ -2,6 +2,14 @@
 
 This opt-in trial backs up the desktop state SSD to the dedicated Backblaze B2 restic repository when separate NAS storage is unavailable. Keep the Mac rollback copy intact and follow the [cutover rollback procedure](runbook-hermes-desktop-cutover.md#5-close-the-window-or-roll-back); a passing B2 drill does not retire the Mac. The trial is not wired into `clusters/home` or the deployer. Both CronJobs ship suspended, and the drill must stay suspended.
 
+## Review the backup inventory first
+
+The only built-in paths are `config.yaml` and `state.db` (required), and `jobs.json` and `cron/jobs.json` (optional), under each profile. **Sessions, memory, skills, scripts, and additional SQLite databases stored outside those built-in paths are not backed up until Gavin adds their files to the reviewed inventory.** SQLite data held in the two built-in `state.db` files is included.
+
+Edit [`extra-paths.txt`](../deploy/hermes/trial/desktop-backup-b2/extra-paths.txt) through a reviewed Git change. It ships empty. Put one exact regular file per line: `default path/to/file` is relative to the state root; `homelab path/to/file` is relative to `profiles/homelab`. Blank lines and comments are ignored. No wildcards, recursive directory grants, symlink targets, or paths outside the selected profile. Unlisted content stops the entire backup: the Job reports the relative names of unlisted files or directories without printing their contents, and uploads nothing. A reported directory is not permission to copy it wholesale; review and list its intended files individually.
+
+Auth stores, credential artifacts, logs, disk reserve, and transient files are excluded at every depth, including recognized renamed variants. The exclusions take precedence: an inventory line that names an excluded path fails the Job. Names alone cannot identify secrets hidden in otherwise approved files; review configs, jobs, scripts and other content privately before approving any path. If that review cannot establish that the data is suitable for B2, keep the trial suspended. Extra SQLite databases are snapshotted and integrity-checked just like the built-in databases.
+
 ## Opt in and seed a snapshot
 
 1. Confirm the `hermes-desktop` namespace, dedicated state claim, SSD marker and existing `hermes-backup-offsite` ExternalSecret are in place. Reuse the restricted key and repository passphrase from the [credential checklist](hermes-desktop-secrets.md); do not introduce another key, broaden access or print secret values. Confirm the repository is the approved B2 path. If it has never been initialized, use the protected operator procedure in [section 4 of the cutover runbook](runbook-hermes-desktop-cutover.md#4-seed-both-backups-and-rehearse-a-restore) for the B2 repository only. Never initialize it to recover from an unexplained connection failure.
@@ -19,11 +27,11 @@ KUBECONFIG="$HOME/kubeconfig-homelab" kubectl -n hermes-desktop create job "herm
 
 Record the Job name from the command output and wait for it to complete successfully before starting the restore. Do not enable the schedule on failure. Review any failure privately without printing credentials, state or file contents.
 
-The staging step excludes known auth stores and credential artifacts, logs, disk-reserve files, caches, transient files and symlinks at every depth. It checks both the default and `homelab` state databases. Name-based exclusion cannot detect secrets embedded in ordinary configs, jobs, skill files or stored content. Review those sources before opt-in; if credentials cannot be kept out, do not back up that tree.
-
 ## Run a one-shot restore drill
 
-Start the drill after the seed succeeds and before any other B2-only snapshot can land. It selects `latest` for host `hermes-desktop` with both `hermes-state` and `b2-only` tags, so an older dual-destination snapshot cannot satisfy the drill. Restic verifies the restored bytes in an ephemeral volume; the verifier checks both profiles, all SQLite databases and the absence of excluded paths. The drill has no live state claim or gateway and does not restore credentials.
+Start the drill after the seed succeeds and before any other B2-only snapshot can land. It selects `latest` for host `hermes-desktop` with both `hermes-state` and `b2-only` tags, so an older dual-destination snapshot cannot satisfy the drill. Restic uses `--no-lock` and makes no writes to B2; do not run it concurrently with repository maintenance. It verifies the restored bytes in an ephemeral volume.
+
+Run the drill with the same reviewed inventory as the backup. The offline verifier rejects unlisted or excluded entries, checks integrity for every restored SQLite database, and runs the desktop's non-credential startup checks on both profiles: config policy, paused jobs, and compatible session schema. The drill has no live state claim or gateway. It never reads or restores auth stores; [provision fresh auth separately](runbook-hermes-desktop-ssd.md) before starting a recovered gateway.
 
 ```sh
 KUBECONFIG="$HOME/kubeconfig-homelab" kubectl -n hermes-desktop create job "hermes-b2-drill-$(date +%s)" --from=cronjob/hermes-desktop-restore-drill-b2

@@ -45,10 +45,13 @@ it("renders the suspended B2-only trial without adding it to either deploy path"
   const helper = docs.find(({ kind }) => kind === "ConfigMap");
   expect(helper?.metadata.name).toMatch(/^hermes-desktop-snapshot-b2-/u);
   expect(Object.keys(helper?.data ?? {}).toSorted()).toStrictEqual([
+    "extra-paths.txt",
     "snapshot_policy.py",
     "sqlite-backup-b2.py",
+    "startup_policy.py",
     "verify-restore-b2.py",
   ]);
+  expect(helper?.data?.["extra-paths.txt"]).not.toMatch(/^\s*[^#\s]/mu);
 
   const securityContext = {
     allowPrivilegeEscalation: false,
@@ -107,10 +110,9 @@ it("renders the suspended B2-only trial without adding it to either deploy path"
                       {
                         ...restic,
                         args: [
-                          expect.stringContaining(
-                            "backup --quiet --host hermes-desktop --tag hermes-state --tag b2-only --limit-upload 4000 /snapshot/state"
-                          ),
+                          "test -d /snapshot/state\nrestic --password-file /secrets/offsite/password \\\n  backup --quiet --host hermes-desktop --tag hermes-state --tag b2-only --limit-upload 4000 /snapshot/state\n",
                         ],
+                        command: ["/bin/sh", "-ec"],
                       },
                     ]
                   : [
@@ -121,6 +123,18 @@ it("renders the suspended B2-only trial without adding it to either deploy path"
                           "python",
                           "-B",
                           "/backup/verify-restore-b2.py",
+                        ],
+                        volumeMounts: [
+                          {
+                            mountPath: "/restore",
+                            name: "restore",
+                            readOnly: true,
+                          },
+                          {
+                            mountPath: "/backup",
+                            name: "helper",
+                            readOnly: true,
+                          },
                         ],
                       },
                     ],
@@ -152,6 +166,7 @@ it("renders the suspended B2-only trial without adding it to either deploy path"
                       {
                         ...restic,
                         args: [
+                          "--no-lock",
                           "--password-file",
                           "/secrets/offsite/password",
                           "restore",
@@ -164,6 +179,7 @@ it("renders the suspended B2-only trial without adding it to either deploy path"
                           "--target",
                           "/restore",
                         ],
+                        command: ["restic"],
                       },
                     ],
                 ...(isBackup
@@ -252,6 +268,7 @@ it("renders the suspended B2-only trial without adding it to either deploy path"
     });
   }
   expect(JSON.stringify(docs)).not.toMatch(/\bNAS\b/iu);
+  expect(JSON.stringify(docs)).not.toContain("storage.internal");
   expect(JSON.stringify(get("CronJob", drill))).not.toContain(
     "hermes-desktop-state"
   );
@@ -295,8 +312,13 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     homelab = state / "profiles/homelab"
     homelab.mkdir(parents=True)
     target = root / "snapshot"
-    backup = [sys.executable, "-B", sys.argv[1], "--source", str(volume), "--output", str(target)]
-    verify = [sys.executable, "-B", sys.argv[2], "--restore-dir", str(target)]
+    inventory = root / "inventory.txt"
+    inventory.write_text(
+        "default skill.md\ndefault damaged.sqlite\ndefault broken.db\n"
+        "homelab memory.sqlite3\nhomelab nested/notes.md\n"
+    )
+    backup = [sys.executable, "-B", sys.argv[1], "--source", str(volume), "--output", str(target), "--inventory", str(inventory)]
+    verify = [sys.executable, "-B", sys.argv[2], "--restore-dir", str(target), "--inventory", str(inventory)]
 
     def run(command, code, message=""):
         result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -313,6 +335,8 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     (volume / ".hermes-state").write_text("hermes-desktop\n")
     failed_backup("both Hermes profiles")
 
+    for directory in (state, homelab):
+        (directory / "config.yaml").write_text('{"model":{"provider":"openai-codex"}}')
     for index, db in enumerate((state / "state.db", homelab / "state.db", homelab / "memory.sqlite3")):
         writer = stack.enter_context(closing(sqlite3.connect(db)))
         assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
@@ -332,15 +356,31 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         "node_modules", "photon", "runtime", "snapshots", "tmp", "temp", ".tmp",
         "a.tmp", "a.swp", "a.swo", "a.pid", "a.sock", "a.lock",
         "other-journal", "other-shm", "other-wal",
+        "auth.json-old", "mcp-tokens.backup", "credentials.json.old",
+        "service.pem.bak", "disk-reserve.old", "socket.lock.bak",
     )
     nested = homelab / "nested"
     nested.mkdir()
+    (nested / "notes.md").write_text("reviewed fixture")
     for name in excluded:
         (nested / name).write_text("synthetic contents")
     (state / "credentials").mkdir()
     (state / "credentials" / "arbitrary").write_text("synthetic contents")
     (state / "skill.md").write_text("fixture skill")
     (state / "symlink").symlink_to(nested / "auth.json")
+    failed_backup('Unlisted state paths: "symlink"')
+    (state / "symlink").unlink()
+    (homelab / "unreviewed.md").write_text("synthetic contents")
+    failed_backup('Unlisted state paths: "profiles/homelab/unreviewed.md"')
+    (homelab / "unreviewed.md").unlink()
+
+    reviewed = inventory.read_text()
+    for name in excluded[-6:]:
+        inventory.write_text(reviewed + "homelab nested/" + name + "\n")
+        failed_backup("Inventory lists an excluded path")
+    inventory.write_text(reviewed + "homelab ../out-of-profile\n")
+    failed_backup("Invalid inventory path")
+    inventory.write_text(reviewed)
 
     damaged = state / "damaged.sqlite"
     damaged.write_bytes(b"SQLite format 3\0" + bytes(64))
@@ -358,7 +398,7 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             assert reader.execute("SELECT content FROM messages").fetchone() == (f"fixture-{index}",)
 
     run(verify, 0, "both profiles present, 3 SQLite databases checked")
-    for name in ("auth.json", "backup.pem", "process.log.1", "reserve.img", "worker.pid"):
+    for name in ("auth.json", "backup.pem", "process.log.1", "reserve.img", "worker.pid", *excluded[-6:]):
         injected = target / "profiles/homelab" / name
         injected.write_text("synthetic contents")
         run(verify, 1, "excluded entry")
@@ -367,6 +407,10 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     injected_dir.mkdir()
     run(verify, 1, "excluded entry")
     injected_dir.rmdir()
+    unexpected = target / "unreviewed.md"
+    unexpected.write_text("synthetic contents")
+    run(verify, 1, 'Unlisted state paths: "unreviewed.md"')
+    unexpected.unlink()
     (target / "broken.db").write_bytes(b"SQLite format 3\0" + bytes(64))
     run(verify, 1, "Hermes restore drill failed")
     (target / "broken.db").unlink()
@@ -381,6 +425,183 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
       fixture,
       path.join(trial, "sqlite-backup-b2.py"),
       path.join(trial, "verify-restore-b2.py"),
+    ],
+    { cwd: root, encoding: "utf-8" }
+  );
+}, 20_000);
+
+it("backs up cleanly closed WAL-mode databases from read-only profile directories", () => {
+  const fixture = String.raw`
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    volume = root / "volume"
+    state = volume / "state"
+    homelab = state / "profiles/homelab"
+    homelab.mkdir(parents=True)
+    (volume / ".hermes-state").write_text("hermes-desktop\n")
+    profiles = (state, homelab)
+    for index, directory in enumerate(profiles):
+        (directory / "config.yaml").write_text('{"model":{"provider":"openai-codex"}}')
+        path = directory / "state.db"
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+            db.execute("CREATE TABLE sessions (turn_started_at INTEGER)")
+            db.execute("INSERT INTO sessions VALUES (?)", (index,))
+            db.commit()
+        assert not list(directory.glob("state.db-*"))
+        path.chmod(0o444)
+        directory.chmod(0o555)
+
+    target = root / "snapshot"
+    try:
+        if os.geteuid() != 0:
+            for directory in profiles:
+                assert not os.access(directory, os.W_OK)
+        result = subprocess.run(
+            [sys.executable, "-B", sys.argv[1], "--source", volume, "--output", target],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result
+        result = subprocess.run(
+            [sys.executable, "-B", sys.argv[2], "--restore-dir", target],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result
+        for index, path in enumerate((target / "state.db", target / "profiles/homelab/state.db")):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+                assert db.execute("SELECT turn_started_at FROM sessions").fetchone() == (index,)
+        for directory in profiles:
+            assert not list(directory.glob("state.db-*"))
+    finally:
+        for directory in profiles:
+            directory.chmod(0o755)
+`;
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      fixture,
+      path.join(trial, "sqlite-backup-b2.py"),
+      path.join(trial, "verify-restore-b2.py"),
+    ],
+    { cwd: root, encoding: "utf-8" }
+  );
+});
+
+it("rejects restores that do not pass both profiles' non-credential startup checks", () => {
+  const fixture = String.raw`
+import ast
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+backup_script, verify_script, canonical = map(Path, sys.argv[1:])
+
+def definitions(path):
+    return {
+        node.name if isinstance(node, ast.FunctionDef) else node.targets[0].id: ast.dump(node)
+        for node in ast.parse(path.read_text()).body
+        if isinstance(node, (ast.FunctionDef, ast.Assign))
+    }
+
+startup = definitions(verify_script.with_name("startup_policy.py"))
+gate = definitions(canonical)
+assert set(startup) - set(gate) == {"check_session_schema"}
+assert all(gate[name] == code for name, code in startup.items() if name in gate)
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    volume = root / "volume"
+    state = volume / "state"
+    homelab = state / "profiles/homelab"
+    (homelab / "cron").mkdir(parents=True)
+    (volume / ".hermes-state").write_text("hermes-desktop\n")
+    target = root / "snapshot"
+    backup = [sys.executable, "-B", backup_script, "--source", volume, "--output", target]
+    verify = [sys.executable, "-B", verify_script, "--restore-dir", state]
+    safe_config = '{"model":{"provider":"openai-codex"}}'
+    for directory in (state, homelab):
+        (directory / "config.yaml").write_text(safe_config)
+        with closing(sqlite3.connect(directory / "state.db")) as db:
+            db.execute("CREATE TABLE sessions (turn_started_at INTEGER, flag INTEGER)")
+            db.execute("CREATE INDEX session_flag ON sessions(flag)")
+            db.execute("CREATE INDEX session_turn ON sessions(turn_started_at)")
+            db.execute("INSERT INTO sessions VALUES (1, 2)")
+            db.commit()
+
+    def check(command, message=None):
+        result = subprocess.run(command, capture_output=True, text=True)
+        if message is None:
+            assert result.returncode == 0, result
+        else:
+            assert result.returncode == 1 and message in result.stderr, result
+        assert "sensitive fixture" not in result.stderr + result.stdout
+
+    check(verify)
+    for directory in (state, homelab):
+        config = directory / "config.yaml"
+        config.unlink()
+        check(verify, "config.yaml and state.db")
+        check(backup, "config.yaml and state.db")
+        assert not target.exists()
+        config.write_text("")
+        check(verify, "Hermes restore drill failed")
+        check(backup, "Hermes snapshot failed")
+        assert not target.exists()
+        config.write_text('{"model":{"provider":"openai-codex","fallback":"sensitive fixture"}}')
+        check(verify, "fallback providers and models are not allowed")
+        config.write_text('{"model":{"provider":"openai-codex","api-key":"sensitive fixture"}}')
+        check(verify, "paid provider API key fields are not allowed")
+        config.write_text(safe_config)
+
+    for jobs in (state / "jobs.json", homelab / "cron/jobs.json"):
+        jobs.write_text('[{"enabled":false}]')
+        check(verify)
+        jobs.write_text('[{"enabled":true}]')
+        check(verify, "cron jobs must be explicitly paused or disabled")
+        jobs.unlink()
+
+    profile_db = homelab / "state.db"
+    with closing(sqlite3.connect(profile_db)) as db:
+        db.execute("ALTER TABLE sessions RENAME COLUMN turn_started_at TO unavailable")
+    check(verify, "sessions.turn_started_at is missing")
+
+    with closing(sqlite3.connect(profile_db)) as db:
+        db.execute("ALTER TABLE sessions RENAME COLUMN unavailable TO turn_started_at")
+        db.execute("PRAGMA writable_schema=ON")
+        db.execute("""
+            UPDATE sqlite_master
+            SET sql = 'CREATE INDEX session_flag ON sessions(turn_started_at)'
+            WHERE name = 'session_flag'
+        """)
+        db.commit()
+    with closing(sqlite3.connect(profile_db)) as db:
+        assert any(row[1] == "turn_started_at" for row in db.execute("PRAGMA table_info(sessions)"))
+        assert db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+    check(verify, "SQLite integrity check failed")
+    check(backup, "SQLite integrity check failed")
+    assert not target.exists()
+`;
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      fixture,
+      path.join(trial, "sqlite-backup-b2.py"),
+      path.join(trial, "verify-restore-b2.py"),
+      "deploy/hermes/trial/desktop/check-rehearsal.py",
     ],
     { cwd: root, encoding: "utf-8" }
   );

@@ -34,6 +34,7 @@ spec:
               command: [restic]
               args:
                 [
+                  --no-lock,
                   --password-file,
                   /secrets/offsite/password,
                   restore,
