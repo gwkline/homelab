@@ -1,7 +1,9 @@
 // The Immich v4 responses the proxy reads, and their projection onto the
 // Console's own shapes. Everything not named here is dropped.
-import type { PhotoAlbum, PhotoAsset } from "@homelab/api/photos";
-import { Schema } from "effect";
+import type { BucketAsset, PhotoAlbum, PhotoAsset } from "@homelab/api/photos";
+import { DateTime, Effect, Option, Schema } from "effect";
+
+import { ImmichFailure } from "./immich-failure.ts";
 
 const text = Schema.optional(Schema.NullOr(Schema.String));
 const number = Schema.optional(Schema.NullOr(Schema.Finite));
@@ -27,6 +29,7 @@ const Asset = Schema.Struct({
   localDateTime: Schema.String,
   originalFileName: Schema.String,
   ownerId: Schema.String,
+  thumbhash: text,
   type: Schema.String,
   width: number,
 });
@@ -39,6 +42,25 @@ export const SearchResponse = Schema.Struct({
     items: Schema.Array(Asset),
     nextCursor: Schema.NullOr(Schema.String),
   }),
+});
+
+export const ImmichTimeBucket = Schema.Struct({
+  count: Schema.Finite,
+  timeBucket: Schema.String,
+});
+
+export const ImmichTimeBucketAssets = Schema.Struct({
+  city: Schema.optional(Schema.Array(Schema.NullOr(Schema.String))),
+  country: Schema.optional(Schema.Array(Schema.NullOr(Schema.String))),
+  duration: Schema.Array(Schema.NullOr(Schema.Finite)),
+  fileCreatedAt: Schema.Array(Schema.String),
+  id: Schema.Array(Schema.String),
+  isFavorite: Schema.Array(Schema.Boolean),
+  isImage: Schema.Array(Schema.Boolean),
+  localOffsetHours: Schema.Array(Schema.Finite),
+  ownerId: Schema.Array(Schema.String),
+  ratio: Schema.Array(Schema.Finite),
+  thumbhash: Schema.Array(Schema.NullOr(Schema.String)),
 });
 
 export const Album = Schema.Struct({
@@ -86,10 +108,76 @@ export const photoAsset = (
     place: joined([exif?.city, exif?.country], ", "),
     sizeBytes: exif?.fileSizeInByte ?? null,
     takenAt: asset.localDateTime,
+    thumbhash: asset.thumbhash ?? null,
     type: assetType(asset.type),
     width: asset.width ?? null,
   };
 };
+
+const malformedBucket = () => new ImmichFailure({ state: "unreachable" });
+
+const localTime = (utc: string, offsetHours: number) =>
+  DateTime.make(utc).pipe(
+    Option.flatMap((time) =>
+      DateTime.make(
+        DateTime.toEpochMillis(time) + Math.round(offsetHours * 3_600_000)
+      )
+    ),
+    Option.map((time) => DateTime.formatIso(time).slice(0, 19)),
+    Option.getOrNull
+  );
+
+export const photoBucketAssets = Effect.fnUntraced(function* (
+  columnar: typeof ImmichTimeBucketAssets.Type,
+  me: typeof Me.Type | null
+) {
+  if (
+    Object.values(columnar).some(
+      (column) => column && column.length !== columnar.id.length
+    )
+  ) {
+    return yield* malformedBucket();
+  }
+  const assets: BucketAsset[] = [];
+  for (const [index, id] of columnar.id.entries()) {
+    const durationMs = columnar.duration[index];
+    const favorite = columnar.isFavorite[index];
+    const fileCreatedAt = columnar.fileCreatedAt[index];
+    const isImage = columnar.isImage[index];
+    const offset = columnar.localOffsetHours[index];
+    const ownerId = columnar.ownerId[index];
+    const ratio = columnar.ratio[index];
+    const thumbhash = columnar.thumbhash[index];
+    if (
+      durationMs === undefined ||
+      favorite === undefined ||
+      fileCreatedAt === undefined ||
+      isImage === undefined ||
+      offset === undefined ||
+      ownerId === undefined ||
+      ratio === undefined ||
+      thumbhash === undefined
+    ) {
+      return yield* malformedBucket();
+    }
+    const takenAt = localTime(fileCreatedAt, offset);
+    if (takenAt === null) {
+      return yield* malformedBucket();
+    }
+    assets.push({
+      durationMs,
+      favorite,
+      id,
+      owned: me === null || ownerId === me.id,
+      place: joined([columnar.city?.[index], columnar.country?.[index]], ", "),
+      ratio,
+      takenAt,
+      thumbhash,
+      type: isImage ? "image" : "video",
+    });
+  }
+  return assets;
+});
 
 export const photoAlbum = (album: typeof Album.Type): PhotoAlbum => ({
   count: album.assetCount,
