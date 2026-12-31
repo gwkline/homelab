@@ -22,6 +22,7 @@ import {
 import { TestClock } from "effect/testing";
 
 import { deployProgram, DeployerReconciler } from "../src/deploy.ts";
+import { hermesHoldAnnotation } from "../src/hermes-hold.ts";
 import { rollbackProgram } from "../src/rollback.ts";
 import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
 import type { HermesLiveMutation } from "./fake-command.ts";
@@ -688,6 +689,59 @@ const invalidHermesResponses: [string, HermesLiveMutation][] = [
       (live) => ({ ...live, metadata: { ...live.metadata, [key]: value } }),
     ])
   ),
+  ...[
+    hermesHoldAnnotation.replace("legacy", "leg\uFFFDcy"),
+    "",
+    "a/b/c",
+    "Homelab.dev/key",
+    "a..b/key",
+    `${"a".repeat(254)}/key`,
+    "a".repeat(64),
+    "-bad",
+    "bad-",
+  ].map((key): [string, HermesLiveMutation] => [
+    `annotation key: ${JSON.stringify(key)}`,
+    (live) => ({
+      ...live,
+      metadata: {
+        ...live.metadata,
+        annotations: {
+          ...(live.metadata.annotations as Record<string, string>),
+          [key]: '{"id":"fixture-hold","reason":"fixture cutover"}',
+        },
+      },
+    }),
+  ]),
+  [
+    "replacement character in annotation value",
+    (live) => ({
+      ...live,
+      metadata: {
+        ...live.metadata,
+        annotations: {
+          ...(live.metadata.annotations as Record<string, string>),
+          "example.com/note": "broken\uFFFD",
+        },
+      },
+    }),
+  ],
+  [
+    "replacement character in a nested metadata key",
+    (live) => ({
+      ...live,
+      metadata: {
+        ...live.metadata,
+        managedFields: [{ fieldsV1: { "f:broken\uFFFD": {} } }],
+      },
+    }),
+  ],
+  [
+    "replacement character in a metadata label",
+    (live) => ({
+      ...live,
+      metadata: { ...live.metadata, labels: { app: "hermes\uFFFD" } },
+    }),
+  ],
   [
     "List wrapper",
     (live) => ({ apiVersion: "v1", kind: "List", items: [live] }),
