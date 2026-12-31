@@ -103,6 +103,7 @@ export const checkKustomizeLayout = (
     }
     if (
       file === "deploy/hermes/trial/desktop/kustomization.yaml" ||
+      file === "deploy/hermes/trial/protected-api/kustomization.yaml" ||
       file ===
         "deploy/hermes/trial/desktop-standalone-ingress/kustomization.yaml" ||
       file === "deploy/victoriametrics/notify/kustomization.yaml" ||
