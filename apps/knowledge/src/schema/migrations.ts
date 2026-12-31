@@ -206,18 +206,6 @@ JOIN (
 WHERE d.id = v.document_id AND d.source = 'git' AND v.commit_sha IS NULL
   AND ledger.version_id = v.id AND ledger.content_hash = v.content_hash;`,
   },
-  {
-    id: 5,
-    name: "index-personal-backlog-metrics",
-    sql: `CREATE INDEX IF NOT EXISTS ingest_job_backlog_outstanding
-  ON ingest_job (enqueued_at)
-  WHERE kind = 'document-version' AND namespace = 'personal'
-    AND status IN ('pending', 'running', 'retryable');
-CREATE INDEX IF NOT EXISTS ingest_job_backlog_latest_success
-  ON ingest_job (finished_at DESC)
-  WHERE kind = 'document-version' AND namespace = 'personal'
-    AND status = 'succeeded' AND finished_at IS NOT NULL;`,
-  },
 ];
 
 /** The schema version this build needs; recorded in eval provenance. */

@@ -109,7 +109,6 @@ export const KnowledgeMigrationNameSchema = Schema.Literals([
   "retag-fake-embeddings",
   "drop-finished-job-content",
   "document-version-commit",
-  "index-personal-backlog-metrics",
 ]);
 export type KnowledgeMigrationName = typeof KnowledgeMigrationNameSchema.Type;
 
