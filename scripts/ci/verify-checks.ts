@@ -103,6 +103,7 @@ export const checkKustomizeLayout = (
     }
     if (
       file === "deploy/hermes/trial/desktop/kustomization.yaml" ||
+      file === "deploy/hermes/trial/desktop-activated/kustomization.yaml" ||
       file === "deploy/hermes/trial/desktop-backup-b2/kustomization.yaml" ||
       file ===
         "deploy/hermes/trial/desktop-standalone-ingress/kustomization.yaml" ||

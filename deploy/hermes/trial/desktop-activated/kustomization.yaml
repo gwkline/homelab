@@ -1,0 +1,44 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../desktop
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: hermes-desktop
+      namespace: hermes-desktop
+    patch: |-
+      - op: test
+        path: /spec/replicas
+        value: 1
+      - op: test
+        path: /spec/strategy/type
+        value: Recreate
+      - op: test
+        path: /spec/template/spec/initContainers/0/name
+        value: prepare-state
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/-
+        value:
+          name: HERMES_ACTIVATION_CUTOVER_ID
+          valueFrom:
+            configMapKeyRef:
+              name: hermes-desktop-activation
+              key: cutover_id
+              optional: true
+      - op: replace
+        path: /spec/template/spec/initContainers/0/args/0
+        value: |
+          if [ ! -f /volume/.hermes-state ] || [ -L /volume/.hermes-state ] ||
+             [ "$(cat /volume/.hermes-state)" != hermes-desktop ]; then
+            echo 'Dedicated Hermes SSD marker is missing or invalid' >&2
+            exit 1
+          fi
+          if [ ! -f /volume/state/config.yaml ] || [ ! -f /volume/state/profiles/homelab/config.yaml ]; then
+            echo 'Prepare both profile configs on the verified SSD first' >&2
+            exit 1
+          fi
+          python /bootstrap/check-rehearsal.py /volume/state --activation-manifest /volume/.hermes-activation.json --expected-cutover-id "${HERMES_ACTIVATION_CUTOVER_ID:-}"
+          exec python /bootstrap/profile-env.py /profile-env
