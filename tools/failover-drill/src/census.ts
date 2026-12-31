@@ -161,9 +161,14 @@ export const kubectl = Effect.fnUntraced(function* kubectl<A, I>(
     })
     .pipe(
       Effect.mapError(({ kind }) =>
-        kind === "timeout" || kind === "spawn"
+        kind === "timeout"
           ? new DrillError({ kind: "api-unreachable", message })
-          : new DrillError({ message })
+          : new DrillError({
+              message:
+                kind === "spawn"
+                  ? "cannot start kubectl; check that it is installed and on PATH"
+                  : message,
+            })
       )
     );
   if (result.exitCode !== 0) {
