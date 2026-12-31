@@ -45,7 +45,7 @@ The `executor-backup` CronJob (`backup-cronjob.yaml`) snapshots the whole data P
 
 **Crash-consistent, not transactional:** PGlite is an embedded database, so a snapshot may catch it mid-write — the same tradeoff nas-backup makes. RPO is at most 24 h, and executor's own startup (`/health` gates traffic until the product answers) is the repair path.
 
-Credentials reuse the nas-backup 1Password items via agents-ns ExternalSecrets (`executor-backup-b2` ← `backblaze-b2`, `executor-backup-restic` ← `restic-nas-password`); no new credentials are minted. Rows in [docs/secrets-inventory.md](../../docs/secrets-inventory.md). The netpol `executor-backup-egress-public` limits the pods to DNS and public HTTPS (B2).
+Credentials reuse the nas-backup 1Password items via agents-ns ExternalSecrets (`executor-backup-b2` ← `backblaze-b2`, `executor-backup-restic` ← `restic-nas`); no new credentials are minted. Rows in [docs/secrets-inventory.md](../../docs/secrets-inventory.md). The netpol `executor-backup-egress-public` limits the pods to DNS and public HTTPS (B2).
 
 **Seed / on-demand run:**
 

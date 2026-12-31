@@ -94,11 +94,13 @@ describe("recovery-drill", () => {
       Effect.gen(function* () {
         const nowIso = new Date().toISOString();
         const hostCalls: HostCommandSpec[] = [];
+        const kubectlCalls: string[] = [];
 
         const kubectlFake = Layer.succeed(Process)(
           Process.of({
             run: (spec: CommandSpec): Effect.Effect<CommandResult> => {
               const joined = spec.args.join(" ");
+              kubectlCalls.push(joined);
               if (joined.startsWith("get nodes -o")) {
                 return Effect.succeed({
                   command: "kubectl",
@@ -107,13 +109,24 @@ describe("recovery-drill", () => {
                   stdout: `node1 ${K3S_VERSION} ,Ready=True,\n`,
                 });
               }
-              if (joined === "kustomize deploy/policies/base") {
+              if (joined === "kustomize clusters/home") {
                 return Effect.succeed({
                   command: "kubectl",
                   exitCode: 0,
                   stderr: "",
                   stdout:
-                    "name: headlamp-kube-api\ncidr: 10.43.0.1/32\ncidr: 192.168.1.42/32\n",
+                    'kind: NetworkPolicy\nmetadata:\n  name: agents-egress-kube-api\n  labels:\n    homelab.gwkline.io/kube-api-egress: "true"\nspec:\n  egress:\n    - to:\n        - ipBlock:\n            cidr: 10.43.0.1/32\n        - ipBlock:\n            cidr: 192.168.1.42/32\n',
+                });
+              }
+              if (
+                joined ===
+                "get ingresses,services,pods,endpointslices,statefulsets -A -o json"
+              ) {
+                return Effect.succeed({
+                  command: "kubectl",
+                  exitCode: 0,
+                  stderr: "",
+                  stdout: '{"kind":"List","items":[]}',
                 });
               }
               if (joined.includes("get endpointslices")) {
@@ -270,6 +283,26 @@ describe("recovery-drill", () => {
           );
 
           expect(outcome.exitCode).toBe(0);
+          expect(outcome.stdout.join("\n")).toContain(
+            "NAS backup and restore evidence not observed in core rebuild"
+          );
+          expect(kubectlCalls).not.toContain("-n backup get cronjobs -o json");
+          const certManager = kubectlCalls.indexOf(
+            "apply --server-side -k deploy/cert-manager/base"
+          );
+          const barmanCloud = kubectlCalls.indexOf(
+            "apply --server-side -k deploy/plugin-barman-cloud/base"
+          );
+          expect(certManager).toBeGreaterThan(
+            kubectlCalls.indexOf("apply --server-side -k deploy/cnpg/base")
+          );
+          expect(barmanCloud).toBeGreaterThan(certManager);
+          expect(
+            kubectlCalls.indexOf("apply -k clusters/home")
+          ).toBeGreaterThan(barmanCloud);
+          expect(
+            kubectlCalls.indexOf("apply -k deploy/knowledge/base")
+          ).toBeGreaterThan(kubectlCalls.indexOf("apply -k clusters/home"));
           const policyUpgrade = hostCalls.find(
             (c) => c.command === "helm" && c.args.includes("policy-controller")
           );

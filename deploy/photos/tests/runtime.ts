@@ -6,6 +6,8 @@ import { Data, Effect, Fiber, FileSystem, Path, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
+import { isMain } from "../../../apps/photos/src/cli.ts";
+
 class RuntimeFailure extends Data.TaggedError("RuntimeFailure")<{
   readonly message: string;
 }> {}
@@ -21,15 +23,11 @@ ALTER DATABASE immich OWNER TO immich_app;
 const EXTENSIONS_SQL = `CREATE EXTENSION IF NOT EXISTS vchord CASCADE;
 CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;
 `;
-const PING =
-  'node -e "fetch(\\"http://127.0.0.1:2283/api/server/ping\\").then(r=>process.exit(r.ok?0:1))"';
+const PING = "curl -fsS --max-time 1 http://127.0.0.1:2283/api/server/ping";
 const PERMANENT_PULL_ERROR =
   /\b(?:manifest unknown|not found|unauthorized|denied|authentication required)\b/iu;
 const TRANSIENT_PULL_ERROR =
   /\b(?:retry-after|429|toomanyrequests|rate limit|error from registry|timeout|timed out|eof|connection reset|temporary failure|502|503|504)\b/iu;
-const PULL_RETRY_BASE_MS = Number(
-  process.env.PHOTOS_PULL_RETRY_BASE_MS ?? 1000
-);
 
 interface RunOptions {
   readonly command?: string;
@@ -55,10 +53,78 @@ const pidIsRunning = (pid: number) => {
   }
 };
 
-const program = Effect.gen(function* verifyRuntime() {
+const executeCommand = (
+  args: readonly string[],
+  options: RunOptions,
+  env: Readonly<Record<string, string>>
+) =>
+  Effect.scoped(
+    Effect.gen(function* execProgram() {
+      const fs = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner;
+      const {
+        command = "docker",
+        stderr = "inherit",
+        stdin,
+        stdout = "inherit",
+      } = options;
+      const handle = yield* spawner.spawn(
+        ChildProcess.make(command, [...args], {
+          env,
+          extendEnv: true,
+          stderr: stderr === "capture" ? "pipe" : stderr,
+          stdin:
+            typeof stdin === "string"
+              ? Stream.encodeText(Stream.make(stdin))
+              : ((stdin as Stream.Stream<Uint8Array> | undefined) ?? "ignore"),
+          stdout:
+            typeof stdout === "string" && stdout !== "capture"
+              ? stdout
+              : "pipe",
+        })
+      );
+      const readOutput = () => {
+        if (stdout === "capture") {
+          return handle.stdout.pipe(Stream.decodeText, Stream.mkString);
+        }
+        if (typeof stdout === "string") {
+          return Effect.succeed("");
+        }
+        return Stream.run(handle.stdout, fs.sink(stdout.file)).pipe(
+          Effect.as("")
+        );
+      };
+      const [output, error, code] = yield* Effect.all(
+        [
+          readOutput(),
+          stderr === "capture"
+            ? handle.stderr.pipe(Stream.decodeText, Stream.mkString)
+            : Effect.succeed(""),
+          handle.exitCode,
+        ],
+        { concurrency: "unbounded" }
+      );
+      return { code, error: error.trim(), output: output.trim() };
+    })
+  );
+
+export type RuntimeCommand = typeof executeCommand;
+
+interface RuntimeOptions {
+  readonly execute?: RuntimeCommand;
+  readonly prefetchDirectory?: string;
+  readonly pullRetryBaseMs?: number;
+  readonly writeOutput?: (output: string) => void;
+}
+
+export const verifyRuntime = Effect.fnUntraced(function* verifyRuntime({
+  execute = executeCommand,
+  prefetchDirectory = process.env.PHOTOS_PREFETCH_DIR,
+  pullRetryBaseMs = Number(process.env.PHOTOS_PULL_RETRY_BASE_MS ?? 1000),
+  writeOutput = (output) => process.stdout.write(output),
+}: RuntimeOptions = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner;
   const started = performance.now();
   const timings = new Map<string, number>();
   const timed = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
@@ -79,61 +145,13 @@ const program = Effect.gen(function* verifyRuntime() {
         timings,
         ([name, ms]) => `${name}=${(ms / 1000).toFixed(2)}s`
       );
-      process.stdout.write(`Photos runtime timings: ${phases.join(", ")}\n`);
+      writeOutput(`Photos runtime timings: ${phases.join(", ")}\n`);
     })
   );
   // Generated credentials reach docker through the environment, never argv.
   const env: Record<string, string> = {};
-
   const exec = (args: readonly string[], options: RunOptions = {}) =>
-    Effect.scoped(
-      Effect.gen(function* execProgram() {
-        const {
-          command = "docker",
-          stderr = "inherit",
-          stdin,
-          stdout = "inherit",
-        } = options;
-        const handle = yield* spawner.spawn(
-          ChildProcess.make(command, [...args], {
-            env,
-            extendEnv: true,
-            stderr: stderr === "capture" ? "pipe" : stderr,
-            stdin:
-              typeof stdin === "string"
-                ? Stream.encodeText(Stream.make(stdin))
-                : ((stdin as Stream.Stream<Uint8Array> | undefined) ??
-                  "ignore"),
-            stdout:
-              typeof stdout === "string" && stdout !== "capture"
-                ? stdout
-                : "pipe",
-          })
-        );
-        const readOutput = () => {
-          if (stdout === "capture") {
-            return handle.stdout.pipe(Stream.decodeText, Stream.mkString);
-          }
-          if (typeof stdout === "string") {
-            return Effect.succeed("");
-          }
-          return Stream.run(handle.stdout, fs.sink(stdout.file)).pipe(
-            Effect.as("")
-          );
-        };
-        const [output, error, code] = yield* Effect.all(
-          [
-            readOutput(),
-            stderr === "capture"
-              ? handle.stderr.pipe(Stream.decodeText, Stream.mkString)
-              : Effect.succeed(""),
-            handle.exitCode,
-          ],
-          { concurrency: "unbounded" }
-        );
-        return { code, error: error.trim(), output: output.trim() };
-      })
-    );
+    execute(args, options, env);
   const run = (args: readonly string[], options?: RunOptions) =>
     exec(args, options).pipe(
       Effect.filterOrFail(
@@ -190,11 +208,10 @@ const program = Effect.gen(function* verifyRuntime() {
   const waitForPrefetch = Effect.fnUntraced(function* waitForPrefetchProgram(
     reference: string
   ) {
-    const directory = process.env.PHOTOS_PREFETCH_DIR;
-    if (directory === undefined) {
+    if (prefetchDirectory === undefined) {
       return;
     }
-    const pidFile = path.join(directory, reference.slice(-64));
+    const pidFile = path.join(prefetchDirectory, reference.slice(-64));
     const pid = Number(
       yield* fs.readFileString(pidFile).pipe(Effect.orElseSucceed(() => ""))
     );
@@ -237,7 +254,7 @@ const program = Effect.gen(function* verifyRuntime() {
           message: `docker pull ${reference} exited with code ${code}${detail ? `: ${detail}` : ""}`,
         });
       }
-      yield* Effect.sleep(PULL_RETRY_BASE_MS * 2 ** attempt);
+      yield* Effect.sleep(pullRetryBaseMs * 2 ** attempt);
     }
   });
   const immichPull = yield* Effect.forkScoped(
@@ -311,23 +328,20 @@ const program = Effect.gen(function* verifyRuntime() {
   env.member_a = yield* secret(24);
   env.member_b = yield* secret(24);
 
-  // The server image has Node but no dependencies, so the sharing check
-  // travels with the `effect` package it imports.
-  const smoke = path.join(work, "smoke");
-  const effectPackage = new URL(".", import.meta.resolve("effect/package.json"))
-    .pathname;
-  yield* fs.makeDirectory(path.join(smoke, "node_modules"), {
-    recursive: true,
-  });
-  yield* fs.writeFileString(
-    path.join(smoke, "package.json"),
-    '{"type":"module"}'
-  );
-  yield* fs.copyFile(
-    path.join(photos, "tests/sharing.ts"),
-    path.join(smoke, "sharing.ts")
-  );
-  yield* run(["-R", "a+rX", smoke], { command: "chmod" });
+  const sharing = path.join(work, "sharing.mjs");
+  const bundleSharing = yield* timed(
+    "sharing bundle",
+    run(
+      [
+        "build",
+        "--target=node",
+        "--outfile",
+        sharing,
+        path.join(photos, "tests/sharing.ts"),
+      ],
+      { command: "bun", stdout: "ignore" }
+    ).pipe(Effect.andThen(fs.chmod(sharing, 0o644)))
+  ).pipe(Effect.forkScoped);
 
   const database = Effect.gen(function* databaseProgram() {
     const db = yield* create([
@@ -442,15 +456,15 @@ const program = Effect.gen(function* verifyRuntime() {
           path.join(photos, "base/config.json"),
           `${server}:/tmp/config.json`,
         ]),
-        run(["cp", smoke, `${server}:/tmp/`]).pipe(
-          Effect.andThen(
-            run([
-              "cp",
-              effectPackage,
-              `${server}:/tmp/smoke/node_modules/effect`,
-            ])
-          )
+        Fiber.join(bundleSharing).pipe(
+          Effect.andThen(run(["cp", sharing, `${server}:/tmp/sharing.mjs`]))
         ),
+        // Keep normal metadata-worker bootstrap without importing world data.
+        run([
+          "cp",
+          `${path.join(photos, "tests/geodata")}/.`,
+          `${server}:/build/geodata/`,
+        ]),
         // Keep the anonymous media volume through the restart, as with a bound claim.
         run([
           "run",
@@ -502,7 +516,7 @@ const program = Effect.gen(function* verifyRuntime() {
           "member_b",
           server,
           "node",
-          "/tmp/smoke/sharing.ts",
+          "/tmp/sharing.mjs",
           phase,
         ])
       );
@@ -548,9 +562,10 @@ const program = Effect.gen(function* verifyRuntime() {
     );
     return db;
   });
-  const [db, server] = yield* Effect.all([prepareDatabase, services], {
-    concurrency: "unbounded",
-  });
+  const [db, server] = yield* Effect.all(
+    [prepareDatabase, timed("original services", services)],
+    { concurrency: "unbounded" }
+  );
   yield* exercise(server, "control");
   yield* quiet(["stop", server]);
   yield* policy(db, "disable-links");
@@ -587,16 +602,19 @@ const program = Effect.gen(function* verifyRuntime() {
   // restriction here, since that would conceal permissions lost in recovery.
   const restoreDatabase = Effect.gen(function* restoreDatabaseProgram() {
     const restoredDb = yield* timed("restored postgres init", database);
-    yield* run(
-      [
-        "exec",
-        "-i",
-        restoredDb,
-        "sh",
-        "-c",
-        "umask 077; cat > /tmp/db.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich /tmp/db.dump",
-      ],
-      { stdin: fs.stream(dump) }
+    yield* timed(
+      "pg_restore",
+      run(
+        [
+          "exec",
+          "-i",
+          restoredDb,
+          "sh",
+          "-c",
+          "umask 077; cat > /tmp/db.dump && pg_restore -U postgres --jobs=2 --exit-on-error -d immich /tmp/db.dump",
+        ],
+        { stdin: fs.stream(dump) }
+      )
     );
     yield* policy(restoredDb, "check-links");
     return restoredDb;
@@ -623,14 +641,16 @@ const program = Effect.gen(function* verifyRuntime() {
   yield* exercise(restored, "restored");
   yield* policy(restoredDb, "check-links");
   yield* Effect.sync(() => {
-    process.stdout.write(
+    writeOutput(
       "Fresh Photos stack verified from database and media archives\n"
     );
   });
 });
 
-program.pipe(
-  Effect.scoped,
-  Effect.provide(NodeServices.layer),
-  NodeRuntime.runMain
-);
+if (isMain(import.meta.url, import.meta.main)) {
+  verifyRuntime().pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    NodeRuntime.runMain
+  );
+}

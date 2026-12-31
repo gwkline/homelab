@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { NodeFileSystem } from "@effect/platform-node";
 import {
   afterAll,
   afterEach,
@@ -23,7 +24,8 @@ import {
 import { Effect, Schema } from "effect";
 import { stringify } from "yaml";
 
-import { checkEndpointSan } from "../src/api-endpoint.ts";
+import { checkEndpointSan, runApiEndpoint } from "../src/api-endpoint.ts";
+import { exitCodeForError } from "../src/errors.ts";
 
 const execFile = promisify(execFileCallback);
 const main = fileURLToPath(
@@ -199,6 +201,50 @@ interface FixtureOptions {
   readonly ambient?: boolean;
 }
 
+const smokeCli = (args: readonly string[]) =>
+  Effect.promise(() =>
+    execFile(process.execPath, [main, ...args], {
+      env: { ...process.env, KUBECONFIG: path.join(dir, "ambient-ignored") },
+      timeout: 5000,
+    })
+      .then((result) => ({ ...result, code: 0 }))
+      .catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          typeof error.code === "number" &&
+          "stdout" in error &&
+          typeof error.stdout === "string" &&
+          "stderr" in error &&
+          typeof error.stderr === "string"
+        ) {
+          return {
+            code: error.code,
+            stdout: error.stdout,
+            stderr: error.stderr,
+          };
+        }
+        throw error;
+      })
+  );
+
+const smokeInProcess = (args: readonly string[]) =>
+  runApiEndpoint(args).pipe(
+    Effect.provide(NodeFileSystem.layer),
+    Effect.match({
+      onFailure: (error) => ({
+        code: exitCodeForError(error),
+        stderr: `${error.message}\n`,
+        stdout: "",
+      }),
+      onSuccess: ({ exitCode, stderr, stdout }) => ({
+        code: exitCode,
+        stderr: stderr.map((line) => `${line}\n`).join(""),
+        stdout: stdout.map((line) => `${line}\n`).join(""),
+      }),
+    })
+  );
+
 const smoke = Effect.fnUntraced(function* (
   urls: readonly string[],
   opts: FixtureOptions = {}
@@ -247,33 +293,10 @@ const smoke = Effect.fnUntraced(function* (
     allowlist,
     ...(opts.timeout ? ["--timeout-ms", String(opts.timeout)] : []),
   ];
-  const execution = yield* Effect.promise(() =>
-    execFile(process.execPath, [main, ...(opts.args?.(args) ?? args)], {
-      env: opts.ambient
-        ? { ...process.env, KUBECONFIG: path.join(dir, "ambient-ignored") }
-        : process.env,
-      timeout: 5000,
-    })
-      .then((result) => ({ ...result, code: 0 }))
-      .catch((error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          typeof error.code === "number" &&
-          "stdout" in error &&
-          typeof error.stdout === "string" &&
-          "stderr" in error &&
-          typeof error.stderr === "string"
-        ) {
-          return {
-            code: error.code,
-            stdout: error.stdout,
-            stderr: error.stderr,
-          };
-        }
-        throw error;
-      })
-  );
+  const invocation = opts.args?.(args) ?? args;
+  const execution = yield* opts.ambient
+    ? smokeCli(invocation)
+    : smokeInProcess(invocation);
   expect(yield* Effect.promise(() => readFile(kubeconfig, "utf-8"))).toBe(
     source
   );

@@ -32,8 +32,8 @@ RUN --mount=type=bind,from=skills-build,source=/fetch-pinned.mjs,target=/tmp/fet
   /usr/local/lib/skills-sync/node --use-env-proxy --use-system-ca /tmp/fetch-pinned.mjs install kubectl gh
 
 COPY apps/shared/skills-lib.sh /usr/local/lib/skills-lib.sh
-COPY --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
-COPY --from=skills-build --chown=0:0 --chmod=0555 /run-hermes /usr/local/lib/hermes/run-hermes
+COPY --link --from=skills-build --chown=0:0 --chmod=0555 /src/tools/skills/dist/main.mjs /usr/local/lib/skills-sync/main.mjs
+COPY --link --from=skills-build --chown=0:0 --chmod=0555 /run-hermes /usr/local/lib/hermes/run-hermes
 
 # HERMES_HOME is a PVC, so the entrypoint (not this build) copies the Photon
 # sidecar sources into $HERMES_HOME/photon/sidecar.

@@ -2,7 +2,7 @@ import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
 const opsImage =
-  "ghcr.io/gwkline/homelab/ops@sha256:2b1362230dd7bf2d3d86d4c871d39f5a9b84260fcbd37d91f3e5efe279ca3ee7";
+  "ghcr.io/gwkline/homelab/ops@sha256:ec03429c6e77fd9ee1233f85e28438d9c0bedf8bd0bdf554e716a850265e89ea";
 
 export const manifests = {
   "cronjob.yaml": [
@@ -181,6 +181,42 @@ export const manifests = {
       apiVersion: "rbac.authorization.k8s.io/v1",
       kind: "RoleBinding",
       metadata: { name: "deployer", namespace: "sandbox" },
+      roleRef: {
+        apiGroup: "rbac.authorization.k8s.io",
+        kind: "Role",
+        name: "deployer",
+      },
+      subjects: [
+        { kind: "ServiceAccount", name: "deployer", namespace: "agents" },
+      ],
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "Role",
+      metadata: { name: "deployer", namespace: "email-agent" },
+      rules: [
+        {
+          apiGroups: ["apps"],
+          resources: ["deployments"],
+          verbs: ["get", "list", "watch", "create", "patch"],
+        },
+        { apiGroups: [""], resources: ["pods"], verbs: ["list"] },
+        {
+          apiGroups: [""],
+          resources: ["configmaps"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: ["networking.k8s.io"],
+          resources: ["networkpolicies"],
+          verbs: ["get", "create", "patch"],
+        },
+      ],
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "RoleBinding",
+      metadata: { name: "deployer", namespace: "email-agent" },
       roleRef: {
         apiGroup: "rbac.authorization.k8s.io",
         kind: "Role",

@@ -62,6 +62,36 @@ restic dump "$SNAPSHOT_ID" /data.tar | tar -xf - -C "/data"
 
 3. Apply the edited Job and wait for completion. Discard partial data on failure and retry on a clean destination. Start the isolated instance, check `/health`, then query a known pre-snapshot series over its original time range with `/api/v1/query_range`. After cutover, verify new samples via `up` before resuming scheduled backups.
 
+## Backup health
+
+`agents/backup-alerts` evaluates `backup-alert-rules` once a minute for required PostgreSQL, NAS, PVC and Work VM schedules. It detects missing or overdue CronJobs and Jobs that failed since their last success. The Photos pilots are monitored only while enabled; the NAS cleanup template is not part of this alert set. An unavailable kube-state-metrics scrape is its own incident, not evidence that every required job disappeared. Alerts cannot notify from a site that is offline.
+
+### Stage and enable (operator only)
+
+1. After review and merge, stage the shared policy and VictoriaMetrics **base** through the normal manual rollout. The base uses `-notifier.blackhole`: verify the ConfigMap is loaded, the evaluator is ready, and kube-state-metrics and representative CronJob samples are current. This stage records alert state but does not notify.
+2. Render `kubectl kustomize deploy/victoriametrics/notify` offline. Verify the receiver image has been published; select an approved digest for rollout. Confirm with the owner that the existing `agents/grafana-ntfy` Secret's `url` key is available and its topic and device subscriptions are approved for backup alerts. Never print or copy the value. Use the rendered opt-in Deployment and `backup-alert-receiver-egress` NetworkPolicy; review the diff, and apply only those two resources, not the entire overlay. No Service or public endpoint is needed. The receiver listens on pod loopback only; its readiness probe fails if delivery is disabled or the latest send for an incident failed.
+3. Ordinary applies of the base or `clusters/home` restore blackhole on this Deployment; this is a manual opt-in, not a deployer target. Only the receiver can send to the existing HTTPS topic. It sends grouped messages containing only repo-defined schedule names, with bounded retries and reminders (default once per day per cause; `REMINDER_HOURS` supports 1–168). Alert and acceptance state are in memory; a restart resets them and may repeat an active incident. Lease expiration alone is not reported as recovery.
+
+### Preflight and canary
+
+Run `npm run preflight -w apps/backup-alerts -- evidence.json` (or pipe JSON to stdin). The command only reads evidence; it does not contact the cluster, the receiver, or ntfy. Use the following fields and omit anything not observed:
+
+| Evidence field | Operator observation |
+| --- | --- |
+| `schedules` | Map of `namespace/cronjob` to `active`, `suspended` or `missing`, from CronJob inventory. |
+| `rules` | `configMapPresent` and `names` from the deployed `backup-alert-rules` ConfigMap. |
+| `evaluator` | `ready` from Deployment readiness and `args` from the running vmalert container. |
+| `metrics` | `sourceUp` from `up{job="kube-state-metrics"}` and `cronjobSamplesFresh` from recently scraped `kube_cronjob_created` samples (compare sample timestamps to the 30s scrape interval, not CronJob creation times). |
+| `route` | `receiverPresent` and the `secretKeyRef` metadata (`name`, `key`) from the deployed Pod spec. Do not include Secret data. |
+| `receiver` | Sanitized JSON from `/healthz`, readable on pod loopback via an approved operator session in the receiver container. Preserve the response even if HTTP status is 503. |
+| `humanReceiptConfirmed` | Set to `true` only after explicit confirmation on the operator's subscribed device; set to `false` if the agreed canary did not arrive. |
+
+`pass`, `fail`, `unknown` (not observed), and `disabled` (intentionally not active) are separate. The CLI exits 1 for a failing check and 2 for unreadable or invalid JSON. A broker HTTP 2xx only establishes acceptance in the current receiver process. It does not prove a human got an alert.
+
+For a separately approved end-to-end canary, use an isolated evaluator and metrics fixture with the existing rule group, an intentionally absent required schedule (for example the Work VM restore drill), and all other required schedules present. Do not remove, suspend or fail an actual backup. Use a dedicated, operator-approved canary window so the incident is expected. Confirm one actionable notification on the subscribed device, restore the fixture, and confirm one recovery. Record the device receipt separately from the receiver's accepted timestamp.
+
+To roll back, restore the base `backup-alerts` Deployment and remove only `backup-alert-receiver-egress`; retain the ConfigMap and schedules. Verify the evaluator is ready with `-notifier.blackhole`, the loopback listener is gone, and the isolated canary condition records locally without sending. Stop and remove the isolated canary resources after the check.
+
 ## Storage migration
 
 Verify Longhorn replica placement across healthy nodes and size the destination for the actual data plus VictoriaMetrics' 15 GB free-space guard. Restore and verify on an explicitly Longhorn-backed staging claim first. Before replacing an existing claim, retain its underlying PV for rollback. With VictoriaMetrics stopped, restore to a prebound replacement claim named `data-victoriametrics-0`, or cut over to a new StatefulSet identity with its own explicitly provisioned claim. Do not edit the existing StatefulSet's immutable claim template in place. If the claim name changes, update the backup Job with it. Roll back by stopping the new writer and rebinding or switching back to the retained old volume.

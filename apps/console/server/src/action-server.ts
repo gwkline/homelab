@@ -14,7 +14,7 @@ import {
   ModelFeedbackRpcs,
 } from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
-import { Clock, Config, Effect, Layer } from "effect";
+import { Clock, Config, Effect, FileSystem, Layer } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
@@ -32,16 +32,18 @@ import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 
 export const actionCallerLayer = Layer.effect(
   ActionCaller,
-  Effect.map(
-    callerAuth,
-    (auth) => (effect, options) =>
+  Effect.gen(function* () {
+    const auth = yield* callerAuth;
+    const fs = yield* FileSystem.FileSystem;
+    return (effect, options) =>
       tailnetCallerFrom(auth, options.headers).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
         Effect.mapError(() => actionFailure("forbidden")),
         Effect.flatMap((caller) =>
           Effect.provideService(effect, ActionActor, caller.name)
         )
-      )
-  )
+      );
+  })
 );
 
 export const actionSerialization = withoutFrameHeaders(RpcSerialization.json);
@@ -189,5 +191,5 @@ export const actionExecutor = HttpRouter.serve(
         Layer.succeed(RpcSerialization.RpcSerialization, actionSerialization)
       )
     )
-  )
+  ).pipe(Layer.provide(NodeFileSystem.layer))
 ).pipe(Layer.provide(NodeHttpServer.layerServer(createServer, { port: 8789 })));

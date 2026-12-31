@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process";
+
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, FileSystem } from "effect";
 
 import {
   checkCiGates,
@@ -26,9 +28,68 @@ it.live(
 
 it("an empty jobs map reports missing required gates", () => {
   const problems = workflowProblems({}, []);
-  expect(problems).toContain("missing required step: Lint (including Console)");
-  expect(problems).toContain("ci must depend on unit-tests");
+  expect(problems).toContain(
+    "missing required step: Lint, format, typecheck, and verify"
+  );
+  expect(problems).toContain("ci must depend on tests");
 });
+
+it.live(
+  "the tests step passes only successful scoped runs to TypeScript fixtures and propagates failures",
+  () =>
+    Effect.gen(function* testFixtureDispatch() {
+      const fs = yield* FileSystem.FileSystem;
+      const path = new URL("../../.github/workflows/ci.yaml", import.meta.url)
+        .pathname;
+      const workflow = yield* parseWorkflow(
+        path,
+        yield* fs.readFileString(path)
+      );
+      const run = workflow.jobs?.tests?.steps?.find(
+        (step) => step.name === "Unit tests (including Console)"
+      )?.run;
+      expect(run).toBeDefined();
+      const fakeCommands = [
+        "npm() { return 0; }",
+        "node() {",
+        '  if [[ "$1" == scripts/ci/ci-workspaces.ts ]]; then return "$WORKSPACE_STATUS"; fi',
+        '  printf "%s|%s\\n" "$CI_ROOT_TESTS_PASSED" "$CI_PASSED_WORKSPACES"',
+        '  return "$FIXTURE_STATUS"',
+        "}",
+      ].join("\n");
+      for (const [
+        selection,
+        workspaceStatus,
+        fixtureStatus,
+        expected,
+        exit,
+      ] of [
+        ['["tools/apps-iac"]', 0, 0, '0|["tools/apps-iac"]', 0],
+        ['["tools/new-job"]', 0, 0, '0|["tools/new-job"]', 0],
+        ["all", 0, 0, "1|", 0],
+        ['["tools/apps-iac"]', 7, 0, "0|", 7],
+        ['["tools/apps-iac"]', 0, 8, '0|["tools/apps-iac"]', 8],
+      ] as const) {
+        const child = spawnSync(
+          "bash",
+          ["-e", "-c", `${fakeCommands}\n${run}`],
+          {
+            encoding: "utf-8",
+            env: {
+              ...process.env,
+              CI_PHOTOS: "false",
+              CI_TYPESCRIPT_FIXTURES: "true",
+              CI_WORKSPACES: selection,
+              FIXTURE_STATUS: String(fixtureStatus),
+              WORKSPACE_STATUS: String(workspaceStatus),
+            },
+          }
+        );
+        expect(child.stdout).toBe(`${expected}\n`);
+        expect(child.status).toBe(exit);
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
+);
 
 it("the package manager must be an exactly pinned Bun that CI installs", () => {
   expect(
@@ -120,17 +181,17 @@ it.live(
   () =>
     parseWorkflow(
       "ci.yaml",
-      "jobs: { stage: { needs: changes }, ci: { needs: unit-tests-shard-2 }, build: { needs: [changes, stage] } }"
+      "jobs: { image: { needs: changes }, ci: { needs: tests-extra }, publish: { needs: [changes, image] } }"
     ).pipe(
       Effect.tap((workflow) =>
         Effect.sync(() => {
-          expect(workflow.jobs?.stage?.needs).toBe("changes");
-          expect(workflow.jobs?.build?.needs).toStrictEqual([
+          expect(workflow.jobs?.image?.needs).toBe("changes");
+          expect(workflow.jobs?.publish?.needs).toStrictEqual([
             "changes",
-            "stage",
+            "image",
           ]);
           expect(workflowProblems(workflow, [])).toContain(
-            "ci must depend on unit-tests"
+            "ci must depend on tests"
           );
         })
       ),

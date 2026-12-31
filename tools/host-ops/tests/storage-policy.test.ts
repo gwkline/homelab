@@ -34,10 +34,18 @@ const VALID_K3S_AGENT_TOP_LEVEL_KEYS = new Set([
   "server",
 ]);
 
-// Server-only keys expected in bootstrap/k3s-server-config.yaml.
+// Server-only keys for the bootstrap config and its host-only drop-ins.
 const VALID_K3S_SERVER_ONLY_KEYS = new Set([
   "disable",
   "secrets-encryption",
+  "etcd-s3",
+  "etcd-s3-access-key",
+  "etcd-s3-bucket",
+  "etcd-s3-endpoint",
+  "etcd-s3-folder",
+  "etcd-s3-region",
+  "etcd-s3-retention",
+  "etcd-s3-secret-key",
   "etcd-snapshot-compress",
   "etcd-snapshot-retention",
   "etcd-snapshot-schedule-cron",
@@ -183,6 +191,11 @@ describe("NodeStoragePolicy", () => {
       new Set([
         "disable",
         "secrets-encryption",
+        "etcd-s3-bucket",
+        "etcd-s3-endpoint",
+        "etcd-s3-folder",
+        "etcd-s3-region",
+        "etcd-s3-retention",
         "etcd-snapshot-compress",
         "etcd-snapshot-retention",
         "etcd-snapshot-schedule-cron",
@@ -193,6 +206,16 @@ describe("NodeStoragePolicy", () => {
     expect(serverCfg["etcd-snapshot-compress"]).toBe(true);
     expect(serverCfg["etcd-snapshot-retention"]).toBe(8);
     expect(serverCfg["etcd-snapshot-schedule-cron"]).toBe("0 */6 * * *");
+    expect(serverCfg["etcd-s3-bucket"]).toBe("gwkline-homelab-pg-pitr");
+    expect(serverCfg["etcd-s3-endpoint"]).toBe(
+      "s3.us-west-004.backblazeb2.com"
+    );
+    expect(serverCfg["etcd-s3-folder"]).toBe("etcd-snapshots");
+    expect(serverCfg["etcd-s3-region"]).toBe("us-west-004");
+    expect(serverCfg["etcd-s3-retention"]).toBe(28);
+    expect(serverCfg).not.toHaveProperty("etcd-s3");
+    expect(serverCfg).not.toHaveProperty("etcd-s3-access-key");
+    expect(serverCfg).not.toHaveProperty("etcd-s3-secret-key");
     for (const key of Object.keys(serverCfg)) {
       expect(VALID_K3S_SERVER_ONLY_KEYS.has(key)).toBe(true);
     }

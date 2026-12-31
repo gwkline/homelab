@@ -38,6 +38,10 @@ import {
   parseGitOwner,
   parseRenderedYaml,
 } from "./verify-checks.ts";
+import {
+  hasLocalRenderInputs,
+  renderTreeIndex,
+} from "./verify-kustomize-scope.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -524,6 +528,12 @@ const checkStatic = Effect.fn("verify.static")(function* checkStatic(
 
 const checkPersonalSkills = Effect.fn("verify.personalSkills")(
   function* checkPersonalSkills(ctx: VerifyContext, log: string[]) {
+    if (ctx.env.VERIFY_PERSONAL_SKILLS === "false") {
+      log.push(
+        "  SKIP: personal-skills fixture contract (no relevant changes)"
+      );
+      return;
+    }
     const tools = yield* VerifyTools;
     log.push("==> personal-skills fixture contract");
     const skillsRes = yield* tools.exec(
@@ -553,7 +563,7 @@ const discoverKustomizeDirs = Effect.fnUntraced(function* discoverKustomizeDirs(
   for (const name of deployEntries) {
     candidates.push(`deploy/${name}/base`);
   }
-  candidates.push("clusters/home");
+  candidates.push("clusters/home", "deploy/victoriametrics/notify");
   for (const name of deployEntries) {
     candidates.push(`deploy/${name}/trial`);
   }
@@ -703,10 +713,43 @@ const checkNodeIpReplacement = Effect.fnUntraced(
   }
 );
 
+const canSkipKustomize = Effect.fnUntraced(
+  function* canSkipKustomize(ctx: VerifyContext) {
+    if (ctx.env.VERIFY_KUSTOMIZE !== "false") {
+      return false;
+    }
+    const fs = yield* FileSystem.FileSystem;
+    const entries = yield* gitLsFiles(ctx.root, ["--stage"]);
+    const index = renderTreeIndex(entries);
+    if (index === null) {
+      return false;
+    }
+    const local = yield* Effect.forEach(
+      index.configs,
+      (file) =>
+        fs.readFileString(path.join(ctx.root, file)).pipe(
+          Effect.flatMap((content) =>
+            Effect.try({
+              catch: () => fail(`could not scope Kustomize manifest ${file}`),
+              try: () => hasLocalRenderInputs(file, content, index),
+            })
+          )
+        ),
+      { concurrency: ctx.jobs }
+    );
+    return local.every(Boolean);
+  },
+  Effect.orElseSucceed(() => false)
+);
+
 const checkKustomize = Effect.fn("verify.kustomize")(function* checkKustomize(
   ctx: VerifyContext,
   log: string[]
 ) {
+  if (yield* canSkipKustomize(ctx)) {
+    log.push("  SKIP: Kustomize builds and contracts (no relevant changes)");
+    return;
+  }
   const proc = yield* Process;
   const tools = yield* VerifyTools;
 

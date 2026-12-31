@@ -46,7 +46,7 @@ const storedSecret = (
         remoteRef: { key },
         secretKey,
       })),
-      refreshInterval: "1h",
+      refreshInterval: "24h",
       secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
       target: { name: secret },
     },
@@ -158,12 +158,10 @@ export const manifests = {
   ],
   "backup-secrets.yaml": [
     storedSecret(backupB2Secret, [
-      ["keyID", "backblaze-b2/keyID"],
-      ["appKey", "backblaze-b2/appKey"],
+      ["keyID", "backblaze-b2/key_id"],
+      ["appKey", "backblaze-b2/secret_key"],
     ]),
-    storedSecret(backupResticSecret, [
-      ["password", "restic-nas-password/password"],
-    ]),
+    storedSecret(backupResticSecret, [["password", "restic-nas/password"]]),
   ],
   "ingress.yaml": [
     {
@@ -257,9 +255,7 @@ export const manifests = {
       ].map((key) => [key, `executor-oauth/${key}`] as const)
     ),
   ],
-  "pat.yaml": [
-    storedSecret("executor-pat", [["token", "executor-pat/credential"]]),
-  ],
+  "pat.yaml": [storedSecret("executor-pat", [["token", "executor-pat/token"]])],
   "service.yaml": [
     {
       apiVersion: "v1",

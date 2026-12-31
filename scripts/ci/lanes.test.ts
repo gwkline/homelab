@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
@@ -7,9 +10,12 @@ import { Console, Effect } from "effect";
 
 import fixturesConfig from "./fixtures.vitest.config.ts";
 import {
+  fixtureLanes,
   parseSuiteSelection,
+  rootTestFixtureProjects,
   runFixtureLanes,
   runLanes,
+  selectFixtureLanes,
   typescriptFixtureSuites,
   typescriptLanes,
 } from "./lanes.ts";
@@ -132,6 +138,186 @@ it("every unified Vitest project is selectable", () => {
     projects
   );
 });
+
+it("full root test success removes only the duplicate Photos workspace lane", () =>
+  Effect.gen(function* photosCoverage() {
+    const all = fixtureLanes["photos-fixtures"];
+    const standalone = yield* selectFixtureLanes("photos-fixtures");
+    const afterRoot = yield* selectFixtureLanes("photos-fixtures", "", true);
+    assert.deepEqual(standalone, all);
+    assert.deepEqual(afterRoot, all.slice(1));
+  }).pipe(Effect.runPromise));
+
+it("full root test success keeps nonduplicate TypeScript projects and lanes", () => {
+  const full = typescriptLanes();
+  const afterRoot = typescriptLanes(undefined, true);
+  assert.deepEqual(
+    afterRoot.find((lane) => lane.name === "Vitest fixture projects")?.commands,
+    [
+      [
+        "node_modules/.bin/vitest",
+        "run",
+        "--config",
+        "scripts/ci/fixtures.vitest.config.ts",
+        "--project",
+        "deploy/policies",
+        "--project",
+        "deploy/tailscale",
+      ],
+    ]
+  );
+  const changedLanes = new Set([
+    "Postgres ops fixture tests",
+    "Shared resource guard and skills build",
+    "Vitest fixture projects",
+  ]);
+  const native = (lanes: typeof full) =>
+    lanes.filter((lane) => !changedLanes.has(lane.name));
+  assert.deepEqual(native(afterRoot), native(full));
+  assert.deepEqual(typescriptLanes(new Set(rootTestFixtureProjects), true), []);
+});
+
+it("only a successful scoped apps-iac run skips the duplicate fixture project", () =>
+  Effect.forEach(
+    [
+      '["tools/apps-iac","tools/new-job"]',
+      '["tools/new-job"]',
+      "[]",
+      "",
+      undefined,
+    ],
+    (passedWorkspaces) =>
+      Effect.gen(function* checkProjects() {
+        const lanes = yield* selectFixtureLanes(
+          "typescript-fixtures",
+          "deploy/policies,tools/apps-iac,tools/new-job",
+          false,
+          passedWorkspaces
+        );
+        const args = lanes.flatMap((lane) => lane.commands).flat();
+        assert.deepEqual(
+          args.filter((_, index) => args[index - 1] === "--project"),
+          passedWorkspaces === '["tools/apps-iac","tools/new-job"]'
+            ? ["deploy/policies", "tools/new-job"]
+            : ["deploy/policies", "tools/apps-iac", "tools/new-job"]
+        );
+      })
+  ).pipe(Effect.runPromise));
+
+it("root test success skips the resource guard, not the skills build or other Postgres ops fixtures", () => {
+  assert.deepEqual(
+    commandsFor("apps/shared", "tools/skills", "tools/postgres-ops"),
+    [
+      "node_modules/.bin/vitest run --project shared apps/shared/tests/work-resource-guard.test.ts",
+      "npm --prefix tools/skills run build",
+      "npm --prefix tools/postgres-ops test",
+    ]
+  );
+  assert.deepEqual(
+    typescriptLanes(new Set<FixtureSuite>(["apps/shared"]), true),
+    []
+  );
+  const afterRoot = typescriptLanes(
+    new Set<FixtureSuite>([
+      "apps/shared",
+      "tools/skills",
+      "tools/postgres-ops",
+    ]),
+    true
+  );
+  assert.deepEqual(
+    afterRoot.flatMap((lane) =>
+      lane.commands.map((command) => command.join(" "))
+    ),
+    [
+      "npm --prefix tools/skills run build",
+      "npm --prefix tools/postgres-ops test -- --exclude src/pitr-drill.test.ts",
+    ]
+  );
+});
+
+const repo = path.join(import.meta.dirname, "../..");
+const exec = promisify(execFile);
+const listTestFiles = (cwd: string, ...args: string[]) =>
+  exec(
+    process.execPath,
+    [
+      path.join(repo, "node_modules/vitest/vitest.mjs"),
+      "list",
+      "--filesOnly",
+      ...args,
+    ],
+    { cwd }
+  ).then(({ stdout }) =>
+    stdout
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const file = line.startsWith("[")
+          ? line.slice(line.indexOf("] ") + 2)
+          : line;
+        return path.relative(repo, path.resolve(cwd, file));
+      })
+  );
+
+it("scoped workspace and fixture Vitest select the same apps-iac files", () =>
+  Promise.all([
+    listTestFiles(repo, "--no-isolate", "--project", "@homelab/apps-iac"),
+    listTestFiles(
+      repo,
+      "--config",
+      "scripts/ci/fixtures.vitest.config.ts",
+      "--project",
+      "tools/apps-iac"
+    ),
+  ]).then(([scoped, fixtures]) => {
+    assert.ok(scoped.length > 0);
+    assert.deepEqual(scoped.toSorted(), fixtures.toSorted());
+  }));
+
+it(
+  "root npm test covers every Photos and TypeScript fixture it replaces",
+  () =>
+    Promise.all([
+      readFile(path.join(repo, "package.json"), "utf-8"),
+      readFile(path.join(repo, "tools/t3code/package.json"), "utf-8"),
+      listTestFiles(repo, "--no-isolate"),
+      listTestFiles(path.join(repo, "tools/t3code"), "tests"),
+      listTestFiles(
+        repo,
+        "--config",
+        "scripts/ci/fixtures.vitest.config.ts",
+        ...[...rootTestFixtureProjects].flatMap((project) => [
+          "--project",
+          project,
+        ])
+      ),
+    ]).then(
+      ([manifest, t3codeManifest, rootFiles, t3codeFiles, fixtureFiles]) => {
+        assert.match(
+          manifest,
+          /"test": "[^"]*npm test -w apps\/photos(?: |")[^\n]* && vitest run --no-isolate"/u
+        );
+        assert.match(manifest, /npm test -w apps\/photos -w tools\/t3code &&/u);
+        assert.match(t3codeManifest, /"test": "vitest run tests"/u);
+        assert.ok(t3codeFiles.length > 0);
+        assert.ok(fixtureFiles.length > 0);
+        const rootInventory = new Set([...rootFiles, ...t3codeFiles]);
+        assert.deepEqual(
+          fixtureFiles.filter((file) => !rootInventory.has(file)),
+          []
+        );
+        assert.ok(
+          rootFiles.includes("apps/shared/tests/work-resource-guard.test.ts")
+        );
+        assert.ok(
+          rootFiles.includes("tools/postgres-ops/src/pitr-drill.test.ts")
+        );
+      }
+    ),
+  15_000
+);
 
 it("an empty or full suite selection runs everything", () =>
   Effect.forEach([undefined, "", "all"], (selection) =>

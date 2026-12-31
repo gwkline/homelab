@@ -1,8 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { ConfigProvider, Effect, Layer } from "effect";
+import { ConfigProvider, Effect, FileSystem, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 
 import { photosRoutes } from "../../server/src/photos/immich-route.ts";
@@ -19,11 +17,14 @@ export const photosApp = (
   config: Readonly<Record<string, string>> = {}
 ) =>
   Effect.gen(function* () {
-    const authDir = mkdtempSync(path.join(tmpdir(), "console-immich-"));
-    writeFileSync(
-      path.join(authDir, "users"),
-      `owner=${owner}\nother=other@example.invalid\n`
-    );
+    const authDir = "fixture-photos-auth";
+    const emptyFilesystem = FileSystem.makeNoop({});
+    const filesystem = FileSystem.layerNoop({
+      readFileString: (file) =>
+        file === path.join(authDir, "users")
+          ? Effect.succeed(`owner=${owner}\nother=other@example.invalid\n`)
+          : emptyFilesystem.readFileString(file),
+    });
     const env = ConfigProvider.fromEnvRecord({
       CONSOLE_AUTH_DIR: authDir,
       CONSOLE_PHOTOS_OWNER: "owner",
@@ -32,17 +33,12 @@ export const photosApp = (
     });
     const app = HttpRouter.toWebHandler(
       photosRoutes(immich).pipe(
+        HttpRouter.provideRequest(filesystem),
         Layer.provide(Layer.succeed(ConfigProvider.ConfigProvider, env))
       ),
       { disableLogger: true }
     );
-    yield* Effect.addFinalizer(() =>
-      Effect.promise(() => app.dispose()).pipe(
-        Effect.ensuring(
-          Effect.sync(() => rmSync(authDir, { force: true, recursive: true }))
-        )
-      )
-    );
+    yield* Effect.addFinalizer(() => Effect.promise(app.dispose));
     const send = (
       route: string,
       init: RequestInit = {},

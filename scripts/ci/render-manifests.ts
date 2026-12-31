@@ -13,6 +13,7 @@ import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as executor } from "../../deploy/executor/manifests.ts";
+import { manifests as githubRunners } from "../../deploy/github-runners/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
 import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
 import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
@@ -37,8 +38,10 @@ import { manifests as t3code } from "../../deploy/t3code/manifests.ts";
 import { manifests as tailscale } from "../../deploy/tailscale/manifests.ts";
 import { manifests as victoriaMetrics } from "../../deploy/victoriametrics/manifests.ts";
 import { manifests as workDockerVm } from "../../deploy/work-docker-vm/manifests.ts";
+import { manifests as workSsdHeadroom } from "../../deploy/work-ssd-headroom/manifests.ts";
 import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop/manifests.ts";
 import { manifests as workT3code } from "../../deploy/work-t3code/manifests.ts";
+import { manifests as writeLikeGavin } from "../../deploy/write-like-gavin/manifests.ts";
 import { isMain, setExitCode } from "./gate-cli.ts";
 import { ManifestDocuments } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
@@ -51,6 +54,7 @@ export const bases = {
   "email-classifier": emailClassifier,
   "email-triage": emailTriage,
   executor,
+  "github-runners": githubRunners,
   "github-tokens": githubTokens,
   hermes,
   "image-policy": imagePolicy,
@@ -71,8 +75,10 @@ export const bases = {
   tailscale,
   victoriametrics: victoriaMetrics,
   "work-docker-vm": workDockerVm,
+  "work-ssd-headroom": workSsdHeadroom,
   "work-t3code": workT3code,
   "work-t3code-desktop": workT3codeDesktop,
+  "write-like-gavin": writeLikeGavin,
 } satisfies Readonly<Record<string, ManifestBundle>>;
 
 const postgresPassthrough = [

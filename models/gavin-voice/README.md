@@ -106,6 +106,8 @@ After successful `make train`, `make eval-sweep` runs the primary eval with `--s
 
 The summary is printed locally and optionally sent to `GAVIN_VOICE_BRIEFING_WEBHOOK_URL` as JSON with a `text` field or piped to `GAVIN_VOICE_BRIEFING_CMD` on standard input. Only the aggregate comparison is sent; private samples stay under `$GAVIN_VOICE_LOCAL`. The sweep needs the Node 24 workspace dependencies as well as the Python eval environment and judge credentials.
 
+For a blind human comparison of the fine-tune against the Write-like-Gavin v1 RAG rewrite on synthetic data, see [its evaluation notes](../../apps/write-like-gavin/README.md#fine-tune-vs-v1-rag-synthetic).
+
 ### Regenerate aggregate reports
 
 From the repository root, use Node 24 and the root `bun install --frozen-lockfile` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `~/git-dev/gavin-voice-local`).

@@ -3,6 +3,7 @@ import { runMain } from "@effect/platform-node/NodeRuntime";
 import { Effect } from "effect";
 import { Argument, Command } from "effect/cli";
 
+import { AgentStateIOLive } from "./agent-state-io.ts";
 import { agentStateRestore, agentStateSave } from "./agent-state.ts";
 
 const target = {
@@ -21,6 +22,6 @@ const save = Command.make("save", target, (input) =>
 Command.make("agent-state").pipe(
   Command.withSubcommands([restore, save]),
   Command.run({ version: "1.0.0" }),
-  Effect.provide(NodeServices.layer),
+  Effect.provide([NodeServices.layer, AgentStateIOLive]),
   runMain
 );

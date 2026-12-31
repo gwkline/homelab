@@ -293,7 +293,7 @@ export const deployerObjects = Effect.fnUntraced(function* deployerObjects(
   return manifests;
 });
 
-const rolloutTemplate = Effect.fnUntraced(function* rolloutTemplate(
+export const rolloutTemplate = Effect.fnUntraced(function* rolloutTemplate(
   spec: Schema.JsonObject
 ) {
   const pod = yield* decodeOptionalObject(spec.template ?? null);

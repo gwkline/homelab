@@ -5,17 +5,22 @@ import {
   AssetPage,
   PhotosStatus,
 } from "@homelab/api/photos";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Redacted, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import { assert } from "vitest";
 
 import {
   fixtureId,
   fixtureImmich,
 } from "../server/src/photos/immich-fixture.ts";
-import { ImmichLive } from "../server/src/photos/immich-upstream.ts";
+import {
+  ImmichLive,
+  ImmichUpstream,
+} from "../server/src/photos/immich-upstream.ts";
 import { origin, photosApp, tailnet } from "./support/photos-app.ts";
 
 const api = "/api/photos/immich";
+const capacityApi = "/api/photos/capacity";
 const asset = fixtureId("asset", 2);
 const album = fixtureId("album", 1);
 
@@ -34,7 +39,21 @@ const favorite = (value: string) => ({
 
 it.effect("refuses everyone but the Photos owner on every route", () =>
   Effect.gen(function* () {
-    const { handler, request } = yield* photosApp(fixtureImmich());
+    const upstream = Layer.succeed(ImmichUpstream, {
+      apiKey: Redacted.make("fixture"),
+      baseUrl: "http://immich.invalid",
+      client: HttpClient.make(() => Effect.die("unauthorized Immich request")),
+    });
+    const { handler, request } = yield* photosApp(upstream);
+    for (const login of [null, "other@example.invalid"]) {
+      const denied = yield* request(capacityApi, {}, login);
+      assert.strictEqual(denied.status, 403);
+      assert.strictEqual(
+        denied.headers.get("cache-control"),
+        "private, no-store"
+      );
+      assert.strictEqual(yield* body(denied), '{"state":"denied"}');
+    }
     for (const route of [
       "/status",
       "/assets",
@@ -193,6 +212,8 @@ it.effect("toggles a favorite and rejects a malformed request", () =>
 const statusOf = (immich: typeof ImmichLive, config = {}) =>
   Effect.gen(function* () {
     const { request } = yield* photosApp(immich, config);
+    const capacity = yield* request(capacityApi);
+    assert.strictEqual(capacity.status, 200);
     const status = yield* read(yield* request(`${api}/status`), PhotosStatus);
     const list = yield* request(`${api}/assets`);
     return [status.state, list.status, yield* body(list)] as const;
@@ -217,6 +238,16 @@ it.effect("reports unconfigured, unreachable and refused as states", () =>
       502,
       '{"state":"rejected"}',
     ]);
+  })
+);
+
+it.effect("reports healthy Immich to the owner", () =>
+  Effect.gen(function* () {
+    const { request } = yield* photosApp(fixtureImmich());
+    const capacity = yield* request(capacityApi);
+    assert.strictEqual(capacity.status, 200);
+    const status = yield* read(yield* request(`${api}/status`), PhotosStatus);
+    assert.strictEqual(status.state, "ready");
   })
 );
 

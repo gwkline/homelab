@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import { Process } from "@homelab/process";
-import { Data, Effect, Schema } from "effect";
+import { Context, Data, Effect, Schema } from "effect";
 import { parseAllDocuments } from "yaml";
 
 const preserveFields = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
@@ -67,9 +67,9 @@ const KustomizeError = Data.TaggedError("KustomizeError")<{
   readonly stderr: string;
 }>;
 
-export const kustomize = Effect.fnUntraced(function* kustomize(
+const renderKustomize = Effect.fnUntraced(function* renderKustomize(
   base: string,
-  cwd = fileURLToPath(repoRoot)
+  cwd: string
 ) {
   const process = yield* Process;
   const result = yield* process.run({
@@ -85,6 +85,19 @@ export const kustomize = Effect.fnUntraced(function* kustomize(
     });
   }
   return yield* parseObjects(result.stdout);
+});
+
+export const KustomizeRender = Context.Reference<typeof renderKustomize>(
+  "apps-iac/KustomizeRender",
+  { defaultValue: () => renderKustomize }
+);
+
+export const kustomize = Effect.fnUntraced(function* kustomize(
+  base: string,
+  cwd = fileURLToPath(repoRoot)
+) {
+  const render = yield* KustomizeRender;
+  return yield* render(base, cwd);
 });
 
 const Container = preserveFields({ image: Schema.String });

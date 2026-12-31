@@ -13,10 +13,14 @@ interface Image {
 }
 
 type ReadAt = (ref: "base" | "head", path: string) => string | undefined;
-type Manifest = Record<string, unknown> & { scripts?: Record<string, string> };
-type Lock = Record<string, unknown> & {
+type Manifest = Record<string, unknown> & {
+  scripts?: Record<string, string>;
+  workspaces?: unknown;
+};
+export type Lock = Record<string, unknown> & {
   lockfileVersion?: number;
-  workspaces?: Record<string, unknown>;
+  packages?: Record<string, unknown>;
+  workspaces?: Record<string, { name?: string } | undefined>;
 };
 
 const rootManifest = "package.json";
@@ -94,11 +98,55 @@ const withoutCiScripts = ({ scripts, ...rest }: Manifest) => ({
       ),
 });
 
-// Only workspace records can be attributed to one image. Resolutions live in
-// `packages` and stay shared inputs, as do the root and added or removed records.
-const changedLockWorkspaces = (before: Lock, after: Lock) => {
-  const { workspaces: oldWorkspaces, ...oldMetadata } = before;
-  const { workspaces: newWorkspaces, ...newMetadata } = after;
+// Entries added to or removed from the root `workspaces` list concern only the
+// images that copy that manifest. Globs and other root changes stay shared.
+const changedRootWorkspaces = (before: Manifest, after: Manifest) => {
+  const { workspaces: oldList, ...oldManifest } = withoutCiScripts(before);
+  const { workspaces: newList, ...newManifest } = withoutCiScripts(after);
+  if (!isDeepStrictEqual(oldManifest, newManifest)) {
+    return null;
+  }
+  if (!(Array.isArray(oldList) && Array.isArray(newList))) {
+    return isDeepStrictEqual(oldList, newList) ? [] : null;
+  }
+  const changed: string[] = [
+    ...oldList.filter((path) => !newList.includes(path)),
+    ...newList.filter((path) => !oldList.includes(path)),
+  ];
+  return changed.some((path) => /[!*?[\]{}]/u.test(path)) ? null : changed;
+};
+
+// An added or removed workspace also adds or drops its own link in `packages`.
+const withoutLinks = (lock: Lock, paths: string[]) => {
+  const links = new Set<string>();
+  for (const path of paths) {
+    const name = lock.workspaces?.[path]?.name;
+    if (
+      !name ||
+      !isDeepStrictEqual(lock.packages?.[name], [`${name}@workspace:${path}`])
+    ) {
+      return null;
+    }
+    links.add(name);
+  }
+  return Object.fromEntries(
+    Object.entries(lock.packages ?? {}).filter(([name]) => !links.has(name))
+  );
+};
+
+// Only workspace records and their links can be attributed to one image. Other
+// resolutions live in `packages` and stay shared inputs, as does the root record.
+export const changedLockWorkspaces = (before: Lock, after: Lock) => {
+  const {
+    workspaces: oldWorkspaces,
+    packages: _oldPackages,
+    ...oldMetadata
+  } = before;
+  const {
+    workspaces: newWorkspaces,
+    packages: _newPackages,
+    ...newMetadata
+  } = after;
   if (
     before.lockfileVersion !== 2 ||
     !oldWorkspaces ||
@@ -112,12 +160,18 @@ const changedLockWorkspaces = (before: Lock, after: Lock) => {
   ].filter(
     (path) => !isDeepStrictEqual(oldWorkspaces[path], newWorkspaces[path])
   );
-  return changed.every(
-    (path) =>
-      path !== "" &&
-      Object.hasOwn(oldWorkspaces, path) &&
-      Object.hasOwn(newWorkspaces, path)
-  )
+  const oldPackages = withoutLinks(
+    before,
+    changed.filter((path) => !Object.hasOwn(newWorkspaces, path))
+  );
+  const newPackages = withoutLinks(
+    after,
+    changed.filter((path) => !Object.hasOwn(oldWorkspaces, path))
+  );
+  return !changed.includes("") &&
+    oldPackages &&
+    newPackages &&
+    isDeepStrictEqual(oldPackages, newPackages)
     ? changed
     : null;
 };
@@ -152,12 +206,11 @@ export const selectImages = (
   if (paths === null || paths.includes(".dockerignore")) {
     return images;
   }
-  const onlyCiScripts = compare(
+  const rootWorkspaces = compare(
     paths,
     rootManifest,
     readAt,
-    (before: Manifest, after: Manifest) =>
-      isDeepStrictEqual(withoutCiScripts(before), withoutCiScripts(after))
+    changedRootWorkspaces
   );
   // bun.lock is JSON with trailing commas, which the YAML parser accepts.
   const lockWorkspaces = compare(
@@ -179,16 +232,19 @@ export const selectImages = (
       if (inputs === null) {
         return true;
       }
-      if (
-        (!customIgnore && excluded.test(path)) ||
-        (path === rootManifest && onlyCiScripts)
-      ) {
+      if (!customIgnore && excluded.test(path)) {
         return false;
       }
-      if (path === lockfile && lockWorkspaces) {
+      let workspaces: string[] | null = null;
+      if (path === rootManifest) {
+        workspaces = rootWorkspaces;
+      } else if (path === lockfile) {
+        workspaces = lockWorkspaces;
+      }
+      if (workspaces) {
         return (
-          inputs.includes(lockfile) &&
-          lockWorkspaces.some((workspace) =>
+          inputs.includes(path) &&
+          workspaces.some((workspace) =>
             inputs.some((source) => within(`${workspace}/package.json`, source))
           )
         );
@@ -257,16 +313,7 @@ const imageScope = Effect.fnUntraced(function* imageScope(
   const json = yield* Schema.encodeEffect(imageSelection)(selected);
   yield* Console.log(json);
   if (outputPath !== undefined) {
-    const renovate =
-      !base ||
-      (yield* Effect.result(
-        git("diff", "--quiet", base, "HEAD", "--", "renovate.json")
-      ))._tag === "Failure";
-    yield* fs.writeFileString(
-      outputPath,
-      `images=${json}\n${renovate ? "renovate=true\n" : ""}`,
-      { flag: "a" }
-    );
+    yield* fs.writeFileString(outputPath, `images=${json}\n`, { flag: "a" });
   }
 });
 

@@ -2,6 +2,7 @@ FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91
 ARG TARGETARCH
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
+COPY packages/domain/package.json packages/domain/
 COPY packages/process/package.json packages/process/
 COPY tools/apps-iac/package.json tools/apps-iac/
 # Bun needs the manifest of every workspace these depend on, directly or not.
@@ -10,6 +11,7 @@ COPY tools/host-ops/package.json tools/host-ops/
 COPY deploy/image-policy/package.json deploy/image-policy/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
   bun install --frozen-lockfile --ignore-scripts --filter ./ --filter ./packages/process --filter ./tools/apps-iac
+COPY packages/domain/src/ packages/domain/src/
 COPY packages/process/src/ packages/process/src/
 COPY tools/apps-iac/src/deployer.ts tools/apps-iac/src/deployer-boundary.ts tools/apps-iac/src/objects.ts tools/apps-iac/src/
 COPY deploy/deployer/src/ deploy/deployer/src/

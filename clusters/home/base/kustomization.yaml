@@ -1,7 +1,8 @@
 # Core set, in dependency order. Applied after these server-side/helm
 # pre-applies (CRDs too large for client-side apply; see
 # docs/rebuild-runbook.md): ESO (deploy/eso/base), CNPG (deploy/cnpg/base),
-# policy-controller. tailscale-operator is helm-installed after this root.
+# cert-manager, plugin-barman-cloud, and policy-controller. tailscale-operator
+# is installed separately.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -23,9 +24,36 @@ resources:
   - ../../../deploy/victoriametrics/base
   - ../../../deploy/deployer/base
   - ../../../deploy/work-docker-vm/base
+  - ../../../deploy/work-ssd-headroom/base
   - ../../../deploy/work-t3code/base
   - ../../../deploy/work-t3code-desktop/base
   - ../../../deploy/email-classifier/base
+
+# Keep the emergency schedule and live-only egress rules untouched until
+# the signed image digest and live objects have been reconciled.
+patches:
+  - target:
+      kind: CronJob
+      name: work-ssd-headroom
+      namespace: agents
+    patch: |-
+      $patch: delete
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: work-ssd-headroom
+        namespace: agents
+  - target:
+      kind: NetworkPolicy
+      name: work-ssd-headroom-egress
+      namespace: agents
+    patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: work-ssd-headroom-egress
+        namespace: agents
 
 components:
   - ../node/api-egress
