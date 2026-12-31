@@ -13,7 +13,7 @@ Scrape targets (ConfigMap `victoriametrics-scrape`):
 
 k3s metrics-server is not scraped; nothing consumes its series.
 
-The vmalert deployment records backup and operations alert state in VictoriaMetrics (`ALERTS`); it does not send notifications. The operations rules flag a full or unobservable node root filesystem, a personal backlog over 100 actionable jobs, outstanding work older than 24 hours with no completion in that time, an unavailable Knowledge metrics scrape, and an unavailable or missing image admission webhook while kube-state-metrics is reachable. See the [node storage policy](../../docs/node-storage-policy.md#capacity-and-retention) for disk response.
+The vmalert deployment records backup and operations alert state in VictoriaMetrics (`ALERTS`); it does not send notifications. The operations rules flag a full, low-headroom, or unobservable node root filesystem, a personal backlog over 100 actionable jobs, outstanding work older than 24 hours with no completion in that time, and an unavailable Knowledge metrics scrape. `ImageAdmissionWebhookDeploymentUnavailable` flags only a missing `cosign-system/policy-controller-webhook` Deployment or one with zero available replicas while kube-state-metrics is reachable. It does not check Service endpoints or execute an admission request. See the [node storage policy](../../docs/node-storage-policy.md#capacity-and-retention) for disk response.
 
 ## Apply
 
@@ -34,6 +34,15 @@ curl -s 'http://localhost:8428/api/v1/query?query=up'
 ```
 
 After changing the scrape ConfigMap, have the operator restart the VictoriaMetrics StatefulSet if the running scraper has not loaded the new jobs. Check that `up{job="node-exporter"}` and `node_filesystem_size_bytes{job="node-exporter",mountpoint="/"}` have one healthy series per Linux node.
+
+To verify operation rule transitions offline with `vmalert-tool` (same version as the evaluator), run from the repository root:
+
+```sh
+test_dir=$(mktemp -d)
+node --input-type=module -e 'import {manifests} from "./deploy/victoriametrics/manifests.ts"; process.stdout.write(manifests["backup-alerts.yaml"][0].data["operations.yaml"]);' > "$test_dir/operations.yaml"
+cp deploy/victoriametrics/operations.test.yaml "$test_dir/"
+(cd "$test_dir" && vmalert-tool unittest --disableAlertgroupLabel --files=operations.test.yaml)
+```
 
 ## Notes
 

@@ -26,7 +26,8 @@ spec:
         - args:
             - --collector.disable-defaults
             - --collector.filesystem
-            - --collector.filesystem.mount-points-include=^/$
+            - --collector.filesystem.mount-points-exclude=^/.+
+            - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|erofs|sysfs|tracefs)$
             - --path.procfs=/host/proc
             - --path.rootfs=/host
             - --web.disable-exporter-metrics

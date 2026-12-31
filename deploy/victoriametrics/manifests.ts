@@ -118,14 +118,18 @@ const operationalRules = `groups:
     rules:
       - alert: NodeRootFilesystemNearlyFull
         expr: >-
-          max by (node) (
-            (100 * (1 - ${rootAvailable} / ${rootSize}) >= 90)
-            or (${rootAvailable} < 18e9 and ${rootSize})
-          )
+          (max by (node) (100 * (1 - ${rootAvailable} / ${rootSize})) >= 90)
           and on (node) (${exporterUp} == 1)
         for: 15m
         annotations:
-          summary: "{{ $labels.node }} root filesystem is at least 90% used or has less than 18 GB available"
+          summary: "{{ $labels.node }} root filesystem is at least 90% used"
+      - alert: NodeRootFilesystemLowHeadroom
+        expr: >-
+          max by (node) ((${rootAvailable} < 18e9) and ${rootSize})
+          and on (node) (${exporterUp} == 1)
+        for: 2m
+        annotations:
+          summary: "{{ $labels.node }} root filesystem has less than 18 GB available"
       - alert: NodeRootFilesystemMetricsDown
         expr: >-
           max by (node) (
@@ -158,15 +162,15 @@ const operationalRules = `groups:
         for: 15m
         annotations:
           summary: "VictoriaMetrics cannot scrape Knowledge backlog metrics"
-      - alert: ImageAdmissionWebhookDown
+      - alert: ImageAdmissionWebhookDeploymentUnavailable
         expr: >-
           (
-            kube_deployment_status_replicas_available{namespace="cosign-system",deployment="policy-controller-webhook"} == 0
+            max by (namespace, deployment) (kube_deployment_status_replicas_available{namespace="cosign-system",deployment="policy-controller-webhook"}) == 0
             or absent(kube_deployment_status_replicas_available{namespace="cosign-system",deployment="policy-controller-webhook"})
           ) and on () (up{job="kube-state-metrics"} == 1)
         for: 5m
         annotations:
-          summary: "The image admission webhook has no available replicas"
+          summary: "The image admission webhook Deployment is missing or has no available replicas"
 `;
 
 export const manifests = {
@@ -604,7 +608,8 @@ export const manifests = {
                 args: [
                   "--collector.disable-defaults",
                   "--collector.filesystem",
-                  "--collector.filesystem.mount-points-include=^/$",
+                  "--collector.filesystem.mount-points-exclude=^/.+",
+                  "--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|erofs|sysfs|tracefs)$",
                   "--path.procfs=/host/proc",
                   "--path.rootfs=/host",
                   "--web.disable-exporter-metrics",

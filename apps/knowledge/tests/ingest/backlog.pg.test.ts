@@ -7,6 +7,7 @@ import { submitBacklogItem } from "../../server/ingest/backlog.ts";
 import { PgKnowledgeSink } from "../../server/ingest/knowledge-sink.ts";
 import { PgIngestStore } from "../../server/ingest/pg-store.ts";
 import { createPipelineHandler } from "../../server/ingest/pipeline-worker.ts";
+import { BACKLOG_METRICS_SQL } from "../../server/ingest/queue.ts";
 import { runWorkerCycle } from "../../server/ingest/worker.ts";
 import { sqlQuery } from "../../server/postgres.ts";
 import { PgRetrievalStore } from "../../server/retrieval/pg-store.ts";
@@ -16,6 +17,47 @@ import { documentIdFor } from "../../src/git/sync.ts";
 import { makeTestSql, migrateDatabase } from "../live-fixtures.ts";
 import { hasLiveDb, withFreshDatabase } from "../retrieval/live-db.ts";
 import { makeWorkerConfig, noopLogger } from "./helpers.ts";
+
+it.skipIf(!hasLiveDb)(
+  "live postgres: backlog metrics use narrow indexes instead of scanning retained history",
+  async () => {
+    await withFreshDatabase(async (url) => {
+      await migrateDatabase(url);
+      const runtime = await makeTestSql(url);
+      const query = sqlQuery(runtime);
+      try {
+        await Effect.runPromise(
+          query(`INSERT INTO ingest_job
+  (id, kind, idempotency_key, source_id, namespace, payload, status, finished_at)
+SELECT i::text, 'document-version', i::text, 'fixture', 'personal', '{}',
+  'succeeded', to_timestamp(i)
+FROM generate_series(1, 10000) AS i`)
+        );
+        await Effect.runPromise(query("ANALYZE ingest_job"));
+        const rows = await Effect.runPromise(
+          query(`EXPLAIN (COSTS OFF) ${BACKLOG_METRICS_SQL}`)
+        );
+        const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
+        assert.match(
+          plan,
+          /Index Only Scan using ingest_job_backlog_outstanding/u
+        );
+        assert.match(
+          plan,
+          /Index Only Scan using ingest_job_backlog_latest_success/u
+        );
+        assert.doesNotMatch(plan, /Seq Scan on ingest_job/u);
+        assert.deepEqual(await new PgIngestStore(query).backlogMetrics(), {
+          depth: 0,
+          lastSuccessSeconds: 10_000,
+          oldestOutstandingSeconds: null,
+        });
+      } finally {
+        await runtime.dispose();
+      }
+    });
+  }
+);
 
 it.skipIf(!hasLiveDb)(
   "live postgres: personal chunks stay in personal, revert, audit, and delete",

@@ -324,12 +324,18 @@ it("loads operations alerts alongside backup alerts with database scrape and kub
           {
             alert: "NodeRootFilesystemNearlyFull",
             expr: [
-              "max by (node) (",
-              '  (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0)) >= 90)',
-              '  or (node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} < 18e9 and (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))',
-              ') and on (node) (up{job="node-exporter"} == 1)',
-            ].join("\n"),
+              '(max by (node) (100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} / (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))) >= 90)',
+              'and on (node) (up{job="node-exporter"} == 1)',
+            ].join(" "),
             for: "15m",
+          },
+          {
+            alert: "NodeRootFilesystemLowHeadroom",
+            expr: [
+              'max by (node) ((node_filesystem_avail_bytes{job="node-exporter",mountpoint="/"} < 18e9) and (node_filesystem_size_bytes{job="node-exporter",mountpoint="/"} > 0))',
+              'and on (node) (up{job="node-exporter"} == 1)',
+            ].join(" "),
+            for: "2m",
           },
           {
             alert: "NodeRootFilesystemMetricsDown",
@@ -366,9 +372,13 @@ it("loads operations alerts alongside backup alerts with database scrape and kub
             for: "15m",
           },
           {
-            alert: "ImageAdmissionWebhookDown",
+            alert: "ImageAdmissionWebhookDeploymentUnavailable",
+            annotations: {
+              summary:
+                "The image admission webhook Deployment is missing or has no available replicas",
+            },
             expr: expect.stringMatching(
-              /kube_deployment_status_replicas_available\{namespace="cosign-system",deployment="policy-controller-webhook"\} == 0\s+or absent\(kube_deployment_status_replicas_available\{namespace="cosign-system",deployment="policy-controller-webhook"\}\)\s+\) and on \(\) \(up\{job="kube-state-metrics"\} == 1\)/u
+              /^\(\s+max by \(namespace, deployment\) \(kube_deployment_status_replicas_available\{namespace="cosign-system",deployment="policy-controller-webhook"\}\) == 0\s+or absent\(kube_deployment_status_replicas_available\{namespace="cosign-system",deployment="policy-controller-webhook"\}\)\s+\) and on \(\) \(up\{job="kube-state-metrics"\} == 1\)$/u
             ),
             for: "5m",
           },
@@ -396,7 +406,7 @@ it("runs a root-only exporter with a recursively read-only host mount in an isol
     args: expect.arrayContaining([
       "--collector.disable-defaults",
       "--collector.filesystem",
-      "--collector.filesystem.mount-points-include=^/$",
+      "--collector.filesystem.mount-points-exclude=^/.+",
       "--path.procfs=/host/proc",
       "--path.rootfs=/host",
     ]),
@@ -419,6 +429,12 @@ it("runs a root-only exporter with a recursively read-only host mount in an isol
       },
     ],
   });
+  const fsTypesExclude = container?.args
+    .find((arg) => arg.startsWith("--collector.filesystem.fs-types-exclude="))
+    ?.split("=")[1];
+  expect(fsTypesExclude).toBeDefined();
+  expect("overlay").not.toMatch(new RegExp(fsTypesExclude ?? "", "u"));
+  expect("proc").toMatch(new RegExp(fsTypesExclude ?? "", "u"));
   expect(daemon.metadata.namespace).toBe(namespace.metadata.name);
   expect(ingress.spec).toEqual({
     ingress: [

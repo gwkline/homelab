@@ -253,16 +253,19 @@ ORDER BY enqueued_at DESC, id DESC
 LIMIT $4`;
 
 export const BACKLOG_METRICS_SQL = `SELECT
-  (count(*) FILTER (WHERE status IN ('pending', 'running', 'retryable')))::text AS depth,
-  extract(epoch FROM min(enqueued_at) FILTER (
-    WHERE status IN ('pending', 'running', 'retryable')
-  ))::double precision AS oldest_outstanding_seconds,
-  extract(epoch FROM max(finished_at) FILTER (
-    WHERE status = 'succeeded'
-  ))::double precision AS last_success_seconds
+  count(*)::text AS depth,
+  extract(epoch FROM min(enqueued_at))::double precision AS oldest_outstanding_seconds,
+  (
+    SELECT extract(epoch FROM finished_at)::double precision
+    FROM ${INGEST_TABLE}
+    WHERE kind = 'document-version' AND namespace = '${PERSONAL_NAMESPACE}'
+      AND status = 'succeeded' AND finished_at IS NOT NULL
+    ORDER BY finished_at DESC
+    LIMIT 1
+  ) AS last_success_seconds
 FROM ${INGEST_TABLE}
 WHERE kind = 'document-version' AND namespace = '${PERSONAL_NAMESPACE}'
-  AND status <> 'dead'`;
+  AND status IN ('pending', 'running', 'retryable')`;
 
 export const HEARTBEAT_SQL = `UPDATE ${INGEST_TABLE} SET heartbeat_at = now()
 WHERE id = ANY($1::text[]) AND worker_id = $2 AND status = 'running'`;
