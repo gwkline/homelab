@@ -636,10 +636,8 @@ const sliceInputBatch = (
       : inputJsonl.split(/\r?\n/u).filter((line) => line.trim() !== "");
   // If the file was rotated/replaced with fewer lines than the previous offset,
   // restart from 0 (ingestTriageLog is idempotent on prediction.id).
-  const startOffset =
-    allLines.length > 0 && existingOffset > allLines.length
-      ? 0
-      : existingOffset;
+  const rotated = allLines.length > 0 && existingOffset > allLines.length;
+  const startOffset = rotated ? 0 : existingOffset;
   const batchLines = allLines.slice(startOffset, startOffset + maxBatchSize);
   const batchJsonl = batchLines.join("\n");
   return {
@@ -647,6 +645,7 @@ const sliceInputBatch = (
     batchJsonl,
     batchLength: batchLines.length,
     nextOffset: startOffset + batchLines.length,
+    rotated,
     startOffset,
   };
 };
@@ -963,6 +962,7 @@ export const runEmailReconciliation = Effect.fn(
       importedPredictions,
       nextOffset,
       previewPredictions,
+      rotated,
     } = yield* loadInputBatch(
       config.inputJsonl,
       existingCursor?.inputLineOffset ?? 0,
@@ -1136,6 +1136,7 @@ export const runEmailReconciliation = Effect.fn(
       .withCommitBoundary(
         Effect.gen(function* commitRun() {
           yield* stateStore.saveCursor(nextCursor, {
+            allowInputOffsetReset: rotated,
             expectedCursor: existingCursor,
             lockKey,
             lockOwner,

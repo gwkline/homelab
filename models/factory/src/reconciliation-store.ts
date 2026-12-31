@@ -95,6 +95,7 @@ export class ReconciliationCheckpointError extends Schema.TaggedError<Reconcilia
 ) {}
 
 interface CheckpointGuard {
+  readonly allowInputOffsetReset?: boolean;
   readonly expectedCursor: ReconciliationCursor | null;
   readonly lockKey: string;
   readonly lockOwner: string;
@@ -140,7 +141,8 @@ const checkpointRejected = () =>
 
 const isMonotonic = (
   current: ReconciliationCursor | null,
-  next: ReconciliationCursor
+  next: ReconciliationCursor,
+  allowInputOffsetReset = false
 ): boolean => {
   if (current === null) {
     return true;
@@ -148,7 +150,7 @@ const isMonotonic = (
   const before = current.gmailHistoryId;
   const after = next.gmailHistoryId;
   return (
-    next.inputLineOffset >= current.inputLineOffset &&
+    (allowInputOffsetReset || next.inputLineOffset >= current.inputLineOffset) &&
     compareObservationPosition(
       { id: next.lastPredictionId, predictedAt: next.lastPredictedAt },
       { id: current.lastPredictionId, predictedAt: current.lastPredictedAt }
@@ -454,7 +456,10 @@ export const makePostgresReconciliationStateStore = Effect.gen(
         WHERE lock_key = ${lockKey} AND owner_run_id = ${ownerRunId}`.pipe(
           Effect.asVoid
         ),
-      saveCursor: (cursor, { expectedCursor, lockKey, lockOwner }) =>
+      saveCursor: (
+        cursor,
+        { allowInputOffsetReset, expectedCursor, lockKey, lockOwner }
+      ) =>
         Effect.gen(function* upsertCursor() {
           const valid = yield* Schema.decodeUnknownEffect(
             ReconciliationCursorSchema
@@ -500,7 +505,7 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               AND model_reconciliation_cursors.gmail_history_id IS NOT DISTINCT FROM ${expectedCursor?.gmailHistoryId ?? null}
               AND model_reconciliation_cursors.input_line_offset = ${expectedCursor?.inputLineOffset ?? null}
               AND model_reconciliation_cursors.observation_rotation IS NOT DISTINCT FROM ${expectedRotation}::jsonb
-              AND EXCLUDED.input_line_offset >= model_reconciliation_cursors.input_line_offset
+              AND (${allowInputOffsetReset === true}::boolean OR EXCLUDED.input_line_offset >= model_reconciliation_cursors.input_line_offset)
               AND (EXCLUDED.last_predicted_at, EXCLUDED.last_prediction_id COLLATE "C")
                 >= (model_reconciliation_cursors.last_predicted_at, model_reconciliation_cursors.last_prediction_id COLLATE "C")
               AND CASE
@@ -776,7 +781,10 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
             return [undefined, { ...state, locks: nextLocks }];
           })
         ),
-      saveCursor: (cursor, { expectedCursor, lockKey, lockOwner }) =>
+      saveCursor: (
+        cursor,
+        { allowInputOffsetReset, expectedCursor, lockKey, lockOwner }
+      ) =>
         Effect.gen(function* saveInMemory() {
           const valid = yield* Schema.decodeUnknownEffect(
             ReconciliationCursorSchema
@@ -790,7 +798,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
               lease?.ownerRunId !== lockOwner ||
               lease.expiresAt <= now ||
               !sameCheckpoint(current, expectedCursor) ||
-              !isMonotonic(current, valid)
+              !isMonotonic(current, valid, allowInputOffsetReset === true)
             ) {
               return [false, state];
             }

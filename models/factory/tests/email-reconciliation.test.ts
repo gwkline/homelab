@@ -1383,3 +1383,42 @@ it.effect(
       expect(rolesSql).not.toContain("PASSWORD '");
     })
 );
+
+it.effect("resets inputLineOffset cleanly when a shorter rotated log replaces the input", () =>
+  Effect.gen(function* testLogRotationReset() {
+    const first = yield* runEmailReconciliation({
+      asOf: now,
+      horizonDays: 7,
+      inputJsonl: sampleJsonl,
+      mode: "live",
+      optIn: true,
+      runId: "rotate-initial",
+      sourceProvenance: validProvenance,
+    });
+    expect(first.status).toBe("succeeded");
+    expect(first.cursor?.inputLineOffset).toBe(4);
+
+    const rotatedJsonl = JSON.stringify({
+      confidence: 0.9,
+      from: "sender@example.test",
+      message_id: "m-rotated-1",
+      model_version: "neural-v1",
+      p_respond: 0.05,
+      predicted: "archive",
+      subject: "Rotated Subject",
+      ts: new Date(now - 9 * day).toISOString(),
+    });
+    const afterRotate = yield* runEmailReconciliation({
+      asOf: now,
+      horizonDays: 7,
+      inputJsonl: rotatedJsonl,
+      mode: "live",
+      optIn: true,
+      runId: "rotate-after",
+      sourceProvenance: validProvenance,
+    });
+    expect(afterRotate.status).toBe("succeeded");
+    expect(afterRotate.importedPredictions).toBe(1);
+    expect(afterRotate.cursor?.inputLineOffset).toBe(1);
+  }).pipe(Effect.provide(reconciliationLayers))
+);
