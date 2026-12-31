@@ -8,89 +8,37 @@ import { hydrateMonth } from "./photo-archive-data.ts";
 import { activeBlock, archiveLayout } from "./photos-archive.ts";
 import type { ArchiveBlock, ArchiveState } from "./photos-archive.ts";
 import { dayLabel, takenLabel } from "./photos-format.ts";
-import { stepZoom, watchArchive } from "./photos-gestures.ts";
-import { bucketPadding, inWindow, levels, rowGap } from "./photos-layout.ts";
-import type { JustifiedRow, ZoomLevel } from "./photos-layout.ts";
+import { watchArchive } from "./photos-gestures.ts";
+import { bucketPadding, inWindow, rowGap } from "./photos-layout.ts";
+import type { JustifiedRow } from "./photos-layout.ts";
+import { LoadingTiles } from "./photos-loading-tiles.ts";
 import { Message } from "./photos-message.ts";
-import { Card, countLabel } from "./photos-period-card.ts";
-import { monthLabel, Scrubber } from "./photos-scrubber.ts";
+import { Card } from "./photos-period-card.ts";
+import { DatePicker, monthLabel, Scrubber } from "./photos-scrubber.ts";
 import { thumbhashUrl } from "./photos-thumbhash.ts";
+import { ZoomControls } from "./photos-zoom-controls.ts";
 
 type H = Html.H<typeof Message.Type>;
 const size = (value: number) => `${value}px`;
-const title = (level: ZoomLevel) =>
-  level.charAt(0).toUpperCase() + level.slice(1);
 const statusClearance = 44;
 const maxOverscan = 240;
+const maxLeadScreens = 3;
+const leadSteps = 1.5;
 const DayHeading = (h: H, day: string) =>
   // ui-heading: this day labels the immediately following photo rows
   h.h3.class("photos-day").children(dayLabel(day));
-
-const ZoomControls = (h: H, state: ArchiveState, total: number) => {
-  const zoomTo = (zoom: ZoomLevel) =>
-    Message.Zoomed({
-      focus: { id: null, y: state.viewport.height / 2 },
-      jump: null,
-      zoom,
-    });
-  return h.div.class("photos-zoom-controls").children(
-    h.span.class("photos-archive-count").children(countLabel(total)),
-    h.div
-      .class("photos-zoom-buttons")
-      .attrs({ "aria-label": "Timeline zoom", role: "group" })
-      .children(
-        // ui-button: this toggle group has a persistent selected level
-        h.button
-          .class("button", "button-ghost", "button-sm")
-          .attrs({
-            "aria-label": "Zoom out",
-            ...(state.zoom === "years" ? { disabled: "" } : {}),
-            type: "button",
-          })
-          .on("click", zoomTo(stepZoom(state.zoom, -1)))
-          .children("−"),
-        levels.map((level) =>
-          // ui-button: the pressed state identifies the selected zoom level
-          h.button
-            .key(level)
-            .class("button", "button-ghost", "button-sm")
-            .attrs({
-              "aria-pressed": state.zoom === level ? "true" : "false",
-              type: "button",
-            })
-            .on("click", zoomTo(level))
-            .children(title(level))
-        ),
-        // ui-button: the glyph is named independently for assistive technology
-        h.button
-          .class("button", "button-ghost", "button-sm")
-          .attrs({
-            "aria-label": "Zoom in",
-            ...(state.zoom === "dense" ? { disabled: "" } : {}),
-            type: "button",
-          })
-          .on("click", zoomTo(stepZoom(state.zoom, 1)))
-          .children("+")
-      )
-  );
-};
 
 const PhotoRow = (
   h: H,
   row: JustifiedRow<BucketAsset>,
   key: string,
-  indices: ReadonlyMap<string, number>,
-  shift: ArchiveState["focalShift"]
+  indices: ReadonlyMap<string, number>
 ) =>
   h.div
     .class("photos-justified-row")
     .style({
       gap: size(rowGap),
       height: size(row.height),
-      translate:
-        shift && row.items.some(({ id }) => id === shift.id)
-          ? `${size(shift.x)} 0`
-          : "none",
     })
     .children(
       row.items.map((item, index) => {
@@ -159,7 +107,7 @@ const PendingMonth = (h: H, block: ArchiveBlock, state: ArchiveState) => {
     .class("photos-bucket-status")
     .attrs({ role: "status" });
   return (
-    state.viewerStep?.key === block.key
+    state.scrubbing || state.viewerStep?.key === block.key
       ? status
       : status.onMount(
           hydrateMonth({
@@ -198,17 +146,20 @@ const blockView = (
             // ui-heading: this month groups the dated rows in the archive
             h.h2.class("photos-month-label").children(monthLabel(block.key)),
             rows === null
-              ? h.div
-                  .class("photos-month-pending")
-                  .style({
-                    top: size(
-                      Math.min(
-                        block.height - bucketPadding,
-                        Math.max(statusClearance, windowTop + statusClearance)
-                      )
-                    ),
-                  })
-                  .children(PendingMonth(h, block, state))
+              ? [
+                  LoadingTiles(h, block, state, start, end),
+                  h.div
+                    .class("photos-month-pending")
+                    .style({
+                      top: size(
+                        Math.min(
+                          block.height - bucketPadding,
+                          Math.max(statusClearance, windowTop + statusClearance)
+                        )
+                      ),
+                    })
+                    .children(PendingMonth(h, block, state)),
+                ]
               : rows.map((positioned) =>
                   h.div
                     .key(
@@ -227,8 +178,7 @@ const blockView = (
                             h,
                             positioned.row,
                             block.key,
-                            block.month.indices,
-                            state.focalShift
+                            block.month.indices
                           )
                         : DayHeading(h, positioned.day ?? "")
                     )
@@ -244,10 +194,20 @@ export const ArchiveTimeline = (
   viewer: boolean
 ) => {
   const { blocks, height } = archiveLayout(buckets, state);
-  const { top, height: viewportHeight } = state.viewport;
+  const { top: viewportTop, height: viewportHeight } = state.viewport;
   const overscan = Math.min(maxOverscan, viewportHeight / 3);
-  const start = Math.max(0, top - overscan);
-  const end = top + viewportHeight + overscan;
+  const lead = Math.min(
+    Math.abs(state.scrollDelta) * leadSteps,
+    viewportHeight * maxLeadScreens
+  );
+  const overscanAbove = state.scrollDelta < 0 ? lead : 0;
+  const leadAbove = state.atEnd ? viewportHeight * leadSteps : overscanAbove;
+  const start = Math.max(0, viewportTop - overscan - leadAbove);
+  const end =
+    viewportTop +
+    viewportHeight +
+    overscan +
+    (state.scrollDelta > 0 ? lead : 0);
   const visible = inWindow(blocks, start, end);
   const current = activeBlock(blocks, state);
   return h.div
@@ -259,17 +219,28 @@ export const ArchiveTimeline = (
         state,
         buckets.reduce((sum, month) => sum + month.count, 0)
       ),
+      DatePicker(h, blocks, current, state.zoom),
       h.div.class("photos-archive-workspace").children(
         h.div
           .class("photos-archive-scroll")
           .attrs({
             "aria-label": "Photo archive timeline",
             "data-active-month": current?.key ?? "",
+            "data-at-end": String(state.atEnd),
             "data-viewer": String(viewer),
             "data-zoom": state.zoom,
+            "data-zoom-offset": String(state.zoomOffset),
             role: "region",
             tabindex: "0",
           })
+          .on("scroll", ({ top }) =>
+            state.atEnd
+              ? undefined
+              : Message.ArchiveMoved({
+                  atBottom: height - viewportHeight - top <= 1,
+                  viewport: { ...state.viewport, top },
+                })
+          )
           .onMount(watchArchive({ scroll: state.scroll }))
           .children(
             h.div

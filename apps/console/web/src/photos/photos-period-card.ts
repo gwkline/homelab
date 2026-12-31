@@ -24,6 +24,7 @@ export const Card = (
     .attrs({ type: "button" })
     .on("click", jumpTo(block.key, state.zoom === "years" ? "months" : "days"))
     .children(
+      Covers(h, state, coverMonth),
       h.span
         .class("photos-period-copy")
         .children(
@@ -31,8 +32,7 @@ export const Card = (
             state.zoom === "years" ? block.key : monthLabel(block.key)
           ),
           h.span.children(countLabel(block.count))
-        ),
-      Covers(h, state, coverMonth)
+        )
     );
 
 const Covers = (h: H, state: ArchiveState, key: string) => {
@@ -41,10 +41,14 @@ const Covers = (h: H, state: ArchiveState, key: string) => {
     .class("photos-period-covers")
     .attrs({ "aria-hidden": "true" });
   if (!entry && key) {
-    return mosaic
-      .key(key)
-      .onMount(hydrateMonth({ retry: 0, scope: state.scope, timeBucket: key }))
-      .children();
+    return state.scrubbing
+      ? mosaic.children()
+      : mosaic
+          .key(key)
+          .onMount(
+            hydrateMonth({ retry: 0, scope: state.scope, timeBucket: key })
+          )
+          .children();
   }
   return mosaic.children(
     entry?.items?.slice(0, 3).map((item) =>

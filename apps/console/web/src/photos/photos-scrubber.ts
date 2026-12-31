@@ -39,7 +39,17 @@ const Rail = Mount.makeStream(
           Effect.sync(() => {
             const stop = new AbortController();
             const opts = { signal: stop.signal };
-            const pill = node.parentElement?.previousElementSibling;
+            const window = node.ownerDocument.defaultView;
+            let frame = 0;
+            let pending: string | undefined;
+            let sent: string | undefined;
+            const cancelFrame = () => {
+              window?.cancelAnimationFrame(frame);
+              frame = 0;
+            };
+            const picker = node
+              .closest(".photos-archive")
+              ?.querySelector<HTMLSelectElement>(".photos-scrubber-select");
             const choose = (event: PointerEvent) => {
               const rect = node.getBoundingClientRect();
               const offset = (event.clientY - rect.top) / rect.height;
@@ -49,10 +59,25 @@ const Rail = Mount.makeStream(
               const key = args.points.findLast(
                 ({ top }) => top <= fraction * args.total
               )?.key;
-              if (key && pill) {
-                pill.textContent = dateLabel(key);
+              if (key && picker) {
+                picker.value = key;
               }
               return { end: fraction === 1, key };
+            };
+            const move = (event: PointerEvent) => {
+              ({ key: pending } = choose(event));
+              if (frame === 0 && window) {
+                frame = window.requestAnimationFrame(() => {
+                  frame = 0;
+                  if (pending && sent !== pending) {
+                    sent = pending;
+                    Queue.offerUnsafe(
+                      queue,
+                      Message.Scrubbed({ jump: pending })
+                    );
+                  }
+                });
+              }
             };
             node.addEventListener(
               "pointerdown",
@@ -60,7 +85,7 @@ const Rail = Mount.makeStream(
                 if (event.isPrimary && event.button === 0) {
                   node.setPointerCapture(event.pointerId);
                   node.focus({ preventScroll: true });
-                  choose(event);
+                  move(event);
                 }
               },
               opts
@@ -69,7 +94,7 @@ const Rail = Mount.makeStream(
               "pointermove",
               (event) => {
                 if (node.hasPointerCapture(event.pointerId)) {
-                  choose(event);
+                  move(event);
                 }
               },
               opts
@@ -79,6 +104,8 @@ const Rail = Mount.makeStream(
               (event) => {
                 if (node.hasPointerCapture(event.pointerId)) {
                   const { end, key } = choose(event);
+                  cancelFrame();
+                  sent = undefined;
                   if (key) {
                     Queue.offerUnsafe(queue, jumpTo(key, args.zoom, end));
                   }
@@ -88,12 +115,29 @@ const Rail = Mount.makeStream(
             );
             node.addEventListener(
               "lostpointercapture",
-              () => node.style.removeProperty("--preview"),
+              () => {
+                cancelFrame();
+                if (sent !== undefined) {
+                  sent = undefined;
+                  Queue.offerUnsafe(queue, Message.Scrubbed({ jump: null }));
+                }
+                node.style.removeProperty("--preview");
+                if (picker) {
+                  picker.value =
+                    node
+                      .closest(".photos-archive")
+                      ?.querySelector<HTMLElement>(".photos-archive-scroll")
+                      ?.dataset.activeMonth ?? "";
+                }
+              },
               opts
             );
-            return stop;
+            return () => {
+              cancelFrame();
+              stop.abort();
+            };
           }),
-          (stop) => Effect.sync(() => stop.abort())
+          (dispose) => Effect.sync(dispose)
         );
         yield* changes.pipe(
           Stream.runForEach((next) =>
@@ -107,7 +151,12 @@ const Rail = Mount.makeStream(
     )
 );
 
-const keyboardIndex = (key: string, index: number, last: number) => {
+const keyboardIndex = (
+  key: string,
+  index: number,
+  last: number,
+  page: number
+) => {
   switch (key) {
     case "ArrowDown":
     case "ArrowRight": {
@@ -116,6 +165,12 @@ const keyboardIndex = (key: string, index: number, last: number) => {
     case "ArrowUp":
     case "ArrowLeft": {
       return Math.max(index - 1, 0);
+    }
+    case "PageDown": {
+      return Math.min(index + page, last);
+    }
+    case "PageUp": {
+      return Math.max(index - page, 0);
     }
     case "Home": {
       return 0;
@@ -144,10 +199,6 @@ export const Scrubber = (
     currentIndex === blocks.length - 1 ? "100%" : percent(active.top, total);
   const years = [...Map.groupBy(blocks, ({ key }) => key.slice(0, 4))];
   return h.div.class("photos-scrubber").children(
-    h.output
-      .class("photos-scrubber-date")
-      .attrs({ "aria-hidden": "true" })
-      .children(dateLabel(active.key)),
     h.div.class("photos-scrubber-track").children(
       years.map(([year, months]) =>
         h.span
@@ -183,23 +234,33 @@ export const Scrubber = (
             const index = keyboardIndex(
               key,
               blocks.indexOf(active),
-              blocks.length - 1
+              blocks.length - 1,
+              zoom === "years" ? 1 : 12
             );
             const target = index === null ? undefined : blocks[index];
             return target ? jumpTo(target.key, zoom, key === "End") : undefined;
           },
           { preventDefault: true }
         )
-    ),
-    h.select
-      .class("photos-scrubber-select")
-      .attrs({ "aria-label": "Go to month or year" })
-      .value(active.key)
-      .on("change", ({ value }) => jumpTo(value, zoom))
-      .children(
-        blocks.map(({ key }) =>
-          h.option.key(key).attrs({ value: key }).children(dateLabel(key))
-        )
-      )
+    )
   );
 };
+
+export const DatePicker = (
+  h: Html.H<typeof Message.Type>,
+  blocks: readonly ArchiveBlock[],
+  active: ArchiveBlock | undefined,
+  zoom: ZoomLevel
+) =>
+  !active || blocks.length < 2
+    ? null
+    : h.select
+        .class("photos-scrubber-select")
+        .attrs({ "aria-label": "Go to month or year" })
+        .value(active.key)
+        .on("change", ({ value }) => jumpTo(value, zoom))
+        .children(
+          blocks.map(({ key }) =>
+            h.option.key(key).attrs({ value: key }).children(dateLabel(key))
+          )
+        );

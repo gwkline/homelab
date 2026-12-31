@@ -58,17 +58,17 @@ it.effect("keeps photos with rounded ratios and outlying offsets", () =>
     const result = yield* read(response, TimeBucketAssetsResponse);
     assert.strictEqual(result.items[0]?.ratio, 0.25);
     assert.strictEqual(result.items[0]?.takenAt, "2026-12-31T13:15:00");
-  })
-);
-
-it.effect("omits unrepresentable years without losing supported buckets", () =>
-  Effect.gen(function* () {
-    const source = upstream(() => Response.json(outlyingBuckets(december)));
-    const { request } = yield* photosApp(source);
-    const result = yield* read(yield* request(buckets), TimeBucketsResponse);
-    assert.deepStrictEqual(result.buckets, [
-      { count: 1, timeBucket: december },
-    ]);
+    const [, wide, narrow] = result.items;
+    assert.deepStrictEqual([wide?.ratio, narrow?.ratio], [20, 0.05]);
+    const index = yield* photosApp(
+      upstream(() => Response.json(outlyingBuckets(december)))
+    );
+    const responseIndex = yield* index.request(buckets);
+    const listing = yield* read(responseIndex, TimeBucketsResponse);
+    const [supported] = listing.buckets;
+    assert.strictEqual(listing.buckets.length, 1);
+    assert.deepStrictEqual(supported, { count: 1, timeBucket: december });
+    assert.strictEqual(listing.skippedBuckets, 2);
   })
 );
 

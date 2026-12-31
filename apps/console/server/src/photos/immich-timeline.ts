@@ -52,8 +52,12 @@ export const timeBuckets = Effect.fnUntraced(function* (
     ),
     Schema.Array(ImmichTimeBucket)
   );
+  const displayBuckets = buckets.filter(({ timeBucket }) =>
+    isDisplayMonth(timeBucket)
+  );
   return {
-    buckets: buckets.filter(({ timeBucket }) => isDisplayMonth(timeBucket)),
+    buckets: displayBuckets,
+    skippedBuckets: buckets.length - displayBuckets.length,
     state: "ready",
   } satisfies typeof TimeBucketsResponse.Type;
 });

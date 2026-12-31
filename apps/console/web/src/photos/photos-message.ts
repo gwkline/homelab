@@ -8,8 +8,7 @@ import { ZoomLevel } from "./photos-layout.ts";
 export const Message = UiSchema.TaggedEnum({
   AccessDenied: {},
   ArchiveChanged: { scope: Schema.String },
-  ArchiveMoved: { viewport: Viewport },
-  ClearedFocalShift: {},
+  ArchiveMoved: { atBottom: Schema.Boolean, viewport: Viewport },
   ClosedViewer: {},
   FailedFavorite: {},
   LoadedMore: {},
@@ -32,6 +31,7 @@ export const Message = UiSchema.TaggedEnum({
   },
   OpenedPhoto: { asset: PhotoAsset, index: Schema.Finite },
   SavedFavorite: { favorite: Schema.Boolean, id: Schema.String },
+  Scrubbed: { jump: Schema.NullOr(Schema.String) },
   Stepped: { delta: Schema.Literals([-1, 1]) },
   ToggledFavorite: {},
   ToggledFavorites: {},
@@ -40,6 +40,7 @@ export const Message = UiSchema.TaggedEnum({
     end: Schema.optional(Schema.Boolean),
     focus: ArchiveFocus,
     jump: Schema.NullOr(Schema.String),
+    offset: Schema.optional(Schema.Finite),
     zoom: ZoomLevel,
   },
 });

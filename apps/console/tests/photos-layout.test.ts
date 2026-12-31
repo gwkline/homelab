@@ -13,11 +13,40 @@ import {
   estimateBucketHeight,
   groupBucketsByYear,
   inWindow,
+  interpolatedHeight,
   packJustifiedRows,
+  targetHeight,
 } from "../web/src/photos/photos-layout.ts";
 import { decodeThumbhash } from "../web/src/photos/photos-thumbhash.ts";
 
 const hash = "Y3gKJZZ3eHePeIiFd3iHeYePdfdY";
+
+it("interpolates adjacent row and card heights without extending past the zoom range", () => {
+  for (const width of [390, 1440]) {
+    const days = targetHeight(width, "days");
+    const cozy = targetHeight(width, "cozy");
+    const dense = targetHeight(width, "dense");
+    assert.strictEqual(interpolatedHeight(width, "days", 0), days);
+    assert.strictEqual(
+      interpolatedHeight(width, "days", 0.5),
+      (days + cozy) / 2
+    );
+    assert.strictEqual(
+      interpolatedHeight(width, "cozy", 0.5),
+      (cozy + dense) / 2
+    );
+    assert.strictEqual(
+      interpolatedHeight(width, "dense", -0.5),
+      (cozy + dense) / 2
+    );
+    assert.strictEqual(interpolatedHeight(width, "dense", 0.5), dense);
+    const month = interpolatedHeight(width, "months", 0);
+    assert.strictEqual(
+      interpolatedHeight(width, "months", 0.5),
+      (month + days) / 2
+    );
+  }
+});
 const photo = (index: number): BucketAsset => ({
   durationMs: null,
   favorite: false,
@@ -147,7 +176,11 @@ it("decodes a synthetic ThumbHash and rejects malformed or truncated payloads", 
 });
 
 it("zooms from a short overview into the newest visible period", () => {
-  const before = initialArchive("", "months");
+  const initial = initialArchive("", "months");
+  const before = {
+    ...initial,
+    viewport: { ...initial.viewport, height: 1200 },
+  };
   const focus = { id: null, y: before.viewport.height / 2 };
   const after = reposition(
     buckets,

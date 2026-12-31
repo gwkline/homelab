@@ -107,6 +107,8 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
   await page.keyboard.up("Control");
   await expect(timeline).toHaveAttribute("data-zoom", "cozy");
   const tile = timeline.locator(`[data-photo-id="${id}"]`);
+  const row = tile.locator("..");
+  await expect(row).toHaveCSS("translate", "none");
   await expect
     .poll(async () => {
       const [bounds, viewport] = await Promise.all([
@@ -118,18 +120,50 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
         : Math.abs(bounds.y + bounds.height / 2 - viewport.y - offset);
     })
     .toBeLessThan(12);
-  await expect
-    .poll(() =>
-      page.evaluate(
-        ({ pointerX, pointerY }) =>
-          document
-            .elementFromPoint(pointerX, pointerY)
-            ?.closest<HTMLElement>("[data-photo-id]")?.dataset.photoId,
-        { pointerX: x, pointerY: y }
-      )
-    )
-    .toBe(id);
-  const row = tile.locator("..");
+  const positions = () =>
+    row.evaluate((node) => {
+      const { left, right } = node.getBoundingClientRect();
+      return [...node.children].map((child) => {
+        const bounds = child.getBoundingClientRect();
+        return [bounds.left - left, right - bounds.right];
+      });
+    });
+  const before = await positions();
+  expect(before.flat().every((inset) => inset >= -1)).toBe(true);
   await page.mouse.move(x + 1, y);
   await expect(row).toHaveCSS("translate", "none");
+  expect(await positions()).toEqual(before);
+};
+
+export const roundTripAtPointer = async (page: Page, timeline: Locator) => {
+  await expect(timeline.locator(".photos-tile").first()).toBeAttached();
+  const box = await timeline.boundingBox();
+  expect(box).not.toBeNull();
+  if (!box) {
+    return;
+  }
+  const point = { x: box.x + box.width / 2, y: box.y + box.height * 0.8 };
+  await timeline.focus();
+  await page.mouse.move(point.x, point.y);
+  const month = await page.evaluate(
+    ({ x, y }) =>
+      document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-month]")
+        ?.dataset.month,
+    point
+  );
+  expect(month).toMatch(/^\d{4}-\d{2}-01$/u);
+  await page.keyboard.down("Control");
+  for (const [level, delta] of [
+    ["months", 100],
+    ["years", 100],
+    ["months", -100],
+    ["days", -100],
+  ] as const) {
+    // oxlint-disable-next-line no-await-in-loop -- Each gesture targets the committed zoom level.
+    await page.mouse.wheel(0, delta);
+    // oxlint-disable-next-line no-await-in-loop -- Wait for the next level before sending another gesture.
+    await expect(timeline).toHaveAttribute("data-zoom", level);
+  }
+  await page.keyboard.up("Control");
+  await expect(timeline).toHaveAttribute("data-active-month", month ?? "");
 };

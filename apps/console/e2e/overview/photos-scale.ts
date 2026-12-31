@@ -1,5 +1,7 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import { expect } from "playwright/test";
-import type { Locator, Page } from "playwright/test";
+import type { Page } from "playwright/test";
 
 const count = 840;
 const thumbhashes = [
@@ -115,7 +117,8 @@ export const crossMonthViewer = async (page: Page, url: string) => {
 
 export const scaleArchive = async (
   page: Page,
-  shrinkNewest?: Promise<unknown>
+  shrinkNewest?: Promise<unknown>,
+  endDelay = 0
 ) => {
   const requested: string[] = [];
   await page.route("**/api/photos/immich/buckets?*", (route) =>
@@ -126,6 +129,9 @@ export const scaleArchive = async (
       new URL(route.request().url()).searchParams.get("timeBucket") ?? "";
     requested.push(timeBucket);
     const items = generate(timeBucket);
+    if (endDelay > 0 && timeBucket === "2017-01-01") {
+      await delay(endDelay);
+    }
     if (shrinkNewest && timeBucket === "2026-12-01") {
       await shrinkNewest;
       return route.fulfill({
@@ -218,73 +224,4 @@ export const returnToCachedMonth = async (page: Page, requested: string[]) => {
   process.stdout.write(
     `120-month round trip: ${requested.length} total requests, 0 repeats\n`
   );
-};
-
-export const scrollMetrics = async (
-  page: Page,
-  viewport: Locator,
-  width: number
-) => {
-  const session = await page.context().newCDPSession(page);
-  await session.send("Performance.enable", { timeDomain: "threadTicks" });
-  await session.send("HeapProfiler.collectGarbage");
-  const baseline = await session.send("Runtime.getHeapUsage");
-  const scriptTime = async () => {
-    const { metrics } = await session.send("Performance.getMetrics");
-    return (
-      metrics.find(({ name }) => name === "ScriptDuration")?.value ?? Infinity
-    );
-  };
-  const before = await scriptTime();
-  const metrics = await viewport.evaluate(async (node) => {
-    const frames: number[] = [];
-    const start = node.scrollTop;
-    const done = Promise.withResolvers<null>();
-    let last = 0;
-    let peak = 0;
-    let domNodes = 0;
-    const sample = (now: number) => {
-      if (last !== 0) {
-        frames.push(now - last);
-      }
-      last = now;
-      peak = Math.max(peak, node.querySelectorAll(".photos-tile").length);
-      domNodes = Math.max(domNodes, document.querySelectorAll("*").length);
-      if (frames.length < 140) {
-        node.scrollTop = start - frames.length * node.clientHeight * 1.1;
-        requestAnimationFrame(sample);
-      } else {
-        done.resolve(null);
-      }
-    };
-    requestAnimationFrame(sample);
-    await done.promise;
-    return {
-      distance: start - node.scrollTop,
-      domNodes,
-      maxTiles: peak,
-      p95Ms: frames.toSorted((a, b) => a - b)[132] ?? Infinity,
-    };
-  });
-  const scriptMsPerStep = (1000 * ((await scriptTime()) - before)) / 140;
-  await session.send("HeapProfiler.collectGarbage");
-  const heap = await session.send("Runtime.getHeapUsage");
-  await session.detach();
-  const heapGrowth = Math.max(0, heap.usedSize - baseline.usedSize);
-  process.stdout.write(
-    `${JSON.stringify({
-      archiveAssets: buckets.length * count,
-      heapGrowthMiB: Math.round((10 * heapGrowth) / 1_048_576) / 10,
-      heapMiB: Math.round((10 * heap.usedSize) / 1_048_576) / 10,
-      scriptMsPerStep,
-      width,
-      ...metrics,
-    })}\n`
-  );
-  expect(metrics.distance).toBeGreaterThan(50_000);
-  expect(metrics.maxTiles).toBeLessThanOrEqual(250);
-  expect(metrics.maxTiles).toBeGreaterThan(0);
-  expect(metrics.domNodes).toBeLessThanOrEqual(2000);
-  expect(scriptMsPerStep).toBeLessThanOrEqual(12);
-  expect(heapGrowth).toBeLessThanOrEqual(64 * 1_048_576);
 };

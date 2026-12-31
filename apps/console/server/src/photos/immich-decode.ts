@@ -152,6 +152,8 @@ const parseAssetTimestamp = (utc: string) => {
 };
 
 const offsetLimit = 14;
+const minimumPhotoRatio = 0.05;
+const maximumPhotoRatio = 20;
 
 const localTime = (utc: string, offsetHours: number) =>
   parseAssetTimestamp(utc).pipe(
@@ -212,7 +214,10 @@ export const photoBucketAssets = Effect.fnUntraced(function* (
       id,
       owned: me === null || ownerId === me.id,
       place: joined([columnar.city?.[index], columnar.country?.[index]], ", "),
-      ratio: ratio === 0 ? 0.25 : ratio,
+      ratio:
+        ratio === 0
+          ? 0.25
+          : Math.max(minimumPhotoRatio, Math.min(maximumPhotoRatio, ratio)),
       takenAt,
       thumbhash: photoThumbhash(thumbhash),
       type: isImage ? "image" : "video",

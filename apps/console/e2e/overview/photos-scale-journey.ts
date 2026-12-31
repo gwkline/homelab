@@ -1,17 +1,14 @@
 import { expect } from "playwright/test";
 import type { Page, TestInfo } from "playwright/test";
 
+import { scrollMetrics } from "./photos-fling.ts";
 import {
   focalWheel,
   pinchTimeline,
   wheelAndVirtualFocus,
   zoomOnMonth,
 } from "./photos-interactions.ts";
-import {
-  returnToCachedMonth,
-  scaleArchive,
-  scrollMetrics,
-} from "./photos-scale.ts";
+import { returnToCachedMonth, scaleArchive } from "./photos-scale.ts";
 
 export const exerciseScaleArchive = async (
   page: Page,
@@ -116,7 +113,7 @@ export const exerciseScaleArchive = async (
   ).toBe(true);
   await scrubber.hover();
   await page.screenshot({ path: info.outputPath("archive-timeline.png") });
-  await scrollMetrics(page, timeline, width);
+  await scrollMetrics(page, timeline, width, 100_800);
   if (width === 1440) {
     await returnToCachedMonth(page, requested);
   }

@@ -5,11 +5,10 @@ import {
   headingHeight,
   packJustifiedRows,
   rowGap,
-  targetHeight,
 } from "./photos-layout.ts";
-import type { JustifiedRow, ZoomLevel } from "./photos-layout.ts";
+import type { JustifiedRow } from "./photos-layout.ts";
 
-export interface Row {
+interface Row {
   readonly day: string | null;
   readonly height: number;
   readonly row: JustifiedRow<BucketAsset> | null;
@@ -31,14 +30,14 @@ const layoutCache = new WeakMap<
 export const rowsFor = (
   items: readonly BucketAsset[],
   width: number,
-  zoom: ZoomLevel
+  rowHeight: number
 ): MonthRows => {
   let layouts = layoutCache.get(items);
   if (!layouts) {
     layouts = new Map();
     layoutCache.set(items, layouts);
   }
-  const cacheKey = `${width}:${zoom}`;
+  const cacheKey = `${width}:${rowHeight}`;
   const cached = layouts.get(cacheKey);
   if (cached) {
     return cached;
@@ -51,12 +50,7 @@ export const rowsFor = (
   )) {
     rows.push({ day, height: headingHeight, row: null, top });
     top += headingHeight;
-    for (const row of packJustifiedRows(
-      assets,
-      width,
-      targetHeight(width, zoom),
-      rowGap
-    )) {
+    for (const row of packJustifiedRows(assets, width, rowHeight, rowGap)) {
       const positioned = { day: null, height: row.height, row, top };
       rows.push(positioned);
       for (const photo of row.items) {

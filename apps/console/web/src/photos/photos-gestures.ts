@@ -1,16 +1,10 @@
 import { Effect, Queue, Schema, Stream } from "effect";
 import { Mount } from "effect/ui";
 
-import { defaultZoom, levels } from "./photos-layout.ts";
+import { defaultZoom, levels, overview, stepZoom } from "./photos-layout.ts";
 import type { ZoomLevel } from "./photos-layout.ts";
 import { Message } from "./photos-message.ts";
-import { zoomMotion } from "./photos-zoom-motion.ts";
-import type { Preview } from "./photos-zoom-motion.ts";
-
-export const stepZoom = (zoom: ZoomLevel, delta: number) =>
-  levels[
-    Math.max(0, Math.min(levels.length - 1, levels.indexOf(zoom) + delta))
-  ] ?? zoom;
+import { zoomMotion, zoomWheel } from "./photos-zoom-motion.ts";
 
 const focusAt = (node: HTMLElement, x: number, y: number) => {
   const tile = node.ownerDocument
@@ -19,7 +13,6 @@ const focusAt = (node: HTMLElement, x: number, y: number) => {
   const viewport = node.getBoundingClientRect();
   return {
     id: tile instanceof HTMLElement ? (tile.dataset.photoId ?? null) : null,
-    x: x - viewport.left,
     y: Math.max(0, y - viewport.top),
   };
 };
@@ -27,7 +20,6 @@ const focusAt = (node: HTMLElement, x: number, y: number) => {
 const periodAt = (node: HTMLElement, x: number, y: number) =>
   node.ownerDocument
     .elementFromPoint(x, y)
-    ?.closest<HTMLElement>(".photos-period")
     ?.closest<HTMLElement>("[data-month]")?.dataset.month ?? null;
 
 const pinch = (event: TouchEvent) => {
@@ -54,63 +46,33 @@ const blocked = (node: HTMLElement) =>
   node.dataset.viewer === "true" ||
   node.ownerDocument.querySelector("dialog[open]") !== null;
 
-const wheelListener = (node: HTMLElement, change: Change, preview: Preview) => {
-  let wheelAmount = 0;
-  let lastWheel = 0;
-  return (event: WheelEvent) => {
-    if (
-      !(event.ctrlKey || event.metaKey) ||
-      blocked(node) ||
-      !node.contains(node.ownerDocument.activeElement) ||
-      typing(event.target)
-    ) {
-      return;
-    }
-    event.preventDefault();
-    if (event.timeStamp - lastWheel > 180) {
-      wheelAmount = 0;
-    }
-    ({ timeStamp: lastWheel } = event);
-    wheelAmount += event.deltaY * (event.deltaMode === 0 ? 1 : 20);
-    preview(
-      1 - Math.tanh(wheelAmount / 65) * 0.07,
-      event.clientX,
-      event.clientY
-    );
-    if (Math.abs(wheelAmount) >= 65) {
-      change(
-        stepZoom(zoomOf(node), wheelAmount < 0 ? 1 : -1),
-        event.clientX,
-        event.clientY
-      );
-      wheelAmount = 0;
-    }
-  };
-};
-
-const touchListener = (node: HTMLElement, change: Change, preview: Preview) => {
+const touchListener = (
+  node: HTMLElement,
+  preview: ReturnType<typeof zoomMotion>["preview"]
+) => {
+  const threshold = 1.28;
   let distance: number | null = null;
+  let last: ReturnType<typeof pinch> = null;
   return (event: TouchEvent) => {
     const point = pinch(event);
     if (point === null || blocked(node)) {
+      if (last) {
+        preview(0, last, false);
+      }
       distance = null;
+      last = null;
       return;
     }
     event.preventDefault();
+    last = point;
     const previous = distance ?? point.distance;
-    if (point.distance !== previous) {
-      preview(
-        1 + Math.tanh(point.distance / previous - 1) * 0.22,
-        point.x,
-        point.y
-      );
+    const offset =
+      Math.log(point.distance / (previous || point.distance || 1)) /
+      Math.log(threshold);
+    if (Number.isFinite(offset)) {
+      preview(offset, point, false);
     }
-    if (point.distance > previous * 1.28 || point.distance < previous / 1.28) {
-      change(
-        stepZoom(zoomOf(node), point.distance > previous ? 1 : -1),
-        point.x,
-        point.y
-      );
+    if (Math.abs(offset) >= 1) {
       ({ distance } = point);
     } else {
       distance = previous;
@@ -182,83 +144,114 @@ const watchTileFocus = (node: HTMLElement, opts: AddEventListenerOptions) => {
 
 const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
   const document = node.ownerDocument;
-  const window = document.defaultView;
   const stop = new AbortController();
-  const preview = zoomMotion(node);
-  let frame = 0;
-  let shifted = false;
-  const clearShift = () => {
-    if (shifted) {
-      shifted = false;
-      emit(Message.ClearedFocalShift());
-    }
-  };
-  const change: Change = (level, x, y) => {
-    if (level !== zoomOf(node)) {
-      const focus = focusAt(node, x, y);
-      shifted = focus.id !== null;
+  let anchor: { key: string; level: ZoomLevel; x: number; y: number } | null =
+    null;
+  let focal: ReturnType<typeof focusAt> | null = null;
+  const motion = zoomMotion(
+    node,
+    () => zoomOf(node),
+    (level, { x, y }, offset) => {
+      const current = zoomOf(node);
+      if (level === current) {
+        const focus = focal ?? focusAt(node, x, y);
+        focal = offset === 0 ? null : focus;
+        emit(Message.Zoomed({ focus, jump: null, offset, zoom: level }));
+        return;
+      }
+      const key =
+        anchor?.level === current && anchor.x === x && anchor.y === y
+          ? anchor.key
+          : periodAt(node, x, y);
+      anchor = key && overview(level) ? { key, level, x, y } : null;
       emit(
         Message.Zoomed({
-          focus,
-          jump: periodAt(node, x, y),
+          focus: focal ?? focusAt(node, x, y),
+          jump: overview(current) || overview(level) ? key : null,
           zoom: level,
         })
       );
+      focal = null;
     }
-  };
-  const schedule = () => {
-    if (!window || frame) {
-      return;
-    }
-    frame = window.requestAnimationFrame(() => {
-      frame = 0;
-      emit(
-        Message.ArchiveMoved({
-          viewport: {
-            height: node.clientHeight,
-            top: node.scrollTop,
-            width: node.clientWidth || 1,
-          },
-        })
-      );
-    });
-  };
-  const touch = touchListener(node, change, preview);
-  const endTouch = (event: TouchEvent) => {
-    if (event.touches.length < 2) {
-      clearShift();
-    }
-    touch(event);
-  };
+  );
+  const moved = () =>
+    emit(
+      Message.ArchiveMoved({
+        atBottom: node.scrollHeight - node.clientHeight - node.scrollTop <= 1,
+        viewport: {
+          height: node.clientHeight,
+          top: node.scrollTop,
+          width: node.clientWidth || 1,
+        },
+      })
+    );
+  const touch = touchListener(node, motion.preview);
   const opts = { signal: stop.signal };
-  node.addEventListener("pointermove", clearShift, opts);
-  node.addEventListener("pointerleave", clearShift, opts);
-  node.addEventListener("scroll", schedule, opts);
-  node.addEventListener("wheel", wheelListener(node, change, preview), {
+  const clearAnchor = () => {
+    anchor = null;
+  };
+  node.addEventListener("pointermove", clearAnchor, opts);
+  node.addEventListener("pointerleave", clearAnchor, opts);
+  node.addEventListener(
+    "scroll",
+    () => {
+      if (node.dataset.atEnd === "true") {
+        moved();
+      }
+    },
+    opts
+  );
+  const wheel = zoomWheel(
+    motion.preview,
+    ({ target }) =>
+      !blocked(node) && node.contains(document.activeElement) && !typing(target)
+  );
+  node.addEventListener("wheel", wheel, {
     ...opts,
     passive: false,
   });
   node.addEventListener("touchstart", touch, { ...opts, passive: false });
   node.addEventListener("touchmove", touch, { ...opts, passive: false });
-  node.addEventListener("touchend", endTouch, opts);
-  node.addEventListener("touchcancel", endTouch, opts);
-  document.addEventListener("keydown", keyListener(node, change), opts);
+  node.addEventListener("touchend", touch, opts);
+  node.addEventListener("touchcancel", touch, opts);
+  document.addEventListener(
+    "keydown",
+    keyListener(node, (level, x, y) => {
+      const delta = levels.indexOf(level) - levels.indexOf(zoomOf(node));
+      if (Math.abs(delta) <= 1) {
+        motion.preview(delta, { x, y }, false);
+      } else {
+        motion.stop();
+        focal = null;
+        emit(
+          Message.Zoomed({
+            focus: focusAt(node, x, y),
+            jump: null,
+            zoom: level,
+          })
+        );
+      }
+    }),
+    opts
+  );
   const preserveFocus = watchTileFocus(node, opts);
-  const observer = new ResizeObserver(schedule);
+  const observer = new ResizeObserver(moved);
   observer.observe(node);
-  schedule();
+  moved();
   return () => {
+    motion.stop();
     stop.abort();
     observer.disconnect();
     preserveFocus.disconnect();
-    if (frame) {
-      window?.cancelAnimationFrame(frame);
-    }
   };
 };
 
 const Scroll = Schema.NullOr(
-  Schema.Struct({ sequence: Schema.Finite, top: Schema.Finite })
+  Schema.Struct({
+    end: Schema.Boolean,
+    sequence: Schema.Finite,
+    top: Schema.Finite,
+  })
 );
 
 export const watchArchive = Mount.makeStream(
@@ -275,14 +268,16 @@ export const watchArchive = Mount.makeStream(
         );
         let sequence = initial.scroll?.sequence;
         if (initial.scroll !== null) {
-          node.scrollTop = initial.scroll.top;
+          node.scrollTop = initial.scroll.end
+            ? node.scrollHeight
+            : initial.scroll.top;
         }
         yield* changes.pipe(
           Stream.runForEach(({ scroll }) =>
             Effect.sync(() => {
               if (scroll !== null && scroll.sequence !== sequence) {
                 ({ sequence } = scroll);
-                node.scrollTop = scroll.top;
+                node.scrollTop = scroll.end ? node.scrollHeight : scroll.top;
               }
             })
           ),

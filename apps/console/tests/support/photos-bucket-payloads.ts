@@ -33,7 +33,17 @@ export const outlyingAsset = ({ pathname }: URL) =>
   Response.json(
     pathname === "/api/users/me"
       ? { id: "user" }
-      : { ...columnar, localOffsetHours: [-14.5], ratio: [0] }
+      : {
+          ...Object.fromEntries(
+            Object.entries(columnar).map(([key, values]) => [
+              key,
+              [...values, ...values, ...values],
+            ])
+          ),
+          id: [1, 2, 3].map((index) => fixtureId("asset", index)),
+          localOffsetHours: [-14.5, 0, 0],
+          ratio: [0, 1e300, 1e-300],
+        }
   );
 
 const encoded = (column: Record<string, readonly unknown[]>) =>

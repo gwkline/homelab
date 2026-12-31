@@ -113,6 +113,16 @@ const emptyArchive = ({
   return album ? "This album is empty." : "No photos yet.";
 };
 
+const archiveTimeline = (...args: Parameters<typeof ArchiveTimeline>) => {
+  if (import.meta.env.VITE_CONSOLE_GALLERY !== "true") {
+    return ArchiveTimeline(...args);
+  }
+  const start = performance.now();
+  const view = ArchiveTimeline(...args);
+  performance.measure("photos:archive-view", { start });
+  return view;
+};
+
 const Archive = PhotosPage.fragment(
   (h, archive: Parameters<typeof ArchiveTimeline>[2], viewer: boolean) =>
     AsyncResult.match(h.queries.buckets, {
@@ -128,7 +138,7 @@ const Archive = PhotosPage.fragment(
         SkeletonRows(h, { label: "Loading photo archive", rows: 3 }),
       onSuccess: ({ value }) =>
         value.buckets.length > 0
-          ? ArchiveTimeline(h, value.buckets, archive, viewer)
+          ? archiveTimeline(h, value.buckets, archive, viewer)
           : EmptyState(h, {
               icon: "search",
               reason: emptyArchive(h.props.route.search),

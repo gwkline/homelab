@@ -23,7 +23,9 @@ import {
   initialArchive,
   moveViewport,
   reposition,
+  scrubArchive,
   updateMonth,
+  zoomArchive,
 } from "./photos-archive.ts";
 import { Body } from "./photos-body.ts";
 import { PhotosPage } from "./photos-component.ts";
@@ -40,7 +42,6 @@ const indexOf = (
 ) => Option.getOrUndefined(AsyncResult.value(query))?.buckets ?? [];
 
 const topFocus = { id: null, y: 0 };
-
 export const PhotosPageLive = PhotosPage.make({
   init: ({ props }) => ({
     archive: initialArchive(archiveScope(props.route.search), defaultZoom),
@@ -87,7 +88,7 @@ export const PhotosPageLive = PhotosPage.make({
         failed: false,
         viewer: null,
       }),
-    ArchiveMoved: ($, { viewport }) => {
+    ArchiveMoved: ($, { atBottom, viewport }) => {
       const { archive } = $.model;
       const last = archive.viewport;
       if (
@@ -98,19 +99,14 @@ export const PhotosPageLive = PhotosPage.make({
         return $.model;
       }
       const buckets = indexOf($.queries.buckets);
-      const next = moveViewport(archive, viewport, buckets);
+      const next = moveViewport(archive, viewport, buckets, atBottom);
       return $.evolve({
         archive:
-          last.width !== viewport.width && viewport.top > 0
+          (last.width !== viewport.width && viewport.top > 0) ||
+          (next.atEnd && last.height !== viewport.height)
             ? reposition(buckets, archive, next, topFocus, null)
             : next,
       });
-    },
-    ClearedFocalShift: ($) => {
-      const { archive } = $.model;
-      return archive.focalShift === null
-        ? $.model
-        : $.evolve({ archive: { ...archive, focalShift: null } });
     },
     ClosedViewer: ($) =>
       $.evolve({
@@ -174,6 +170,16 @@ export const PhotosPageLive = PhotosPage.make({
             : viewer,
       });
     },
+    Scrubbed: ($, { jump }) =>
+      $.model.viewer === null
+        ? $.evolve({
+            archive: scrubArchive(
+              indexOf($.queries.buckets),
+              $.model.archive,
+              jump
+            ),
+          })
+        : $.model,
     Stepped: ($, { delta }) => {
       const { archive, viewer } = $.model;
       if (viewer === null) {
@@ -224,21 +230,16 @@ export const PhotosPageLive = PhotosPage.make({
           q: value || undefined,
         }).pipe(Command.asNoop)
       ),
-    Zoomed: ($, { end, focus, jump, zoom }) => {
-      const { archive, viewer } = $.model;
-      if (viewer !== null || (jump === null && archive.zoom === zoom)) {
-        return $.model;
-      }
-      return $.evolve({
-        archive: reposition(
-          indexOf($.queries.buckets),
-          archive,
-          { ...archive, atEnd: end ?? false, zoom },
-          focus,
-          jump
-        ),
-      });
-    },
+    Zoomed: ($, args) =>
+      $.model.viewer === null
+        ? $.evolve({
+            archive: zoomArchive(
+              indexOf($.queries.buckets),
+              $.model.archive,
+              args
+            ),
+          })
+        : $.model,
   },
   view: (h, { archive, denied, failed, viewer }) => {
     const items = loadedAssets(h.queries.assets);

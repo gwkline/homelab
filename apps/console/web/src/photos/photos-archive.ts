@@ -2,15 +2,12 @@ import { BucketAsset } from "@homelab/api/photos";
 import type { TimeBucket } from "@homelab/api/photos";
 import { Schema } from "effect";
 
-import {
-  estimateBucketHeight,
-  groupBucketsByYear,
-  inWindow,
-  rowGap,
-  ZoomLevel,
-} from "./photos-layout.ts";
-import { rowsFor } from "./photos-month-rows.ts";
-import type { MonthRows, Row } from "./photos-month-rows.ts";
+import { archiveLayout } from "./photos-archive-layout.ts";
+import type { ArchiveBlock } from "./photos-archive-layout.ts";
+import { inWindow, ZoomLevel } from "./photos-layout.ts";
+
+export { archiveLayout } from "./photos-archive-layout.ts";
+export type { ArchiveBlock } from "./photos-archive-layout.ts";
 
 export const Viewport = Schema.Struct({
   height: Schema.Finite,
@@ -29,30 +26,32 @@ export const ArchiveState = Schema.Struct({
   atEnd: Schema.Boolean,
   entries: Schema.Record(Schema.String, BucketState),
   focalMonth: Schema.NullOr(Schema.String),
-  focalShift: Schema.NullOr(
-    Schema.Struct({ id: Schema.String, x: Schema.Finite })
-  ),
   loadingMonths: Schema.Record(Schema.String, Schema.Finite),
   scope: Schema.String,
   scroll: Schema.NullOr(
-    Schema.Struct({ sequence: Schema.Finite, top: Schema.Finite })
+    Schema.Struct({
+      end: Schema.Boolean,
+      sequence: Schema.Finite,
+      top: Schema.Finite,
+    })
   ),
+  scrollDelta: Schema.Finite,
+  scrubbing: Schema.Boolean,
   selected: Schema.NullOr(Schema.String),
   viewerStep: Schema.NullOr(
     Schema.Struct({ delta: Schema.Literals([-1, 1]), key: Schema.String })
   ),
   viewport: Viewport,
   zoom: ZoomLevel,
+  zoomOffset: Schema.Finite,
 });
 export type ArchiveState = typeof ArchiveState.Type;
 
 export const ArchiveFocus = Schema.Struct({
   id: Schema.NullOr(Schema.String),
-  x: Schema.optional(Schema.Finite),
   y: Schema.Finite,
 });
 export type ArchiveFocus = typeof ArchiveFocus.Type;
-
 export const initialArchive = (
   scope: string,
   zoom: ZoomLevel
@@ -60,59 +59,19 @@ export const initialArchive = (
   atEnd: false,
   entries: {},
   focalMonth: null,
-  focalShift: null,
   loadingMonths: {},
   scope,
   scroll: null,
+  scrollDelta: 0,
+  scrubbing: false,
   selected: null,
   viewerStep: null,
   viewport: { height: 720, top: 0, width: 320 },
   zoom,
+  zoomOffset: 0,
 });
 
 const monthCacheLimit = 150;
-
-export interface ArchiveBlock {
-  readonly count: number;
-  readonly height: number;
-  readonly key: string;
-  readonly month: MonthRows | null;
-  readonly top: number;
-}
-
-export const archiveLayout = (
-  buckets: readonly (typeof TimeBucket.Type)[],
-  state: ArchiveState
-) => {
-  const { entries, viewport, zoom } = state;
-  const groups =
-    zoom === "years"
-      ? groupBucketsByYear(buckets).map(({ count, year }) => ({
-          count,
-          timeBucket: year,
-        }))
-      : buckets;
-  let height = 0;
-  const blocks = groups.map(({ count, timeBucket }): ArchiveBlock => {
-    const items = entries[timeBucket]?.items;
-    const month =
-      items && zoom !== "years" && zoom !== "months"
-        ? rowsFor(items, viewport.width, zoom)
-        : null;
-    const block = {
-      count: items?.length ?? count,
-      height:
-        month?.height ?? estimateBucketHeight(count, viewport.width, zoom),
-      key: timeBucket,
-      month,
-      top: height,
-    };
-    height += block.height;
-    return block;
-  });
-  return { blocks, height };
-};
-
 const blockAt = (blocks: readonly ArchiveBlock[], top: number) =>
   inWindow(blocks, top, top + 1)[0] ?? blocks.at(-1);
 
@@ -133,14 +92,20 @@ const touchMonth = (state: ArchiveState, key: string | undefined) => {
 export const moveViewport = (
   state: ArchiveState,
   viewport: Viewport,
-  buckets: readonly (typeof TimeBucket.Type)[]
+  buckets: readonly (typeof TimeBucket.Type)[],
+  atBottom = false
 ): ArchiveState => {
-  const moved = Math.abs(state.viewport.top - viewport.top) > 1;
+  const delta = viewport.top - state.viewport.top;
+  const moved = Math.abs(delta) > 1;
+  const resized =
+    state.viewport.width !== viewport.width ||
+    state.viewport.height !== viewport.height;
+  const atEnd = state.atEnd && (!moved || atBottom || resized);
   const next = {
     ...state,
-    atEnd: !moved && state.atEnd,
-    focalShift: moved ? null : state.focalShift,
-    selected: moved ? null : state.selected,
+    atEnd,
+    scrollDelta: moved && !resized ? delta : 0,
+    selected: moved && !atEnd ? null : state.selected,
     viewport,
   };
   if (!moved || state.zoom === "years" || state.zoom === "months") {
@@ -183,26 +148,6 @@ const zoomFocusY = (state: ArchiveState, height: number, y: number) =>
   state.viewport.top + y >= height
     ? 0
     : y;
-
-const photoX = (row: Row | undefined, id: string, fraction: number) => {
-  const pack = row?.row;
-  const index = pack?.items.findIndex((item) => item.id === id) ?? -1;
-  if (!pack || index < 0) {
-    return null;
-  }
-  const left = pack.widths
-    .slice(0, index)
-    .reduce((sum, width) => sum + width + rowGap, 0);
-  return left + (pack.widths[index] ?? 0) * fraction;
-};
-
-const alignPhoto = (target: ArchiveBlock, focus: ArchiveFocus) => {
-  if (focus.id === null || focus.x === undefined) {
-    return null;
-  }
-  const x = photoX(target.month?.photos.get(focus.id), focus.id, 0.5);
-  return x === null ? null : { id: focus.id, x: focus.x - x };
-};
 
 const selectedMonth = (
   previous: ArchiveState,
@@ -247,10 +192,9 @@ export const reposition = (
   const atEnd = !changed && next.atEnd;
   const selected = requested || (changed && overview) ? target.key : null;
   const focalMonth = key.length === 4 ? previous.focalMonth : key;
-  const focalShift = changed ? alignPhoto(target, focus) : next.focalShift;
   const entries = jump || changed ? touchMonth(next, target.key) : next.entries;
   return scrollToTarget(
-    { ...next, atEnd, entries, focalMonth, focalShift, selected },
+    { ...next, atEnd, entries, focalMonth, selected },
     target,
     after.height,
     previous.viewport.top,
@@ -274,12 +218,16 @@ const scrollToTarget = (
   const anchored = next.selected ? target.top : target.top + offset - focus.y;
   const desired = next.atEnd ? height : anchored;
   const top = Math.max(0, Math.min(height - next.viewport.height, desired));
-  if (top === next.viewport.top) {
+  if (top === next.viewport.top && !next.atEnd) {
     return next;
   }
   return {
     ...next,
-    scroll: { sequence: (next.scroll?.sequence ?? 0) + 1, top },
+    scroll: {
+      end: next.atEnd,
+      sequence: (next.scroll?.sequence ?? 0) + 1,
+      top,
+    },
     viewport: { ...next.viewport, top },
   };
 };
@@ -297,3 +245,51 @@ export const updateMonth = (
     .slice(1 - monthCacheLimit);
   return Object.fromEntries([...recent, [key, value]]);
 };
+
+export const scrubArchive = (
+  buckets: readonly (typeof TimeBucket.Type)[],
+  state: ArchiveState,
+  jump: string | null
+) =>
+  jump === null
+    ? { ...state, scrubbing: false }
+    : reposition(
+        buckets,
+        state,
+        { ...state, atEnd: false, scrubbing: true },
+        { id: null, y: 0 },
+        jump
+      );
+
+export const zoomArchive = (
+  buckets: readonly (typeof TimeBucket.Type)[],
+  state: ArchiveState,
+  {
+    end,
+    focus,
+    jump,
+    offset = 0,
+    zoom,
+  }: {
+    end?: boolean | undefined;
+    focus: ArchiveFocus;
+    jump: string | null;
+    offset?: number | undefined;
+    zoom: ZoomLevel;
+  }
+) =>
+  jump === null && state.zoom === zoom && state.zoomOffset === offset
+    ? state
+    : reposition(
+        buckets,
+        state,
+        {
+          ...state,
+          atEnd: end ?? false,
+          scrubbing: false,
+          zoom,
+          zoomOffset: offset,
+        },
+        focus,
+        jump
+      );

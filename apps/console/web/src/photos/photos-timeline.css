@@ -78,6 +78,22 @@
   display: flex;
 }
 
+.photos-loading-row {
+  display: flex;
+}
+
+.photos-loading-row > span {
+  flex: 1;
+  border-radius: var(--r-sm);
+  background: linear-gradient(145deg, var(--sunken), var(--raised));
+}
+
+.photos-month-pending .photos-bucket-status {
+  width: fit-content;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+
 .photos-justified-row > .photos-tile {
   display: block;
   flex: 0 0 auto;
@@ -97,28 +113,39 @@
 }
 
 .photos-period.button {
+  position: relative;
   display: flex;
-  justify-content: space-between;
-  gap: var(--s2);
+  align-items: end;
+  justify-content: start;
   width: 100%;
-  min-height: calc(var(--s12) + var(--s6));
-  padding-inline: var(--s4);
+  height: calc(100% - var(--s3));
+  padding: var(--s4);
+  overflow: hidden;
   text-align: start;
 }
 
 .photos-period-copy {
+  position: relative;
   display: grid;
   gap: var(--s1);
 }
 
 .photos-period-covers {
+  position: absolute;
+  inset: 0;
   display: flex;
   gap: var(--s1);
-  inline-size: min(55%, 24rem);
-  block-size: var(--s12);
   overflow: hidden;
   border-radius: var(--r-sm);
   background: var(--sunken);
+}
+
+.photos-period-covers::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 35%, var(--surface));
+  pointer-events: none;
 }
 
 .photos-period-covers img {
@@ -162,7 +189,7 @@
 
 .photos-scrubber-tick {
   position: absolute;
-  inset-inline: 0 var(--s6);
+  inset-inline: 0 calc(var(--s6) + var(--s1));
   transform: translateY(-50%);
   color: var(--fg-muted);
   font-size: var(--text-xs);
@@ -202,35 +229,19 @@
   transform: translate(-50%, -50%);
 }
 
-.photos-scrubber-date {
-  position: absolute;
-  inset-inline-end: calc(100% + var(--s2));
-  inset-block-start: var(--s3);
-  z-index: 1;
-  display: none;
+.photos-scrubber-rail:focus-visible {
+  outline-offset: calc(-1 * var(--hairline));
+}
+
+.photos-scrubber-select {
+  justify-self: end;
+  max-inline-size: 100%;
   padding: var(--s1) var(--s2);
   border: var(--hairline) solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface);
   color: var(--fg);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.photos-scrubber:is(:hover, :focus-within) .photos-scrubber-date {
-  display: block;
-}
-
-.photos-scrubber-select {
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline-end: 0;
-  inline-size: 10rem;
-  max-inline-size: 60vw;
-}
-
-.photos-scrubber:has(.photos-scrubber-select) {
-  padding-block-end: var(--s8);
+  font: inherit;
 }
 
 @media (prefers-reduced-motion: reduce) {

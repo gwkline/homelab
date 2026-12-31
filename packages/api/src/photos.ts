@@ -74,6 +74,7 @@ export const TimeBucket = Schema.Struct({
 
 export const TimeBucketsResponse = Schema.Struct({
   buckets: Schema.Array(TimeBucket),
+  skippedBuckets: Schema.optionalKey(Schema.Natural),
   state: Schema.Literal("ready"),
 });
 

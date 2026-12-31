@@ -6,10 +6,18 @@ export const ZoomLevel = Schema.Literals(levels);
 export type ZoomLevel = typeof ZoomLevel.Type;
 export const defaultZoom = "days" satisfies ZoomLevel;
 
+export const stepZoom = (zoom: ZoomLevel, delta: number) =>
+  levels[
+    Math.max(0, Math.min(levels.length - 1, levels.indexOf(zoom) + delta))
+  ] ?? zoom;
+
+export const overview = (zoom: ZoomLevel) =>
+  zoom === "years" || zoom === "months";
+
 export const rowGap = 4;
 export const headingHeight = 30;
-const cardHeight = 94;
 export const bucketPadding = 12;
+const minCoverHeight = 165;
 
 const minimumRatio = 0.4;
 const maximumRatio = 3;
@@ -97,15 +105,33 @@ export const targetHeight = (width: number, zoom: ZoomLevel) => {
   return narrow ? 120 : 170;
 };
 
+export const interpolatedHeight = (
+  width: number,
+  zoom: ZoomLevel,
+  offset: number
+) => {
+  const height = (level: ZoomLevel) =>
+    overview(level)
+      ? Math.min(
+          level === "years" ? 380 : 300,
+          Math.max(minCoverHeight, width * 0.45)
+        )
+      : targetHeight(width, level);
+  const current = height(zoom);
+  const next = height(stepZoom(zoom, Math.sign(offset)));
+  return current + (next - current) * Math.abs(offset);
+};
+
 export const estimateBucketHeight = (
   count: number,
   width: number,
-  zoom: ZoomLevel
+  zoom: ZoomLevel,
+  rowHeight = interpolatedHeight(width, zoom, 0)
 ) => {
-  if (zoom === "years" || zoom === "months") {
-    return cardHeight;
+  if (overview(zoom)) {
+    return rowHeight + bucketPadding;
   }
-  const height = targetHeight(width, zoom);
+  const height = rowHeight;
   const minimumRows = 1;
   const activeDays = 24;
   const columns = Math.max(
