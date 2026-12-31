@@ -377,6 +377,35 @@ const indexNewestByMessage = (
   return { byMsg, hasDuplicates: duplicates.size > 0 };
 };
 
+const matchShadowPairs = (
+  currentByMsg: ReadonlyMap<string, ResolvedPrediction>,
+  candidateByMsg: ReadonlyMap<string, ResolvedPrediction>
+) => {
+  const pairs: {
+    readonly id: string;
+    readonly current: ResolvedPrediction;
+    readonly candidate: ResolvedPrediction;
+  }[] = [];
+  let hasInvalidPair = false;
+  for (const id of [...candidateByMsg.keys()].toSorted()) {
+    const current = currentByMsg.get(id);
+    const candidate = candidateByMsg.get(id);
+    if (current === undefined || candidate === undefined) {
+      continue;
+    }
+    if (
+      current.actual !== candidate.actual ||
+      current.observedAt < current.prediction.predictedAt ||
+      candidate.observedAt < candidate.prediction.predictedAt
+    ) {
+      hasInvalidPair = true;
+    } else {
+      pairs.push({ candidate, current, id });
+    }
+  }
+  return { hasInvalidPair, pairs };
+};
+
 const collectBlockReasons = (params: {
   readonly baselinePassed: boolean;
   readonly candidateMissingScores: number;
@@ -384,6 +413,7 @@ const collectBlockReasons = (params: {
   readonly dedupedCurrentCount: number;
   readonly frozenPassed: boolean;
   readonly hasDuplicatePredictions: boolean;
+  readonly hasInvalidPair: boolean;
   readonly leakageDetected: boolean;
   readonly lineageValid: boolean;
   readonly matchedCount: number;
@@ -396,6 +426,9 @@ const collectBlockReasons = (params: {
   }
   if (params.hasDuplicatePredictions) {
     reasons.push("duplicate-predictions");
+  }
+  if (params.hasInvalidPair) {
+    reasons.push("invalid-shadow-pairs");
   }
   if (params.candidateMissingScores > 0) {
     reasons.push("missing-candidate-scores");
@@ -455,18 +488,13 @@ export const evaluateEmailShadow = (
   const { byMsg: currentByMsg } = current;
   const { byMsg: candidateByMsg } = candidate;
 
-  const matchedIds = [...candidateByMsg.keys()]
-    .filter((messageId) => currentByMsg.has(messageId))
-    .toSorted();
-
-  const matchedCurrent = matchedIds.flatMap((id) => {
-    const row = currentByMsg.get(id);
-    return row === undefined ? [] : [row];
-  });
-  const matchedCandidate = matchedIds.flatMap((id) => {
-    const row = candidateByMsg.get(id);
-    return row === undefined ? [] : [row];
-  });
+  const { hasInvalidPair, pairs } = matchShadowPairs(
+    currentByMsg,
+    candidateByMsg
+  );
+  const matchedIds = pairs.map(({ id }) => id);
+  const matchedCurrent = pairs.map(({ current: row }) => row);
+  const matchedCandidate = pairs.map(({ candidate: row }) => row);
 
   // Leakage detection: reject if any frozen holdout subject overlaps with the
   // shadow/rolling eligible messages.
@@ -542,6 +570,7 @@ export const evaluateEmailShadow = (
     dedupedCurrentCount: dedupedCurrent.length,
     frozenPassed: rawFrozenGates.every(({ status }) => status === "passed"),
     hasDuplicatePredictions: candidate.hasDuplicates || current.hasDuplicates,
+    hasInvalidPair,
     leakageDetected,
     lineageValid: validateLineage(
       spec,

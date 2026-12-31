@@ -42,6 +42,9 @@ interface OutcomeStoreShape {
     range: TimeRange
   ) => StoreEffect<readonly DraftEdit[]>;
   readonly recordOutcome: (outcome: Outcome) => StoreEffect<boolean>;
+  readonly recordOutcomesInCommit: (
+    outcomes: readonly Outcome[]
+  ) => StoreEffect<boolean>;
   readonly listOutcomes: (
     task: TaskId,
     predictionRange: TimeRange,
@@ -62,6 +65,10 @@ const encodeArtifact = Schema.encodeEffect(artifactJson);
 const encodePrediction = Schema.encodeEffect(predictionJson);
 const encodeEdit = Schema.encodeEffect(editJson);
 const encodeOutcome = Schema.encodeEffect(outcomeJson);
+const encodeOutcomeBatch = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(OutcomeSchema))
+);
+const decodeOutcomeBatch = Schema.decodeEffect(Schema.Array(OutcomeSchema));
 const decodeArtifacts = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ data: artifactJson }))
 );
@@ -136,6 +143,16 @@ export const makePostgresOutcomeStore = Effect.gen(
           ON CONFLICT (id) DO NOTHING RETURNING id`
           ),
           Effect.map((rows) => rows.length === 1)
+        ),
+      recordOutcomesInCommit: (outcomes) =>
+        encodeOutcomeBatch(outcomes).pipe(
+          Effect.flatMap(
+            (data) =>
+              sql`INSERT INTO model_outcomes (id, data)
+                SELECT item->>'predictionId', item FROM jsonb_array_elements(${data}::jsonb) AS batch(item)
+                ON CONFLICT (id) DO NOTHING RETURNING id`
+          ),
+          Effect.map((rows) => rows.length === outcomes.length)
         ),
       recordPrediction: (record) =>
         encodePrediction(record).pipe(
@@ -295,6 +312,33 @@ export const makeInMemoryOutcomeStore = Effect.gen(
               ]
         );
       }),
+      recordOutcomesInCommit: (input) =>
+        decodeOutcomeBatch(input).pipe(
+          Effect.flatMap((records) =>
+            Ref.modify(
+              ref,
+              (
+                state
+              ): [Effect.Effect<boolean, MissingReference>, MemoryState] => {
+                const outcomes = new Map(state.outcomes);
+                for (const record of records) {
+                  const { predictionId } = record;
+                  if (!state.predictions.has(predictionId)) {
+                    return [
+                      Effect.fail(new MissingReference({ id: predictionId })),
+                      state,
+                    ];
+                  }
+                  if (outcomes.has(predictionId)) {
+                    return [Effect.succeed(false), state];
+                  }
+                  outcomes.set(predictionId, record);
+                }
+                return [Effect.succeed(true), { ...state, outcomes }];
+              }
+            ).pipe(Effect.flatten)
+          )
+        ),
       recordPrediction: Effect.fnUntraced(function* recordPrediction(input) {
         const record =
           yield* Schema.decodeUnknownEffect(PredictionSchema)(input);

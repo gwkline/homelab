@@ -1,4 +1,6 @@
 // oxlint-disable max-classes-per-file -- ReconciliationStateStore and its typed error belong to one store module.
+import { Buffer } from "node:buffer";
+
 import type { PostgresError } from "@homelab/pg/errors";
 import { Postgres } from "@homelab/pg/postgres";
 import {
@@ -32,6 +34,24 @@ import type { TaskId } from "./specs.ts";
 const runMapKey = (sourceId: SourceId, runId: string): string =>
   JSON.stringify([sourceId, runId]);
 
+const ObservationPosition = Schema.Struct({
+  id: Schema.String,
+  predictedAt: EpochMs,
+});
+const ObservationRotation = Schema.Struct({
+  after: ObservationPosition,
+  through: ObservationPosition,
+});
+const RotationJson = Schema.fromJsonString(ObservationRotation);
+const encodeRotation = Schema.encodeEffect(RotationJson);
+
+export const compareObservationPosition = (
+  left: typeof ObservationPosition.Type,
+  right: typeof ObservationPosition.Type
+): number =>
+  left.predictedAt - right.predictedAt ||
+  Buffer.compare(Buffer.from(left.id), Buffer.from(right.id));
+
 export const ReconciliationCursorSchema = Schema.Struct({
   cursorKey: NonEmpty,
   gmailHistoryId: Schema.NullOr(NonEmpty),
@@ -39,6 +59,7 @@ export const ReconciliationCursorSchema = Schema.Struct({
   lastPredictedAt: EpochMs,
   lastPredictionId: Schema.String,
   lastRunId: NonEmpty,
+  observationRotation: Schema.optionalKey(ObservationRotation),
   taskId: TaskIdSchema,
   updatedAt: EpochMs,
 });
@@ -79,22 +100,67 @@ interface CheckpointGuard {
   readonly lockOwner: string;
 }
 
+const samePosition = (
+  current: typeof ObservationPosition.Type | undefined,
+  expected: typeof ObservationPosition.Type | undefined
+): boolean =>
+  current?.id === expected?.id &&
+  current?.predictedAt === expected?.predictedAt;
+
+const sameRotation = (
+  current: ReconciliationCursor["observationRotation"],
+  expected: ReconciliationCursor["observationRotation"]
+): boolean =>
+  samePosition(current?.after, expected?.after) &&
+  samePosition(current?.through, expected?.through);
+
 const sameCheckpoint = (
   current: ReconciliationCursor | null,
   expected: ReconciliationCursor | null
-): boolean =>
-  current?.lastRunId === expected?.lastRunId &&
-  current?.updatedAt === expected?.updatedAt &&
-  current?.lastPredictedAt === expected?.lastPredictedAt &&
-  current?.lastPredictionId === expected?.lastPredictionId &&
-  current?.gmailHistoryId === expected?.gmailHistoryId &&
-  current?.inputLineOffset === expected?.inputLineOffset;
+): boolean => {
+  if (current === null || expected === null) {
+    return current === expected;
+  }
+  return (
+    current.lastRunId === expected.lastRunId &&
+    current.updatedAt === expected.updatedAt &&
+    current.lastPredictedAt === expected.lastPredictedAt &&
+    current.lastPredictionId === expected.lastPredictionId &&
+    current.gmailHistoryId === expected.gmailHistoryId &&
+    current.inputLineOffset === expected.inputLineOffset &&
+    sameRotation(current.observationRotation, expected.observationRotation)
+  );
+};
 
 const checkpointRejected = () =>
   new ReconciliationCheckpointError({
     message:
-      "Reconciliation lease expired, was lost, or the checkpoint changed",
+      "Reconciliation lease expired, was lost, or the checkpoint changed or would regress",
   });
+
+const isMonotonic = (
+  current: ReconciliationCursor | null,
+  next: ReconciliationCursor
+): boolean => {
+  if (current === null) {
+    return true;
+  }
+  const before = current.gmailHistoryId;
+  const after = next.gmailHistoryId;
+  return (
+    next.inputLineOffset >= current.inputLineOffset &&
+    compareObservationPosition(
+      { id: next.lastPredictionId, predictedAt: next.lastPredictedAt },
+      { id: current.lastPredictionId, predictedAt: current.lastPredictedAt }
+    ) >= 0 &&
+    (before === null ||
+      before === after ||
+      (after !== null &&
+        /^\d+$/u.test(before) &&
+        /^\d+$/u.test(after) &&
+        BigInt(after) >= BigInt(before)))
+  );
+};
 
 export type ReconciliationStoreError =
   | SqlError
@@ -176,6 +242,7 @@ const decodeCursorRows = Schema.decodeUnknownEffect(
       last_predicted_at: Schema.FiniteFromString.pipe(Schema.decodeTo(EpochMs)),
       last_prediction_id: Schema.String,
       last_run_id: NonEmpty,
+      observation_rotation: Schema.optionalKey(Schema.NullOr(RotationJson)),
       task_id: TaskIdSchema,
       updated_at: Schema.FiniteFromString.pipe(Schema.decodeTo(EpochMs)),
     })
@@ -244,6 +311,9 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               DELETE FROM model_outcome_corrections
               WHERE task_id = ${taskId} AND message_id = ${messageId}
               RETURNING id`;
+            yield* sql`
+              DELETE FROM model_draft_edits d USING model_predictions p
+              WHERE d.prediction_id = p.id AND p.task_id = ${taskId} AND p.message_id = ${messageId}`;
             const predictions = yield* sql`
               DELETE FROM model_predictions
               WHERE task_id = ${taskId} AND message_id = ${messageId}
@@ -259,6 +329,7 @@ export const makePostgresReconciliationStateStore = Effect.gen(
         sql`SELECT task_id, cursor_key, last_predicted_at::text AS last_predicted_at,
             last_prediction_id, gmail_history_id,
             input_line_offset::text AS input_line_offset, last_run_id,
+            observation_rotation::text AS observation_rotation,
             updated_at::text AS updated_at
         FROM model_reconciliation_cursors
         WHERE task_id = ${taskId} AND cursor_key = ${cursorKey}`.pipe(
@@ -275,6 +346,10 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               lastPredictedAt: row.last_predicted_at,
               lastPredictionId: row.last_prediction_id,
               lastRunId: row.last_run_id,
+              ...(row.observation_rotation === null ||
+              row.observation_rotation === undefined
+                ? {}
+                : { observationRotation: row.observation_rotation }),
               taskId: row.task_id,
               updatedAt: row.updated_at,
             } satisfies ReconciliationCursor;
@@ -337,6 +412,9 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               DELETE FROM model_outcome_corrections
               WHERE task_id = ${taskId} AND corrected_at < ${beforeEpochMs}
               RETURNING id`;
+            yield* sql`
+              DELETE FROM model_draft_edits d USING model_predictions p
+              WHERE d.prediction_id = p.id AND p.task_id = ${taskId} AND p.predicted_at < ${beforeEpochMs}`;
             const predictions = yield* sql`
               DELETE FROM model_predictions
               WHERE task_id = ${taskId} AND predicted_at < ${beforeEpochMs}
@@ -381,6 +459,14 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           const valid = yield* Schema.decodeUnknownEffect(
             ReconciliationCursorSchema
           )(cursor);
+          const rotation =
+            valid.observationRotation === undefined
+              ? null
+              : yield* encodeRotation(valid.observationRotation);
+          const expectedRotation =
+            expectedCursor?.observationRotation === undefined
+              ? null
+              : yield* encodeRotation(expectedCursor.observationRotation);
           const rows = yield* sql`
             WITH owned_lease AS MATERIALIZED (
               SELECT expires_at FROM model_reconciliation_locks
@@ -388,11 +474,11 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               FOR UPDATE
             )
             INSERT INTO model_reconciliation_cursors
-              (task_id, cursor_key, last_predicted_at, last_prediction_id, gmail_history_id, input_line_offset, last_run_id, updated_at)
+              (task_id, cursor_key, last_predicted_at, last_prediction_id, gmail_history_id, input_line_offset, last_run_id, updated_at, observation_rotation)
             SELECT
               ${valid.taskId}, ${valid.cursorKey}, ${valid.lastPredictedAt}::bigint,
               ${valid.lastPredictionId}, ${valid.gmailHistoryId}, ${valid.inputLineOffset}::bigint,
-              ${valid.lastRunId}, ${valid.updatedAt}::bigint
+              ${valid.lastRunId}, ${valid.updatedAt}::bigint, ${rotation}::jsonb
             FROM owned_lease
             WHERE expires_at > floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
               AND (${expectedCursor === null}::boolean OR EXISTS (
@@ -405,13 +491,25 @@ export const makePostgresReconciliationStateStore = Effect.gen(
                 gmail_history_id = EXCLUDED.gmail_history_id,
                 input_line_offset = EXCLUDED.input_line_offset,
                 last_run_id = EXCLUDED.last_run_id,
-                updated_at = EXCLUDED.updated_at
+                updated_at = EXCLUDED.updated_at,
+                observation_rotation = EXCLUDED.observation_rotation
             WHERE model_reconciliation_cursors.last_run_id = ${expectedCursor?.lastRunId ?? null}
               AND model_reconciliation_cursors.updated_at = ${expectedCursor?.updatedAt ?? null}
               AND model_reconciliation_cursors.last_predicted_at = ${expectedCursor?.lastPredictedAt ?? null}
               AND model_reconciliation_cursors.last_prediction_id = ${expectedCursor?.lastPredictionId ?? null}
               AND model_reconciliation_cursors.gmail_history_id IS NOT DISTINCT FROM ${expectedCursor?.gmailHistoryId ?? null}
               AND model_reconciliation_cursors.input_line_offset = ${expectedCursor?.inputLineOffset ?? null}
+              AND model_reconciliation_cursors.observation_rotation IS NOT DISTINCT FROM ${expectedRotation}::jsonb
+              AND EXCLUDED.input_line_offset >= model_reconciliation_cursors.input_line_offset
+              AND (EXCLUDED.last_predicted_at, EXCLUDED.last_prediction_id COLLATE "C")
+                >= (model_reconciliation_cursors.last_predicted_at, model_reconciliation_cursors.last_prediction_id COLLATE "C")
+              AND CASE
+                WHEN model_reconciliation_cursors.gmail_history_id IS NULL THEN TRUE
+                WHEN EXCLUDED.gmail_history_id = model_reconciliation_cursors.gmail_history_id THEN TRUE
+                WHEN EXCLUDED.gmail_history_id ~ '^[0-9]+$' AND model_reconciliation_cursors.gmail_history_id ~ '^[0-9]+$'
+                  THEN EXCLUDED.gmail_history_id::numeric >= model_reconciliation_cursors.gmail_history_id::numeric
+                ELSE FALSE
+              END
             RETURNING cursor_key`;
           if (rows.length !== 1) {
             return yield* checkpointRejected();
@@ -449,17 +547,88 @@ const initialMemoryState = (): InMemoryReconciliationState => ({
   runs: new Map(),
 });
 
+type MemoryChange = (
+  state: InMemoryReconciliationState
+) => InMemoryReconciliationState;
+const CommitUndo = Context.Reference<
+  ReadonlyMap<Ref.Ref<InMemoryReconciliationState>, MemoryChange[]>
+>("homelab/model-factory/ReconciliationCommitUndo", {
+  defaultValue: () => new Map(),
+});
+
+const undoMap = <K, V>(
+  current: ReadonlyMap<K, V>,
+  before: ReadonlyMap<K, V>,
+  after: ReadonlyMap<K, V>
+): ReadonlyMap<K, V> => {
+  if (before === after) {
+    return current;
+  }
+  const next = new Map(current);
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const previous = before.get(key);
+    const written = after.get(key);
+    if (previous === written || current.get(key) !== written) {
+      continue;
+    }
+    if (previous === undefined) {
+      next.delete(key);
+    } else {
+      next.set(key, previous);
+    }
+  }
+  return next;
+};
+
+const undoChange =
+  (
+    before: InMemoryReconciliationState,
+    after: InMemoryReconciliationState
+  ): MemoryChange =>
+  (current) => ({
+    audit:
+      before.audit === after.audit
+        ? current.audit
+        : current.audit.filter(
+            (entry) =>
+              !after.audit.includes(entry) || before.audit.includes(entry)
+          ),
+    corrections: undoMap(
+      current.corrections,
+      before.corrections,
+      after.corrections
+    ),
+    cursors: undoMap(current.cursors, before.cursors, after.cursors),
+    locks: undoMap(current.locks, before.locks, after.locks),
+    runs: undoMap(current.runs, before.runs, after.runs),
+  });
+
 export const makeInMemoryReconciliationStateStore = Effect.gen(
   function* makeInMemoryReconciliationStateStore() {
     const ref = yield* Ref.make(initialMemoryState());
     const commitGate = yield* Semaphore.make(1);
+    const modify = <A>(
+      change: (
+        state: InMemoryReconciliationState
+      ) => [A, InMemoryReconciliationState]
+    ) =>
+      Effect.gen(function* modifyState() {
+        const journals = yield* CommitUndo;
+        return yield* Ref.modify(ref, (before) => {
+          const [result, after] = change(before);
+          if (before !== after) {
+            journals.get(ref)?.push(undoChange(before, after));
+          }
+          return [result, after];
+        });
+      });
     const cursorMapKey = (taskId: TaskId, cursorKey: string) =>
       `${taskId}:${cursorKey}`;
 
     const service = ReconciliationStateStore.of({
       acquireLock: (lockKey, ownerRunId, now, ttlMs) =>
         commitGate.withPermit(
-          Ref.modify(ref, (state) => {
+          modify((state) => {
             const existing = state.locks.get(lockKey);
             if (existing !== undefined && existing.expiresAt > now) {
               return [false, state];
@@ -475,7 +644,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
       appendAudit: (input) =>
         Effect.gen(function* appendAudit() {
           const entry = yield* sanitizeAggregateAuditEntry(input);
-          return yield* Ref.modify(ref, (state) => {
+          return yield* modify((state) => {
             if (state.audit.some(({ id }) => id === entry.id)) {
               return [false, state];
             }
@@ -483,7 +652,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
           });
         }),
       deleteByMessageId: (taskId, messageId) =>
-        Ref.modify(ref, (state) => {
+        modify((state) => {
           const next = new Map(state.corrections);
           let correctionsDeleted = 0;
           for (const [id, entry] of state.corrections) {
@@ -527,7 +696,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
           )
         ),
       markCorrectionsConsumed: (ids, runId, consumedAt) =>
-        Ref.modify(ref, (state) => {
+        modify((state) => {
           const idSet = new Set(ids);
           const next = new Map(state.corrections);
           let updated = 0;
@@ -544,7 +713,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
           return [updated, { ...state, corrections: next }];
         }),
       pruneBefore: (taskId, beforeEpochMs) =>
-        Ref.modify(ref, (state) => {
+        modify((state) => {
           const next = new Map(state.corrections);
           let correctionsDeleted = 0;
           for (const [id, entry] of state.corrections) {
@@ -566,7 +735,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
         Effect.gen(function* publishInMemory() {
           const sanitized = yield* assertSanitizedAggregate(run);
           const compositeKey = runMapKey(sanitized.sourceId, sanitized.runId);
-          return yield* Ref.modify(ref, (state) => {
+          return yield* modify((state) => {
             if (state.runs.has(compositeKey)) {
               return [false, state];
             }
@@ -579,7 +748,7 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
           const valid = yield* Schema.decodeUnknownEffect(
             OutcomeCorrectionSchema
           )(correction);
-          return yield* Ref.modify(ref, (state) => {
+          return yield* modify((state) => {
             if (
               state.corrections.has(valid.id) ||
               [...state.corrections.values()].some(
@@ -597,14 +766,14 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
         }),
       releaseLock: (lockKey, ownerRunId) =>
         commitGate.withPermit(
-          Ref.update(ref, (state) => {
+          modify((state) => {
             const existing = state.locks.get(lockKey);
             if (existing?.ownerRunId !== ownerRunId) {
-              return state;
+              return [undefined, state];
             }
             const nextLocks = new Map(state.locks);
             nextLocks.delete(lockKey);
-            return { ...state, locks: nextLocks };
+            return [undefined, { ...state, locks: nextLocks }];
           })
         ),
       saveCursor: (cursor, { expectedCursor, lockKey, lockOwner }) =>
@@ -614,13 +783,14 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
           )(cursor);
           const now = yield* Clock.currentTimeMillis;
           const key = cursorMapKey(valid.taskId, valid.cursorKey);
-          const saved = yield* Ref.modify(ref, (state) => {
+          const saved = yield* modify((state) => {
             const lease = state.locks.get(lockKey);
             const current = state.cursors.get(key) ?? null;
             if (
               lease?.ownerRunId !== lockOwner ||
               lease.expiresAt <= now ||
-              !sameCheckpoint(current, expectedCursor)
+              !sameCheckpoint(current, expectedCursor) ||
+              !isMonotonic(current, valid)
             ) {
               return [false, state];
             }
@@ -631,15 +801,26 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
             return yield* checkpointRejected();
           }
         }),
-      // In-memory commit boundary: snapshots state before running the effect
-      // and rolls back on failure so cursor/run state never advances on partial failure.
       withCommitBoundary: (effect) =>
         commitGate.withPermit(
           Effect.gen(function* atomicInMemory() {
-            const snapshot = yield* Ref.get(ref);
+            const journals = yield* CommitUndo;
+            const undo: MemoryChange[] = [];
             return yield* effect.pipe(
+              Effect.provideService(
+                CommitUndo,
+                new Map(journals).set(ref, undo)
+              ),
               Effect.onExit((exit) =>
-                Exit.isFailure(exit) ? Ref.set(ref, snapshot) : Effect.void
+                Exit.isFailure(exit)
+                  ? Ref.update(ref, (state) => {
+                      let restored = state;
+                      for (const revert of undo.toReversed()) {
+                        restored = revert(restored);
+                      }
+                      return restored;
+                    })
+                  : Effect.void
               )
             );
           })

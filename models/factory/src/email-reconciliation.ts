@@ -21,13 +21,17 @@ import {
   ingestTriageLog,
   newestTriagePredictions,
   parseTriageLog,
-  reconcileTriage,
   respondRecallSamples,
+  stageTriageReconciliation,
   triageDrift,
   triageLogPredictions,
 } from "./reconcile.ts";
 import type { ResolvedPrediction } from "./reconcile.ts";
-import { ReconciliationStateStore } from "./reconciliation-store.ts";
+import {
+  ReconciliationCheckpointError,
+  ReconciliationStateStore,
+  compareObservationPosition,
+} from "./reconciliation-store.ts";
 import type {
   OutcomeCorrection,
   ReconciliationCursor,
@@ -177,9 +181,10 @@ const isAfterCursor = (
   cursor: ReconciliationCursor | null
 ): boolean =>
   cursor === null ||
-  prediction.predictedAt > cursor.lastPredictedAt ||
-  (prediction.predictedAt === cursor.lastPredictedAt &&
-    prediction.id.localeCompare(cursor.lastPredictionId) > 0);
+  compareObservationPosition(prediction, {
+    id: cursor.lastPredictionId,
+    predictedAt: cursor.lastPredictedAt,
+  }) > 0;
 
 const selectObservationBatch = Effect.fnUntraced(
   function* selectObservationBatch(
@@ -205,20 +210,36 @@ const selectObservationBatch = Effect.fnUntraced(
           !known.has(prediction.id) &&
           prediction.predictedAt + horizonDays * 24 * hourMs <= now
       )
-      .toSorted(
-        (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
-      );
-    const after = eligible.filter((prediction) =>
-      isAfterCursor(prediction, existingCursor)
-    );
-    const beforeOrAt = eligible.filter(
-      (prediction) => !isAfterCursor(prediction, existingCursor)
-    );
-    const ordered = [...after, ...beforeOrAt];
-    const batch = ordered.slice(0, maxBatchSize);
+      .toSorted(compareObservationPosition);
+    const prior = existingCursor?.observationRotation;
+    const remaining =
+      prior === undefined
+        ? []
+        : eligible.filter(
+            (prediction) =>
+              compareObservationPosition(prediction, prior.after) > 0 &&
+              compareObservationPosition(prediction, prior.through) <= 0
+          );
+    const cycle = remaining.length > 0 ? remaining : eligible;
+    const through = remaining.length > 0 ? prior?.through : eligible.at(-1);
+    const batch = cycle.slice(0, maxBatchSize);
+    const lastSelected = batch.at(-1) ?? null;
+    const rotation =
+      lastSelected === null ||
+      through === undefined ||
+      cycle.length <= batch.length
+        ? undefined
+        : {
+            after: {
+              id: lastSelected.id,
+              predictedAt: lastSelected.predictedAt,
+            },
+            through: { id: through.id, predictedAt: through.predictedAt },
+          };
     return {
-      deferred: ordered.length > maxBatchSize,
-      lastSelected: batch.at(-1) ?? null,
+      deferred: eligible.length > batch.length,
+      lastSelected,
+      rotation,
       selectedIds: new Set(batch.map(({ id }) => id)),
     };
   }
@@ -520,7 +541,6 @@ interface ResolvedReconciliationParams {
   readonly maxRetries: number;
   readonly now: number;
   readonly retryBackoffMs: number;
-  readonly runId: string;
   readonly thresholds: readonly number[];
 }
 
@@ -542,27 +562,47 @@ const scopeOutcomeStoreForSource = (
       ),
 });
 
-let lastDefaultRunStamp = 0;
-let defaultRunSeq = 0;
+const DEFAULT_RUN_ORDER =
+  /^(?<prefix>.+)-t(?<stamp>\d{15})-s(?<sequence>\d{6})(?:-[a-z0-9_-]{11})?$/iu;
 
-const nextDefaultRunId = (cutoff: number, wallClockMs: number): string => {
-  const stamp = Math.max(wallClockMs, lastDefaultRunStamp);
-  if (stamp === lastDefaultRunStamp) {
-    defaultRunSeq += 1;
-  } else {
-    lastDefaultRunStamp = stamp;
-    defaultRunSeq = 0;
+const nextDefaultRunId = (
+  cutoff: number,
+  wallClockMs: number,
+  previous?: string
+): string => {
+  const nonce = randomBytes(8).toString("base64url");
+  const format = (prefix: string, stamp: number, sequence: number) =>
+    `${prefix}-t${String(stamp).padStart(15, "0")}-s${String(sequence).padStart(6, "0")}-${nonce}`;
+  const prefix = `email-reconcile-${cutoff}`;
+  const candidate = format(prefix, wallClockMs, 0);
+  if (previous === undefined) {
+    return candidate;
   }
-  const paddedStamp = String(stamp).padStart(15, "0");
-  const paddedSeq = String(defaultRunSeq).padStart(6, "0");
-  return `email-reconcile-${cutoff}-t${paddedStamp}-s${paddedSeq}`;
+  const prior = DEFAULT_RUN_ORDER.exec(previous)?.groups;
+  if (
+    candidate > previous &&
+    (prior?.prefix !== prefix || Number(prior.stamp) !== wallClockMs)
+  ) {
+    return candidate;
+  }
+  if (prior?.prefix === undefined) {
+    const successor = format(`~${prefix}`, wallClockMs, 0);
+    return successor > previous
+      ? successor
+      : format(`${previous}~next`, wallClockMs, 0);
+  }
+  const previousStamp = Number(prior.stamp);
+  const nextSequence = Number(prior.sequence) + 1;
+  if (wallClockMs > previousStamp || nextSequence === 1_000_000) {
+    return format(prior.prefix, Math.max(previousStamp + 1, wallClockMs), 0);
+  }
+  return format(prior.prefix, previousStamp, nextSequence);
 };
 
 const resolveParams = (
   config: EmailReconciliationConfig,
   sourceId: string,
-  now: number,
-  wallClockMs: number
+  now: number
 ): ResolvedReconciliationParams => ({
   actor: config.actor ?? "email-reconciler",
   cursorKey: scopeKeyForSource(
@@ -577,7 +617,6 @@ const resolveParams = (
   maxRetries: config.maxRetries ?? DEFAULT_MAX_RETRIES,
   now,
   retryBackoffMs: config.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS,
-  runId: config.runId ?? nextDefaultRunId(now, wallClockMs),
   thresholds: [
     ...new Set([
       STRICT_RESPOND_THRESHOLD,
@@ -684,7 +723,12 @@ const loadDryRunReconcile = (
         pending.push(pred);
       }
     }
-    return { pending, resolved, ...triageDrift(resolved, thresholds) };
+    return {
+      pending,
+      resolved,
+      stagedOutcomes: [],
+      ...triageDrift(resolved, thresholds),
+    };
   });
 
 const loadOptionalArtifact = (artifactId: string | null | undefined) =>
@@ -719,6 +763,7 @@ const buildNextCursor = (params: {
   readonly gmailHistoryId: string | null | undefined;
   readonly nextOffset: number;
   readonly now: number;
+  readonly rotation: ReconciliationCursor["observationRotation"];
   readonly runId: string;
   readonly stillPending: readonly Prediction[];
 }): ReconciliationCursor => {
@@ -730,6 +775,7 @@ const buildNextCursor = (params: {
     gmailHistoryId,
     nextOffset,
     now,
+    rotation,
     runId,
     stillPending,
   } = params;
@@ -737,18 +783,13 @@ const buildNextCursor = (params: {
     ...finalResolved.map((r) => r.prediction),
     ...stillPending,
   ]
-    .toSorted(
-      (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
-    )
+    .toSorted(compareObservationPosition)
     .at(-1);
-  const advancePrediction =
-    lastPrediction !== undefined &&
-    (existingCursor === null ||
-      lastPrediction.predictedAt > existingCursor.lastPredictedAt ||
-      (lastPrediction.predictedAt === existingCursor.lastPredictedAt &&
-        lastPrediction.id.localeCompare(existingCursor.lastPredictionId) > 0));
+  const selected = deferredObservationCursor ?? lastPrediction;
   const cursorPrediction =
-    deferredObservationCursor ?? (advancePrediction ? lastPrediction : null);
+    selected !== undefined && isAfterCursor(selected, existingCursor)
+      ? selected
+      : null;
 
   return {
     cursorKey,
@@ -762,6 +803,7 @@ const buildNextCursor = (params: {
     lastPredictionId:
       cursorPrediction?.id ?? existingCursor?.lastPredictionId ?? "",
     lastRunId: runId,
+    ...(rotation === undefined ? {} : { observationRotation: rotation }),
     taskId: "email-classifier",
     updatedAt: now,
   };
@@ -802,12 +844,7 @@ export const runEmailReconciliation = Effect.fn(
 
   const wallClockMs = yield* Clock.currentTimeMillis;
   const now = config.asOf ?? wallClockMs;
-  const params = resolveParams(
-    config,
-    admittedSource.sourceId,
-    now,
-    wallClockMs
-  );
+  const params = resolveParams(config, admittedSource.sourceId, now);
   if (params.from > params.now) {
     return yield* new ReconciliationConfigError({
       code: "invalid-config",
@@ -825,7 +862,6 @@ export const runEmailReconciliation = Effect.fn(
     maxBatchSize,
     maxRetries,
     retryBackoffMs,
-    runId,
     thresholds,
   } = params;
   const spec = runtime.spec ?? taskSpecs["email-classifier"];
@@ -835,16 +871,17 @@ export const runEmailReconciliation = Effect.fn(
   const stateStore = yield* ReconciliationStateStore;
 
   const isDryRun = config.mode === "dry-run";
-  const checkReplay = isDryRun
-    ? Effect.void
-    : stateStore
-        .hasAggregateRun(admittedSource.sourceId, runId)
-        .pipe(
-          Effect.flatMap((exists) =>
-            exists ? Effect.fail(duplicateRun()) : Effect.void
-          )
-        );
-  const lockOwner = nextLockOwner(runId);
+  const checkReplay = (runId: string) =>
+    isDryRun
+      ? Effect.void
+      : stateStore
+          .hasAggregateRun(admittedSource.sourceId, runId)
+          .pipe(
+            Effect.flatMap((exists) =>
+              exists ? Effect.fail(duplicateRun()) : Effect.void
+            )
+          );
+  const lockOwner = nextLockOwner(config.runId ?? "email-reconcile");
   let lockAcquired = false;
 
   if (!isDryRun) {
@@ -855,7 +892,13 @@ export const runEmailReconciliation = Effect.fn(
       lockTtlMs
     );
     if (!lockAcquired) {
-      yield* checkReplay;
+      const previous =
+        config.runId === undefined
+          ? yield* stateStore.getCursor("email-classifier", cursorKey)
+          : null;
+      const runId =
+        config.runId ?? nextDefaultRunId(now, wallClockMs, previous?.lastRunId);
+      yield* checkReplay(runId);
       const skipAudit: AggregateAuditEntry = {
         actor,
         at: now,
@@ -887,13 +930,32 @@ export const runEmailReconciliation = Effect.fn(
     baseOutcomeStore,
     admittedSource.sourceId
   );
+  const chooseObservationBatch = (cursor: ReconciliationCursor | null) =>
+    isDryRun
+      ? Effect.succeed({
+          deferred: false,
+          lastSelected: null,
+          rotation: cursor?.observationRotation,
+          selectedIds: new Set<string>(),
+        })
+      : selectObservationBatch(
+          scopedOutcomeStore,
+          from,
+          now,
+          horizonDays,
+          maxBatchSize,
+          cursor
+        );
 
   const executePipeline = Effect.gen(function* executePipeline() {
-    yield* checkReplay;
     const existingCursor = yield* stateStore.getCursor(
       "email-classifier",
       cursorKey
     );
+    const runId =
+      config.runId ??
+      nextDefaultRunId(now, wallClockMs, existingCursor?.lastRunId);
+    yield* checkReplay(runId);
 
     // Step 1: Bounded private JSONL import (never treats auto_archive as approval).
     const {
@@ -908,20 +970,7 @@ export const runEmailReconciliation = Effect.fn(
       admittedSource.sourceId,
       isDryRun
     );
-    const observationBatch = isDryRun
-      ? {
-          deferred: false,
-          lastSelected: null,
-          selectedIds: new Set<string>(),
-        }
-      : yield* selectObservationBatch(
-          scopedOutcomeStore,
-          from,
-          now,
-          horizonDays,
-          maxBatchSize,
-          existingCursor
-        );
+    const observationBatch = yield* chooseObservationBatch(existingCursor);
     const history = limitHistoryObservations(
       yield* InboxHistory,
       observationBatch.selectedIds,
@@ -940,7 +989,7 @@ export const runEmailReconciliation = Effect.fn(
             thresholds,
             previewPredictions
           )
-        : reconcileTriage({
+        : stageTriageReconciliation({
             asOf: now,
             from,
             thresholds,
@@ -1064,6 +1113,7 @@ export const runEmailReconciliation = Effect.fn(
         config.gmailHistoryId,
       nextOffset,
       now,
+      rotation: observationBatch.rotation,
       runId,
       stillPending,
     });
@@ -1082,39 +1132,51 @@ export const runEmailReconciliation = Effect.fn(
 
     // Step 5: Atomic commit boundary — publish aggregate, mark corrections
     // consumed, record audit, and advance durable cursor ONLY after commit.
-    const consumedCount = yield* stateStore.withCommitBoundary(
-      Effect.gen(function* commitRun() {
-        yield* stateStore.saveCursor(nextCursor, {
-          expectedCursor: existingCursor,
-          lockKey,
-          lockOwner,
-        });
-        if (!(yield* stateStore.publishAggregateRun(aggregate))) {
-          return yield* duplicateRun();
-        }
-        const consumed =
-          consumedCorrectionIds.length > 0
-            ? yield* stateStore.markCorrectionsConsumed(
-                consumedCorrectionIds,
-                runId,
-                now
-              )
-            : 0;
-        yield* stateStore.appendAudit({
-          actor,
-          at: now,
-          id: `audit-${admittedSource.sourceId}-${runId}`,
-          mode: config.mode,
-          runId,
-          sourceId: admittedSource.sourceId,
-          sourceScope: "dedicated-personal",
-          status: "succeeded",
-          summary: `Reconciled ${outcomes.confirmedTotal} confirmed, ${stillPending.length} pending, ${outcomes.proxyAutoArchived} proxy`,
-          taskId: "email-classifier",
-        });
-        return consumed;
-      })
-    );
+    const consumedCount = yield* stateStore
+      .withCommitBoundary(
+        Effect.gen(function* commitRun() {
+          yield* stateStore.saveCursor(nextCursor, {
+            expectedCursor: existingCursor,
+            lockKey,
+            lockOwner,
+          });
+          if (!(yield* stateStore.publishAggregateRun(aggregate))) {
+            return yield* duplicateRun();
+          }
+          const consumed =
+            consumedCorrectionIds.length > 0
+              ? yield* stateStore.markCorrectionsConsumed(
+                  consumedCorrectionIds,
+                  runId,
+                  now
+                )
+              : 0;
+          yield* stateStore.appendAudit({
+            actor,
+            at: now,
+            id: `audit-${admittedSource.sourceId}-${runId}`,
+            mode: config.mode,
+            runId,
+            sourceId: admittedSource.sourceId,
+            sourceScope: "dedicated-personal",
+            status: "succeeded",
+            summary: `Reconciled ${outcomes.confirmedTotal} confirmed, ${stillPending.length} pending, ${outcomes.proxyAutoArchived} proxy`,
+            taskId: "email-classifier",
+          });
+          const { stagedOutcomes } = reconcileReport;
+          if (
+            stagedOutcomes.length > 0 &&
+            !(yield* baseOutcomeStore.recordOutcomesInCommit(stagedOutcomes))
+          ) {
+            return yield* new ReconciliationCheckpointError({
+              message:
+                "An outcome changed during reconciliation; retry with a fresh snapshot",
+            });
+          }
+          return consumed;
+        })
+      )
+      .pipe(Effect.uninterruptible);
 
     return {
       aggregate,

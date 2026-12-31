@@ -171,17 +171,51 @@ for (const respondScore of [-0.1, Number.NEGATIVE_INFINITY]) {
   });
 }
 
-const evaluateScores = (candidateResolved: readonly ResolvedPrediction[]) =>
+const evaluateScores = (
+  candidateResolved: readonly ResolvedPrediction[],
+  currentResolved = makeMatchedRows(120, currentArtifact)
+) =>
   evaluateEmailShadow({
     candidateArtifact,
     candidateResolved,
     currentArtifact,
-    currentResolved: makeMatchedRows(120, currentArtifact),
+    currentResolved,
     frozenSamples: makeFrozenSamples(40),
     horizonDays: 7,
     now,
     window: { from: now - 14 * day, through: now },
   }).comparison;
+
+for (const invalidPair of [
+  "disagreement",
+  "before-candidate",
+  "before-incumbent",
+]) {
+  it(`excludes an invalid shadow pair and blocks promotion: ${invalidPair}`, () => {
+    const candidates = makeMatchedRows(120, candidateArtifact).map(
+      (row, index) =>
+        index === 0 && invalidPair === "before-candidate"
+          ? { ...row, observedAt: row.prediction.predictedAt - 1 }
+          : row
+    );
+    const incumbents = makeMatchedRows(120, currentArtifact).map(
+      (row, index) => {
+        if (index !== 0) {
+          return row;
+        }
+        if (invalidPair === "disagreement") {
+          return { ...row, actual: "archive" as const };
+        }
+        return invalidPair === "before-incumbent"
+          ? { ...row, observedAt: row.prediction.predictedAt - 1 }
+          : row;
+      }
+    );
+    const comparison = evaluateScores(candidates, incumbents);
+    expect(comparison.matchedEligibleCount).toBe(119);
+    expect(comparison.promotionEligible).toBe(false);
+  });
+}
 
 for (const respondScore of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
   it(`counts missing score ${respondScore} and blocks promotion`, () => {

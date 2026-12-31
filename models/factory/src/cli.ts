@@ -71,6 +71,26 @@ const valueFlags = new Set([
 const invalidArguments = (message: string) =>
   new ReconciliationConfigError({ code: "invalid-config", message });
 
+const parseAsOf = (raw: string | undefined): number | undefined => {
+  if (raw === undefined) {
+    return undefined;
+  }
+  let parsed = Number.NaN;
+  if (/^\d+$/u.test(raw)) {
+    parsed = Number(raw);
+  } else if (/^\d{4}-\d{2}-\d{2}(?:T.+)?$/u.test(raw)) {
+    const day = raw.slice(0, 10);
+    if (new Date(`${day}T00:00:00.000Z`).toJSON()?.slice(0, 10) === day) {
+      parsed = Date.parse(raw);
+    }
+  }
+  return Number.isSafeInteger(parsed) &&
+    parsed >= 0 &&
+    parsed <= 8_640_000_000_000_000
+    ? parsed
+    : undefined;
+};
+
 const validateArguments = Effect.fnUntraced(function* validateArguments(
   argv: readonly string[]
 ) {
@@ -90,13 +110,23 @@ const validateArguments = Effect.fnUntraced(function* validateArguments(
         return yield* invalidArguments(`Expected a value for ${flag}`);
       }
       if (
-        flag === "--batch-size" &&
+        (flag === "--batch-size" || flag === "--horizon-days") &&
         (!/^\d+$/u.test(value) ||
           !Number.isSafeInteger(Number(value)) ||
           Number(value) < 1)
       ) {
         return yield* invalidArguments(
-          "--batch-size must be a positive safe integer"
+          `${flag} must be a positive safe integer`
+        );
+      }
+      if (flag === "--as-of" && parseAsOf(value) === undefined) {
+        return yield* invalidArguments(
+          "--as-of must be a valid date or epoch milliseconds"
+        );
+      }
+      if (flag === "--gmail-history-id" && !/^[1-9]\d*$/u.test(value)) {
+        return yield* invalidArguments(
+          "--gmail-history-id must be a positive integer"
         );
       }
     }
@@ -200,7 +230,7 @@ const buildCliConfig = (
 ): EmailReconciliationConfig => {
   const horizonDays = parseOptionalInt(flagValue(argv, "--horizon-days"));
   const maxBatchSize = parseOptionalInt(flagValue(argv, "--batch-size"));
-  const asOf = parseOptionalInt(flagValue(argv, "--as-of"));
+  const asOf = parseAsOf(flagValue(argv, "--as-of"));
   const from = parseOptionalInt(flagValue(argv, "--from"));
   const currentArtifactId = flagValue(argv, "--current-artifact-id");
   const candidateArtifactId = flagValue(argv, "--candidate-artifact-id");

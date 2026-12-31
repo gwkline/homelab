@@ -307,8 +307,11 @@ const ReconcileOptions = Schema.Struct({
   )
 );
 
-export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
-  function* reconcileTriage(input: typeof ReconcileOptions.Type) {
+const collectTriageReconciliation = Effect.fn("ModelFactory.reconcileTriage")(
+  function* collectTriageReconciliation(
+    input: typeof ReconcileOptions.Type,
+    stageWrites: boolean
+  ) {
     const { from, asOf, windowDays, thresholds } =
       yield* Schema.decodeUnknownEffect(ReconcileOptions)(input);
     const store = yield* OutcomeStore;
@@ -324,6 +327,7 @@ export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
     );
     const resolved: ResolvedPrediction[] = [];
     const pending: Prediction[] = [];
+    const stagedOutcomes: Outcome[] = [];
     for (const prediction of predictions) {
       let outcome: Outcome | undefined = known.get(prediction.id);
       if (outcome === undefined) {
@@ -338,7 +342,10 @@ export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
               observedAt: through,
               predictionId: prediction.id,
             };
-            if (yield* store.recordOutcome(record)) {
+            if (stageWrites) {
+              stagedOutcomes.push(record);
+              outcome = record;
+            } else if (yield* store.recordOutcome(record)) {
               outcome = record;
             } else {
               const persisted = yield* store.listOutcomes(
@@ -366,6 +373,21 @@ export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
         });
       }
     }
-    return { pending, resolved, ...triageDrift(resolved, thresholds) };
+    return {
+      report: { pending, resolved, ...triageDrift(resolved, thresholds) },
+      stagedOutcomes,
+    };
   }
 );
+
+export const stageTriageReconciliation = (
+  input: typeof ReconcileOptions.Type
+) =>
+  collectTriageReconciliation(input, true).pipe(
+    Effect.map(({ report, stagedOutcomes }) => ({ ...report, stagedOutcomes }))
+  );
+
+export const reconcileTriage = (input: typeof ReconcileOptions.Type) =>
+  collectTriageReconciliation(input, false).pipe(
+    Effect.map(({ report }) => report)
+  );

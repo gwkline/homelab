@@ -284,16 +284,34 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
 const PRIVATE_TEXT_PATTERNS = [
   /(?:[a-z0-9._%+-]+@[a-z0-9.-]+|ya29\.|1\/\/0[0-9a-z_-]+|Bearer\s+\S+)/iu,
   /(?:^|[^a-z0-9-])(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}(?![a-z0-9-])/iu,
-  /(?:^|[^a-z0-9])[0-9a-f]{16}(?![a-z0-9])/iu,
-  /(?:^|[^a-z0-9_-])[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+(?![a-z0-9_-])/iu,
+  /^\s*(?:subject|from|to|cc|bcc|snippet|body)\s*:/imu,
 ];
+const MAIL_ID_PATTERN = /(?:^|[^a-z0-9])[0-9a-f]{16,}(?![a-z0-9])/iu;
+const JWT_SHAPE =
+  /(?:^|[^a-z0-9_-])[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+(?![a-z0-9_-])/iu;
+const DOTTED_VERSION = /^(?:[a-z][a-z0-9-]*\.v|v?)\d+(?:\.\d+)+$/iu;
+const isDigest = Schema.is(Digest);
+const isGitSha = Schema.is(GitSha);
+
+const LINEAGE_HASH_FIELD =
+  /^(?:lineage\.(?:current|candidate)|shadowComparison\.(?:current|candidate)\.lineage)\.(?<field>gitSha|datasetDigest|specDigest)$/u;
+const isLineageHash = (path: string, value: string): boolean => {
+  const field = LINEAGE_HASH_FIELD.exec(path)?.groups?.field;
+  return field === "gitSha"
+    ? isGitSha(value)
+    : field !== undefined && isDigest(value);
+};
 
 const scanSanitized = (
   value: unknown,
   path: string
 ): AggregateSanitizationError | null => {
   if (typeof value === "string") {
-    if (PRIVATE_TEXT_PATTERNS.some((pattern) => pattern.test(value))) {
+    if (
+      PRIVATE_TEXT_PATTERNS.some((pattern) => pattern.test(value)) ||
+      (MAIL_ID_PATTERN.test(value) && !isLineageHash(path, value)) ||
+      (JWT_SHAPE.test(value) && !DOTTED_VERSION.test(value))
+    ) {
       return new AggregateSanitizationError({
         field: path,
         reason:

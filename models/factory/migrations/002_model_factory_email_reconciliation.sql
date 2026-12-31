@@ -1,5 +1,23 @@
 BEGIN;
 
+DO $$
+BEGIN
+    IF to_regclass('model_outcome_corrections') IS NOT NULL
+       AND NOT EXISTS (
+           SELECT 1 FROM pg_attribute
+           WHERE attrelid = to_regclass('model_outcome_corrections')
+             AND attname = 'source_id'
+             AND attnum > 0
+             AND NOT attisdropped
+       )
+    THEN
+        RAISE EXCEPTION 'Incompatible reconciliation schema: model_outcome_corrections lacks source_id'
+            USING ERRCODE = '55000',
+                  HINT = 'Preserve the existing data and verify its source provenance before upgrading an earlier PR schema.';
+    END IF;
+END;
+$$;
+
 -- Durable reconciliation cursors: updated strictly after batch commit.
 CREATE TABLE IF NOT EXISTS model_reconciliation_cursors (
     task_id text NOT NULL,
@@ -12,6 +30,8 @@ CREATE TABLE IF NOT EXISTS model_reconciliation_cursors (
     updated_at bigint NOT NULL CHECK (updated_at >= 0),
     PRIMARY KEY (task_id, cursor_key)
 );
+
+ALTER TABLE model_reconciliation_cursors ADD COLUMN IF NOT EXISTS observation_rotation jsonb;
 
 -- Overlap protection lease table (used alongside advisory locks).
 CREATE TABLE IF NOT EXISTS model_reconciliation_locks (

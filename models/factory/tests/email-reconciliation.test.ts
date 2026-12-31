@@ -136,6 +136,167 @@ const fixtureCli = (args: readonly string[], input = sampleJsonl) =>
   );
 
 const [fixtureRow = ""] = sampleJsonl.split("\n");
+for (const [flag, value, mode] of [
+  ["--as-of", "oops"],
+  ["--horizon-days", "1.9"],
+  ["--gmail-history-id", "oops"],
+  ["--gmail-history-id", "0"],
+  ["--gmail-history-id", "oops", "--live"],
+] satisfies readonly (readonly [string, string, string?])[]) {
+  it.effect(`rejects invalid ${flag} ${value} in ${mode ?? "--dry-run"}`, () =>
+    Effect.gen(function* rejectInvalidFlag() {
+      const args = [...cliSource, mode ?? "--dry-run"];
+      if (flag === "--as-of") {
+        args[1] = value;
+      } else {
+        args.push(flag, value);
+      }
+      const result = yield* Effect.result(
+        runCli(args).pipe(Effect.provide(FileSystem.layerNoop({})))
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "invalid-config" },
+      });
+    })
+  );
+}
+
+it.effect("keeps a concurrent correction when an unrelated commit fails", () =>
+  Effect.gen(function* preserveCorrection() {
+    const { service } = yield* makeInMemoryReconciliationStateStore;
+    const paused = yield* Deferred.make<null>();
+    const resume = yield* Deferred.make<null>();
+    const correction = {
+      actor: "operator",
+      consumedAt: null,
+      consumedRunId: null,
+      correctLabel: "respond",
+      correctedAt: now,
+      messageId: "fixture",
+      predictionId: null,
+      reason: "",
+      source: "operator",
+      sourceId: validProvenance.sourceId,
+      taskId: "email-classifier",
+    } as const;
+    const commit = yield* service
+      .withCommitBoundary(
+        service
+          .recordCorrection({
+            ...correction,
+            id: "rolled-back",
+            idempotencyKey: "rolled-back",
+          })
+          .pipe(
+            Effect.andThen(Deferred.succeed(paused, null)),
+            Effect.andThen(Deferred.await(resume)),
+            Effect.andThen(Effect.fail("rollback"))
+          )
+      )
+      .pipe(Effect.result, Effect.forkChild);
+    yield* Deferred.await(paused);
+    expect(
+      yield* service.recordCorrection({
+        ...correction,
+        id: "independent",
+        idempotencyKey: "independent",
+      })
+    ).toBe(true);
+    yield* Deferred.succeed(resume, null);
+    expect((yield* Fiber.join(commit))._tag).toBe("Failure");
+    const remaining = yield* service.listCorrections(
+      "email-classifier",
+      validProvenance.sourceId
+    );
+    expect(remaining.map(({ id }) => id)).toEqual(["independent"]);
+  })
+);
+
+it.effect(
+  "wraps bounded rotation without lowering the durable checkpoint despite new arrivals",
+  () =>
+    Effect.gen(function* rotateWithArrivals() {
+      const observed: string[] = [];
+      const history = Layer.succeed(InboxHistory, {
+        observe: (prediction) =>
+          Effect.sync(() => {
+            observed.push(prediction.messageId);
+            return null;
+          }),
+      });
+      const row = (id: string, position: number) =>
+        fixtureRow
+          .replace("m-archive", id)
+          .replace(
+            new Date(now - 10 * day).toISOString(),
+            new Date(now - 10 * day + position).toISOString()
+          );
+      let inputJsonl = ["a", "b", "c"].map(row).join("\n");
+      const initial = yield* runEmailReconciliation({
+        ...liveConfig,
+        inputJsonl,
+        runId: "seed-arrivals",
+      });
+      let position = initial.cursor?.lastPredictedAt ?? 0;
+      for (let index = 0; index < 7; index += 1) {
+        inputJsonl += `\n${row(`new-${index}`, 3 + index)}`;
+        const next = yield* runEmailReconciliation({
+          ...liveConfig,
+          inputJsonl,
+          maxBatchSize: 1,
+          runId: `arrivals-${index}`,
+        }).pipe(Effect.provide(history));
+        expect(next.cursor?.lastPredictedAt).toBeGreaterThanOrEqual(position);
+        position = next.cursor?.lastPredictedAt ?? 0;
+      }
+      expect(observed.filter((id) => id === "a")).toHaveLength(2);
+      expect(observed.filter((id) => id === "b")).toHaveLength(2);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "generates an opaque default run ID ordered after a stored run from a later clock",
+  () =>
+    Effect.gen(function* olderProcessClock() {
+      yield* TestClock.setTime(now - 1);
+      const priorId = `email-reconcile-${now}-t${String(now).padStart(15, "0")}-s000000`;
+      yield* runEmailReconciliation({ ...liveConfig, runId: priorId });
+      const next = yield* runEmailReconciliation(liveConfig);
+      expect(next.runId > priorId).toBe(true);
+      expect(next.runId).toMatch(/-s\d{6}-[a-z0-9_-]{8,12}$/iu);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "deletes referencing draft edits in the retention transaction before predictions",
+  () => {
+    const statements: string[] = [];
+    const fake = fakePostgres(({ text: query }) => {
+      statements.push(query);
+      return { _tag: "rows", columns: [], rows: [] };
+    });
+    return Effect.gen(function* retention() {
+      const state = yield* ReconciliationStateStore;
+      yield* state.pruneBefore("email-classifier", now);
+      const drafts = statements.findIndex((query) =>
+        query.includes("DELETE FROM model_draft_edits")
+      );
+      const predictions = statements.findIndex((query) =>
+        query.includes("DELETE FROM model_predictions")
+      );
+      expect(drafts).toBeGreaterThan(-1);
+      expect(drafts).toBeLessThan(predictions);
+      expect(statements[drafts]).toMatch(
+        /USING model_predictions.*prediction_id = p\.id.*p\.task_id.*p\.predicted_at/su
+      );
+    }).pipe(
+      Effect.provide(
+        PostgresReconciliationStateStore.pipe(Layer.provide(fakeLayer(fake)))
+      )
+    );
+  }
+);
 for (const [index, input] of [
   "{not-json",
   "{}",
@@ -399,6 +560,21 @@ it("limits the public artifact metrics projection to factory metric keys", () =>
   expect(artifactView).toContain("jsonb_typeof(value) = 'number'");
 });
 
+it("checks for incompatible reconciliation schema before applying migration DDL", () => {
+  const sql = readFileSync(
+    new URL(
+      "../migrations/002_model_factory_email_reconciliation.sql",
+      import.meta.url
+    ),
+    "utf-8"
+  );
+  expect(sql).toMatch(/^BEGIN;[\s\S]+COMMIT;\s*$/u);
+  const [preflight] = sql.split("CREATE TABLE");
+  expect(preflight).toMatch(/RAISE EXCEPTION/u);
+  expect(preflight).toContain("model_outcome_corrections");
+  expect(preflight).toContain("source_id");
+});
+
 it.effect("does not store actor PII in the reconciliation audit", () =>
   Effect.gen(function* testAuditPrivacy() {
     const { ref, service } = yield* makeInMemoryReconciliationStateStore;
@@ -416,6 +592,14 @@ it.effect("does not store actor PII in the reconciliation audit", () =>
 for (const runId of [
   "sender.example.test",
   "message ID 18c81bdbc123abcd",
+  "message ID 18c81bdbc123abcd0",
+  "subject: upcoming private appointment",
+  "From: synthetic sender",
+  "To: fixture recipient",
+  "Cc: fixture copy",
+  "Bcc: fixture copy",
+  "Snippet: synthetic excerpt",
+  "Body: fixture content",
   "A.b.0",
   ['{"alg":"HS256"}', '{"sub":"fixture"}', "synthetic-signature"]
     .map((segment) => Buffer.from(segment).toString("base64url"))
@@ -441,6 +625,17 @@ for (const runId of [
     }).pipe(Effect.provide(reconciliationLayers))
   );
 }
+
+it.effect("allows dotted release versions in sanitized aggregate fields", () =>
+  Effect.gen(function* allowRelease() {
+    const result = yield* runEmailReconciliation({
+      ...liveConfig,
+      mode: "dry-run",
+      runId: "release.v1.2",
+    });
+    expect(result.aggregate?.runId).toBe("release.v1.2");
+  }).pipe(Effect.provide(reconciliationLayers))
+);
 
 for (const maxPages of [1, 5]) {
   it.effect(
@@ -535,6 +730,58 @@ it.effect("rejects a superseded worker's checkpoint", () =>
       failure: { _tag: "ReconciliationCheckpointError" },
     });
   }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "does not persist an outcome observed by a superseded lease owner",
+  () =>
+    Effect.gen(function* fencedOutcomes() {
+      const paused = yield* Deferred.make<null>();
+      const resume = yield* Deferred.make<null>();
+      yield* TestClock.setTime(now);
+      const older = yield* runEmailReconciliation({
+        ...liveConfig,
+        inputJsonl: sampleJsonl,
+        lockTtlMs: 1000,
+        maxBatchSize: 1,
+        runId: "older-outcome",
+      }).pipe(
+        Effect.provideService(InboxHistory, {
+          observe: (_, window) =>
+            Deferred.succeed(paused, null).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.as({
+                asOf: window.through,
+                events: [{ kind: "reply", at: window.through }],
+                initialInInbox: true,
+                initialRead: false,
+              })
+            ),
+        }),
+        Effect.result,
+        Effect.forkChild
+      );
+      yield* Deferred.await(paused);
+      yield* TestClock.adjust(1000);
+      const newer = yield* runEmailReconciliation({
+        ...liveConfig,
+        runId: "newer-outcome",
+      });
+      expect(newer.aggregate?.outcomes.confirmedTotal).toBe(0);
+      yield* Deferred.succeed(resume, null);
+      expect(yield* Fiber.join(older)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ReconciliationCheckpointError" },
+      });
+      const store = yield* OutcomeStore;
+      expect(
+        yield* store.listOutcomes(
+          "email-classifier",
+          { from: 0, through: now },
+          now
+        )
+      ).toEqual([]);
+    }).pipe(Effect.provide(reconciliationLayers))
 );
 
 it.effect("applies a message correction only to the issuing source", () =>
@@ -637,6 +884,9 @@ it.effect(
       expect(query).toContain(
         "model_reconciliation_cursors.input_line_offset ="
       );
+      expect(query).toContain("EXCLUDED.input_line_offset >=");
+      expect(query).toContain("EXCLUDED.gmail_history_id::numeric >=");
+      expect(query).toContain("(EXCLUDED.last_predicted_at,");
       return { _tag: "rows", columns: [], rows: [] };
     });
     return Effect.gen(function* testSqlCheckpointGuard() {
