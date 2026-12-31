@@ -591,7 +591,7 @@ const nextDefaultRunId = (
     return candidate;
   }
   if (prior?.prefix === undefined) {
-    const leadingZs = /^(z+)/u.exec(previous)?.[1]?.length ?? 0;
+    const leadingZs = /^z+/u.exec(previous)?.[0].length ?? 0;
     const zPrefix = `${"z".repeat(Math.min(leadingZs + 1, 16))}-${prefix}`;
     const successor = format(zPrefix, wallClockMs, 0);
     return compareRunIds(successor, previous) > 0
