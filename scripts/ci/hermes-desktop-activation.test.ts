@@ -31,7 +31,14 @@ let manifestPath: string;
 const write = (file: string, value: unknown) =>
   writeFileSync(file, JSON.stringify(value));
 
-const check = (args = ["--activation-manifest", manifestPath]) =>
+const check = (
+  args = [
+    "--activation-manifest",
+    manifestPath,
+    "--expected-cutover-id",
+    manifest.cutover_id,
+  ]
+) =>
   spawnSync(
     "python3",
     [path.join(trial, "desktop/check-rehearsal.py"), state, ...args],
@@ -57,7 +64,7 @@ afterEach(() => {
   rmSync(volume, { force: true, recursive: true });
 });
 
-it("changes only the init command in the single-replica Deployment", () => {
+it("binds activation in the single-replica Deployment without opting in the base", () => {
   const render = (overlay: string) => {
     const rendered = execFileSync(
       "kubectl",
@@ -76,7 +83,9 @@ it("changes only the init command in the single-replica Deployment", () => {
             kind: string;
             metadata: { name: string; namespace: string };
             spec: {
-              template: { spec: { initContainers: { args: string[] }[] } };
+              template: {
+                spec: { initContainers: { args: string[]; env: unknown[] }[] };
+              };
             };
           }
       )
@@ -84,8 +93,10 @@ it("changes only the init command in the single-replica Deployment", () => {
   };
   const base = render("desktop");
   const activated = render("desktop-activated");
-  const baseArgs = base?.spec.template.spec.initContainers[0]?.args;
-  const activatedArgs = activated?.spec.template.spec.initContainers[0]?.args;
+  const baseInit = base?.spec.template.spec.initContainers[0];
+  const activatedInit = activated?.spec.template.spec.initContainers[0];
+  const baseArgs = baseInit?.args;
+  const activatedArgs = activatedInit?.args;
   expect(activated).toMatchObject({
     metadata: { name: "hermes-desktop", namespace: "hermes-desktop" },
     spec: { replicas: 1, strategy: { type: "Recreate" } },
@@ -97,12 +108,26 @@ it("changes only the init command in the single-replica Deployment", () => {
   const bootstrap = "exec python /bootstrap/profile-env.py /profile-env";
   expect(baseArgs?.[0]).toContain(`${preflight}\n${bootstrap}`);
   expect(baseArgs?.[0]).not.toContain("--activation-manifest");
+  expect(JSON.stringify(baseInit?.env)).not.toContain(
+    "HERMES_ACTIVATION_CUTOVER_ID"
+  );
+  expect(activatedInit?.env).toContainEqual({
+    name: "HERMES_ACTIVATION_CUTOVER_ID",
+    valueFrom: {
+      configMapKeyRef: {
+        key: "cutover_id",
+        name: "hermes-desktop-activation",
+        optional: true,
+      },
+    },
+  });
+  const cutoverArg = `--expected-cutover-id "\${HERMES_ACTIVATION_CUTOVER_ID:-}"`;
   expect(activatedArgs?.[0]?.trimEnd()).toBe(
     baseArgs?.[0]
       ?.trimEnd()
       .replace(
         `${preflight}\n${bootstrap}`,
-        `${preflight} --activation-manifest /volume/.hermes-activation.json\n${bootstrap}`
+        `${preflight} --activation-manifest /volume/.hermes-activation.json ${cutoverArg}\n${bootstrap}`
       )
   );
 });
@@ -112,6 +137,59 @@ it("accepts empty permissions and leaves an unreviewed job blocked", () => {
   write(path.join(state, "jobs.json"), [{ enabled: true, id: "not-reviewed" }]);
   reject("default/jobs.json: active cron jobs must have a reviewed ID");
 });
+
+it("blocks activation on restart when rollback revoked the cutover binding", () => {
+  write(path.join(state, "jobs.json"), [{ enabled: true, id: "reviewed" }]);
+  write(manifestPath, {
+    ...manifest,
+    profiles: { default: { allow_active_cron_ids: ["reviewed"] } },
+  });
+  expect(check(["--activation-manifest", manifestPath])).toMatchObject({
+    status: 1,
+    stderr:
+      "activation: --expected-cutover-id must be a non-empty trimmed string\n",
+  });
+  for (const id of ["", "   ", " synthetic-cutover "]) {
+    expect(
+      check([
+        "--activation-manifest",
+        manifestPath,
+        "--expected-cutover-id",
+        id,
+      ])
+    ).toMatchObject({
+      status: 1,
+      stderr:
+        "activation: --expected-cutover-id must be a non-empty trimmed string\n",
+    });
+  }
+  expect(
+    check([
+      "--activation-manifest",
+      manifestPath,
+      "--expected-cutover-id",
+      "new-cutover",
+    ])
+  ).toMatchObject({
+    status: 1,
+    stderr:
+      "activation: manifest cutover_id does not match the expected cutover\n",
+  });
+  expect(check()).toMatchObject({ status: 0, stderr: "" });
+});
+
+it.each(["   ", " job-1 "])(
+  "rejects an untrimmed allowlisted cron ID %j",
+  (id) => {
+    write(manifestPath, {
+      ...manifest,
+      profiles: { default: { allow_active_cron_ids: [id] } },
+    });
+    reject(
+      "activation/.hermes-activation.json: allow_active_cron_ids must be a list of unique non-empty trimmed strings"
+    );
+  }
+);
 
 it("rejects missing and symlinked manifests", () => {
   rmSync(manifestPath);
@@ -166,14 +244,14 @@ it.each([
       ...manifest,
       profiles: { default: { allow_active_cron_ids: ["same", "same"] } },
     }),
-    "allow_active_cron_ids must be a list of unique non-empty strings",
+    "allow_active_cron_ids must be a list of unique non-empty trimmed strings",
   ],
   [
     JSON.stringify({
       ...manifest,
       profiles: { default: { allow_active_cron_ids: [""] } },
     }),
-    "allow_active_cron_ids must be a list of unique non-empty strings",
+    "allow_active_cron_ids must be a list of unique non-empty trimmed strings",
   ],
   [
     JSON.stringify({

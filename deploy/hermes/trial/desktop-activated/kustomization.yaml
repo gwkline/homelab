@@ -19,6 +19,15 @@ patches:
       - op: test
         path: /spec/template/spec/initContainers/0/name
         value: prepare-state
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/-
+        value:
+          name: HERMES_ACTIVATION_CUTOVER_ID
+          valueFrom:
+            configMapKeyRef:
+              name: hermes-desktop-activation
+              key: cutover_id
+              optional: true
       - op: replace
         path: /spec/template/spec/initContainers/0/args/0
         value: |
@@ -31,5 +40,5 @@ patches:
             echo 'Prepare both profile configs on the verified SSD first' >&2
             exit 1
           fi
-          python /bootstrap/check-rehearsal.py /volume/state --activation-manifest /volume/.hermes-activation.json
+          python /bootstrap/check-rehearsal.py /volume/state --activation-manifest /volume/.hermes-activation.json --expected-cutover-id "${HERMES_ACTIVATION_CUTOVER_ID:-}"
           exec python /bootstrap/profile-env.py /profile-env

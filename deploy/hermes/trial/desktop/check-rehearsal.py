@@ -67,13 +67,16 @@ def read_activation_manifest(path):
         ids = policy.get("allow_active_cron_ids", [])
         if (
             not isinstance(ids, list)
-            or any(not isinstance(job_id, str) or not job_id for job_id in ids)
+            or any(
+                not isinstance(job_id, str) or not job_id or job_id != job_id.strip()
+                for job_id in ids
+            )
             or len(ids) != len(set(ids))
         ):
-            raise ValueError("allow_active_cron_ids must be a list of unique non-empty strings")
+            raise ValueError("allow_active_cron_ids must be a list of unique non-empty trimmed strings")
         if not isinstance(policy.get("allow_mcp_tokens", False), bool):
             raise ValueError("allow_mcp_tokens must be boolean")
-    return profiles
+    return manifest
 
 
 def read_config(text):
@@ -322,12 +325,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("state", type=Path)
     parser.add_argument("--activation-manifest", type=Path)
+    parser.add_argument("--expected-cutover-id")
     args = parser.parse_args()
     state = args.state
     activation = None
     if args.activation_manifest is not None:
-        manifest = args.activation_manifest
-        activation = check_file("activation", manifest.parent, manifest.name, read_activation_manifest)
+        expected = args.expected_cutover_id
+        if not expected or expected != expected.strip():
+            raise SystemExit("activation: --expected-cutover-id must be a non-empty trimmed string")
+        path = args.activation_manifest
+        manifest = check_file("activation", path.parent, path.name, read_activation_manifest)
+        if manifest["cutover_id"] != expected:
+            raise SystemExit("activation: manifest cutover_id does not match the expected cutover")
+        activation = manifest["profiles"]
     check_directory("default", state)
     profiles = state / "profiles"
     check_directory("profiles", profiles)
