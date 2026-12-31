@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - backup-b2.yaml
+  - restore-drill-b2.yaml
+configMapGenerator:
+  - name: hermes-desktop-snapshot-b2
+    namespace: hermes-desktop
+    files:
+      - sqlite-backup-b2.py
+      - verify-restore-b2.py
+      - snapshot_policy.py
