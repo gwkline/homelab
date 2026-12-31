@@ -205,6 +205,11 @@ const update = (asset: FixtureAsset, body: Body) => {
   return json(asset);
 };
 
+const fixtureMedia = (index: number, video: boolean) =>
+  new Response(video ? new Uint8Array() : picture(index), {
+    headers: { "content-type": video ? "video/mp4" : "image/svg+xml" },
+  });
+
 // Each layer build gets its own library, so favorites never leak between
 // servers or tests.
 const fixtureClient = () => {
@@ -242,15 +247,7 @@ const fixtureClient = () => {
     if (method === "PATCH") {
       return update(asset, body);
     }
-    // The fixture video has no footage: players show their own empty state.
-    if (rest === "video/playback") {
-      return new Response(new Uint8Array(), {
-        headers: { "content-type": "video/mp4" },
-      });
-    }
-    return new Response(picture(index), {
-      headers: { "content-type": "image/svg+xml" },
-    });
+    return rest ? fixtureMedia(index, rest === "video/playback") : json(asset);
   };
 
   const respond = (method: string, url: URL, body: Body) => {

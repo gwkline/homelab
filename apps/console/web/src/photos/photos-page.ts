@@ -1,4 +1,4 @@
-import type { PhotoAsset, PhotosProblem } from "@homelab/api/photos";
+import type { PhotosProblem, TimeBucketsResponse } from "@homelab/api/photos";
 import { PageLayout } from "@homelab/design/PageLayout";
 import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -7,43 +7,45 @@ import { HtmlSubscription } from "effect/ui/html";
 
 import { immichHref } from "../overview/photos-service.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { archiveScope } from "./photo-archive-data.ts";
+import {
+  adjacentPhotos,
+  fromBucket,
+  loadedAssets,
+  neighbors,
+  withFavorite,
+} from "./photos-archive-viewer.ts";
+import { initialArchive, reposition, updateMonth } from "./photos-archive.ts";
 import { Body } from "./photos-body.ts";
 import { PhotosPage } from "./photos-component.ts";
-import type { Selected } from "./photos-component.ts";
 import { PhotosServices } from "./photos-data.ts";
+import { defaultZoom } from "./photos-layout.ts";
 import { Message } from "./photos-message.ts";
 import { Viewer } from "./photos-viewer.ts";
 import { SetFavorite } from "./set-favorite.ts";
 
 import "./photos.css";
 
-const loadedAssets = (
-  result: AsyncResult.AsyncResult<
-    { readonly items: readonly PhotoAsset[] },
-    PhotosProblem
-  >
-) =>
-  Option.match(AsyncResult.value(result), {
-    onNone: () => [],
-    onSome: ({ items }) => items,
-  });
+const indexOf = (
+  query: AsyncResult.AsyncResult<typeof TimeBucketsResponse.Type, PhotosProblem>
+) => Option.getOrUndefined(AsyncResult.value(query))?.buckets ?? [];
 
-// A favorite filter can drop the open photo from the list; its old position
-// then holds the photo that followed it.
-const neighbors = (
-  items: readonly PhotoAsset[],
-  viewer: typeof Selected.Type
-) => {
-  const found = items.findIndex((item) => item.id === viewer.asset.id);
-  const at = found === -1 ? viewer.index : found;
-  return {
-    next: found === -1 ? at : at + 1,
-    previous: at - 1,
-  };
-};
+const topFocus = { id: null, y: 0 };
 
 export const PhotosPageLive = PhotosPage.make({
-  init: () => ({ denied: false, failed: false, viewer: null }),
+  init: ({ props }) => ({
+    archive: initialArchive(archiveScope(props.route.search), defaultZoom),
+    denied: false,
+    failed: false,
+    viewer: null,
+  }),
+  onPropsChange: (props, previous) => {
+    const scope = archiveScope(props.route.search);
+    return scope !== archiveScope(previous.route.search) ||
+      props.route.search.view !== previous.route.search.view
+      ? Message.ArchiveChanged({ scope })
+      : undefined;
+  },
   subscriptions: ({ model }) =>
     model.viewer === null
       ? []
@@ -64,32 +66,132 @@ export const PhotosPageLive = PhotosPage.make({
         ],
   update: {
     AccessDenied: ($) =>
-      $.evolve({ denied: true, failed: false, viewer: null }),
+      $.evolve({
+        archive: initialArchive("", defaultZoom),
+        denied: true,
+        failed: false,
+        viewer: null,
+      }),
+    ArchiveChanged: ($, { scope }) =>
+      $.evolve({
+        archive: initialArchive(scope, $.model.archive.zoom),
+        failed: false,
+        viewer: null,
+      }),
+    ArchiveMoved: ($, { viewport }) => {
+      const { archive } = $.model;
+      const last = archive.viewport;
+      if (
+        last.width === viewport.width &&
+        last.height === viewport.height &&
+        last.top === viewport.top
+      ) {
+        return $.model;
+      }
+      const next = { ...archive, viewport };
+      return $.evolve({
+        archive:
+          last.width !== viewport.width && viewport.top > 0
+            ? reposition(
+                indexOf($.queries.buckets),
+                archive,
+                next,
+                topFocus,
+                null
+              )
+            : next,
+      });
+    },
     ClosedViewer: ($) => $.evolve({ failed: false, viewer: null }),
     FailedFavorite: ($) => $.evolve({ failed: true }),
     LoadedMore: ($) => $.loadMore("assets"),
+    MonthLoaded: ($, { items, retry, scope, timeBucket }) => {
+      const { archive } = $.model;
+      if (
+        archive.scope !== scope ||
+        (archive.entries[timeBucket]?.retry ?? 0) !== retry
+      ) {
+        return $.model;
+      }
+      const entries = updateMonth(archive.entries, timeBucket, {
+        items,
+        retry,
+        unavailable: items === null,
+      });
+      return $.evolve({
+        archive: reposition(
+          indexOf($.queries.buckets),
+          archive,
+          { ...archive, entries },
+          topFocus,
+          null
+        ),
+      });
+    },
+    MonthRetried: ($, { timeBucket }) => {
+      const { archive } = $.model;
+      const retry = (archive.entries[timeBucket]?.retry ?? 0) + 1;
+      return $.evolve({
+        archive: {
+          ...archive,
+          entries: updateMonth(archive.entries, timeBucket, {
+            items: null,
+            retry,
+            unavailable: false,
+          }),
+        },
+      });
+    },
+    OpenedBucketPhoto: ($, { asset, index, timeBucket }) =>
+      $.evolve({ failed: false, viewer: fromBucket(asset, index, timeBucket) }),
     OpenedPhoto: ($, { asset, index }) =>
-      $.evolve({ failed: false, viewer: { asset, index } }),
-    SavedFavorite: ($, { favorite, id }) =>
-      $.model.viewer?.asset.id === id
-        ? $.evolve({
-            viewer: {
-              ...$.model.viewer,
-              asset: { ...$.model.viewer.asset, favorite },
-            },
-          })
-        : $.model,
+      $.evolve({ failed: false, viewer: { asset, bucket: null, index } }),
+    SavedFavorite: ($, { favorite, id }) => {
+      const { archive, viewer } = $.model;
+      const updated = withFavorite(
+        archive,
+        $.props.route.search.favorite === "true",
+        { favorite, id }
+      );
+      return $.evolve({
+        archive: reposition(
+          indexOf($.queries.buckets),
+          archive,
+          updated,
+          topFocus,
+          null
+        ),
+        viewer:
+          viewer?.asset.id === id
+            ? { ...viewer, asset: { ...viewer.asset, favorite } }
+            : viewer,
+      });
+    },
     Stepped: ($, { delta }) => {
       const { viewer } = $.model;
       if (viewer === null) {
         return $.model;
+      }
+      if (viewer.bucket !== null) {
+        const { next, previous } = adjacentPhotos(
+          $.model.archive.entries,
+          indexOf($.queries.buckets),
+          viewer
+        );
+        const adjacent = delta === 1 ? next : previous;
+        return adjacent === null
+          ? $.model
+          : $.evolve({ failed: false, viewer: adjacent });
       }
       const items = loadedAssets($.queries.assets);
       const { next, previous } = neighbors(items, viewer);
       const index = delta === 1 ? next : previous;
       const asset = items[index];
       if (asset !== undefined) {
-        return $.evolve({ failed: false, viewer: { asset, index } });
+        return $.evolve({
+          failed: false,
+          viewer: { asset, bucket: null, index },
+        });
       }
       return delta === 1 ? $.loadMore("assets") : $.model;
     },
@@ -119,10 +221,33 @@ export const PhotosPageLive = PhotosPage.make({
           q: value || undefined,
         }).pipe(Command.asNoop)
       ),
+    Zoomed: ($, { focus, jump, zoom }) => {
+      const { archive, viewer } = $.model;
+      if (viewer !== null || (jump === null && archive.zoom === zoom)) {
+        return $.model;
+      }
+      return $.evolve({
+        archive: reposition(
+          indexOf($.queries.buckets),
+          archive,
+          { ...archive, zoom },
+          focus,
+          jump
+        ),
+      });
+    },
   },
-  view: (h, { denied, failed, viewer }) => {
+  view: (h, { archive, denied, failed, viewer }) => {
     const items = loadedAssets(h.queries.assets);
     const around = viewer === null ? null : neighbors(items, viewer);
+    const adjacent = viewer?.bucket
+      ? adjacentPhotos(archive.entries, indexOf(h.queries.buckets), viewer)
+      : null;
+    const detail = Option.getOrUndefined(AsyncResult.value(h.queries.detail));
+    const asset =
+      viewer && detail?.id === viewer.asset.id
+        ? { ...detail, favorite: viewer.asset.favorite }
+        : (viewer?.asset ?? null);
     const status = AsyncResult.value(h.queries.status);
     const link = denied
       ? null
@@ -141,19 +266,23 @@ export const PhotosPageLive = PhotosPage.make({
             .children("Open Immich")
         : undefined,
       body: h.div.class("photos").children(
-        Body(h, denied),
+        Body(h, denied, archive, viewer !== null),
         Viewer(h, {
-          asset: denied ? null : (viewer?.asset ?? null),
+          asset: denied ? null : asset,
           failed,
-          hasNext: around !== null && items[around.next] !== undefined,
-          hasPrevious: around !== null && items[around.previous] !== undefined,
+          hasNext: adjacent
+            ? adjacent.next !== null
+            : around !== null && items[around.next] !== undefined,
+          hasPrevious: adjacent
+            ? adjacent.previous !== null
+            : around !== null && items[around.previous] !== undefined,
           saving: h.isRunning(SetFavorite),
         })
       ),
       layout: "dashboard",
       title: Option.match(album, {
         onNone: () => "Photos",
-        onSome: (detail) => detail.album.name,
+        onSome: ({ album: selected }) => selected.name,
       }),
     });
   },

@@ -5,10 +5,13 @@ import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
+import { ArchivePhoto } from "./archive-photo.ts";
 import { ImmichStatus } from "./immich-status.ts";
 import { OneAlbum } from "./one-album.ts";
 import { PhotoAlbums } from "./photo-albums.ts";
+import { PhotoBuckets } from "./photo-archive-data.ts";
 import { PhotoAssets } from "./photo-assets.ts";
+import { ArchiveState } from "./photos-archive.ts";
 import { Message } from "./photos-message.ts";
 
 export const albumListShown = (search: {
@@ -18,6 +21,7 @@ export const albumListShown = (search: {
 
 export const Selected = Schema.Struct({
   asset: PhotoAsset,
+  bucket: Schema.NullOr(Schema.String),
   index: Schema.Finite,
 });
 
@@ -32,6 +36,7 @@ const ready = (status: AsyncResult.AsyncResult<{ readonly state: string }>) =>
 export const PhotosPage = Html.component({
   message: Message,
   model: Schema.Struct({
+    archive: ArchiveState,
     denied: Schema.Boolean,
     failed: Schema.Boolean,
     viewer: Schema.NullOr(Selected),
@@ -65,7 +70,8 @@ export const PhotosPage = Html.component({
         const { album, favorite, q } = props.route.search;
         return model.denied ||
           !ready(queries.status) ||
-          albumListShown(props.route.search)
+          albumListShown(props.route.search) ||
+          !q?.trim()
           ? undefined
           : {
               album: album ?? "",
@@ -82,6 +88,31 @@ export const PhotosPage = Html.component({
           ? Message.AccessDenied()
           : onDenied(result),
       query: PhotoAssets,
+      restore: false,
+    },
+    buckets: {
+      args: ({ model, props, queries }) => {
+        const { album, favorite, q } = props.route.search;
+        return model.denied ||
+          !ready(queries.status) ||
+          albumListShown(props.route.search) ||
+          q?.trim()
+          ? undefined
+          : { album: album ?? "", favorite: favorite === "true" };
+      },
+      dropPrevious: true,
+      onChange: onDenied,
+      query: PhotoBuckets,
+      restore: false,
+    },
+    detail: {
+      args: ({ model }) =>
+        !model.denied && model.viewer?.bucket
+          ? { id: model.viewer.asset.id }
+          : undefined,
+      dropPrevious: true,
+      onChange: onDenied,
+      query: ArchivePhoto,
       restore: false,
     },
     status: {

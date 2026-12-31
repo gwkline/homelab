@@ -2,6 +2,10 @@ import { expect } from "playwright/test";
 
 import type { ConsoleServer } from "../parity/fixture-types.ts";
 import { startConsole, test as base } from "../parity/harness.ts";
+import { scaleArchive, scrollMetrics } from "./photos-scale.ts";
+
+const fixturePhoto = (id: number) =>
+  `[data-photo-id="b0000000-0000-4000-8000-${String(id).padStart(12, "0")}"]`;
 
 // A console of its own: the shared one has no Photos owner.
 const test = base.extend<object, { readonly library: ConsoleServer }>({
@@ -31,7 +35,7 @@ test("browses, views, favorites and searches the library", async ({
 }) => {
   await page.goto(`${library.url}/photos`);
   const tiles = page.locator(".photos-tile");
-  await expect(tiles).toHaveCount(100);
+  await expect(tiles.first()).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Sunday, 20 December 2026" })
   ).toBeVisible();
@@ -43,10 +47,9 @@ test("browses, views, favorites and searches the library", async ({
         .evaluate((image: HTMLImageElement) => image.naturalWidth)
     )
     .toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Load more" }).click();
-  await expect(tiles).toHaveCount(130);
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
 
-  const second = page.getByRole("button", { name: /^garden-lunch-2\.jpg/u });
+  const second = page.locator(fixturePhoto(2));
   await second.click();
   const viewer = page.getByRole("dialog");
   await expect(viewer).toHaveAccessibleName("garden-lunch-2.jpg");
@@ -85,7 +88,7 @@ test("browses, views, favorites and searches the library", async ({
   await expect(page.getByRole("heading", { name: "Family" })).toBeVisible();
 
   // Someone else's photo in the album cannot be favorited.
-  await page.getByRole("button", { name: /^beach-morning-5\.jpg/u }).click();
+  await page.locator(fixturePhoto(5)).click();
   await expect(viewer).toContainText("Only the person who added this");
   await expect(viewer.getByRole("button", { name: /favorites$/u })).toHaveCount(
     0
@@ -111,7 +114,7 @@ test("losing owner access clears the open photo and stops library requests", asy
     return route.fallback();
   });
   await page.goto(`${library.url}/photos`);
-  await page.getByRole("button", { name: /^garden-lunch-2\.jpg/u }).click();
+  await page.locator(fixturePhoto(2)).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   owner = false;
   await page.clock.fastForward(61_000);
@@ -136,6 +139,103 @@ test("an owner gets a next step when Immich is unreachable", async ({
   await expect(page.getByText(/Check the Photos app in Apps/u)).toBeVisible();
   await expect(page.locator(".photos-tile")).toHaveCount(0);
 });
+
+for (const width of [390, 1440]) {
+  test(`zooms and scrubs a 100,800-photo archive at ${width}px`, async ({
+    library,
+    page,
+  }, info) => {
+    await page.setViewportSize({ height: 900, width });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const requested = await scaleArchive(page);
+    await page.goto(`${library.url}/photos`);
+    if (width === 1440) {
+      await page.getByRole("button", { exact: true, name: "Panel" }).click();
+    }
+    await expect(page.getByText("100,800 items")).toBeVisible();
+    const timeline = page.getByRole("region", {
+      name: "Photo archive timeline",
+    });
+    const tiles = timeline.locator(".photos-tile");
+    await expect(tiles.first()).toBeVisible();
+    await page.getByRole("button", { exact: true, name: "Years" }).click();
+    await expect(timeline).toHaveAttribute("data-zoom", "years");
+    await expect(
+      timeline.getByRole("button", { name: /2026.*10,080 items/u })
+    ).toBeVisible();
+    await page.screenshot({ path: info.outputPath("archive-years.png") });
+    await timeline.getByRole("button", { name: /2026.*10,080 items/u }).click();
+    await expect(timeline).toHaveAttribute("data-zoom", "months");
+    await page.screenshot({ path: info.outputPath("archive-months.png") });
+    await timeline.getByRole("button", { name: /December 2026/u }).click();
+    await expect(timeline).toHaveAttribute("data-zoom", "days");
+    await page.keyboard.press("+");
+    await expect(timeline).toHaveAttribute("data-zoom", "cozy");
+    await timeline.focus();
+    await tiles.first().hover();
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up("Control");
+    await expect(timeline).toHaveAttribute("data-zoom", "dense");
+    await page.keyboard.press("0");
+    await expect(timeline).toHaveAttribute("data-zoom", "days");
+
+    const before = requested.length;
+    const scrubber = page.getByRole("slider", { name: "Jump to date" });
+    await scrubber.press("End");
+    await expect(timeline).toHaveAttribute("data-active-month", "2017-01-01");
+    await expect(
+      page.getByRole("combobox", { name: "Go to month or year" })
+    ).toHaveValue("2017-01-01");
+    await expect(
+      timeline.locator('[data-month="2017-01-01"] .photos-tile').first()
+    ).toBeAttached();
+    const jump = requested.slice(before);
+    expect(jump).toContain("2017-01-01");
+    expect(
+      jump.every((month) => ["2017-01-01", "2017-02-01"].includes(month))
+    ).toBe(true);
+    await scrubber.hover();
+    await page.screenshot({ path: info.outputPath("archive-timeline.png") });
+    await scrollMetrics(page, timeline, width);
+  });
+
+  test(`recovers a slow failed month at ${width}px`, async ({
+    library,
+    page,
+  }) => {
+    await page.setViewportSize({ height: 900, width });
+    const fail = Promise.withResolvers<null>();
+    let requests = 0;
+    await page.route("**/api/photos/immich/bucket?*", async (route) => {
+      if (
+        new URL(route.request().url()).searchParams.get("timeBucket") ===
+        "2026-12-01"
+      ) {
+        requests += 1;
+        if (requests === 1) {
+          await fail.promise;
+          await route.fulfill({ json: { state: "unreachable" }, status: 502 });
+          return;
+        }
+      }
+      await route.fallback();
+    });
+    await page.goto(`${library.url}/photos`);
+    const month = page.locator('[data-month="2026-12-01"]');
+    await expect(month.getByRole("status"))
+      .toContainText("Loading photos…")
+      .finally(() => fail.resolve(null));
+    await expect(
+      month.getByText("Photos from this month could not be loaded.")
+    ).toBeVisible();
+    expect(requests).toBe(1);
+    await month.getByRole("button", { name: "Retry" }).click();
+    await expect(month.locator(".photos-tile").first()).toBeVisible();
+    await expect(month.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    expect(requests).toBe(2);
+  });
+}
 
 for (const width of [390, 1280]) {
   for (const theme of ["light", "dark"]) {

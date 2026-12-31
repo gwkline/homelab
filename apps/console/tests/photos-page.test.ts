@@ -63,14 +63,18 @@ const render = (
     );
   });
 
-it.effect("groups the timeline by capture day", () =>
-  Effect.gen(function* () {
-    const text = yield* render({});
-    assert.include(text, "Sunday, 20 December 2026");
-    assert.include(text, "Saturday, 12 December 2026");
-    assert.include(text, "Load more");
-    assert.include(text, "Favorites only");
-  })
+it.effect(
+  "shows the archive count and groups filename search results by capture day",
+  () =>
+    Effect.gen(function* () {
+      const text = yield* render({});
+      assert.include(text, "129 items");
+      const search = yield* render({ search: { q: "garden" } });
+      assert.include(search, "Sunday, 20 December 2026");
+      assert.include(search, "Saturday, 12 December 2026");
+      assert.notInclude(text, "Load more");
+      assert.include(text, "Favorites only");
+    })
 );
 
 it.effect("shows albums, then one album's photos under its name", () =>
@@ -83,7 +87,7 @@ it.effect("shows albums, then one album's photos under its name", () =>
       search: { album: fixtureId("album", 1) },
     });
     assert.include(one, "Family");
-    assert.include(one, "Sunday, 20 December 2026");
+    assert.include(one, "5 items");
     assert.notInclude(one, "Load more");
   })
 );

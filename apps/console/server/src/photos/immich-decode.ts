@@ -20,7 +20,7 @@ const Exif = Schema.Struct({
   model: text,
 });
 
-const Asset = Schema.Struct({
+export const Asset = Schema.Struct({
   duration: number,
   exifInfo: Schema.optional(Exif),
   height: number,

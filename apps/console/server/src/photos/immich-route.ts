@@ -19,14 +19,16 @@ import {
 } from "./immich-decode.ts";
 import { ImmichFailure } from "./immich-failure.ts";
 import { media, privateHeaders } from "./immich-media.ts";
-import { timeBucket, timeBuckets } from "./immich-timeline.ts";
+import { assetDetail, timeBucket, timeBuckets } from "./immich-timeline.ts";
 import { ImmichUpstream, me, readJson, send } from "./immich-upstream.ts";
 import type { ImmichConnection, ImmichLive } from "./immich-upstream.ts";
 
 const pageSize = 100;
-
 const Uuid = Schema.String.check(Schema.isUUID());
 const IdParams = Schema.Struct({ id: Uuid });
+const assetId = HttpRouter.schemaPathParams(IdParams).pipe(
+  Effect.map(({ id }) => id)
+);
 const AssetQuery = Schema.Struct({
   album: Schema.optional(Uuid),
   cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
@@ -140,13 +142,20 @@ const immichRoutes = Layer.unwrap(
         Effect.orElseSucceed(() => reply({ state: "not-found" }, 400))
       );
 
-    const assetId = Effect.map(
-      HttpRouter.schemaPathParams(IdParams),
-      (params) => params.id
-    );
-
     return HttpRouter.use(
       Effect.fnUntraced(function* (router) {
+        yield* router.add(
+          "GET",
+          `${photosApi}/assets/:id`,
+          owned((connection) =>
+            guarded(
+              assetId.pipe(
+                Effect.flatMap((id) => assetDetail(connection, id)),
+                Effect.map(reply)
+              )
+            )
+          )
+        );
         yield* router.add("GET", `${photosApi}/status`, (request) =>
           Effect.gen(function* () {
             if (!(yield* isPhotosOwner(auth, request.headers, owner))) {

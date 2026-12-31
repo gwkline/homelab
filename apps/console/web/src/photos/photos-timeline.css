@@ -1,0 +1,190 @@
+.photos-archive {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--s3);
+}
+
+.photos-zoom-controls,
+.photos-zoom-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.photos-zoom-controls {
+  justify-content: space-between;
+}
+
+.photos-archive-count {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.photos-zoom-buttons {
+  padding: var(--s1);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.photos-zoom-buttons .button[aria-pressed="true"] {
+  color: var(--fg);
+  background: var(--accent-surface);
+}
+
+.photos-archive-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s2);
+  min-inline-size: 0;
+}
+
+.photos-archive-scroll {
+  height: max(calc(var(--s12) * 6), 68dvh);
+  overflow: auto;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  position: relative;
+  border-radius: var(--r-md);
+}
+
+.photos-archive-sheet,
+.photos-month {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.photos-month,
+.photos-positioned-row,
+.photos-month-pending {
+  position: absolute;
+  inset-inline: 0;
+}
+
+.photos-month-label {
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  margin: 0;
+}
+
+.photos-positioned-row > .photos-day {
+  font-size: var(--text-sm);
+}
+
+.photos-justified-row {
+  display: flex;
+}
+
+.photos-justified-row > .photos-tile {
+  display: block;
+  flex: 0 0 auto;
+  position: relative;
+  padding: 0;
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: 100%;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background-color: var(--sunken);
+  background-size: 100% 100%;
+}
+
+.photos-justified-row > .photos-tile:focus-visible {
+  outline-offset: calc(-1 * var(--s1));
+}
+
+.photos-period.button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  width: 100%;
+  min-height: calc(var(--s12) + var(--s6));
+  padding-inline: var(--s4);
+  text-align: start;
+}
+
+.photos-period strong {
+  font-size: var(--text-lg);
+}
+
+.photos-period span,
+.photos-bucket-status {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.photos-bucket-status {
+  margin: 0;
+  padding: var(--s2);
+}
+
+.photos-scrubber {
+  width: var(--s12);
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s2);
+}
+
+.photos-scrubber-track {
+  position: relative;
+  flex: 1;
+  margin-block: var(--s3);
+  border-inline-end: var(--hairline) solid var(--border);
+}
+
+.photos-scrubber-tick {
+  position: absolute;
+  inset-inline: 0 var(--s2);
+  transform: translateY(-50%);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  text-align: end;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.photos-scrubber-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  writing-mode: vertical-lr;
+  direction: ltr;
+  accent-color: var(--accent);
+  cursor: ns-resize;
+}
+
+.photos-scrubber-date {
+  position: absolute;
+  inset-inline-end: calc(100% + var(--s2));
+  inset-block-start: var(--s3);
+  z-index: 1;
+  display: none;
+  padding: var(--s1) var(--s2);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--fg);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.photos-scrubber:is(:hover, :focus-within) .photos-scrubber-date {
+  display: block;
+}
+
+.photos-scrubber-select {
+  max-inline-size: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photos-archive-scroll {
+    scroll-behavior: auto;
+  }
+}

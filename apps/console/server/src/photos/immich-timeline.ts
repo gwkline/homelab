@@ -6,8 +6,10 @@ import { Effect, Schema } from "effect";
 import { HttpClientRequest, HttpServerRequest } from "effect/http";
 
 import {
+  Asset,
   ImmichTimeBucket,
   ImmichTimeBucketAssets,
+  photoAsset,
   photoBucketAssets,
 } from "./immich-decode.ts";
 import { me, readJson } from "./immich-upstream.ts";
@@ -27,6 +29,15 @@ const timelineParams = (query: typeof TimelineQuery.Type) => ({
   ...(query.album ? { albumId: query.album } : { visibility: "timeline" }),
   ...(query.favorite ? { isFavorite: "true" } : {}),
 });
+
+export const assetDetail = (immich: ImmichConnection, id: string) =>
+  Effect.all(
+    [
+      readJson(immich, HttpClientRequest.get(`/assets/${id}`), Asset),
+      me(immich),
+    ],
+    { concurrency: 2 }
+  ).pipe(Effect.map(([asset, user]) => photoAsset(asset, user)));
 
 export const timeBuckets = Effect.fnUntraced(function* (
   immich: ImmichConnection
