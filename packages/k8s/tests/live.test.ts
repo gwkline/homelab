@@ -12,6 +12,7 @@ import { Kubernetes } from "@homelab/k8s/kubernetes";
 import { Fiber, Queue, Stream, Effect } from "effect";
 import { assert } from "vitest";
 
+import { confirmed } from "./confirmed.ts";
 import {
   foldMachines,
   FORBIDDEN_BODY,
@@ -53,7 +54,7 @@ it.live(
       const events = yield* Stream.runCollect(
         Stream.take(
           Stream.filter(
-            kubernetes.watchNodes(),
+            confirmed(kubernetes.watchNodes()),
             (event) => event.type === "SYNC"
           ),
           2
@@ -115,7 +116,7 @@ it.live("an immediately expired watch emits no SYNC for its list", () =>
       session(api, TOKEN_FILE)
     );
     const [first] = yield* Stream.runCollect(
-      Stream.take(kubernetes.watchNodes(), 1)
+      Stream.take(confirmed(kubernetes.watchNodes()), 1)
     );
     assert.deepEqual(
       first?.type === "SYNC" ? first.values.map((node) => node.name) : [],
@@ -140,12 +141,14 @@ it.live("a refused watch is denied, then recovers once granted", () =>
     const watch = yield* Effect.forkChild(
       Stream.runForEach(
         Stream.take(
-          kubernetes.watchNodes({
-            onStatus: (status) =>
-              Effect.sync(() => {
-                seen.push(status._tag);
-              }),
-          }),
+          confirmed(
+            kubernetes.watchNodes({
+              onStatus: (status) =>
+                Effect.sync(() => {
+                  seen.push(status._tag);
+                }),
+            })
+          ),
           1
         ),
         (event) =>
@@ -183,7 +186,7 @@ it.live("an undecodable object is skipped and the watch carries on", () =>
     const events = yield* Stream.runCollect(
       Stream.take(
         Stream.filter(
-          kubernetes.watchNodes(),
+          confirmed(kubernetes.watchNodes()),
           (event) => event.type !== "SYNC"
         ),
         2
@@ -213,7 +216,7 @@ it.live("an ERROR envelope reconnects with a fresh snapshot", () =>
     const events = yield* Stream.runCollect(
       Stream.take(
         Stream.filter(
-          kubernetes.watchNodes(),
+          confirmed(kubernetes.watchNodes()),
           (event) => event.type === "SYNC"
         ),
         2
@@ -243,7 +246,7 @@ it.live("the service-account token is re-read on every connection", () =>
     const drain = yield* Effect.forkScoped(
       Stream.runForEach(
         Stream.filter(
-          kubernetes.watchNodes(),
+          confirmed(kubernetes.watchNodes()),
           (event) => event.type === "SYNC"
         ),
         (event) => Queue.offer(queue, event)
@@ -261,9 +264,9 @@ it.live("the service-account token is re-read on every connection", () =>
     yield* takeSync(queue, "second sync never arrived");
 
     yield* Fiber.interrupt(drain);
-    // Each session is one request; the second re-read the rotated file.
+    // The reconnect re-read the rotated file.
     assert.include(api.tokens[0] ?? "", "token-one");
-    assert.include(api.tokens[1] ?? "", "token-two");
+    assert.include(api.tokens.at(-1) ?? "", "token-two");
     yield* api.close;
   })
 );

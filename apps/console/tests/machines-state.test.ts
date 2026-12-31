@@ -4,6 +4,7 @@
 // machines.
 import { it } from "@effect/vitest";
 import { KubernetesFake } from "@homelab/k8s/fake";
+import { Kubernetes } from "@homelab/k8s/kubernetes";
 import { VictoriaMetricsFake } from "@homelab/victoriametrics/fake";
 import { Effect, Layer, Option, Stream } from "effect";
 import { assert } from "vitest";
@@ -106,6 +107,54 @@ it.effect("the fold publishes live envelopes with merged usage", () =>
     Effect.provide(
       MachinesState.layer.pipe(
         Layer.provide(Layer.mergeAll(KubernetesFake, VictoriaMetricsFake))
+      )
+    )
+  )
+);
+
+// The fake's first readings, as a list gives them before any watch confirms.
+const ListedOnly = Layer.effect(
+  Kubernetes,
+  Effect.map(Kubernetes, (fake) =>
+    Kubernetes.of({
+      ...fake,
+      watchNodes: () =>
+        fake.watchNodes().pipe(
+          Stream.take(1),
+          Stream.map((event) => ({ ...event, unconfirmed: true as const })),
+          Stream.concat(Stream.never)
+        ),
+      watchPods: () =>
+        fake.watchPods().pipe(
+          Stream.take(1),
+          Stream.map((event) => ({ ...event, unconfirmed: true as const })),
+          Stream.concat(Stream.never)
+        ),
+    })
+  )
+).pipe(Layer.provide(KubernetesFake));
+
+it.effect("listed machines and pods show without reading live", () =>
+  Effect.gen(function* () {
+    const state = yield* MachinesState;
+    const machines = yield* expectSome(
+      yield* state.machineChanges.pipe(
+        Stream.filter((watch) => watch.machines.length > 0),
+        Stream.runHead
+      )
+    );
+    assert.strictEqual(machines.status, "reconnecting");
+    const pods = yield* expectSome(
+      yield* state.allPodChanges.pipe(
+        Stream.filter((watch) => watch.pods.length > 0),
+        Stream.runHead
+      )
+    );
+    assert.strictEqual(pods.status, "reconnecting");
+  }).pipe(
+    Effect.provide(
+      MachinesState.layer.pipe(
+        Layer.provide(Layer.mergeAll(ListedOnly, VictoriaMetricsFake))
       )
     )
   )

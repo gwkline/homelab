@@ -5,7 +5,7 @@ import type {
   ExternalSecretsWatch,
 } from "@homelab/api/external-secrets";
 import type { WatchStatus } from "@homelab/api/live";
-import { isPermanent } from "@homelab/k8s/errors";
+import { isPermanent, statusAfter } from "@homelab/k8s/errors";
 import type { KubernetesError, ResourceEvent } from "@homelab/k8s/errors";
 import {
   clusterSecretStoreSpec,
@@ -100,7 +100,7 @@ export class ExternalSecretsState extends Context.Service<
                 ...current,
                 lastUpdatedAt: DateTime.formatIso(now),
                 rows: apply(current.rows, event),
-                status: "live",
+                status: statusAfter(event, current.status),
               }))
             )
           ),

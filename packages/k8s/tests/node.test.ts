@@ -162,7 +162,6 @@ const startApi = (script: Script) =>
               const lines =
                 script.watches[Math.min(attempt, script.watches.length - 1)] ??
                 [];
-              attempt += 1;
               if (
                 !url.includes("sendInitialEvents=true") ||
                 list === undefined
@@ -170,6 +169,7 @@ const startApi = (script: Script) =>
                 response.writeHead(500).end("{}");
                 return;
               }
+              attempt += 1;
               response.writeHead(list.status, {
                 "content-type": "application/json",
               });

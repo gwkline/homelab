@@ -46,12 +46,11 @@ export const delayFor = (
   });
 
 interface Attempt {
-  readonly startedAt: number;
-  published: boolean;
+  publishedAt: number | undefined;
 }
 
-// A connection that published and then stayed up for resetAfter resets the
-// growth; one that only took a long time to fail has not been healthy. The
+// A publication that then stayed good for resetAfter resets the growth; one
+// that only took a long time to arrive or fail has not been healthy. The
 // measurement covers both dropped and cleanly-closed attempts, because the
 // watch stream ends rather than fails when the server hangs up.
 const nextFailures = (
@@ -60,7 +59,8 @@ const nextFailures = (
   policy: ReconnectPolicy
 ): Effect.Effect<number> =>
   Effect.map(Clock.currentTimeMillis, (now) =>
-    attempt.published && now - attempt.startedAt >= policy.resetAfterMs
+    attempt.publishedAt !== undefined &&
+    now - attempt.publishedAt >= policy.resetAfterMs
       ? 0
       : failures + 1
   );
@@ -89,15 +89,23 @@ export interface ReconnectHooks {
 export const withReconnectTuned = <A, R>(
   open: () => Stream.Stream<A, KubernetesError, R>,
   policy: ReconnectPolicy,
-  hooks: ReconnectHooks = {}
+  hooks: ReconnectHooks = {},
+  confirms: (element: A) => boolean = () => true
 ): Stream.Stream<A, KubernetesError, R> => {
   const report = (status: ReconnectStatus): Effect.Effect<void> =>
     hooks.onStatus === undefined ? Effect.void : hooks.onStatus(status);
 
-  // A live connection is one whose attempt outlived the first element:
-  // signal live only after the attempt produced something, so a flapping
-  // connect/disconnect never claims data is fresh.
-  const attemptLive = () => Stream.tap(open(), () => report({ _tag: "live" }));
+  // A live connection is one whose attempt produced something confirmed, so a
+  // flapping connect/disconnect never claims data is fresh.
+  const attemptLive = (attempt: Attempt) =>
+    Stream.tap(open(), (element) =>
+      confirms(element)
+        ? Effect.flatMap(Clock.currentTimeMillis, (now) => {
+            attempt.publishedAt ??= now;
+            return report({ _tag: "live" });
+          })
+        : Effect.void
+    );
 
   const backoff = (
     attempt: Attempt,
@@ -140,16 +148,12 @@ export const withReconnectTuned = <A, R>(
     wasRefused: boolean
   ): Stream.Stream<A, KubernetesError, R> =>
     Stream.unwrap(
-      Effect.map(Clock.currentTimeMillis, (startedAt) => {
+      Effect.sync(() => {
         // Data since the last refusal makes the next one news again.
-        const attempt: Attempt = { published: false, startedAt };
+        const attempt: Attempt = { publishedAt: undefined };
         return Stream.concat(
           Stream.catchTag(
-            Stream.tap(attemptLive(), () =>
-              Effect.sync(() => {
-                attempt.published = true;
-              })
-            ),
+            attemptLive(attempt),
             "KubernetesError",
             (error: KubernetesError) => {
               if (error.kind === "watch" && error.status === 403) {
@@ -157,7 +161,7 @@ export const withReconnectTuned = <A, R>(
                   attempt,
                   failures,
                   error,
-                  wasRefused && !attempt.published
+                  wasRefused && attempt.publishedAt === undefined
                 );
               }
               return isPermanent(error)
@@ -196,6 +200,7 @@ export const withReconnectTuned = <A, R>(
 export const withReconnect = <A, R>(
   open: () => Stream.Stream<A, KubernetesError, R>,
   policy: ReconnectPolicy = defaultPolicy,
-  hooks: ReconnectHooks = {}
+  hooks: ReconnectHooks = {},
+  confirms?: (element: A) => boolean
 ): Stream.Stream<A, KubernetesError, R> =>
-  withReconnectTuned(open, policy, hooks);
+  withReconnectTuned(open, policy, hooks, confirms);

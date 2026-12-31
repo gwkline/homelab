@@ -1,7 +1,7 @@
 import type { EventsWatch, TimelineEvent } from "@homelab/api/events";
 import type { WatchStatus } from "@homelab/api/live";
 import type { Event } from "@homelab/domain/event";
-import { isPermanent } from "@homelab/k8s/errors";
+import { isPermanent, statusAfter } from "@homelab/k8s/errors";
 import type { ResourceEvent } from "@homelab/k8s/errors";
 import { eventSpec } from "@homelab/k8s/kinds/event";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
@@ -115,9 +115,15 @@ export class EventsState extends Context.Service<
         replay: 1,
       });
       yield* PubSub.publish(bus, watch(initial));
-      const update = (status: WatchStatus, change?: ResourceEvent<Event>) =>
+      const update = (
+        reported: WatchStatus | undefined,
+        change?: ResourceEvent<Event>
+      ) =>
         SynchronizedRef.updateEffect(state, (current) =>
           Effect.gen(function* () {
+            const status = change
+              ? statusAfter(change, current.status)
+              : (reported ?? current.status);
             if (
               change === undefined &&
               current.status === status &&
@@ -151,7 +157,7 @@ export class EventsState extends Context.Service<
                 ),
         })
         .pipe(
-          Stream.runForEach((change) => update("live", change)),
+          Stream.runForEach((change) => update(undefined, change)),
           Effect.catchTag("KubernetesError", (error) =>
             update(isPermanent(error) ? "permission-denied" : "reconnecting")
           ),

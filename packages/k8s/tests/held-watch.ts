@@ -34,7 +34,9 @@ export type Watched = (
   hooks: ReconnectHooks
 ) => Stream.Stream<ResourceEvent<unknown>, KubernetesError, never>;
 
-export const heldWatch = (watched: Watched) =>
+// `listed` is what a list answers with; without it the list fails, and only
+// the watch publishes.
+export const heldWatch = (watched: Watched, listed?: readonly unknown[]) =>
   Effect.gen(function* () {
     const body = new TransformStream<Uint8Array, Uint8Array>();
     const writer = body.writable.getWriter();
@@ -68,9 +70,15 @@ export const heldWatch = (watched: Watched) =>
           ])
         )
       ),
-      // One response only: a retry must not reach a second, empty body.
-      Effect.provideService(FetchHttpClient.Fetch, () =>
-        Promise.resolve(new Response(body.readable))
+      // One watch response only: a retry must not reach a second, empty body.
+      Effect.provideService(FetchHttpClient.Fetch, (input) =>
+        Promise.resolve(
+          String(input).includes("watch=true")
+            ? new Response(body.readable)
+            : new Response(lineJson({ items: listed ?? [], metadata: {} }), {
+                status: listed === undefined ? 404 : 200,
+              })
+        )
       ),
       Effect.forkScoped
     );

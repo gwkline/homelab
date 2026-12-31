@@ -10,8 +10,10 @@ import type {
 } from "@homelab/api/machines";
 import type { Machine } from "@homelab/domain/machine";
 import { podSummaryOf } from "@homelab/domain/pod";
+import { statusAfter } from "@homelab/k8s/errors";
+import type { ResourceEvent } from "@homelab/k8s/errors";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
-import { Stream } from "effect";
+import { Ref, Stream } from "effect";
 
 import { podsOnMachine } from "./machines-folds.ts";
 
@@ -84,6 +86,20 @@ export const statusFor = (
   }
   return { since, status: "live" };
 };
+
+// An event moves the status only when it changes what the reader is looking at.
+export const confirmStatus = (
+  ref: Ref.Ref<{
+    readonly since: string | null;
+    readonly status: WatchStatus;
+  }>,
+  event: ResourceEvent<unknown>,
+  since: string
+) =>
+  Ref.update(ref, (current) => {
+    const status: WatchStatus = statusAfter(event, current.status);
+    return status === current.status ? current : { since, status };
+  });
 
 // Emits only when this machine's pod rows changed by reference, or when
 // the status the page must state changed. lastUpdatedAt alone never

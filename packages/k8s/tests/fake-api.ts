@@ -49,9 +49,10 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
       tokens.push(req.headers.authorization ?? "");
       const at = connection;
       const watching = url.includes("watch=true");
-      // A watch with initial events takes two of the script's slots: the
-      // list it sends, then its live lines.
-      connection += watching ? 2 : 1;
+      // An attempt takes two of the script's slots: its rows, which the list
+      // and the watch's initial events both send, then its live lines.
+      // A polled kind has no watch, so its lists are its attempts.
+      connection += watching ? 2 : Number(url.includes("clustersecretstores"));
       const list = lists[Math.min(at, lists.length - 1)];
       const [refusal] = watchRefusals;
 

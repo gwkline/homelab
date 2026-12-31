@@ -1,22 +1,21 @@
-// The generic list-and-watch for any resource kind: the fresh snapshot
-// first, then the live lines, retried with backoff on a drop or a refused
-// watch. The API server sends the snapshot on the watch itself (WatchList);
-// only polled kinds list, and a refused list fails through. Moved here from live.ts
+// The generic list-and-watch for any resource kind: listed rows first, still
+// unconfirmed, then the watch's own snapshot (WatchList) and the live lines,
+// retried with backoff on a drop or a refused watch. Moved here from live.ts
 // (SP-11) so a new kind is one KindSpec — path plus decoder — and
 // nothing else: every kind shares this one story.
 import type { FileSystem } from "effect";
-import { Cause, Effect, Schedule, Stream, Option } from "effect";
+import { Cause, Clock, Effect, Schedule, Stream, Option } from "effect";
 import type { HttpClient } from "effect/http";
 import { HttpClientResponse } from "effect/http";
 
 import { ListJson } from "./decode.ts";
 import { apiRequest, connect } from "./endpoint.ts";
 import type { Connected, Endpoint } from "./endpoint.ts";
-import { kubernetesError } from "./errors.ts";
+import { isUnconfirmed, kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
 import { identify, noIdentities } from "./identities.ts";
 import type { Identities } from "./identities.ts";
-import { initialSnapshot } from "./initial-events.ts";
+import { initialSnapshot, SNAPSHOT_MS } from "./initial-events.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
 import type { ReconnectHooks, ReconnectPolicy } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
@@ -153,9 +152,30 @@ const liveEvent = <A>(
   );
 };
 
-// One watch attempt, scoped to its connection: the fresh snapshot first,
-// then the live lines. The stream ENDS (typed failure) when the server
-// closes the watch, so the reconnect loop sees a drop.
+// The rows as a list has them, so that reading them never waits on a watch
+// finishing its snapshot. A failed list is left to the watch to report.
+const listedFirst = <A>(
+  client: HttpClient.HttpClient,
+  endpoint: Endpoint,
+  spec: KindSpec<A>
+) =>
+  snapshot(client, endpoint, spec).pipe(
+    Effect.timeout(SNAPSHOT_MS),
+    Effect.matchEffect({
+      onFailure: (error) =>
+        Effect.as(
+          Effect.logWarning(`cannot list ${spec.path}: ${error.message}`),
+          []
+        ),
+      onSuccess: (values) =>
+        Effect.succeed<readonly ResourceEvent<A>[]>([
+          { type: "SYNC", unconfirmed: true, values },
+        ]),
+    })
+  );
+
+// The watch's own snapshot, then the live lines. The stream ENDS (typed failure)
+// when the server closes the watch, so the reconnect loop sees a drop.
 const openAttempt = <A>(
   client: HttpClient.HttpClient,
   endpoint: Endpoint,
@@ -171,36 +191,55 @@ const openAttempt = <A>(
       Schedule.spaced(poll)
     );
   }
+  const watched = (end: number) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const connected = yield* connect(endpoint);
+        const response = yield* openWatch(client, connected, spec.path);
+        const lines = response.stream.pipe(
+          Stream.mapError(() =>
+            kubernetesError("watch", `the watch stream for ${spec.path} broke`)
+          ),
+          Stream.decodeText(),
+          Stream.splitLines,
+          Stream.filter((line) => line.trim() !== ""),
+          Stream.mapEffect((line) => eventFor(line, spec.decode))
+        );
+        const items = yield* Stream.toQueue(lines, { capacity: 16 });
+        const identities = noIdentities();
+        const initial = yield* initialSnapshot(
+          items,
+          spec.path,
+          identities,
+          end
+        );
+        return Stream.succeed(initial).pipe(
+          Stream.concat(
+            Stream.fromQueue(items).pipe(
+              Stream.mapEffect((item) =>
+                liveEvent(identities, item, spec.path)
+              ),
+              Stream.filter((event) => event !== null)
+            )
+          ),
+          Stream.concat(
+            Stream.fail(
+              kubernetesError(
+                "watch",
+                `the watch stream for ${spec.path} closed`
+              )
+            )
+          )
+        );
+      })
+    );
   return Stream.unwrap(
-    Effect.gen(function* () {
-      const connected = yield* connect(endpoint);
-      const response = yield* openWatch(client, connected, spec.path);
-      const lines = response.stream.pipe(
-        Stream.mapError(() =>
-          kubernetesError("watch", `the watch stream for ${spec.path} broke`)
-        ),
-        Stream.decodeText(),
-        Stream.splitLines,
-        Stream.filter((line) => line.trim() !== ""),
-        Stream.mapEffect((line) => eventFor(line, spec.decode))
-      );
-      const items = yield* Stream.toQueue(lines, { capacity: 16 });
-      const identities = noIdentities();
-      const initial = yield* initialSnapshot(items, spec.path, identities);
-      return Stream.succeed(initial).pipe(
-        Stream.concat(
-          Stream.fromQueue(items).pipe(
-            Stream.mapEffect((item) => liveEvent(identities, item, spec.path)),
-            Stream.filter((event) => event !== null)
-          )
-        ),
-        Stream.concat(
-          Stream.fail(
-            kubernetesError("watch", `the watch stream for ${spec.path} closed`)
-          )
-        )
-      );
-    })
+    Effect.map(Clock.currentTimeMillis, (now) =>
+      Stream.concat(
+        Stream.fromIterableEffect(listedFirst(client, endpoint, spec)),
+        watched(now + SNAPSHOT_MS)
+      )
+    )
   );
 };
 
@@ -217,5 +256,6 @@ export const watchKind = <A>(
   withReconnect(
     () => openAttempt(client, endpoint, spec),
     reconnectPolicy,
-    hooks
+    hooks,
+    (event) => !isUnconfirmed(event)
   );

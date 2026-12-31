@@ -21,6 +21,7 @@ import {
   dedupePodEnvelopes,
   machineFeedToWatch,
   statusFor,
+  confirmStatus,
 } from "./machines-feeds.ts";
 import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
 import { podDetailChangesOf, readPodDetailOf } from "./machines-pod-detail.ts";
@@ -42,10 +43,9 @@ export class MachinesState extends Context.Service<
         new Map()
       );
       const podsRef = yield* Ref.make<ReadonlyMap<string, Pod>>(new Map());
-      const nodeStatusRef = yield* Ref.make<{
-        readonly since: string | null;
-        readonly status: MachinesWatch["status"];
-      }>({ since: null, status: "live" });
+      const nodeStatusRef = yield* Ref.make<
+        Pick<MachineFeed, "since" | "status">
+      >({ since: null, status: "reconnecting" });
       const podStatusRef = yield* Ref.make<{
         readonly since: string | null;
         readonly status: MachinesWatch["status"];
@@ -117,11 +117,12 @@ export class MachinesState extends Context.Service<
           (): ReadonlyMap<string, Machine> => new Map(),
           (state, event: NodeEvent) => {
             const next = foldMachines(state, event);
-            return [next, [next] as const] as const;
+            return [next, [[next, event] as const] as const] as const;
           }
         ),
-        Stream.mapEffect((state) =>
+        Stream.mapEffect(([state, event]) =>
           Effect.gen(function* () {
+            yield* confirmStatus(nodeStatusRef, event, yield* nowIso);
             yield* Ref.set(machinesRef, state);
             yield* Ref.set(nodeUpdateRef, yield* nowIso);
             yield* publishMachines;
@@ -139,11 +140,12 @@ export class MachinesState extends Context.Service<
           (): ReadonlyMap<string, Pod> => new Map(),
           (state, event: PodEvent) => {
             const next = foldPods(state, event);
-            return [next, [next] as const] as const;
+            return [next, [[next, event] as const] as const] as const;
           }
         ),
-        Stream.mapEffect((state) =>
+        Stream.mapEffect(([state, event]) =>
           Effect.gen(function* () {
+            yield* confirmStatus(podStatusRef, event, yield* nowIso);
             yield* Ref.set(podsRef, state);
             yield* Ref.set(podUpdateRef, yield* nowIso);
             yield* publishPods;

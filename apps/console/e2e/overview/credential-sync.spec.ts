@@ -66,11 +66,16 @@ for (const [device, viewport] of [
         "No access to credential sync data",
       ],
       ["unknown", { unknown: 29 }, "Credential sync status unknown"],
+      [
+        "unconfirmed",
+        { observed: 3, status: "reconnecting" },
+        "Credential sync updates paused",
+      ],
     ] as const) {
       test(`${name} evidence is not reported as healthy`, async ({
         console,
         page,
-      }) => {
+      }, testInfo) => {
         await synthetic(page, sync(data));
         await page.goto(`${console.url}/issues?selected=credential-sync`);
         await expect(
@@ -79,6 +84,10 @@ for (const [device, viewport] of [
         await expect(
           page.getByText("No credential sync failures at the last check.")
         ).toHaveCount(0);
+        await page.screenshot({
+          fullPage: true,
+          path: testInfo.outputPath(`issues-${name}.png`),
+        });
       });
     }
 

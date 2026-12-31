@@ -16,11 +16,11 @@ import type { Change, WatchItem } from "./watch-event.ts";
 // judged: an attempt ends when the wire falls silent, or at a fixed age.
 const IDLE_MS = 10_000;
 // Longer than a server takes over any collection it will finish sending.
-const SNAPSHOT_MS = 600_000;
+export const SNAPSHOT_MS = 600_000;
 
 // Why a change leaves the snapshot unable to be trusted, if it does.
 const fold = <A>(
-  objects: Map<string, A>,
+  objects: Map<string | symbol, A>,
   identities: Identities,
   item: Change<A>
 ): string | undefined => {
@@ -31,24 +31,22 @@ const fold = <A>(
   if (item.type === "DELETED" && !item.ref.uid) {
     return "sent a deletion that proves nothing";
   }
-  // Skipping an addition that neither decodes nor says which object it is
-  // loses nothing; any other unnamed change to nothing held might.
-  const unplaced =
-    identified._tag === "untracked" ||
-    (!identified.known && item.type !== "ADDED");
+  // A listed object that says nothing about which it is counts as one
+  // unreadable object; a nameless change to nothing held might be to anything.
   if (
     !item.ref.name &&
-    unplaced &&
-    !(item.type === "ADDED" && Option.isNone(item.value))
+    item.type !== "ADDED" &&
+    (identified._tag === "untracked" || !identified.known)
   ) {
     return NAMELESS;
   }
-  if (identified._tag === "object") {
-    if (item.type === "DELETED") {
-      objects.delete(identified.key);
-    } else if (Option.isSome(item.value)) {
-      objects.set(identified.key, item.value.value);
-    }
+  // Only a kind that reads an unreadable object as a row keeps a nameless one.
+  const key =
+    identified._tag === "object" ? identified.key : Symbol("nameless");
+  if (item.type === "DELETED") {
+    objects.delete(key);
+  } else if (Option.isSome(item.value)) {
+    objects.set(key, item.value.value);
   }
 };
 
@@ -57,7 +55,8 @@ const fold = <A>(
 export const initialSnapshot = <A>(
   items: Queue.Dequeue<WatchItem<A> | null, KubernetesError | Cause.Done>,
   path: string,
-  identities: Identities
+  identities: Identities,
+  deadline: number
 ): Effect.Effect<ResourceEvent<A>, KubernetesError> => {
   const unfinished = (how: string) =>
     Effect.fail(
@@ -81,20 +80,19 @@ export const initialSnapshot = <A>(
         : result.value;
     });
   return Effect.gen(function* () {
-    const objects = new Map<string, A>();
-    const end = (yield* Clock.currentTimeMillis) + SNAPSHOT_MS;
-    let item = yield* nextBefore(end);
+    const objects = new Map<string | symbol, A>();
+    let item = yield* nextBefore(deadline);
     while (item?.type !== "INITIAL_END") {
       // A line with nothing to fold, such as a progress bookmark.
       if (item === null) {
-        item = yield* nextBefore(end);
+        item = yield* nextBefore(deadline);
         continue;
       }
       const refusal = fold(objects, identities, item);
       if (refusal !== undefined) {
         return yield* unfinished(refusal);
       }
-      item = yield* nextBefore(end);
+      item = yield* nextBefore(deadline);
     }
     return { type: "SYNC", values: [...objects.values()] };
   });

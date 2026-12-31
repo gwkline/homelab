@@ -1,6 +1,6 @@
 import type { WatchStatus } from "@homelab/api/live";
 import type { ServicesWatch } from "@homelab/api/services";
-import { isPermanent } from "@homelab/k8s/errors";
+import { isPermanent, statusAfter } from "@homelab/k8s/errors";
 import type { ResourceEvent } from "@homelab/k8s/errors";
 import { ingressSpec } from "@homelab/k8s/kinds/ingress";
 import { serviceSpec } from "@homelab/k8s/kinds/service";
@@ -67,19 +67,23 @@ export class ServicesState extends Context.Service<
 
       const update = (
         source: Source,
-        status: WatchStatus,
+        reported: WatchStatus | ((current: WatchStatus) => WatchStatus),
         apply?: (current: State) => ServicesFeed
       ) =>
         SynchronizedRef.updateEffect(state, (current) =>
           Effect.gen(function* () {
             if (
               apply === undefined &&
-              current.sources[source] === status &&
+              current.sources[source] === reported &&
               current.since !== null
             ) {
               return current;
             }
             const now = DateTime.formatIso(yield* DateTime.now);
+            const status =
+              typeof reported === "function"
+                ? reported(current.sources[source])
+                : reported;
             const sources = { ...current.sources, [source]: status };
             const combined = combinedStatus(Object.values(sources));
             const next: State = {
@@ -120,7 +124,11 @@ export class ServicesState extends Context.Service<
           })
           .pipe(
             Stream.runForEach((event) =>
-              update(source, "live", (current) => fold(current, event))
+              update(
+                source,
+                (status) => statusAfter(event, status),
+                (current) => fold(current, event)
+              )
             ),
             Effect.catchTag("KubernetesError", (error) =>
               update(

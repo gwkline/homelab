@@ -1,9 +1,10 @@
 import { it } from "@effect/vitest";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import { kubernetesError } from "@homelab/k8s/errors";
-import { withReconnectTuned } from "@homelab/k8s/reconnect";
+import { withReconnect, withReconnectTuned } from "@homelab/k8s/reconnect";
 import type { ReconnectPolicy } from "@homelab/k8s/reconnect";
-import { Clock, Effect, Exit, Stream } from "effect";
+import { Clock, Effect, Exit, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { assert } from "vitest";
 
 // Millisecond-scale policy: the semantics under test (growth, reset,
@@ -14,8 +15,8 @@ const policy: ReconnectPolicy = {
   resetAfterMs: 120,
 };
 
-// One scripted attempt: records the clock time it started, optionally
-// lives out a healthy lifetime, emits its ordinal, then drops.
+// One scripted attempt: records the clock time it started, emits its ordinal,
+// optionally stays healthy for a while, then drops.
 const script = (ordinal: number, healthyMs: number) => {
   const started: number[] = [];
   const open = (): Stream.Stream<number, KubernetesError> =>
@@ -23,11 +24,11 @@ const script = (ordinal: number, healthyMs: number) => {
       Effect.map(Clock.currentTimeMillis, (at) => {
         started.push(at);
         return Stream.concat(
-          healthyMs === 0
-            ? Stream.empty
-            : Stream.drain(Stream.fromEffect(Effect.sleep(healthyMs))),
+          Stream.succeed(ordinal),
           Stream.concat(
-            Stream.succeed(ordinal),
+            healthyMs === 0
+              ? Stream.empty
+              : Stream.drain(Stream.fromEffect(Effect.sleep(healthyMs))),
             Stream.fail(kubernetesError("watch", "fixture drop"))
           )
         );
@@ -137,4 +138,86 @@ it.live(
       assert.isTrue(second - first - slow >= 16, "the first delay");
       assert.isTrue(third - second - slow >= 32, "the delay did not grow");
     })
+);
+
+// Each attempt takes `wait` to publish, then stays good for `held`.
+const Attempts = Schema.Array(
+  Schema.Struct({
+    held: Schema.Literals([0, 1, 29, 30, 90]),
+    publishes: Schema.Boolean,
+    wait: Schema.Literals([0, 32, 600]),
+  })
+).check(Schema.isMinLength(1), Schema.isMaxLength(10));
+
+const backoffs = (attempts: typeof Attempts.Type) =>
+  Effect.gen(function* () {
+    const ends: number[] = [];
+    const gaps: number[] = [];
+    let at = 0;
+    const open = () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const ended = ends.at(-1);
+          if (ended !== undefined) {
+            gaps.push(now - ended);
+          }
+          const attempt = attempts[at];
+          at += 1;
+          if (attempt === undefined) {
+            return Stream.never;
+          }
+          const { held, publishes, wait } = attempt;
+          const fail = Stream.unwrap(
+            Effect.map(Clock.currentTimeMillis, (end) => {
+              ends.push(end);
+              return Stream.fail(kubernetesError("watch", "fixture drop"));
+            })
+          );
+          const after = (seconds: number) =>
+            Stream.drain(Stream.fromEffect(Effect.sleep(`${seconds} seconds`)));
+          return publishes
+            ? after(wait).pipe(
+                Stream.concat(Stream.succeed(1)),
+                Stream.concat(after(held)),
+                Stream.concat(fail)
+              )
+            : after(wait).pipe(Stream.concat(fail));
+        })
+      );
+    yield* Effect.forkScoped(Stream.runDrain(withReconnect(open)));
+    for (let second = 0; second < 8000; second += 1) {
+      yield* TestClock.adjust("1 second");
+    }
+    return gaps;
+  });
+
+it.effect.prop(
+  "backoff resets only after a publication stayed good, and stays capped",
+  [Attempts],
+  ([attempts]) =>
+    Effect.gen(function* () {
+      const gaps = yield* backoffs(attempts);
+      assert.strictEqual(gaps.length, attempts.length);
+      let failures = 0;
+      for (const [at, { held, publishes }] of attempts.entries()) {
+        failures = publishes && held >= 30 ? 0 : failures + 1;
+        // 1 s, doubling to the cap; a reset waits the first step again.
+        const base = [1, 1, 2, 4, 8, 16][failures] ?? 30;
+        const gap = gaps[at] ?? 0;
+        // The test clock moves in whole seconds.
+        assert.isTrue(gap >= base * 800, `gap ${gap} after ${at}`);
+        assert.isTrue(gap <= (base === 30 ? 31_000 : base * 1200 + 1000));
+      }
+    }).pipe(Effect.provide(TestClock.layer()), Effect.scoped),
+  { arbitrary: { runs: 40 }, timeout: 120_000 }
+);
+
+it.effect("publishing late is not the same as staying good", () =>
+  Effect.gen(function* () {
+    const failed = { held: 0, publishes: false, wait: 0 } as const;
+    const late = { held: 0, publishes: true, wait: 32 } as const;
+    const gaps = yield* backoffs([failed, failed, late]);
+    assert.isTrue((gaps[2] ?? 0) >= 3200, `third delay ${gaps[2]}`);
+  })
 );

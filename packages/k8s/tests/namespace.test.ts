@@ -7,6 +7,7 @@ import { assert } from "vitest";
 
 import { decodeNamespaceJson, namespaceSpec } from "../src/kinds/namespace.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
+import { confirmed } from "./confirmed.ts";
 import { GONE_LINE, session, startFakeApi } from "./fake-api.ts";
 
 // The API's namespace objects, one per Pod Security shape this cluster
@@ -222,7 +223,7 @@ it.live(
         session(api, TOKEN_FILE)
       );
       const events = yield* Stream.runCollect(
-        Stream.take(kubernetes.watchKind(namespaceSpec), 4)
+        Stream.take(confirmed(kubernetes.watchKind(namespaceSpec)), 4)
       ).pipe(Effect.provide(Logger.layer([collector])));
 
       const summary = [...events].map((event) =>
@@ -271,7 +272,7 @@ it.live("an ERROR envelope resyncs with a fresh namespace snapshot", () =>
     const syncs = yield* Stream.runCollect(
       Stream.take(
         Stream.filter(
-          kubernetes.watchKind(namespaceSpec),
+          confirmed(kubernetes.watchKind(namespaceSpec)),
           (event) => event.type === "SYNC"
         ),
         2

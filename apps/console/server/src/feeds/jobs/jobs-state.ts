@@ -7,7 +7,7 @@ import type {
 import type { CronJob } from "@homelab/domain/cronjob";
 import type { Job } from "@homelab/domain/job";
 import type { ResourceEvent } from "@homelab/k8s/errors";
-import { isPermanent } from "@homelab/k8s/errors";
+import { isPermanent, statusAfter } from "@homelab/k8s/errors";
 import { cronJobSpec } from "@homelab/k8s/kinds/cronjob";
 import { jobSpec } from "@homelab/k8s/kinds/job";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
@@ -151,6 +151,7 @@ export class JobsState extends Context.Service<
       const run = <A>(
         spec: KindSpec<A>,
         status: (s: State, value: Status) => State,
+        statusIn: (s: State) => Status,
         select: (s: State) => ReadonlyMap<string, A>,
         set: (s: State, value: ReadonlyMap<string, A>) => State,
         identity: (value: A) => {
@@ -179,7 +180,7 @@ export class JobsState extends Context.Service<
                 Effect.gen(function* () {
                   const now = DateTime.formatIso(yield* DateTime.now);
                   const next = set(old, fold(select(old), event, identity));
-                  const live = status(next, "live");
+                  const live = status(next, statusAfter(event, statusIn(old)));
                   const state = { ...live, lastUpdatedAt: now };
                   yield* PubSub.publish(bus, snapshot(state));
                   return state;
@@ -199,6 +200,7 @@ export class JobsState extends Context.Service<
       yield* run(
         jobSpec,
         (s, jobStatus) => ({ ...s, jobStatus }),
+        (s) => s.jobStatus,
         (s) => s.jobs,
         (s, jobs) => ({ ...s, jobs }),
         (v) => {
@@ -213,6 +215,7 @@ export class JobsState extends Context.Service<
       yield* run(
         cronJobSpec,
         (s, cronJobStatus) => ({ ...s, cronJobStatus }),
+        (s) => s.cronJobStatus,
         (s) => s.cronJobs,
         (s, cronJobs) => ({ ...s, cronJobs }),
         (v) => {

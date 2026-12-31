@@ -5,12 +5,10 @@ import type {
   WorkloadsWatch as WorkloadsWatchType,
 } from "@homelab/api/workloads";
 import type { Deployment } from "@homelab/domain/deployment";
-import type { Pod } from "@homelab/domain/pod";
 import { podSummaryOf } from "@homelab/domain/pod";
 import type { ReplicaSet } from "@homelab/domain/replicaset";
-import type { StatefulSet } from "@homelab/domain/statefulset";
 import type { ResourceEvent } from "@homelab/k8s/errors";
-import { isPermanent } from "@homelab/k8s/errors";
+import { isPermanent, statusAfter } from "@homelab/k8s/errors";
 import { deploymentSpec } from "@homelab/k8s/kinds/deployment";
 import { replicaSetSpec } from "@homelab/k8s/kinds/replicaset";
 import { statefulSetSpec } from "@homelab/k8s/kinds/statefulset";
@@ -27,48 +25,12 @@ import {
 } from "effect";
 
 import { statefulSetInventoryOf } from "./statefulset-inventory.ts";
+import { combined, initial } from "./workloads-status.ts";
+import type { Source, State, Status } from "./workloads-status.ts";
 
-type Source = "deployments" | "replicaSets" | "pods" | "statefulSets";
-type Status = WorkloadsWatchType["status"];
-interface State {
-  readonly deployments: ReadonlyMap<string, Deployment>;
-  readonly replicaSets: ReadonlyMap<string, ReplicaSet>;
-  readonly pods: ReadonlyMap<string, Pod>;
-  readonly statefulSets: ReadonlyMap<string, StatefulSet>;
-  readonly statuses: Readonly<Record<Source, Status>>;
-  readonly lastUpdatedAt: string | null;
-  readonly since: string | null;
-}
 const key = (row: { namespace: string; name: string }) =>
   `${row.namespace}/${row.name}`;
-const combined = (statuses: Readonly<Record<Source, Status>>): Status => {
-  const values = new Set([
-    statuses.deployments,
-    statuses.replicaSets,
-    statuses.pods,
-  ]);
-  if (values.has("permission-denied")) {
-    return "permission-denied";
-  }
-  if (values.has("reconnecting")) {
-    return "reconnecting";
-  }
-  return "live";
-};
-const initial: State = {
-  deployments: new Map(),
-  lastUpdatedAt: null,
-  pods: new Map(),
-  replicaSets: new Map(),
-  since: null,
-  statefulSets: new Map(),
-  statuses: {
-    deployments: "reconnecting",
-    pods: "reconnecting",
-    replicaSets: "reconnecting",
-    statefulSets: "reconnecting",
-  },
-};
+
 export const foldWorkloadResources = <
   A extends { namespace: string; name: string; uid?: string | null },
 >(
@@ -175,7 +137,7 @@ export class WorkloadsState extends Context.Service<
         replay: 1,
       });
       const snapshot = (value: State): WorkloadsWatchType => {
-        const status = combined(value.statuses);
+        const status = combined(value.statuses, value.statefulSets);
         return WorkloadsWatch.make({
           deploymentStatus: value.statuses.deployments,
           deployments: [...value.deployments.values()].map(
@@ -189,7 +151,8 @@ export class WorkloadsState extends Context.Service<
           ),
           replicaSetsStatus: value.statuses.replicaSets,
           since: value.since,
-          ...(value.statuses.statefulSets === "live"
+          ...(value.statuses.statefulSets === "live" ||
+          value.statefulSets.size > 0
             ? {
                 statefulSets: [...value.statefulSets.values()].map(
                   statefulSetInventoryOf
@@ -203,17 +166,22 @@ export class WorkloadsState extends Context.Service<
       yield* PubSub.publish(bus, snapshot(initial));
       const update = (
         source: Source,
-        status: Status,
+        reported: Status | ((current: Status) => Status),
         apply?: (current: State) => State
       ) =>
         SynchronizedRef.updateEffect(state, (current) =>
           Effect.gen(function* () {
+            const status =
+              typeof reported === "function"
+                ? reported(current.statuses[source])
+                : reported;
             const statuses = { ...current.statuses, [source]: status };
-            const overall = combined(statuses);
-            const was = combined(current.statuses);
+            const applied = apply?.(current) ?? current;
+            const overall = combined(statuses, applied.statefulSets);
+            const was = combined(current.statuses, current.statefulSets);
             const now = DateTime.formatIso(yield* DateTime.now);
             const next = {
-              ...(apply?.(current) ?? current),
+              ...applied,
               lastUpdatedAt: apply ? now : current.lastUpdatedAt,
               since: overall === was ? (current.since ?? now) : now,
               statuses,
@@ -241,7 +209,11 @@ export class WorkloadsState extends Context.Service<
           })
           .pipe(
             Stream.runForEach((event) =>
-              update(source, "live", (current) => apply(current, event))
+              update(
+                source,
+                (status) => statusAfter(event, status),
+                (current) => apply(current, event)
+              )
             ),
             Effect.catchTag("KubernetesError", (error) =>
               update(
@@ -277,10 +249,14 @@ export class WorkloadsState extends Context.Service<
         })
         .pipe(
           Stream.runForEach((event) =>
-            update("pods", "live", (current) => ({
-              ...current,
-              pods: foldWorkloadResources(current.pods, event),
-            }))
+            update(
+              "pods",
+              (status) => statusAfter(event, status),
+              (current) => ({
+                ...current,
+                pods: foldWorkloadResources(current.pods, event),
+              })
+            )
           ),
           Effect.catchTag("KubernetesError", (error) =>
             update(

@@ -35,8 +35,9 @@ const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
     const lists: string[] = [];
     const watches: (readonly string[])[] = [];
     let attempt = -1;
-    const server: Server = createServer((_request, response) => {
-      attempt += 1;
+    const server: Server = createServer((request, response) => {
+      // The script is per watch; the list ahead of one does not advance it.
+      attempt += Number(request.url?.includes("watch=true"));
       const list = lists[Math.min(attempt, lists.length - 1)] ?? "{}";
       const lines = [
         ...initialLines(list),

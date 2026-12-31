@@ -14,6 +14,7 @@ import {
   statefulSetFromJson,
   statefulSetSpec,
 } from "../src/kinds/statefulset.ts";
+import { confirmed } from "./confirmed.ts";
 import { startFakeApi, session, TOKEN_FILE } from "./fake-api.ts";
 
 const container = (name: string, image: string) => ({ image, name });
@@ -176,7 +177,7 @@ it.live(
       const events = yield* Stream.runCollect(
         Stream.take(
           Stream.filter(
-            kubernetes.watchKind(statefulSetSpec),
+            confirmed(kubernetes.watchKind(statefulSetSpec)),
             (event) => event.type !== "SYNC"
           ),
           3
@@ -219,7 +220,7 @@ it.live("a reconnect's SYNC replaces the snapshot", () =>
     const events = yield* Stream.runCollect(
       Stream.take(
         Stream.filter(
-          kubernetes.watchKind(statefulSetSpec),
+          confirmed(kubernetes.watchKind(statefulSetSpec)),
           (event) => event.type === "SYNC"
         ),
         2

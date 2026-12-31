@@ -61,7 +61,11 @@ const strangers: readonly Record<string, unknown>[] = [
 const readings = (lines: readonly unknown[]) =>
   Effect.gen(function* () {
     let requests = 0;
-    const respond = () => {
+    const respond = (input: unknown) => {
+      // The list fails, so only the watch publishes.
+      if (!String(input).includes("watch=true")) {
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }
       requests += 1;
       const first = requests === 1;
       return Promise.resolve(

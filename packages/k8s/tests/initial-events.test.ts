@@ -91,7 +91,7 @@ it.effect("a change that names no object publishes no snapshot", () =>
       { type: "INITIAL_END" },
     ]);
     const error = yield* Effect.flip(
-      initialSnapshot(items, "/fixture", noIdentities())
+      initialSnapshot(items, "/fixture", noIdentities(), 1000)
     );
     assert.include(error.message, "names no object");
   })
