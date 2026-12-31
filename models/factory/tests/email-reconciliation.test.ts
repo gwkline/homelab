@@ -337,6 +337,26 @@ it.effect(
 );
 
 it.effect(
+  "continues batched live runs with the same fixed asOf when runId is omitted",
+  () =>
+    Effect.gen(function* fixedCutoffContinuation() {
+      const first = yield* runEmailReconciliation({
+        ...liveConfig,
+        inputJsonl: sampleJsonl,
+        maxBatchSize: 2,
+      });
+      const second = yield* runEmailReconciliation({
+        ...liveConfig,
+        inputJsonl: sampleJsonl,
+        maxBatchSize: 2,
+      });
+      expect(first.runId).not.toBe(second.runId);
+      expect(first.cursor?.inputLineOffset).toBe(2);
+      expect(second.cursor?.inputLineOffset).toBe(4);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
   "restores all reconciliation state when a commit defects after writing",
   () =>
     Effect.gen(function* rollbackDefect() {

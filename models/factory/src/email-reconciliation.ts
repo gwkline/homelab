@@ -560,7 +560,8 @@ const resolveParams = (
   maxRetries: config.maxRetries ?? DEFAULT_MAX_RETRIES,
   now,
   retryBackoffMs: config.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS,
-  runId: config.runId ?? `email-reconcile-${now}`,
+  runId:
+    config.runId ?? `email-reconcile-${now}-${randomBytes(6).toString("hex")}`,
   thresholds: [
     ...new Set([
       STRICT_RESPOND_THRESHOLD,
