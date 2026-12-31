@@ -17,6 +17,7 @@ import { Socket } from "effect/socket";
 import { afterEach, expect, vi } from "vitest";
 
 import { RpcWebSocketConstructor } from "../web/src/data/rpc-websocket.ts";
+import { FakeWebSocket, stubSocket } from "./support/rpc-websocket.ts";
 
 const URL = "ws://localhost/rpc/jobs";
 const snapshot: JobsWatch = {
@@ -26,31 +27,6 @@ const snapshot: JobsWatch = {
   jobStatus: "live",
   lastUpdatedAt: "2026-12-09T10:00:00Z",
   status: "live",
-};
-
-class FakeWebSocket extends EventTarget {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-  readyState = FakeWebSocket.CONNECTING;
-  readonly send = vi.fn<(data: string) => void>();
-
-  open() {
-    this.readyState = FakeWebSocket.OPEN;
-    this.dispatchEvent(new Event("open"));
-  }
-
-  close() {
-    this.readyState = FakeWebSocket.CLOSED;
-  }
-}
-
-const stubSocket = (native: FakeWebSocket) => {
-  vi.stubGlobal(
-    "WebSocket",
-    new Proxy(FakeWebSocket, { construct: () => native })
-  );
 };
 
 const isRequest = Schema.is(
@@ -260,5 +236,63 @@ it.effect.each(["remove", "close"])("cancels deferred open on %s", (action) =>
     }
     yield* Effect.promise(() => Promise.resolve());
     expect(listener).not.toHaveBeenCalled();
+  })
+);
+
+it.effect.each([
+  { constructorLayer: Socket.layerWebSocketConstructorGlobal, name: "stock" },
+  { constructorLayer: RpcWebSocketConstructor, name: "adapter" },
+])("preserves binary frame order ($name)", ({ constructorLayer }) =>
+  Effect.gen(function* () {
+    const native = new FakeWebSocket();
+    native.open();
+    stubSocket(native);
+    const socket = yield* Socket.makeWebSocket(URL).pipe(
+      Effect.provide(constructorLayer)
+    );
+    const { pull } = yield* socket.reader;
+
+    const encoder = new TextEncoder();
+    const firstFrame = encoder.encode("A").buffer;
+    const secondFrame = encoder.encode("B").buffer;
+    const firstConversion = Promise.withResolvers<ArrayBuffer>();
+    native.receiveBinary(firstFrame, firstConversion.promise);
+    native.receiveBinary(secondFrame, Promise.resolve(secondFrame));
+    queueMicrotask(() => firstConversion.resolve(firstFrame));
+
+    const received: string[] = [];
+    const decoder = new TextDecoder();
+    while (received.length < 2) {
+      for (const frame of yield* pull) {
+        received.push(
+          typeof frame === "string" ? frame : decoder.decode(frame)
+        );
+      }
+    }
+    expect({ binaryType: native.binaryType, received }).toEqual({
+      binaryType: "arraybuffer",
+      received: ["A", "B"],
+    });
+  })
+);
+
+it.effect("preserves optional native backpressure controls", () =>
+  Effect.gen(function* () {
+    const native = Object.assign(new FakeWebSocket(), {
+      isPaused: true,
+      pause: vi.fn(),
+      resume: vi.fn(),
+    });
+    native.open();
+    stubSocket(native);
+    const socket = yield* Socket.makeWebSocket(URL, { highWaterMark: 1 }).pipe(
+      Effect.provide(RpcWebSocketConstructor)
+    );
+    const { pull } = yield* socket.reader;
+    expect(native.resume).toHaveBeenCalledTimes(1);
+    native.dispatchEvent(new MessageEvent("message", { data: "A" }));
+    expect(native.pause).toHaveBeenCalledTimes(1);
+    expect(yield* pull).toEqual(["A"]);
+    expect(native.resume).toHaveBeenCalledTimes(2);
   })
 );

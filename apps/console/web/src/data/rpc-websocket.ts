@@ -6,7 +6,10 @@ const withOpenReplay = (native: Socket.WebSocketLike): Socket.WebSocketLike => {
     (event: Socket.WebSocketEvent) => void,
     (event: Socket.WebSocketEvent) => void
   >();
-  return {
+  const listeners: Pick<
+    Socket.WebSocketLike,
+    "addEventListener" | "removeEventListener"
+  > = {
     addEventListener(type, listener, options) {
       if (type !== "open") {
         native.addEventListener(type, listener, options);
@@ -37,10 +40,6 @@ const withOpenReplay = (native: Socket.WebSocketLike): Socket.WebSocketLike => {
         }
       });
     },
-    close: (code, reason) => native.close(code, reason),
-    get readyState() {
-      return native.readyState;
-    },
     removeEventListener(type, listener) {
       if (type !== "open") {
         native.removeEventListener(type, listener);
@@ -52,8 +51,19 @@ const withOpenReplay = (native: Socket.WebSocketLike): Socket.WebSocketLike => {
         native.removeEventListener("open", onOpen);
       }
     },
-    send: (data) => native.send(data),
   };
+  return new Proxy(native, {
+    get(target, key) {
+      if (key === "addEventListener" || key === "removeEventListener") {
+        return listeners[key];
+      }
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+    set(target, key, value) {
+      return Reflect.set(target, key, value, target);
+    },
+  });
 };
 
 export const RpcWebSocketConstructor = Layer.effect(
