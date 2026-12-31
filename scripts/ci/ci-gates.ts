@@ -559,7 +559,7 @@ const consoleScope = changesScopeCondition("console");
 const consoleSetupName = "Install Chromium and build Console web assets";
 const galleryName = "Console Gallery keyboard and axe";
 const galleryRun =
-  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts";
+  "npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts apps/console/e2e/overview/photos-client.spec.ts";
 const postgresReadyName = "Wait for Postgres readiness";
 const knowledgePostgresName = "Run Knowledge suites against Postgres";
 const knowledgePostgresRun = "npm run test:pg -w apps/knowledge";

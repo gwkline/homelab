@@ -19,7 +19,7 @@ import {
   SearchResponse,
 } from "./immich-decode.ts";
 import { ImmichFailure } from "./immich-failure.ts";
-import { media, originalPreview, privateHeaders } from "./immich-media.ts";
+import { media, privateHeaders } from "./immich-media.ts";
 import { ImmichUpstream, readJson, send } from "./immich-upstream.ts";
 import type { ImmichConnection, ImmichLive } from "./immich-upstream.ts";
 
@@ -244,12 +244,16 @@ const immichRoutes = Layer.unwrap(
             owned((connection, request) =>
               guarded(
                 Effect.flatMap(assetId, (id) =>
-                  rendition === "original" &&
-                  new URL(request.url, "http://localhost").searchParams.get(
-                    "preview"
-                  ) === "true"
-                    ? originalPreview(connection, id)
-                    : media(connection, id, rendition, request.headers.range)
+                  media(
+                    connection,
+                    id,
+                    rendition,
+                    request.headers.range,
+                    rendition === "original" &&
+                      new URL(request.url, "http://localhost").searchParams.get(
+                        "preview"
+                      ) === "true"
+                  )
                 ),
                 true
               )

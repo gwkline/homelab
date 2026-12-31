@@ -15,6 +15,9 @@ const assetId = (index: number) =>
 const media = (index: number, rendition: string) =>
   `**/api/photos/immich/assets/${assetId(index)}/${rendition}`;
 
+const jpegWidth = 4032;
+const jpegHeight = 3024;
+
 export const testPhotoMedia = <
   T extends PlaywrightTestArgs & PlaywrightTestOptions,
   W extends PlaywrightWorkerArgs &
@@ -30,11 +33,14 @@ export const testPhotoMedia = <
     let previews = 0;
     let originals = 0;
     let recovered = false;
-    await page.route(media(1, "thumbnail"), (route) => {
+    const pendingThumbnail = Promise.withResolvers<null>();
+    await page.route(media(1, "thumbnail"), async (route) => {
       thumbnails += 1;
-      return thumbnails === 1
-        ? route.fulfill({ status: 404 })
-        : route.fallback();
+      if (thumbnails === 1) {
+        await pendingThumbnail.promise;
+        return route.fulfill({ status: 404 });
+      }
+      return route.fallback();
     });
     await page.route(media(2, "thumbnail"), (route) =>
       recovered ? route.fallback() : route.fulfill({ status: 502 })
@@ -48,7 +54,9 @@ export const testPhotoMedia = <
       return route.abort();
     });
     await page.goto(`${library.url}/photos`);
-    await expect(page.getByText("Loading photo…").first()).toBeVisible();
+    await expect(page.getByText("Loading photo…").first())
+      .toBeVisible()
+      .finally(() => pendingThumbnail.resolve(null));
     const tiles = page.locator(".photos-grid-item");
     await expect(tiles.first().locator(".photos-rendition")).toHaveAttribute(
       "data-state",
@@ -75,20 +83,51 @@ export const testPhotoMedia = <
   test("viewer uses only an eligible original and stops on corrupt data", async ({
     library,
     page,
-  }) => {
+  }, info) => {
+    const jpeg = await page.evaluate(
+      ({ height, width }) => {
+        const canvas = document.createElement("canvas");
+        canvas.height = height;
+        canvas.width = width;
+        const context = canvas.getContext("2d");
+        if (context !== null) {
+          context.fillStyle = "#235680";
+          context.fillRect(0, 0, width, height);
+        }
+        return canvas.toDataURL("image/jpeg").split(",")[1] ?? "";
+      },
+      { height: jpegHeight, width: jpegWidth }
+    );
     let originals = 0;
+    let missingPreviews = 0;
     await Promise.all(
       [1, 2, 4].map((index) =>
-        page.route(media(index, "preview"), (route) =>
-          route.fulfill({ status: 404 })
-        )
+        page.route(media(index, "preview"), (route) => {
+          if (index === 1) {
+            missingPreviews += 1;
+          }
+          return route.fulfill({ status: 404 });
+        })
       )
     );
-    await page.route("**/assets/*/original?preview=true", (route) => {
+    await page.route("**/assets/*/original?preview=true", async (route) => {
       originals += 1;
-      return route.request().url().includes(assetId(2))
-        ? route.fulfill({ body: "corrupt", contentType: "image/png" })
-        : route.fallback();
+      if (route.request().url().includes(assetId(2))) {
+        return route.fulfill({ body: "corrupt", contentType: "image/png" });
+      }
+      const response = await route.fetch({
+        headers: {
+          ...(await route.request().allHeaders()),
+          "sec-fetch-site": "same-origin",
+          "tailscale-user-login": "fixture@example.test",
+        },
+      });
+      expect(response.status()).toBe(200);
+      return route.fulfill({
+        body: Buffer.from(jpeg, "base64"),
+        contentType: "image/jpeg",
+        response,
+      });
     });
     await page.goto(`${library.url}/photos`);
     const viewer = page.getByRole("dialog");
@@ -97,7 +136,21 @@ export const testPhotoMedia = <
       "data-state",
       "ready"
     );
+    await expect
+      .poll(() =>
+        viewer
+          .locator("img.photos-media")
+          .evaluate((image: HTMLImageElement) => [
+            image.naturalWidth,
+            image.naturalHeight,
+          ])
+      )
+      .toEqual([jpegWidth, jpegHeight]);
+    expect(missingPreviews).toBe(3);
     expect(originals).toBe(1);
+    await viewer.screenshot({
+      path: info.outputPath("synthetic-jpeg-viewer.png"),
+    });
     await page.keyboard.press("ArrowRight");
     await expect(viewer.getByText("Photo unavailable.")).toBeVisible();
     await expect(

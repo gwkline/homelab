@@ -30,7 +30,7 @@ const mediaHeaders = {
   "x-content-type-options": "nosniff",
 };
 
-export const media = (
+const streamMedia = (
   immich: ImmichConnection,
   id: string,
   rendition: PhotoRendition,
@@ -71,17 +71,34 @@ export const media = (
     })
   );
 
-export const originalPreview = (immich: ImmichConnection, id: string) =>
-  readJson(
+export const media = (
+  immich: ImmichConnection,
+  id: string,
+  rendition: PhotoRendition,
+  range: string | undefined,
+  previewOriginal: boolean
+) => {
+  if (rendition !== "original") {
+    return streamMedia(immich, id, rendition, range);
+  }
+  return readJson(
     immich,
     HttpClientRequest.get(`/assets/${id}`),
     OriginalPreviewAsset
   ).pipe(
     Effect.flatMap((asset) =>
-      canPreviewOriginal(asset)
-        ? media(immich, id, "original", undefined, true)
+      asset.isEdited === false &&
+      (!previewOriginal || canPreviewOriginal(asset))
+        ? streamMedia(
+            immich,
+            id,
+            rendition,
+            previewOriginal ? undefined : range,
+            previewOriginal
+          )
         : Effect.succeed(
             HttpServerResponse.empty({ headers: mediaHeaders, status: 415 })
           )
     )
   );
+};
