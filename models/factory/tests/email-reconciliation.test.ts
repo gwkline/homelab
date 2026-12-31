@@ -1384,43 +1384,45 @@ it.effect(
     })
 );
 
-it.effect("resets inputLineOffset cleanly when a shorter rotated log replaces the input", () =>
-  Effect.gen(function* testLogRotationReset() {
-    const first = yield* runEmailReconciliation({
-      asOf: now,
-      horizonDays: 7,
-      inputJsonl: sampleJsonl,
-      mode: "live",
-      optIn: true,
-      runId: "rotate-initial",
-      sourceProvenance: validProvenance,
-    });
-    expect(first.status).toBe("succeeded");
-    expect(first.cursor?.inputLineOffset).toBe(4);
+it.effect(
+  "resets inputLineOffset cleanly when a shorter rotated log replaces the input",
+  () =>
+    Effect.gen(function* testLogRotationReset() {
+      const first = yield* runEmailReconciliation({
+        asOf: now,
+        horizonDays: 7,
+        inputJsonl: sampleJsonl,
+        mode: "live",
+        optIn: true,
+        runId: "rotate-initial",
+        sourceProvenance: validProvenance,
+      });
+      expect(first.status).toBe("succeeded");
+      expect(first.cursor?.inputLineOffset).toBe(4);
 
-    const rotatedJsonl = JSON.stringify({
-      confidence: 0.9,
-      from: "sender@example.test",
-      message_id: "m-rotated-1",
-      model_version: "neural-v1",
-      p_respond: 0.05,
-      predicted: "archive",
-      subject: "Rotated Subject",
-      ts: new Date(now - 9 * day).toISOString(),
-    });
-    const afterRotate = yield* runEmailReconciliation({
-      asOf: now,
-      horizonDays: 7,
-      inputJsonl: rotatedJsonl,
-      mode: "live",
-      optIn: true,
-      runId: "rotate-after",
-      sourceProvenance: validProvenance,
-    });
-    expect(afterRotate.status).toBe("succeeded");
-    expect(afterRotate.importedPredictions).toBe(1);
-    expect(afterRotate.cursor?.inputLineOffset).toBe(1);
-  }).pipe(Effect.provide(reconciliationLayers))
+      const rotatedJsonl = JSON.stringify({
+        confidence: 0.9,
+        from: "sender@example.test",
+        message_id: "m-rotated-1",
+        model_version: "neural-v1",
+        p_respond: 0.05,
+        predicted: "archive",
+        subject: "Rotated Subject",
+        ts: new Date(now - 9 * day).toISOString(),
+      });
+      const afterRotate = yield* runEmailReconciliation({
+        asOf: now,
+        horizonDays: 7,
+        inputJsonl: rotatedJsonl,
+        mode: "live",
+        optIn: true,
+        runId: "rotate-after",
+        sourceProvenance: validProvenance,
+      });
+      expect(afterRotate.status).toBe("succeeded");
+      expect(afterRotate.importedPredictions).toBe(1);
+      expect(afterRotate.cursor?.inputLineOffset).toBe(1);
+    }).pipe(Effect.provide(reconciliationLayers))
 );
 
 it.effect(
@@ -1465,5 +1467,53 @@ it.effect(
       expect(historical.status).toBe("succeeded");
       expect(historical.aggregate?.outcomes.confirmedFromHistory).toBe(0);
       expect(historical.aggregate?.coverage.pendingCount).toBe(3);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "repairs a malformed nonnumeric Gmail history checkpoint with a valid numeric ID",
+  () =>
+    Effect.gen(function* testMalformedGmailCheckpointRecovery() {
+      const stateStore = yield* ReconciliationStateStore;
+      const cursorKey = scopeKeyForSource(
+        "email-classifier:default",
+        validProvenance.sourceId
+      );
+      const lockKey = scopeKeyForSource(
+        "email-classifier:reconcile",
+        validProvenance.sourceId
+      );
+      // Seed a legacy/corrupted nonnumeric Gmail checkpoint.
+      yield* stateStore.acquireLock(lockKey, "seed-corrupt", 0, 60_000);
+      yield* stateStore.saveCursor(
+        {
+          cursorKey,
+          gmailHistoryId: "malformed-cursor",
+          inputLineOffset: 0,
+          lastPredictedAt: 0,
+          lastPredictionId: "",
+          lastRunId: "seed-corrupt",
+          taskId: "email-classifier",
+          updatedAt: now - day,
+        },
+        {
+          expectedCursor: null,
+          lockKey,
+          lockOwner: "seed-corrupt",
+        }
+      );
+      yield* stateStore.releaseLock(lockKey, "seed-corrupt");
+
+      const repaired = yield* runEmailReconciliation({
+        asOf: now,
+        gmailHistoryId: "105",
+        horizonDays: 7,
+        mode: "live",
+        optIn: true,
+        runId: "repair-gmail-cursor",
+        sourceProvenance: validProvenance,
+      });
+      expect(repaired.status).toBe("succeeded");
+      expect(repaired.cursor?.gmailHistoryId).toBe("105");
     }).pipe(Effect.provide(reconciliationLayers))
 );

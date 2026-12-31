@@ -150,7 +150,8 @@ const isMonotonic = (
   const before = current.gmailHistoryId;
   const after = next.gmailHistoryId;
   return (
-    (allowInputOffsetReset || next.inputLineOffset >= current.inputLineOffset) &&
+    (allowInputOffsetReset ||
+      next.inputLineOffset >= current.inputLineOffset) &&
     compareObservationPosition(
       { id: next.lastPredictionId, predictedAt: next.lastPredictedAt },
       { id: current.lastPredictionId, predictedAt: current.lastPredictedAt }
@@ -158,9 +159,8 @@ const isMonotonic = (
     (before === null ||
       before === after ||
       (after !== null &&
-        /^\d+$/u.test(before) &&
         /^\d+$/u.test(after) &&
-        BigInt(after) >= BigInt(before)))
+        (!/^\d+$/u.test(before) || BigInt(after) >= BigInt(before))))
   );
 };
 
@@ -511,8 +511,9 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               AND CASE
                 WHEN model_reconciliation_cursors.gmail_history_id IS NULL THEN TRUE
                 WHEN EXCLUDED.gmail_history_id = model_reconciliation_cursors.gmail_history_id THEN TRUE
-                WHEN EXCLUDED.gmail_history_id ~ '^[0-9]+$' AND model_reconciliation_cursors.gmail_history_id ~ '^[0-9]+$'
-                  THEN EXCLUDED.gmail_history_id::numeric >= model_reconciliation_cursors.gmail_history_id::numeric
+                WHEN EXCLUDED.gmail_history_id ~ '^[0-9]+$'
+                  THEN NOT (model_reconciliation_cursors.gmail_history_id ~ '^[0-9]+$')
+                    OR EXCLUDED.gmail_history_id::numeric >= model_reconciliation_cursors.gmail_history_id::numeric
                 ELSE FALSE
               END
             RETURNING cursor_key`;

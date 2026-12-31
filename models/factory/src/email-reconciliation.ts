@@ -200,13 +200,11 @@ const selectObservationBatch = Effect.fnUntraced(
       yield* store.listPredictions("email-classifier", range)
     );
     const known = new Set(
-      (
-        yield* store.listOutcomes(
-          "email-classifier",
-          range,
-          Number.MAX_SAFE_INTEGER
-        )
-      ).map(({ predictionId }) => predictionId)
+      (yield* store.listOutcomes(
+        "email-classifier",
+        range,
+        Number.MAX_SAFE_INTEGER
+      )).map(({ predictionId }) => predictionId)
     );
     const eligible = predictions
       .filter(
@@ -749,13 +747,18 @@ const advanceGmailHistoryId = (
 ): string | null => {
   const baseline = previous ?? null;
   const candidate = next ?? null;
-  return baseline !== null &&
-    candidate !== null &&
-    /^\d+$/u.test(baseline) &&
-    /^\d+$/u.test(candidate) &&
-    BigInt(candidate) < BigInt(baseline)
-    ? baseline
-    : (candidate ?? baseline);
+  if (candidate === null) {
+    return baseline;
+  }
+  if (baseline === null || baseline === candidate) {
+    return candidate;
+  }
+  const baselineNumeric = /^\d+$/u.test(baseline);
+  const candidateNumeric = /^\d+$/u.test(candidate);
+  if (baselineNumeric && candidateNumeric) {
+    return BigInt(candidate) < BigInt(baseline) ? baseline : candidate;
+  }
+  return !baselineNumeric && candidateNumeric ? candidate : baseline;
 };
 
 const buildNextCursor = (params: {
@@ -1113,8 +1116,8 @@ export const runEmailReconciliation = Effect.fn(
       finalResolved,
       gmailHistoryId:
         fetchedGmailHistoryId ??
-        existingCursor?.gmailHistoryId ??
-        config.gmailHistoryId,
+        config.gmailHistoryId ??
+        existingCursor?.gmailHistoryId,
       nextOffset,
       now,
       rotation: observationBatch.rotation,
