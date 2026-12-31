@@ -35,14 +35,9 @@ const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
     const lists: string[] = [];
     const watches: (readonly string[])[] = [];
     let attempt = -1;
-    const server: Server = createServer((request, response) => {
-      if (!(request.url ?? "").includes("sendInitialEvents=true")) {
-        response.writeHead(400).end("{}");
-        return;
-      }
+    const server: Server = createServer((_request, response) => {
       attempt += 1;
       const list = lists[Math.min(attempt, lists.length - 1)] ?? "{}";
-      // The initial events, then one NDJSON line per live event.
       const lines = [
         ...initialLines(list),
         ...(watches[Math.min(attempt, watches.length - 1)] ?? []),

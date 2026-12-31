@@ -53,7 +53,7 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
       // list it sends, then its live lines.
       connection += watching ? 2 : 1;
       const list = lists[Math.min(at, lists.length - 1)];
-      const refusal = watchRefusals[0];
+      const [refusal] = watchRefusals;
 
       if (!watching || (refusal === undefined && list?.status !== 200)) {
         if (list === undefined) {

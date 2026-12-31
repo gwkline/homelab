@@ -17,7 +17,7 @@ import type { KubernetesError, ResourceEvent } from "./errors.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
 import type { ReconnectHooks, ReconnectPolicy } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
-import { eventFor, INITIAL_END } from "./watch-event.ts";
+import { eventFor } from "./watch-event.ts";
 import type { WatchItem } from "./watch-event.ts";
 
 const REQUEST_TIMEOUT = "10 seconds";
@@ -128,8 +128,8 @@ const openWatch = (
 // Everything up to the end marker. The leading additions are the snapshot;
 // whatever changed while it was being sent follows it. A server that never
 // sends the marker, such as one that ignores WatchList, publishes nothing.
-const initialEvents = <A, E>(
-  items: Queue.Dequeue<WatchItem<A>, E>,
+const initialEvents = <A>(
+  items: Queue.Dequeue<WatchItem<A>, KubernetesError | Cause.Done>,
   path: string
 ) => {
   const unfinished = (how: string) =>
@@ -143,7 +143,7 @@ const initialEvents = <A, E>(
     const values: A[] = [];
     const changes: ResourceEvent<A>[] = [];
     let item = yield* Queue.take(items);
-    while (item !== INITIAL_END) {
+    while (item.type !== "INITIAL_END") {
       if (item.type === "ADDED" && changes.length === 0) {
         values.push(item.value);
       } else {
@@ -200,7 +200,10 @@ const openAttempt = <A>(
       const initial = yield* initialEvents(items, spec.path);
       return Stream.fromIterable(initial).pipe(
         Stream.concat(
-          Stream.filter(Stream.fromQueue(items), (item) => item !== INITIAL_END)
+          Stream.filter(
+            Stream.fromQueue(items),
+            (item) => item.type !== "INITIAL_END"
+          )
         ),
         Stream.concat(
           Stream.fail(

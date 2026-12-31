@@ -1,10 +1,10 @@
 // What a WatchList-capable API server sends ahead of its live lines: the
 // list's items as additions, then the bookmark that ends them.
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 import { ListJson } from "../src/decode.ts";
 
-const listJson = Schema.decodeSync(Schema.fromJsonString(ListJson));
+const listJson = Schema.decodeOption(Schema.fromJsonString(ListJson));
 const lineJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export const END_LINE = lineJson({
@@ -14,7 +14,12 @@ export const END_LINE = lineJson({
   type: "BOOKMARK",
 });
 
-export const initialLines = (list: string): readonly string[] => [
-  ...listJson(list).items.map((object) => lineJson({ object, type: "ADDED" })),
-  END_LINE,
-];
+// A body that is not a list never finishes its initial events.
+export const initialLines = (list: string): readonly string[] =>
+  Option.match(listJson(list), {
+    onNone: () => [],
+    onSome: ({ items }) => [
+      ...items.map((object) => lineJson({ object, type: "ADDED" })),
+      END_LINE,
+    ],
+  });

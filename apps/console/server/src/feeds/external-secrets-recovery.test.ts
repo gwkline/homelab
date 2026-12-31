@@ -172,10 +172,10 @@ it.live("a watch that closes without an event is never live", () =>
   Effect.gen(function* () {
     const script: Script = {
       ends: true,
-      unfinished: true,
       granted: true,
       items: [],
       lines: [],
+      unfinished: true,
       watches: 0,
     };
     const { port } = yield* fakeApi(script);
