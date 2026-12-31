@@ -2096,6 +2096,9 @@ it.effect(
         );
       }
       expect(migrationSql).toContain(
+        'ORDER BY event_at, published_seq NULLS FIRST, kind, id COLLATE "C", source_id COLLATE "C"'
+      );
+      expect(migrationSql).toContain(
         "legacy timestamps conflict with known publication order"
       );
       expect(migrationSql).toContain("model_artifacts_public");

@@ -136,7 +136,7 @@ BEGIN
             SELECT at, CASE WHEN status = 'succeeded' THEN 0 ELSE 2 END, '', id, published_seq
                 FROM model_reconciliation_audit
         ) history
-        ORDER BY event_at, kind, id COLLATE "C", source_id COLLATE "C"
+        ORDER BY event_at, published_seq NULLS FIRST, kind, id COLLATE "C", source_id COLLATE "C"
     LOOP
         IF event.published_seq IS NOT NULL THEN
             IF event.published_seq <= last_known THEN
