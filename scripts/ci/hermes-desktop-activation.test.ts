@@ -238,7 +238,7 @@ it("rejects duplicate IDs within a profile even if paused, and active duplicates
   reject("homelab/jobs.json: duplicate active cron job ID across profiles");
 });
 
-it("allows only the reviewed profile's regular top-level MCP file or directory", () => {
+it("allows only the reviewed profile's regular top-level MCP directory", () => {
   const store = path.join(homelab, "mcp-tokens");
   write(manifestPath, {
     ...manifest,
@@ -248,7 +248,7 @@ it("allows only the reviewed profile's regular top-level MCP file or directory",
     },
   });
   writeFileSync(store, "synthetic");
-  expect(check()).toMatchObject({ status: 0, stderr: "" });
+  reject("homelab: mcp-tokens must be a regular directory");
   rmSync(store);
   mkdirSync(store);
   writeFileSync(path.join(store, "fixture"), "synthetic");
@@ -268,8 +268,9 @@ it("allows only the reviewed profile's regular top-level MCP file or directory",
   symlinkSync("fixture", path.join(store, "link"));
   reject("homelab: symlinks are not allowed inside mcp-tokens");
   rmSync(store, { recursive: true });
-  symlinkSync("config.yaml", store);
-  reject("homelab: mcp-tokens must be a regular file or directory");
+  symlinkSync("cron", store);
+  mkdirSync(path.join(homelab, "cron"));
+  reject("homelab: mcp-tokens must be a regular directory");
 });
 
 it("preserves the subscription, platform, auth, database and profile gates", () => {

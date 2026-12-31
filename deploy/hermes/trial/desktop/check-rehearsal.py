@@ -286,9 +286,9 @@ def check_mcp_tokens(profile, directory, allowed):
     store = directory / "mcp-tokens"
     if allowed:
         try:
-            require_path(store, lambda mode: stat.S_ISREG(mode) or stat.S_ISDIR(mode), optional=True)
+            require_path(store, stat.S_ISDIR, optional=True)
         except (OSError, ValueError):
-            raise SystemExit(f"{profile}: mcp-tokens must be a regular file or directory") from None
+            raise SystemExit(f"{profile}: mcp-tokens must be a regular directory") from None
 
     for root, dirs, files in os.walk(directory, onerror=fail_walk):
         location = Path(root)

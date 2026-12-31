@@ -115,7 +115,7 @@ After rehearsal, verify that the legacy laptop consumers are stopped and drained
 }
 ```
 
-Omitted profiles and permissions grant nothing. List only reviewed job IDs for their owning profile; do not repeat IDs within a profile or run the same ID on both profiles. Grant MCP access only to the reviewed profile's top-level `mcp-tokens` file or directory, without symlinks. The manifest attests the legacy stop; it does not perform or check it, start jobs, or provision tokens.
+Omitted profiles and permissions grant nothing. List only reviewed job IDs for their owning profile; do not repeat IDs within a profile or run the same ID on both profiles. Grant MCP access only to the reviewed profile's top-level `mcp-tokens` regular directory, without symlinks. The manifest attests the legacy stop; it does not perform or check it, start jobs, or provision tokens.
 
 Preflight with `python3 deploy/hermes/trial/desktop/check-rehearsal.py /mnt/hermes-state/state --activation-manifest /mnt/hermes-state/.hermes-activation.json`. Render `deploy/hermes/trial/desktop-activated` and use only its bootstrap ConfigMap and `Deployment/hermes-desktop` in the approved staged rollout; do not blanket-apply the overlay or replace existing Ingress/NetworkPolicy selections. It updates the same Deployment, with one replica and `Recreate`, not a second gateway. Each restart revalidates the manifest and state before the gateway starts. Keep the manifest in place and verify one ready gateway after the rollout and a controlled restart in the approved window.
 
