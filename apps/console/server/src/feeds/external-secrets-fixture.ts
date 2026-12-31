@@ -47,6 +47,12 @@ export interface Answer {
   readonly plain?: readonly unknown[];
   // What every list after the first holds.
   readonly relisted?: readonly unknown[];
+  // The resourceVersion of every list after the first.
+  readonly relistedVersion?: string;
+  // What every plain watch after the first sends.
+  readonly replain?: readonly unknown[];
+  // Refuses the WatchList alone, with this status.
+  readonly watchListStatus?: number;
   // What every WatchList after the first sends.
   readonly rewatched?: readonly unknown[];
   readonly status?: number;
@@ -58,6 +64,24 @@ const answerPlain = (response: ServerResponse, lines: readonly unknown[]) => {
   for (const line of lines) {
     response.write(`${encodeJson(line)}\n`);
   }
+};
+
+const answerList = (
+  response: ServerResponse,
+  answer: Answer,
+  stores: boolean,
+  earlier: number
+) => {
+  const later = !stores && earlier > 0 ? answer.relisted : undefined;
+  const resourceVersion =
+    later === undefined ? "1" : (answer.relistedVersion ?? "1");
+  response.writeHead(200, { "content-type": "application/json" });
+  response.end(
+    encodeJson({
+      items: stores ? [] : (later ?? [healthy.object]),
+      metadata: { resourceVersion },
+    })
+  );
 };
 
 // Answers every ExternalSecret WatchList the same way and keeps each response so
@@ -81,23 +105,17 @@ export const fakeApi = (answer: Answer) =>
         const url = request.url ?? "";
         const stores = url.includes("clustersecretstores");
         if (stores || !url.includes("watch=true")) {
-          const later = !stores && lists > 0 ? answer.relisted : undefined;
+          answerList(response, answer, stores, lists);
           lists += Number(!stores);
-          response.writeHead(200, { "content-type": "application/json" });
-          response.end(
-            encodeJson({
-              items: stores ? [] : (later ?? [healthy.object]),
-              metadata: { resourceVersion: "1" },
-            })
-          );
           return;
         }
         if (
           !url.includes("sendInitialEvents=true") &&
           answer.status === undefined
         ) {
+          const next = plains.length > 0 ? answer.replain : undefined;
           plains.push(response);
-          answerPlain(response, answer.plain ?? []);
+          answerPlain(response, next ?? answer.plain ?? []);
           return;
         }
         urls.push(url);
@@ -105,7 +123,8 @@ export const fakeApi = (answer: Answer) =>
         if (watches.length === 2) {
           second.resolve(true);
         }
-        response.writeHead(answer.status ?? 200, {
+        const status = answer.status ?? answer.watchListStatus;
+        response.writeHead(status ?? 200, {
           "content-type": "application/json",
         });
         response.flushHeaders();
@@ -113,7 +132,7 @@ export const fakeApi = (answer: Answer) =>
         for (const line of later ?? answer.lines) {
           response.write(`${encodeJson(line)}\n`);
         }
-        if (answer.ends || answer.status !== undefined) {
+        if (answer.ends || status !== undefined) {
           response.end();
         }
       });

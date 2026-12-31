@@ -4,19 +4,21 @@ import { decodeWatchLine, objectRef, versionOf } from "./decode.ts";
 import type { ObjectRef } from "./decode.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError } from "./errors.ts";
+import { usableVersion } from "./resource-version.ts";
+import type { ResourceVersion } from "./resource-version.ts";
 
 // A bookmark, INITIAL_END being the one that says every object held at
 // connect time has been sent.
 interface Bookmark {
   readonly type: "BOOKMARK" | "INITIAL_END";
-  readonly resourceVersion?: string | undefined;
+  readonly resourceVersion?: ResourceVersion | undefined;
 }
 
 export interface Change<A> {
   readonly ref: ObjectRef;
   readonly type: "ADDED" | "MODIFIED" | "DELETED";
   // The object's own; a listed item is folded without one.
-  readonly resourceVersion?: string | undefined;
+  readonly resourceVersion?: ResourceVersion | undefined;
   // None for an object the kind's decoder rejects.
   readonly value: Option.Option<A>;
 }
@@ -48,7 +50,9 @@ export const eventFor = <A>(
       if (watch.type === "BOOKMARK") {
         const ends =
           watch.object.metadata.annotations?.["k8s.io/initial-events-end"];
-        const { resourceVersion } = watch.object.metadata;
+        const resourceVersion = usableVersion(
+          watch.object.metadata.resourceVersion
+        );
         return Effect.succeed({
           resourceVersion,
           type: ends === "true" ? "INITIAL_END" : "BOOKMARK",

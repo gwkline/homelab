@@ -14,7 +14,7 @@ export const confirms = <A>(
   clusterScoped: boolean
 ): boolean => {
   if (!("ref" in item)) {
-    return given(item.resourceVersion);
+    return item.resourceVersion !== undefined;
   }
   const { name, namespace, uid } = item.ref;
   const whole =
@@ -28,5 +28,5 @@ export const confirms = <A>(
       )
     );
   }
-  return whole && given(item.resourceVersion);
+  return whole && item.resourceVersion !== undefined;
 };

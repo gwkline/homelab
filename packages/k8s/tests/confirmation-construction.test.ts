@@ -10,6 +10,7 @@ import { objectRef } from "../src/decode.ts";
 import { isUnconfirmed, statusAfter } from "../src/errors.ts";
 import type { ResourceEvent } from "../src/errors.ts";
 import { clusterSecretStoreSpec } from "../src/kinds/external-secrets.ts";
+import { usableVersion } from "../src/resource-version.ts";
 import { eventFor } from "../src/watch-event.ts";
 import { clusterScoped, named } from "./confirmation-shapes.ts";
 import { delivered } from "./held-watch.ts";
@@ -131,7 +132,7 @@ it.effect.prop(
       );
       yield* delivered;
       const accepted = confirms(
-        { resourceVersion: version, type: "BOOKMARK" },
+        { resourceVersion: usableVersion(version), type: "BOOKMARK" },
         [],
         false
       );

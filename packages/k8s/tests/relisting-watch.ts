@@ -12,21 +12,32 @@ import type { Watched } from "./held-watch.ts";
 
 const lineJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-type Body = ReadableStreamDefaultController<Uint8Array>;
+type Body = ReadableStreamDefaultController<unknown>;
 type Watch = "watchList" | "plain";
 
 // `lists` answers each list in turn, the last one for good; with none, a list
 // sends its headers and never its body. `send` and `close` act on the latest
 // plain watch, `list` on the latest WatchList, and `cancelled` names each
-// watch whose body the client has given up on.
+// watch whose body the client has given up on. `corrupt` sends a watch a chunk
+// that is not bytes, which the client's decoder throws on. `relisted` is the
+// resourceVersion of every list after the first.
 export const relisting = (
   watched: Watched,
   server: "refuses" | "ignores",
   lists: readonly (readonly unknown[])[],
   plainStatus = 200,
-  { listStatus = 200, version = "1", watchListStatus = 0 } = {}
+  options: {
+    listStatus?: number;
+    // Present and `undefined` leaves the field out of the list.
+    version?: unknown;
+    relisted?: unknown;
+    watchListStatus?: number;
+  } = {}
 ) =>
   Effect.gen(function* () {
+    const { listStatus = 200, watchListStatus = 0 } = options;
+    const version = "version" in options ? options.version : "1";
+    const relisted = "relisted" in options ? options.relisted : version;
     const statuses: string[] = [];
     const published: ResourceEvent<unknown>[] = [];
     const bodies: Record<Watch, Body[]> = { plain: [], watchList: [] };
@@ -45,7 +56,7 @@ export const relisting = (
       held.add(watch);
       signal?.addEventListener("abort", () => held.delete(watch));
       return new Response(
-        new ReadableStream<Uint8Array>({
+        new ReadableStream<unknown>({
           cancel: () => {
             cancelled.push(watch);
             held.delete(watch);
@@ -71,11 +82,12 @@ export const relisting = (
           return new Response(new ReadableStream(), { status: listStatus });
         }
         const items = lists[Math.min(listed, lists.length - 1)];
+        const resourceVersion = listed === 0 ? version : relisted;
         listed += 1;
         return new Response(
           items === undefined
             ? new ReadableStream()
-            : lineJson({ items, metadata: { resourceVersion: version } })
+            : lineJson({ items, metadata: { resourceVersion } })
         );
       }
       if (url.includes("sendInitialEvents=true")) {
@@ -138,7 +150,12 @@ export const relisting = (
       cancelled,
       dispose: Effect.andThen(Fiber.interrupt(watching), settled),
       held,
-      close: onLatest("plain", (body) => body.close()),
+      close: onLatest("plain", (body) => {
+        body.close();
+        gone.add(body);
+      }),
+      corrupt: (watch: Watch) =>
+        onLatest(watch, (body) => body.enqueue("not bytes")),
       list: (line: unknown) => onLatest("watchList", write(line)),
       published,
       send: (line: unknown) => onLatest("plain", write(line)),

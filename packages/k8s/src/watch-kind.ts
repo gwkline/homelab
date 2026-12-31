@@ -11,6 +11,7 @@ import type { HttpClient } from "effect/http";
 import { arbiter } from "./arbiter.ts";
 import type { Contender } from "./arbiter.ts";
 import { confirms } from "./confirmation.ts";
+import { contained } from "./contained.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { isPermanent, isUnconfirmed, kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
@@ -120,23 +121,26 @@ const eitherWatch = <A>(
       // Until one wins, a watch that fails leaves the other to carry on.
       const tolerate = <R>(
         watch: Contender,
-        stream: Stream.Stream<ResourceEvent<A>, KubernetesError, R>
+        stream: () => Stream.Stream<ResourceEvent<A>, KubernetesError, R>
       ) =>
-        Stream.catchTag(stream, "KubernetesError", (error) => {
-          if (race.winner() === undefined) {
-            failures.push(error);
+        Stream.catchTag(
+          contained(spec.path, stream),
+          "KubernetesError",
+          (error) => {
+            if (race.winner() === undefined) {
+              failures.push(error);
+            }
+            if (race.winner() === watch) {
+              return Stream.fail(error);
+            }
+            if (failures.length === 2) {
+              // A refusal is what the attempt reports, whichever came last.
+              return Stream.fail(failures.find(isPermanent) ?? error);
+            }
+            return Stream.fromEffectDrain(Effect.logWarning(error.message));
           }
-          if (race.winner() === watch) {
-            return Stream.fail(error);
-          }
-          if (failures.length === 2) {
-            // A refusal is what the attempt reports, whichever came last.
-            return Stream.fail(failures.find(isPermanent) ?? error);
-          }
-          return Stream.fromEffectDrain(Effect.logWarning(error.message));
-        });
-      const listing = tolerate(
-        "listing",
+        );
+      const listing = tolerate("listing", () =>
         listingWatch(
           client,
           endpoint,
@@ -146,8 +150,7 @@ const eitherWatch = <A>(
           race.claim("listing")
         )
       ).pipe(Stream.interruptWhen(race.lost("listing")));
-      const plain = tolerate(
-        "plain",
+      const plain = tolerate("plain", () =>
         plainWatch(client, endpoint, spec, listed, confirmed, {
           claim: race.claim("plain"),
           vouched: () => race.winner() !== undefined,
@@ -220,9 +223,7 @@ const openAttempt = <A>(
         values: overConfirmed(confirmed.objects, listed.value.objects),
       }).pipe(
         Stream.concat(
-          listed.value.resourceVersion
-            ? eitherWatch(client, endpoint, spec, end, confirmed, listed.value)
-            : alone()
+          eitherWatch(client, endpoint, spec, end, confirmed, listed.value)
         )
       );
     })
@@ -242,7 +243,10 @@ export const watchKind = <A>(
   Stream.suspend(() => {
     const confirmed: Confirmed<A> = { objects: new Map() };
     return withReconnect(
-      () => openAttempt(client, endpoint, spec, confirmed),
+      () =>
+        contained(spec.path, () =>
+          openAttempt(client, endpoint, spec, confirmed)
+        ),
       reconnectPolicy,
       hooks,
       (event) => !isUnconfirmed(event)

@@ -89,7 +89,7 @@ export const plainWatch = <A>(
         client,
         endpoint,
         spec,
-        `watch=true&allowWatchBookmarks=true&resourceVersion=${encodeURIComponent(resourceVersion ?? "")}`
+        `watch=true&allowWatchBookmarks=true&resourceVersion=${encodeURIComponent(resourceVersion)}`
       ),
       (items) =>
         items.pipe(

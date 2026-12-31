@@ -12,6 +12,7 @@ import { Effect, Option, Schema, Predicate } from "effect";
 
 import type { KubernetesError } from "./errors.ts";
 import { kubernetesError } from "./errors.ts";
+import { ResourceVersion, usableVersion } from "./resource-version.ts";
 
 // A node as the API sends it, reduced to what Console reads. Everything
 // the API sometimes omits is optional and defaulted after the decode, so a
@@ -86,12 +87,10 @@ const PodJson = Schema.Struct({
 });
 
 // The list answer: the resourceVersion a watch resumes from, and the raw
-// items to decode and fold.
+// items to decode and fold. Without a usable one the list has failed.
 export const ListJson = Schema.Struct({
   items: Schema.Array(Schema.Unknown),
-  metadata: Schema.Struct({
-    resourceVersion: Schema.optional(Schema.String),
-  }),
+  metadata: Schema.Struct({ resourceVersion: ResourceVersion }),
 });
 
 // One NDJSON line off a watch stream: a live event, a bookmark (one of
@@ -149,10 +148,10 @@ export const objectRef = (object: unknown): ObjectRef =>
     }),
   });
 
-export const versionOf = (object: unknown): string | undefined =>
+export const versionOf = (object: unknown) =>
   Option.match(refOption(object), {
-    onNone: (): string | undefined => undefined,
-    onSome: ({ metadata }) => textOf(metadata["resourceVersion"]),
+    onNone: (): ResourceVersion | undefined => undefined,
+    onSome: ({ metadata }) => usableVersion(metadata["resourceVersion"]),
   });
 
 const NODE_ROLE = /^node-role\.kubernetes\.io\/(?<role>\S+)$/u;
