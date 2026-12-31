@@ -5,6 +5,7 @@ import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { fakeLayer, fakePostgres } from "@homelab/pg/fake";
 import {
+  ConfigProvider,
   Deferred,
   Effect,
   Fiber,
@@ -19,6 +20,7 @@ import { expect } from "vitest";
 import {
   AggregateReadStore,
   assertSanitizedAggregate,
+  sanitizeAggregateAuditEntry,
   PostgresAggregateReadStore,
 } from "../src/aggregate-contract.ts";
 import { runCli } from "../src/cli.ts";
@@ -31,7 +33,11 @@ import {
   makeGmailInboxHistory,
   ReadOnlyMailTransport,
 } from "../src/gmail-history.ts";
-import { InboxHistory } from "../src/reconcile.ts";
+import {
+  InboxHistory,
+  ingestTriageLog,
+  reconcileTriage,
+} from "../src/reconcile.ts";
 import {
   InMemoryReconciliationStateStore,
   makeInMemoryReconciliationStateStore,
@@ -142,6 +148,11 @@ for (const [flag, value, mode] of [
   ["--gmail-history-id", "oops"],
   ["--gmail-history-id", "0"],
   ["--gmail-history-id", "oops", "--live"],
+  ["--from", "oops"],
+  ["--from", "1.9"],
+  ["--from", "-1"],
+  ["--from", "NaN"],
+  ["--from", "Infinity"],
 ] satisfies readonly (readonly [string, string, string?])[]) {
   it.effect(`rejects invalid ${flag} ${value} in ${mode ?? "--dry-run"}`, () =>
     Effect.gen(function* rejectInvalidFlag() {
@@ -637,6 +648,258 @@ it.effect("allows dotted release versions in sanitized aggregate fields", () =>
   }).pipe(Effect.provide(reconciliationLayers))
 );
 
+it.effect(
+  "guards mail fields across positions, punctuation and nested aggregate data",
+  () =>
+    Effect.gen(function* sanitizationClass() {
+      const { aggregate } = yield* runEmailReconciliation({
+        ...liveConfig,
+        mode: "dry-run",
+      });
+      if (aggregate === null) {
+        throw new Error("No aggregate");
+      }
+      const lineage = {
+        artifactId: "fixture-a",
+        createdAt: now,
+        datasetDigest: `sha256:${"a".repeat(64)}`,
+        gitSha: "b".repeat(40),
+        modelVersion: "v2.0.1-rc.1",
+        parentArtifactId: null,
+        registryNamespace: "models",
+        specDigest: `sha256:${"c".repeat(64)}`,
+        stage: "shadow",
+        stageStartedAt: now,
+      } as const;
+      const failures = [];
+      for (const marker of [
+        "subject:",
+        "FROM :",
+        "to:",
+        "cc:",
+        "bcc:",
+        "reply-to:",
+        "snippet:",
+        "body:",
+        "message-id:",
+        "in-reply-to:",
+        "references:",
+        "delivered-to:",
+        "return-path:",
+        "x-mailer:",
+        "date:",
+        "Content-Type:",
+        "List-Unsubscribe:",
+      ]) {
+        for (const prefix of [
+          "",
+          "fixture log ",
+          "meta(",
+          "meta\n\t",
+          "meta_",
+          "meta-",
+        ]) {
+          const content = `${prefix}${marker} synthetic fixture`;
+          for (const record of [
+            { ...aggregate, runId: content },
+            { ...aggregate, currentVersion: content },
+            { ...aggregate, sourceId: content },
+            {
+              ...aggregate,
+              frozenGates: [
+                {
+                  count: 0,
+                  interval: null,
+                  kind: "frozen" as const,
+                  metric: content,
+                  minLowerBound: 0,
+                  minSamples: 0,
+                  status: "insufficient" as const,
+                },
+              ],
+            },
+            {
+              ...aggregate,
+              lineage: {
+                ...aggregate.lineage,
+                candidate: { ...lineage, artifactId: content },
+              },
+            },
+            {
+              ...aggregate,
+              lineage: {
+                ...aggregate.lineage,
+                candidate: { ...lineage, modelVersion: content },
+              },
+            },
+          ]) {
+            const result = yield* Effect.result(
+              assertSanitizedAggregate(record)
+            );
+            if (result._tag === "Success") {
+              failures.push(content);
+            }
+          }
+          const audit = yield* Effect.result(
+            sanitizeAggregateAuditEntry({
+              actor: "operator",
+              at: now,
+              id: "fixture-audit",
+              mode: "live",
+              runId: "fixture-a",
+              sourceId: validProvenance.sourceId,
+              sourceScope: "dedicated-personal",
+              status: "succeeded",
+              summary: content,
+              taskId: "email-classifier",
+            })
+          );
+          if (audit._tag === "Success") {
+            failures.push(content);
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+      const legitimate = yield* assertSanitizedAggregate({
+        ...aggregate,
+        candidateVersion: "model-2026.12.30",
+        currentVersion: "release.v1.2",
+        lineage: { ...aggregate.lineage, candidate: lineage },
+      });
+      expect(legitimate.lineage.candidate).toEqual(lineage);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("preserves legacy outcomes after source-scoped reimport", () =>
+  Effect.gen(function* coexistence() {
+    const log = fixtureRow.replace("m-archive", "aaa");
+    yield* ingestTriageLog(log);
+    const store = yield* OutcomeStore;
+    const [legacy] = yield* store.listPredictions("email-classifier", {
+      from: 0,
+      through: now,
+    });
+    if (legacy === undefined) {
+      throw new Error("No legacy prediction");
+    }
+    yield* store.recordOutcome({
+      label: "respond",
+      observedAt: now - day,
+      predictionId: legacy.id,
+    });
+    const scoped = yield* runEmailReconciliation({
+      ...liveConfig,
+      inputJsonl: log,
+    });
+    expect(scoped.aggregate?.outcomes.confirmedTotal).toBe(0);
+    const report = yield* reconcileTriage({
+      asOf: now,
+      from: 0,
+      thresholds: [],
+      windowDays: 7,
+    });
+    expect(report.resolved.map(({ prediction }) => prediction.id)).toContain(
+      legacy.id
+    );
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "reimports equal-size and longer replacements, but reads only an appended suffix",
+  () =>
+    Effect.gen(function* replacedLog() {
+      const rows = (...ids: string[]) =>
+        ids.map((id) => fixtureRow.replace("m-archive", id)).join("\n");
+      const run = (inputJsonl: string) =>
+        runEmailReconciliation({ ...liveConfig, inputJsonl });
+      const first = yield* run(rows("a", "b"));
+      const replacement = yield* run(rows("c", "d"));
+      const append = yield* run(rows("c", "d", "e"));
+      const longer = yield* run(rows("f", "g", "h", "i"));
+      expect(
+        [first, replacement, append, longer].map((row) => [
+          row.importedPredictions,
+          row.cursor?.inputLineOffset,
+        ])
+      ).toEqual([
+        [2, 2],
+        [2, 2],
+        [1, 3],
+        [4, 4],
+      ]);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("rejects malformed configured and fetched initial history IDs", () =>
+  Effect.gen(function* badCheckpoint() {
+    expect(
+      (yield* Effect.result(
+        runEmailReconciliation({
+          ...liveConfig,
+          gmailHistoryId: "oops",
+          inputJsonl: sampleJsonl,
+          maxBatchSize: 1,
+        })
+      ))._tag
+    ).toBe("Failure");
+    expect(
+      (yield* Effect.result(
+        runEmailReconciliation(liveConfig, {
+          getLatestGmailHistoryId: () => Effect.succeed("oops"),
+        })
+      ))._tag
+    ).toBe("Failure");
+    const cli = yield* Effect.result(
+      fixtureCli(["--dry-run"]).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromUnknown({ GMAIL_START_HISTORY_ID: "oops" })
+          )
+        )
+      )
+    );
+    expect(cli).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "invalid-config" },
+    });
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "keeps default run IDs ordered across cursors for one source after clock rollback",
+  () =>
+    Effect.gen(function* crossCursorOrder() {
+      yield* TestClock.setTime(now);
+      const first = yield* runEmailReconciliation({
+        ...liveConfig,
+        cursorKey: "first",
+      });
+      yield* TestClock.setTime(now - 500);
+      const second = yield* runEmailReconciliation({
+        ...liveConfig,
+        cursorKey: "second",
+      });
+      expect(second.runId > first.runId).toBe(true);
+      yield* runEmailReconciliation({
+        ...liveConfig,
+        cursorKey: "first",
+        runId: "fixture-\uE000",
+      });
+      const latest = yield* runEmailReconciliation({
+        ...liveConfig,
+        cursorKey: "second",
+        runId: "fixture-\u{1F680}",
+      });
+      const next = yield* runEmailReconciliation({
+        ...liveConfig,
+        cursorKey: "first",
+      });
+      expect(
+        Buffer.compare(Buffer.from(next.runId), Buffer.from(latest.runId))
+      ).toBeGreaterThan(0);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
 for (const maxPages of [1, 5]) {
   it.effect(
     `retains the Gmail cursor on incomplete pagination (limit ${maxPages})`,
@@ -886,6 +1149,7 @@ it.effect(
       );
       expect(query).toContain("EXCLUDED.input_line_offset >=");
       expect(query).toContain("EXCLUDED.gmail_history_id::numeric >=");
+      expect(query.split("ON CONFLICT")[0]).toContain("~ '^[1-9][0-9]*$'");
       expect(query).toContain("(EXCLUDED.last_predicted_at,");
       return { _tag: "rows", columns: [], rows: [] };
     });
@@ -1476,19 +1740,15 @@ it.effect(
   "repairs a malformed nonnumeric Gmail history checkpoint with a valid numeric ID",
   () =>
     Effect.gen(function* testMalformedGmailCheckpointRecovery() {
-      const stateStore = yield* ReconciliationStateStore;
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
       const cursorKey = scopeKeyForSource(
         "email-classifier:default",
         validProvenance.sourceId
       );
-      const lockKey = scopeKeyForSource(
-        "email-classifier:reconcile",
-        validProvenance.sourceId
-      );
       // Seed a legacy/corrupted nonnumeric Gmail checkpoint.
-      yield* stateStore.acquireLock(lockKey, "seed-corrupt", 0, 60_000);
-      yield* stateStore.saveCursor(
-        {
+      yield* Ref.update(ref, (state) => ({
+        ...state,
+        cursors: new Map(state.cursors).set(`email-classifier:${cursorKey}`, {
           cursorKey,
           gmailHistoryId: "malformed-cursor",
           inputLineOffset: 0,
@@ -1497,14 +1757,8 @@ it.effect(
           lastRunId: "seed-corrupt",
           taskId: "email-classifier",
           updatedAt: now - day,
-        },
-        {
-          expectedCursor: null,
-          lockKey,
-          lockOwner: "seed-corrupt",
-        }
-      );
-      yield* stateStore.releaseLock(lockKey, "seed-corrupt");
+        }),
+      }));
 
       const repaired = yield* runEmailReconciliation({
         asOf: now,
@@ -1514,7 +1768,7 @@ it.effect(
         optIn: true,
         runId: "repair-gmail-cursor",
         sourceProvenance: validProvenance,
-      });
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
       expect(repaired.status).toBe("succeeded");
       expect(repaired.cursor?.gmailHistoryId).toBe("105");
 
@@ -1528,7 +1782,7 @@ it.effect(
         optIn: true,
         runId: "seed-deferred-gmail",
         sourceProvenance: validProvenance,
-      });
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
       const deferred = yield* runEmailReconciliation({
         asOf: now,
         gmailHistoryId: "200",
@@ -1538,7 +1792,7 @@ it.effect(
         optIn: true,
         runId: "deferred-gmail-batch",
         sourceProvenance: validProvenance,
-      });
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
       expect(deferred.status).toBe("succeeded");
       expect(deferred.cursor?.gmailHistoryId).toBe("105");
     }).pipe(Effect.provide(reconciliationLayers))

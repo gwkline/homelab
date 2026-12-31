@@ -1,5 +1,5 @@
 // oxlint-disable max-classes-per-file -- Config error and pipeline result types belong to one operational module.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import { Clock, Duration, Effect, Schema } from "effect";
 
@@ -28,9 +28,12 @@ import {
 } from "./reconcile.ts";
 import type { ResolvedPrediction } from "./reconcile.ts";
 import {
+  GMAIL_HISTORY_ID_PATTERN,
+  GmailHistoryIdSchema,
   ReconciliationCheckpointError,
   ReconciliationStateStore,
   compareObservationPosition,
+  compareRunIds,
 } from "./reconciliation-store.ts";
 import type {
   OutcomeCorrection,
@@ -79,7 +82,7 @@ export const EmailReconciliationConfigSchema = Schema.Struct({
   currentArtifactId: Schema.optionalKey(Schema.NullOr(NonEmpty)),
   cursorKey: Schema.optionalKey(NonEmpty),
   from: Schema.optionalKey(EpochMs),
-  gmailHistoryId: Schema.optionalKey(Schema.NullOr(NonEmpty)),
+  gmailHistoryId: Schema.optionalKey(Schema.NullOr(GmailHistoryIdSchema)),
   horizonDays: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ maximum: 365, minimum: 1 }))
   ),
@@ -582,14 +585,14 @@ const nextDefaultRunId = (
   }
   const prior = DEFAULT_RUN_ORDER.exec(previous)?.groups;
   if (
-    candidate > previous &&
+    compareRunIds(candidate, previous) > 0 &&
     (prior?.prefix !== prefix || Number(prior.stamp) !== wallClockMs)
   ) {
     return candidate;
   }
   if (prior?.prefix === undefined) {
     const successor = format(`~${prefix}`, wallClockMs, 0);
-    return successor > previous
+    return compareRunIds(successor, previous) > 0
       ? successor
       : format(`${previous}~next`, wallClockMs, 0);
   }
@@ -629,24 +632,35 @@ const resolveParams = (
 
 const sliceInputBatch = (
   inputJsonl: string | undefined,
-  existingOffset: number,
+  existingCursor: ReconciliationCursor | null,
   maxBatchSize: number
 ) => {
   const allLines =
     inputJsonl === undefined
       ? []
       : inputJsonl.split(/\r?\n/u).filter((line) => line.trim() !== "");
-  // If the file was rotated/replaced with fewer lines than the previous offset,
-  // restart from 0 (ingestTriageLog is idempotent on prediction.id).
-  const rotated = allLines.length > 0 && existingOffset > allLines.length;
+  const existingOffset = existingCursor?.inputLineOffset ?? 0;
+  const fingerprint = (end: number) =>
+    createHash("sha256")
+      .update(allLines.slice(0, end).join("\n"))
+      .digest("hex");
+  const oldDigest = existingCursor?.inputPrefixDigest;
+  const rotated =
+    allLines.length > 0 &&
+    existingOffset > 0 &&
+    (existingOffset > allLines.length ||
+      fingerprint(existingOffset) !== oldDigest);
   const startOffset = rotated ? 0 : existingOffset;
   const batchLines = allLines.slice(startOffset, startOffset + maxBatchSize);
   const batchJsonl = batchLines.join("\n");
+  const nextOffset = startOffset + batchLines.length;
   return {
     autoArchivedIds: extractAutoArchiveMessageIds(batchJsonl),
     batchJsonl,
     batchLength: batchLines.length,
-    nextOffset: startOffset + batchLines.length,
+    inputPrefixDigest:
+      allLines.length === 0 ? oldDigest : fingerprint(nextOffset),
+    nextOffset,
     rotated,
     startOffset,
   };
@@ -654,12 +668,12 @@ const sliceInputBatch = (
 
 const loadInputBatch = Effect.fnUntraced(function* loadInputBatch(
   inputJsonl: string | undefined,
-  existingOffset: number,
+  existingCursor: ReconciliationCursor | null,
   maxBatchSize: number,
   sourceId: SourceId,
   isDryRun: boolean
 ) {
-  const batch = sliceInputBatch(inputJsonl, existingOffset, maxBatchSize);
+  const batch = sliceInputBatch(inputJsonl, existingCursor, maxBatchSize);
   if (isDryRun) {
     const rows = yield* parseTriageLog(inputJsonl ?? "");
     return {
@@ -745,7 +759,12 @@ const advanceGmailHistoryId = (
   previous: string | null | undefined,
   next: string | null | undefined
 ): string | null => {
-  const baseline = previous ?? null;
+  const baseline =
+    previous !== undefined &&
+    previous !== null &&
+    GMAIL_HISTORY_ID_PATTERN.test(previous)
+      ? previous
+      : null;
   const candidate = next ?? null;
   if (candidate === null) {
     return baseline;
@@ -753,12 +772,7 @@ const advanceGmailHistoryId = (
   if (baseline === null || baseline === candidate) {
     return candidate;
   }
-  const baselineNumeric = /^\d+$/u.test(baseline);
-  const candidateNumeric = /^\d+$/u.test(candidate);
-  if (baselineNumeric && candidateNumeric) {
-    return BigInt(candidate) < BigInt(baseline) ? baseline : candidate;
-  }
-  return !baselineNumeric && candidateNumeric ? candidate : baseline;
+  return BigInt(candidate) < BigInt(baseline) ? baseline : candidate;
 };
 
 const selectNextGmailHistoryId = (
@@ -769,10 +783,14 @@ const selectNextGmailHistoryId = (
   if (fetched !== null) {
     return fetched;
   }
-  if (existing !== null && existing !== undefined && /^\d+$/u.test(existing)) {
+  if (
+    existing !== null &&
+    existing !== undefined &&
+    GMAIL_HISTORY_ID_PATTERN.test(existing)
+  ) {
     return existing;
   }
-  return configured ?? existing;
+  return configured;
 };
 
 const buildNextCursor = (params: {
@@ -781,6 +799,7 @@ const buildNextCursor = (params: {
   readonly existingCursor: ReconciliationCursor | null;
   readonly finalResolved: readonly ResolvedPrediction[];
   readonly gmailHistoryId: string | null | undefined;
+  readonly inputPrefixDigest: string | undefined;
   readonly nextOffset: number;
   readonly now: number;
   readonly rotation: ReconciliationCursor["observationRotation"];
@@ -793,6 +812,7 @@ const buildNextCursor = (params: {
     existingCursor,
     finalResolved,
     gmailHistoryId,
+    inputPrefixDigest,
     nextOffset,
     now,
     rotation,
@@ -818,6 +838,7 @@ const buildNextCursor = (params: {
       gmailHistoryId
     ),
     inputLineOffset: nextOffset,
+    ...(inputPrefixDigest === undefined ? {} : { inputPrefixDigest }),
     lastPredictedAt:
       cursorPrediction?.predictedAt ?? existingCursor?.lastPredictedAt ?? 0,
     lastPredictionId:
@@ -889,6 +910,24 @@ export const runEmailReconciliation = Effect.fn(
   const frozenSamples = runtime.frozenSamples ?? [];
 
   const stateStore = yield* ReconciliationStateStore;
+  const resolveRunId = Effect.fnUntraced(function* resolveRunId(
+    cursor: ReconciliationCursor | null
+  ) {
+    if (config.runId !== undefined) {
+      return config.runId;
+    }
+    const latest = yield* stateStore.latestAggregateRunId(
+      admittedSource.sourceId,
+      now
+    );
+    const prior = cursor?.lastRunId;
+    const previous =
+      prior !== undefined &&
+      (latest === undefined || compareRunIds(prior, latest) > 0)
+        ? prior
+        : latest;
+    return nextDefaultRunId(now, wallClockMs, previous);
+  });
 
   const isDryRun = config.mode === "dry-run";
   const checkReplay = (runId: string) =>
@@ -916,8 +955,7 @@ export const runEmailReconciliation = Effect.fn(
         config.runId === undefined
           ? yield* stateStore.getCursor("email-classifier", cursorKey)
           : null;
-      const runId =
-        config.runId ?? nextDefaultRunId(now, wallClockMs, previous?.lastRunId);
+      const runId = yield* resolveRunId(previous);
       yield* checkReplay(runId);
       const skipAudit: AggregateAuditEntry = {
         actor,
@@ -972,21 +1010,20 @@ export const runEmailReconciliation = Effect.fn(
       "email-classifier",
       cursorKey
     );
-    const runId =
-      config.runId ??
-      nextDefaultRunId(now, wallClockMs, existingCursor?.lastRunId);
+    const runId = yield* resolveRunId(existingCursor);
     yield* checkReplay(runId);
 
     // Step 1: Bounded private JSONL import (never treats auto_archive as approval).
     const {
       autoArchivedIds,
       importedPredictions,
+      inputPrefixDigest,
       nextOffset,
       previewPredictions,
       rotated,
     } = yield* loadInputBatch(
       config.inputJsonl,
-      existingCursor?.inputLineOffset ?? 0,
+      existingCursor,
       maxBatchSize,
       admittedSource.sourceId,
       isDryRun
@@ -1120,7 +1157,13 @@ export const runEmailReconciliation = Effect.fn(
     const fetchedGmailHistoryId =
       runtime.getLatestGmailHistoryId === undefined || history.hasDeferred()
         ? null
-        : yield* runtime.getLatestGmailHistoryId();
+        : yield* runtime
+            .getLatestGmailHistoryId()
+            .pipe(
+              Effect.flatMap(
+                Schema.decodeUnknownEffect(Schema.NullOr(GmailHistoryIdSchema))
+              )
+            );
     const nextCursor = buildNextCursor({
       cursorKey,
       deferredObservationCursor: history.hasDeferred()
@@ -1133,6 +1176,7 @@ export const runEmailReconciliation = Effect.fn(
         existingCursor?.gmailHistoryId,
         config.gmailHistoryId
       ),
+      inputPrefixDigest,
       nextOffset,
       now,
       rotation: observationBatch.rotation,

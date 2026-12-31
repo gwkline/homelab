@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS model_reconciliation_cursors (
 );
 
 ALTER TABLE model_reconciliation_cursors ADD COLUMN IF NOT EXISTS observation_rotation jsonb;
+ALTER TABLE model_reconciliation_cursors ADD COLUMN IF NOT EXISTS input_prefix_digest text;
 
 -- Overlap protection lease table (used alongside advisory locks).
 CREATE TABLE IF NOT EXISTS model_reconciliation_locks (

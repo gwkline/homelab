@@ -284,12 +284,13 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
 const PRIVATE_TEXT_PATTERNS = [
   /(?:[a-z0-9._%+-]+@[a-z0-9.-]+|ya29\.|1\/\/0[0-9a-z_-]+|Bearer\s+\S+)/iu,
   /(?:^|[^a-z0-9-])(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}(?![a-z0-9-])/iu,
-  /^\s*(?:subject|from|to|cc|bcc|snippet|body)\s*:/imu,
+  /(?:^|[^\p{L}\p{N}])(?:subject|(?:resent-)?(?:from|to|cc|bcc|date|sender|message-id)|reply-to|snippet|body|in-reply-to|references|delivered-to|return-path|received|mime-version|content-[a-z0-9-]+|list-[a-z0-9-]+|x-mailer)\s*:/iu,
 ];
 const MAIL_ID_PATTERN = /(?:^|[^a-z0-9])[0-9a-f]{16,}(?![a-z0-9])/iu;
 const JWT_SHAPE =
   /(?:^|[^a-z0-9_-])[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+(?![a-z0-9_-])/iu;
-const DOTTED_VERSION = /^(?:[a-z][a-z0-9-]*\.v|v?)\d+(?:\.\d+)+$/iu;
+const DOTTED_VERSION =
+  /^(?:[a-z][a-z0-9-]*(?:\.v|-v?)|v?)\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|dev|preview)(?:[.-]?\d+)*)?$/iu;
 const isDigest = Schema.is(Digest);
 const isGitSha = Schema.is(GitSha);
 
@@ -465,14 +466,14 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY completed_at DESC, run_id DESC
+      ORDER BY completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
         : sql`SELECT data::text AS data
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY completed_at DESC, run_id DESC
+      ORDER BY completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
       ).pipe(
         Effect.flatMap(decodeRunRows),

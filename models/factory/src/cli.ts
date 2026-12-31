@@ -9,7 +9,15 @@ import path from "node:path";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import { layerConfig as postgresLayerConfig } from "@homelab/pg/live";
-import { Config, Console, Effect, FileSystem, Layer, Schema } from "effect";
+import {
+  Config,
+  Console,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import {
@@ -28,6 +36,7 @@ import {
 } from "./gmail-history.ts";
 import { InboxHistory } from "./reconcile.ts";
 import {
+  GMAIL_HISTORY_ID_PATTERN,
   InMemoryReconciliationStateStore,
   PostgresReconciliationStateStore,
   ReconciliationStateStore,
@@ -91,6 +100,32 @@ const parseAsOf = (raw: string | undefined): number | undefined => {
     : undefined;
 };
 
+const parseOptionalInt = (raw: string | undefined): number | undefined => {
+  if (raw === undefined || !/^\d+$/u.test(raw)) {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+};
+
+const invalidFlagValue = (flag: string, value: string): string | undefined => {
+  if (flag === "--batch-size" || flag === "--horizon-days") {
+    return (parseOptionalInt(value) ?? 0) < 1
+      ? `${flag} must be a positive safe integer`
+      : undefined;
+  }
+  if (flag === "--as-of" && parseAsOf(value) === undefined) {
+    return "--as-of must be a valid date or epoch milliseconds";
+  }
+  if (flag === "--from" && parseOptionalInt(value) === undefined) {
+    return "--from must be a non-negative safe integer";
+  }
+  if (flag === "--gmail-history-id" && !GMAIL_HISTORY_ID_PATTERN.test(value)) {
+    return "--gmail-history-id must be a positive integer";
+  }
+  return undefined;
+};
+
 const validateArguments = Effect.fnUntraced(function* validateArguments(
   argv: readonly string[]
 ) {
@@ -109,25 +144,9 @@ const validateArguments = Effect.fnUntraced(function* validateArguments(
       if (value === undefined || value === "" || value.startsWith("--")) {
         return yield* invalidArguments(`Expected a value for ${flag}`);
       }
-      if (
-        (flag === "--batch-size" || flag === "--horizon-days") &&
-        (!/^\d+$/u.test(value) ||
-          !Number.isSafeInteger(Number(value)) ||
-          Number(value) < 1)
-      ) {
-        return yield* invalidArguments(
-          `${flag} must be a positive safe integer`
-        );
-      }
-      if (flag === "--as-of" && parseAsOf(value) === undefined) {
-        return yield* invalidArguments(
-          "--as-of must be a valid date or epoch milliseconds"
-        );
-      }
-      if (flag === "--gmail-history-id" && !/^[1-9]\d*$/u.test(value)) {
-        return yield* invalidArguments(
-          "--gmail-history-id must be a positive integer"
-        );
+      const invalid = invalidFlagValue(flag, value);
+      if (invalid !== undefined) {
+        return yield* invalidArguments(invalid);
       }
     }
   }
@@ -137,14 +156,6 @@ const validateArguments = Effect.fnUntraced(function* validateArguments(
     );
   }
 });
-
-const parseOptionalInt = (raw: string | undefined): number | undefined => {
-  if (raw === undefined) {
-    return undefined;
-  }
-  const parsed = Math.trunc(Number(raw));
-  return Number.isSafeInteger(parsed) ? parsed : undefined;
-};
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -300,9 +311,18 @@ export const runCli = (argv: readonly string[]) =>
     const inputJsonl =
       inputPath === undefined ? undefined : yield* fs.readFileString(inputPath);
     const explicitHistoryFlag = flagValue(argv, "--gmail-history-id");
-    const envHistoryId = yield* Config.String("GMAIL_START_HISTORY_ID").pipe(
-      Config.withDefault("")
+    const configuredHistoryId = yield* Config.option(
+      Config.String("GMAIL_START_HISTORY_ID")
     );
+    if (
+      Option.isSome(configuredHistoryId) &&
+      !GMAIL_HISTORY_ID_PATTERN.test(configuredHistoryId.value)
+    ) {
+      return yield* invalidArguments(
+        "GMAIL_START_HISTORY_ID must be a positive integer"
+      );
+    }
+    const envHistoryId = Option.getOrElse(configuredHistoryId, () => "");
     const startHistoryId = explicitHistoryFlag ?? envHistoryId;
     const config = buildCliConfig(
       argv,
@@ -349,8 +369,13 @@ export const runCli = (argv: readonly string[]) =>
           admittedSource.sourceId
         )
       );
+      const storedHistoryId = existing?.gmailHistoryId;
       const effectiveStartHistoryId =
-        explicitHistoryFlag ?? existing?.gmailHistoryId ?? envHistoryId;
+        explicitHistoryFlag ??
+        (typeof storedHistoryId === "string" &&
+        GMAIL_HISTORY_ID_PATTERN.test(storedHistoryId)
+          ? storedHistoryId
+          : envHistoryId);
       const historyAdapter = yield* makeGmailInboxHistory({
         coverage: {
           coveredFrom: config.from ?? Math.max(0, now - 30 * 24 * 3_600_000),

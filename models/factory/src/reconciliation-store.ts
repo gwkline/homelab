@@ -34,6 +34,9 @@ import type { TaskId } from "./specs.ts";
 const runMapKey = (sourceId: SourceId, runId: string): string =>
   JSON.stringify([sourceId, runId]);
 
+export const compareRunIds = (left: string, right: string): number =>
+  Buffer.compare(Buffer.from(left), Buffer.from(right));
+
 const ObservationPosition = Schema.Struct({
   id: Schema.String,
   predictedAt: EpochMs,
@@ -52,10 +55,19 @@ export const compareObservationPosition = (
   left.predictedAt - right.predictedAt ||
   Buffer.compare(Buffer.from(left.id), Buffer.from(right.id));
 
+export const GMAIL_HISTORY_ID_PATTERN = /^[1-9]\d*$/u;
+export const GmailHistoryIdSchema = Schema.String.check(
+  Schema.isPattern(GMAIL_HISTORY_ID_PATTERN)
+);
+const InputPrefixDigest = Schema.String.check(
+  Schema.isPattern(/^[a-f0-9]{64}$/u)
+);
+
 export const ReconciliationCursorSchema = Schema.Struct({
   cursorKey: NonEmpty,
-  gmailHistoryId: Schema.NullOr(NonEmpty),
+  gmailHistoryId: Schema.NullOr(GmailHistoryIdSchema),
   inputLineOffset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  inputPrefixDigest: Schema.optionalKey(InputPrefixDigest),
   lastPredictedAt: EpochMs,
   lastPredictionId: Schema.String,
   lastRunId: NonEmpty,
@@ -129,6 +141,7 @@ const sameCheckpoint = (
     current.lastPredictionId === expected.lastPredictionId &&
     current.gmailHistoryId === expected.gmailHistoryId &&
     current.inputLineOffset === expected.inputLineOffset &&
+    current.inputPrefixDigest === expected.inputPrefixDigest &&
     sameRotation(current.observationRotation, expected.observationRotation)
   );
 };
@@ -157,10 +170,8 @@ const isMonotonic = (
       { id: current.lastPredictionId, predictedAt: current.lastPredictedAt }
     ) >= 0 &&
     (before === null ||
-      before === after ||
-      (after !== null &&
-        /^\d+$/u.test(after) &&
-        (!/^\d+$/u.test(before) || BigInt(after) >= BigInt(before))))
+      !GMAIL_HISTORY_ID_PATTERN.test(before) ||
+      (after !== null && BigInt(after) >= BigInt(before)))
   );
 };
 
@@ -193,6 +204,10 @@ export interface ReconciliationStateStoreShape {
     sourceId: SourceId,
     runId: string
   ) => Effect.Effect<boolean, ReconciliationStoreError>;
+  readonly latestAggregateRunId: (
+    sourceId: SourceId,
+    cutoff: number
+  ) => Effect.Effect<string | undefined, ReconciliationStoreError>;
   readonly listCorrections: (
     taskId: TaskId,
     sourceId: SourceId
@@ -237,10 +252,11 @@ const decodeCursorRows = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
       cursor_key: NonEmpty,
-      gmail_history_id: Schema.NullOr(NonEmpty),
+      gmail_history_id: Schema.NullOr(Schema.String),
       input_line_offset: Schema.FiniteFromString.pipe(
         Schema.decodeTo(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
       ),
+      input_prefix_digest: Schema.optionalKey(Schema.NullOr(InputPrefixDigest)),
       last_predicted_at: Schema.FiniteFromString.pipe(Schema.decodeTo(EpochMs)),
       last_prediction_id: Schema.String,
       last_run_id: NonEmpty,
@@ -330,7 +346,7 @@ export const makePostgresReconciliationStateStore = Effect.gen(
       getCursor: (taskId, cursorKey) =>
         sql`SELECT task_id, cursor_key, last_predicted_at::text AS last_predicted_at,
             last_prediction_id, gmail_history_id,
-            input_line_offset::text AS input_line_offset, last_run_id,
+            input_line_offset::text AS input_line_offset, input_prefix_digest, last_run_id,
             observation_rotation::text AS observation_rotation,
             updated_at::text AS updated_at
         FROM model_reconciliation_cursors
@@ -345,6 +361,9 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               cursorKey: row.cursor_key,
               gmailHistoryId: row.gmail_history_id,
               inputLineOffset: row.input_line_offset,
+              ...(typeof row.input_prefix_digest === "string"
+                ? { inputPrefixDigest: row.input_prefix_digest }
+                : {}),
               lastPredictedAt: row.last_predicted_at,
               lastPredictionId: row.last_prediction_id,
               lastRunId: row.last_run_id,
@@ -361,6 +380,14 @@ export const makePostgresReconciliationStateStore = Effect.gen(
         sql`SELECT run_id FROM model_reconciliation_runs
           WHERE source_id = ${sourceId} AND run_id = ${runId}`.pipe(
           Effect.map((rows) => rows.length > 0)
+        ),
+      latestAggregateRunId: (sourceId, cutoff) =>
+        sql<{
+          readonly run_id: string;
+        }>`SELECT run_id FROM model_reconciliation_runs
+          WHERE task_id = 'email-classifier' AND source_id = ${sourceId} AND completed_at = ${cutoff}
+          ORDER BY run_id COLLATE "C" DESC LIMIT 1`.pipe(
+          Effect.map(([row]) => row?.run_id)
         ),
       listCorrections: (taskId, sourceId) =>
         sql`SELECT id, idempotency_key, task_id, message_id, prediction_id,
@@ -479,13 +506,14 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               FOR UPDATE
             )
             INSERT INTO model_reconciliation_cursors
-              (task_id, cursor_key, last_predicted_at, last_prediction_id, gmail_history_id, input_line_offset, last_run_id, updated_at, observation_rotation)
+              (task_id, cursor_key, last_predicted_at, last_prediction_id, gmail_history_id, input_line_offset, input_prefix_digest, last_run_id, updated_at, observation_rotation)
             SELECT
               ${valid.taskId}, ${valid.cursorKey}, ${valid.lastPredictedAt}::bigint,
               ${valid.lastPredictionId}, ${valid.gmailHistoryId}, ${valid.inputLineOffset}::bigint,
-              ${valid.lastRunId}, ${valid.updatedAt}::bigint, ${rotation}::jsonb
+              ${valid.inputPrefixDigest ?? null}, ${valid.lastRunId}, ${valid.updatedAt}::bigint, ${rotation}::jsonb
             FROM owned_lease
             WHERE expires_at > floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
+              AND (${valid.gmailHistoryId}::text IS NULL OR ${valid.gmailHistoryId}::text ~ '^[1-9][0-9]*$')
               AND (${expectedCursor === null}::boolean OR EXISTS (
                 SELECT 1 FROM model_reconciliation_cursors
                 WHERE task_id = ${valid.taskId} AND cursor_key = ${valid.cursorKey}
@@ -495,6 +523,7 @@ export const makePostgresReconciliationStateStore = Effect.gen(
                 last_prediction_id = EXCLUDED.last_prediction_id,
                 gmail_history_id = EXCLUDED.gmail_history_id,
                 input_line_offset = EXCLUDED.input_line_offset,
+                input_prefix_digest = EXCLUDED.input_prefix_digest,
                 last_run_id = EXCLUDED.last_run_id,
                 updated_at = EXCLUDED.updated_at,
                 observation_rotation = EXCLUDED.observation_rotation
@@ -504,16 +533,16 @@ export const makePostgresReconciliationStateStore = Effect.gen(
               AND model_reconciliation_cursors.last_prediction_id = ${expectedCursor?.lastPredictionId ?? null}
               AND model_reconciliation_cursors.gmail_history_id IS NOT DISTINCT FROM ${expectedCursor?.gmailHistoryId ?? null}
               AND model_reconciliation_cursors.input_line_offset = ${expectedCursor?.inputLineOffset ?? null}
+              AND model_reconciliation_cursors.input_prefix_digest IS NOT DISTINCT FROM ${expectedCursor?.inputPrefixDigest ?? null}
               AND model_reconciliation_cursors.observation_rotation IS NOT DISTINCT FROM ${expectedRotation}::jsonb
               AND (${allowInputOffsetReset === true}::boolean OR EXCLUDED.input_line_offset >= model_reconciliation_cursors.input_line_offset)
               AND (EXCLUDED.last_predicted_at, EXCLUDED.last_prediction_id COLLATE "C")
                 >= (model_reconciliation_cursors.last_predicted_at, model_reconciliation_cursors.last_prediction_id COLLATE "C")
               AND CASE
                 WHEN model_reconciliation_cursors.gmail_history_id IS NULL THEN TRUE
-                WHEN EXCLUDED.gmail_history_id = model_reconciliation_cursors.gmail_history_id THEN TRUE
-                WHEN EXCLUDED.gmail_history_id ~ '^[0-9]+$'
-                  THEN NOT (model_reconciliation_cursors.gmail_history_id ~ '^[0-9]+$')
-                    OR EXCLUDED.gmail_history_id::numeric >= model_reconciliation_cursors.gmail_history_id::numeric
+                WHEN model_reconciliation_cursors.gmail_history_id !~ '^[1-9][0-9]*$' THEN TRUE
+                WHEN EXCLUDED.gmail_history_id ~ '^[1-9][0-9]*$'
+                  THEN EXCLUDED.gmail_history_id::numeric >= model_reconciliation_cursors.gmail_history_id::numeric
                 ELSE FALSE
               END
             RETURNING cursor_key`;
@@ -686,6 +715,22 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
       hasAggregateRun: (sourceId, runId) =>
         Ref.get(ref).pipe(
           Effect.map(({ runs }) => runs.has(runMapKey(sourceId, runId)))
+        ),
+      latestAggregateRunId: (sourceId, cutoff) =>
+        Ref.get(ref).pipe(
+          Effect.map(({ runs }) => {
+            let latest: string | undefined;
+            for (const run of runs.values()) {
+              if (
+                run.sourceId === sourceId &&
+                run.completedAt === cutoff &&
+                (latest === undefined || compareRunIds(run.runId, latest) > 0)
+              ) {
+                latest = run.runId;
+              }
+            }
+            return latest;
+          })
         ),
       listCorrections: (taskId, sourceId) =>
         Ref.get(ref).pipe(
