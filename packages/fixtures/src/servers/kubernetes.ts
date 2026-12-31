@@ -132,7 +132,7 @@ const serveKind =
     );
     if (watching) {
       return Effect.succeed(
-        HttpServerResponse.stream(quietWatch(), {
+        HttpServerResponse.stream(quietWatch(items()), {
           contentType: "application/json",
         })
       );

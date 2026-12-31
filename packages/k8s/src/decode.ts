@@ -94,12 +94,23 @@ export const ListJson = Schema.Struct({
   }),
 });
 
-// One NDJSON line off a watch stream: a live event, or the ERROR envelope
-// the API sends (resourceVersion expired) before closing.
+// One NDJSON line off a watch stream: a live event, a bookmark (one of
+// which ends the initial events), or the ERROR envelope the API sends
+// (resourceVersion expired) before closing.
 export const WatchLineJson = Schema.Union([
   Schema.Struct({
     object: Schema.Unknown,
     type: Schema.Literals(["ADDED", "MODIFIED", "DELETED"]),
+  }),
+  Schema.Struct({
+    object: Schema.Struct({
+      metadata: Schema.Struct({
+        annotations: Schema.optional(
+          Schema.Record(Schema.String, Schema.String)
+        ),
+      }),
+    }),
+    type: Schema.Literals(["BOOKMARK"]),
   }),
   Schema.Struct({
     object: Schema.Struct({

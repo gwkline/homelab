@@ -8,6 +8,7 @@ import { assert } from "vitest";
 
 import type { Endpoint } from "../src/endpoint.ts";
 import { decodeNode, nodeKind } from "../src/kinds/node.ts";
+import { initialLines } from "./watch-list.ts";
 import { watchWireKind } from "./wire-reconnect.ts";
 
 // The registered node's system information, in the fleet's real versions.
@@ -153,31 +154,26 @@ const startApi = (script: Script) =>
       () =>
         new Promise<{ close: Effect.Effect<void>; endpoint: Endpoint }>(
           (resolve, reject) => {
-            let listIndex = 0;
-            let watchIndex = 0;
+            let attempt = 0;
             const server = createServer((request, response) => {
               const url = request.url ?? "";
-              if (!url.includes("watch=true")) {
-                const list =
-                  script.lists[Math.min(listIndex, script.lists.length - 1)];
-                listIndex += 1;
-                if (list === undefined) {
-                  response.writeHead(500).end("{}");
-                  return;
-                }
-                response.writeHead(list.status, {
-                  "content-type": "application/json",
-                });
-                response.end(list.body);
+              const list =
+                script.lists[Math.min(attempt, script.lists.length - 1)];
+              const lines =
+                script.watches[Math.min(attempt, script.watches.length - 1)] ??
+                [];
+              attempt += 1;
+              if (
+                !url.includes("sendInitialEvents=true") ||
+                list === undefined
+              ) {
+                response.writeHead(500).end("{}");
                 return;
               }
-              const lines =
-                script.watches[
-                  Math.min(watchIndex, script.watches.length - 1)
-                ] ?? [];
-              watchIndex += 1;
-              response.writeHead(200, { "content-type": "application/json" });
-              for (const line of lines) {
+              response.writeHead(list.status, {
+                "content-type": "application/json",
+              });
+              for (const line of [...initialLines(list.body), ...lines]) {
                 response.write(`${line}\n`);
               }
               response.end();

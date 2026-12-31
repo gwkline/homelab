@@ -10,6 +10,8 @@ import type { Server, ServerResponse } from "node:http";
 import { Effect } from "effect";
 import type { Scope } from "effect";
 
+import { initialLines } from "../watch-list.ts";
+
 export interface KindApi {
   readonly close: Effect.Effect<null>;
   readonly port: number;
@@ -54,7 +56,10 @@ export const startKindApi = (
       }
       if (url.searchParams.get("watch") === "true") {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(watchLines(items));
+        const initial = initialLines(
+          JSON.stringify({ items, metadata: { resourceVersion: "1" } })
+        );
+        response.end(`${initial.join("\n")}\n${watchLines(items)}`);
         return;
       }
       respond(response, 200, {

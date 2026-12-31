@@ -26,6 +26,7 @@ import {
   deploymentSpec,
 } from "../src/kinds/deployment.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
+import { initialLines } from "./watch-list.ts";
 import { KubernetesWireLive } from "./wire-reconnect.ts";
 
 const TOKEN_FILE = "/tmp/k8s-deployment-test-token";
@@ -84,21 +85,18 @@ const startApi = (
     Effect.promise(
       () =>
         new Promise<FakeApi>((resolve, reject) => {
-          let listsServed = 0;
-          let watchesServed = 0;
+          let attempt = 0;
           const server: Server = createServer((request, response) => {
-            const url = request.url ?? "";
-            if (!url.includes("watch=true")) {
-              const body =
-                lists[Math.min(listsServed, lists.length - 1)] ?? "{}";
-              listsServed += 1;
-              response.writeHead(200, { "content-type": "application/json" });
-              response.end(body);
+            if (!(request.url ?? "").includes("sendInitialEvents=true")) {
+              response.writeHead(400).end("{}");
               return;
             }
-            const lines =
-              watches[Math.min(watchesServed, watches.length - 1)] ?? [];
-            watchesServed += 1;
+            const list = lists[Math.min(attempt, lists.length - 1)] ?? "{}";
+            const lines = [
+              ...initialLines(list),
+              ...(watches[Math.min(attempt, watches.length - 1)] ?? []),
+            ];
+            attempt += 1;
             response.writeHead(200, { "content-type": "application/json" });
             for (const line of lines) {
               response.write(`${line}\n`);

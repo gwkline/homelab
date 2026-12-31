@@ -17,7 +17,16 @@ const makeUpstream = (): Server =>
     if (url.pathname === "/api/v1/nodes" || url.pathname === "/api/v1/pods") {
       if (url.searchParams.has("watch")) {
         response.writeHead(200, { "content-type": "application/json" });
-        response.write("");
+        response.write(
+          `${JSON.stringify({
+            object: {
+              metadata: {
+                annotations: { "k8s.io/initial-events-end": "true" },
+              },
+            },
+            type: "BOOKMARK",
+          })}\n`
+        );
         return;
       }
       send(response, { items: [], metadata: { resourceVersion: "1" } });

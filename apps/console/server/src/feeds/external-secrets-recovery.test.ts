@@ -16,6 +16,8 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 interface Script {
   readonly ends?: boolean;
+  // Fails or closes before the bookmark that ends the initial events.
+  readonly unfinished?: boolean;
   granted: boolean;
   readonly items: readonly unknown[];
   readonly lines: readonly unknown[];
@@ -46,7 +48,22 @@ const fakeApi = (script: Script) =>
         }
         response.writeHead(200, { "content-type": "application/json" });
         response.flushHeaders();
-        for (const line of script.lines) {
+        const initial = [
+          ...script.items.map((object) => ({ object, type: "ADDED" })),
+          {
+            object: {
+              metadata: {
+                annotations: { "k8s.io/initial-events-end": "true" },
+              },
+            },
+            type: "BOOKMARK",
+          },
+        ];
+        const sent = url.includes("clustersecretstores") ? [] : initial;
+        for (const line of [
+          ...(script.unfinished ? [] : sent),
+          ...script.lines,
+        ]) {
           response.write(`${encodeJson(line)}\n`);
         }
         if (script.ends) {
@@ -130,6 +147,7 @@ it.live("an immediately expired watch is never live", () =>
       granted: true,
       items: [],
       lines: [{ object: { code: 410 }, type: "ERROR" }],
+      unfinished: true,
       watches: 0,
     };
     const { port } = yield* fakeApi(script);
@@ -154,6 +172,7 @@ it.live("a watch that closes without an event is never live", () =>
   Effect.gen(function* () {
     const script: Script = {
       ends: true,
+      unfinished: true,
       granted: true,
       items: [],
       lines: [],

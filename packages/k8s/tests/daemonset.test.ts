@@ -17,6 +17,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { assert } from "vitest";
 
 import { daemonSetSpec, decodeDaemonSet } from "../src/kinds/daemonset.ts";
+import { initialLines } from "./watch-list.ts";
 import { watchWireKind } from "./wire-reconnect.ts";
 
 // One list body and the watch lines that follow it, indexed by the attempt
@@ -35,14 +36,17 @@ const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
     const watches: (readonly string[])[] = [];
     let attempt = -1;
     const server: Server = createServer((request, response) => {
-      const listing = !(request.url ?? "").includes("watch=true");
-      if (listing) {
-        attempt += 1;
+      if (!(request.url ?? "").includes("sendInitialEvents=true")) {
+        response.writeHead(400).end("{}");
+        return;
       }
-      // A list is one body; a watch is one NDJSON line per event.
-      const lines = listing
-        ? [lists[Math.min(attempt, lists.length - 1)] ?? "{}"]
-        : (watches[Math.min(attempt, watches.length - 1)] ?? []);
+      attempt += 1;
+      const list = lists[Math.min(attempt, lists.length - 1)] ?? "{}";
+      // The initial events, then one NDJSON line per live event.
+      const lines = [
+        ...initialLines(list),
+        ...(watches[Math.min(attempt, watches.length - 1)] ?? []),
+      ];
       response.writeHead(200, { "content-type": "application/json" });
       response.end(lines.map((line) => `${line}\n`).join(""));
     });

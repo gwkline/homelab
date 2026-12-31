@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 
 import { it } from "@effect/vitest";
 import type { NodeEvent } from "@homelab/k8s/errors";
+import { clusterSecretStoreSpec } from "@homelab/k8s/kinds/external-secrets";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
 import { Fiber, Queue, Stream, Effect } from "effect";
 import { assert } from "vitest";
@@ -68,35 +69,32 @@ it.live(
     })
 );
 
-it.live(
-  "a permission refusal surfaces with its status instead of retrying",
-  () =>
-    Effect.gen(function* () {
-      const api = yield* startFakeApi();
-      writeFileSync(TOKEN_FILE, "token-one");
-      api.lists.push({ status: 403, body: FORBIDDEN_BODY });
-      api.watches.push([]);
+it.live("a refused list surfaces with its status instead of retrying", () =>
+  Effect.gen(function* () {
+    const api = yield* startFakeApi();
+    writeFileSync(TOKEN_FILE, "token-one");
+    api.lists.push({ status: 403, body: FORBIDDEN_BODY });
 
-      const kubernetes = yield* Effect.provide(
-        Kubernetes,
-        session(api, TOKEN_FILE)
-      );
-      const exit = yield* Effect.exit(
-        Stream.runHead(
-          Stream.take(
-            Stream.filter(
-              kubernetes.watchNodes(),
-              (event) => event.type === "SYNC"
-            ),
-            5
-          )
+    const kubernetes = yield* Effect.provide(
+      Kubernetes,
+      session(api, TOKEN_FILE)
+    );
+    const exit = yield* Effect.exit(
+      Stream.runHead(
+        Stream.take(
+          Stream.filter(
+            kubernetes.watchKind(clusterSecretStoreSpec),
+            (event) => event.type === "SYNC"
+          ),
+          5
         )
-      );
-      assert.isTrue(exit._tag === "Failure");
-      const failure = exit._tag === "Failure" ? String(exit.cause) : "";
-      assert.include(failure, "403");
-      yield* api.close;
-    })
+      )
+    );
+    assert.isTrue(exit._tag === "Failure");
+    const failure = exit._tag === "Failure" ? String(exit.cause) : "";
+    assert.include(failure, "403");
+    yield* api.close;
+  })
 );
 
 it.live("an immediately expired watch emits no SYNC for its list", () =>
@@ -263,10 +261,9 @@ it.live("the service-account token is re-read on every connection", () =>
     yield* takeSync(queue, "second sync never arrived");
 
     yield* Fiber.interrupt(drain);
-    // Each session makes two requests (list, watch); the second
-    // session's list request is the one that re-read the rotated file.
+    // Each session is one request; the second re-read the rotated file.
     assert.include(api.tokens[0] ?? "", "token-one");
-    assert.include(api.tokens[2] ?? "", "token-two");
+    assert.include(api.tokens[1] ?? "", "token-two");
     yield* api.close;
   })
 );

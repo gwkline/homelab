@@ -50,8 +50,28 @@ export const bootServer = (
     };
   });
 
-// A watch connection's honest quiet: the headers flush with one newline,
-// then nothing — a real API server's watch can sit silent for minutes,
-// and the fold should stay live, not churn reconnects.
-export const quietWatch = (): Stream.Stream<Uint8Array> =>
-  Stream.concat(Stream.make(new TextEncoder().encode("\n")), Stream.never);
+// A watch connection's initial events and then its honest quiet: every
+// object, the bookmark that ends them, then nothing — a real API server's
+// watch can sit silent for minutes, and the fold should stay live, not
+// churn reconnects.
+export const quietWatch = (
+  items: readonly unknown[]
+): Stream.Stream<Uint8Array> => {
+  const lines = [
+    ...items.map((object) => ({ object, type: "ADDED" })),
+    {
+      object: {
+        metadata: {
+          annotations: { "k8s.io/initial-events-end": "true" },
+          resourceVersion: "1",
+        },
+      },
+      type: "BOOKMARK",
+    },
+  ];
+  const body = lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+  return Stream.concat(
+    Stream.make(new TextEncoder().encode(body)),
+    Stream.never
+  );
+};

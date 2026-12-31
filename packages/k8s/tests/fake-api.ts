@@ -12,6 +12,7 @@ import { ConfigProvider, Effect, Layer, Queue } from "effect";
 import type { Scope } from "effect";
 import { FetchHttpClient } from "effect/http";
 
+import { initialLines } from "./watch-list.ts";
 import { KubernetesWireLive } from "./wire-reconnect.ts";
 
 interface ScriptedList {
@@ -47,23 +48,34 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
       connections.push(connection);
       tokens.push(req.headers.authorization ?? "");
       const at = connection;
-      connection += 1;
+      const watching = url.includes("watch=true");
+      // A watch with initial events takes two of the script's slots: the
+      // list it sends, then its live lines.
+      connection += watching ? 2 : 1;
+      const list = lists[Math.min(at, lists.length - 1)];
+      const refusal = watchRefusals[0];
 
-      if (!url.includes("watch=true")) {
-        const scripted = lists[Math.min(at, lists.length - 1)];
-        if (scripted === undefined) {
+      if (!watching || (refusal === undefined && list?.status !== 200)) {
+        if (list === undefined) {
           res.writeHead(500).end("{}");
           return;
         }
-        res.writeHead(scripted.status, { "content-type": "application/json" });
-        res.end(scripted.body);
+        res.writeHead(list.status, { "content-type": "application/json" });
+        res.end(list.body);
         return;
       }
 
-      const lines = watches[Math.min(at, watches.length - 1)] ?? [];
-      res.writeHead(watchRefusals[0] ?? 200, {
-        "content-type": "application/json",
-      });
+      const lines = watches[Math.min(at + 1, watches.length - 1)] ?? [];
+      res.writeHead(refusal ?? 200, { "content-type": "application/json" });
+      // A group that opens on an error or closes empty never got as far as
+      // the initial events.
+      const [first] = lines;
+      const fails = first === "" || first === GONE_LINE;
+      if (refusal === undefined && list !== undefined && !fails) {
+        for (const line of initialLines(list.body)) {
+          res.write(`${line}\n`);
+        }
+      }
       for (const line of lines) {
         res.write(`${line}\n`);
       }
