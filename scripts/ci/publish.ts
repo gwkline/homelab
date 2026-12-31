@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import type { PlatformError } from "effect";
-import { Console, Effect, FileSystem, Schema, Stream } from "effect";
+import { Console, Effect, Fiber, FileSystem, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 
@@ -121,22 +121,16 @@ interface StagedImage {
   readonly provenance: string;
 }
 
-const signImage = Effect.fnUntraced(function* signImage(
-  image: StagedImage,
-  seed: string,
-  dryRun: boolean
+const validateDigest = Effect.fnUntraced(function* validateDigest(
+  image: StagedImage
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const copy = yield* execute(dryRun, "cp", ["-R", seed, image.tufRoot]);
-  if (copy.exitCode !== 0) {
-    return { ...image, ...copy, ref: "" };
-  }
   const info = yield* fs.stat(image.digestFile).pipe(Effect.option);
   if (info._tag === "None" || info.value.type !== "File") {
     return {
       ...image,
       exitCode: 1,
-      output: `${copy.output}::error::missing staged digest for ${image.name}\n`,
+      output: `::error::missing staged digest for ${image.name}\n`,
       ref: "",
     };
   }
@@ -145,7 +139,7 @@ const signImage = Effect.fnUntraced(function* signImage(
     return {
       ...image,
       exitCode: 1,
-      output: `${copy.output}${read.failure.message}\n`,
+      output: `${read.failure.message}\n`,
       ref: "",
     };
   }
@@ -154,63 +148,49 @@ const signImage = Effect.fnUntraced(function* signImage(
     return {
       ...image,
       exitCode: 1,
-      output: `${copy.output}::error::invalid staged digest for ${image.name}: ${digest}\n`,
+      output: `::error::invalid staged digest for ${image.name}: ${digest}\n`,
       ref: "",
     };
   }
-  const ref = `${image.image}@${digest}`;
-  const sign = yield* execute(dryRun, "cosign", ["sign", "--yes", ref], {
-    tufRoot: image.tufRoot,
-  });
-  return {
-    ...image,
-    exitCode: sign.exitCode,
-    output: copy.output + sign.output,
-    ref,
-  };
+  return { ...image, exitCode: 0, output: "", ref: `${image.image}@${digest}` };
 });
 
-const releaseImage = Effect.fnUntraced(function* releaseImage(
-  signed: StagedImage & { readonly ref: string; readonly output: string },
-  sha: string,
-  latest: boolean,
+type ValidatedImage = Effect.Success<ReturnType<typeof validateDigest>>;
+
+const signImage = Effect.fnUntraced(function* signImage(
+  image: ValidatedImage,
+  seed: string,
   dryRun: boolean
 ) {
-  const tags = ["--tag", `${signed.image}:sha-${sha.slice(0, 7)}`];
-  if (latest) {
-    tags.push("--tag", `${signed.image}:latest`);
+  const copy = yield* execute(dryRun, "cp", ["-R", seed, image.tufRoot]);
+  if (copy.exitCode !== 0) {
+    return copy;
   }
-  const tag = yield* execute(dryRun, "docker", [
-    "buildx",
-    "imagetools",
-    "create",
-    ...tags,
-    signed.ref,
-  ]);
-  let output = signed.output + tag.output;
-  if (tag.exitCode !== 0) {
-    return { exitCode: tag.exitCode, name: signed.name, output };
-  }
-  const inspect = yield* execute(
+  const sign = yield* execute(dryRun, "cosign", ["sign", "--yes", image.ref], {
+    tufRoot: image.tufRoot,
+  });
+  return { ...sign, output: copy.output + sign.output };
+});
+
+const inspectImage = (image: ValidatedImage, dryRun: boolean) =>
+  execute(
     dryRun,
     "docker",
     [
       "buildx",
       "imagetools",
       "inspect",
-      signed.ref,
+      image.ref,
       "--format",
       "{{ json .Provenance.SLSA }}",
     ],
-    { outputFile: signed.provenance }
+    { outputFile: image.provenance }
   );
-  output += inspect.output;
-  if (inspect.exitCode !== 0) {
-    return { exitCode: inspect.exitCode, name: signed.name, output };
-  }
-  // BuildKit provenance also rides in the signed index. Cosign adds a
-  // separately verifiable, Rekor-logged provenance attestation.
-  const attest = yield* execute(
+
+// BuildKit provenance also rides in the signed index. Cosign adds a
+// separately verifiable, Rekor-logged provenance attestation.
+const attestImage = (image: ValidatedImage, dryRun: boolean) =>
+  execute(
     dryRun,
     "cosign",
     [
@@ -219,17 +199,11 @@ const releaseImage = Effect.fnUntraced(function* releaseImage(
       "--type",
       "slsaprovenance1",
       "--predicate",
-      signed.provenance,
-      signed.ref,
+      image.provenance,
+      image.ref,
     ],
-    { tufRoot: signed.tufRoot }
+    { tufRoot: image.tufRoot }
   );
-  return {
-    exitCode: attest.exitCode,
-    name: signed.name,
-    output: output + attest.output,
-  };
-});
 
 const printOutput = (output: string) =>
   output ? Console.log(output.replace(/\n$/u, "")) : Effect.void;
@@ -277,6 +251,66 @@ const shouldTagLatest = Effect.fnUntraced(function* shouldTagLatest(
   return false;
 });
 
+const tagImage = Effect.fnUntraced(function* tagImage(
+  image: ValidatedImage,
+  sha: string,
+  latest: boolean,
+  dryRun: boolean
+) {
+  const tags = ["--tag", `${image.image}:sha-${sha.slice(0, 7)}`];
+  if (latest) {
+    tags.push("--tag", `${image.image}:latest`);
+  }
+  return yield* execute(dryRun, "docker", [
+    "buildx",
+    "imagetools",
+    "create",
+    ...tags,
+    image.ref,
+  ]);
+});
+
+const publishImage = Effect.fnUntraced(function* publishImage(
+  image: ValidatedImage,
+  seed: string,
+  init: Fiber.Fiber<number>,
+  head: Fiber.Fiber<boolean>,
+  sha: string,
+  dryRun: boolean
+) {
+  const provenance = yield* inspectImage(image, dryRun).pipe(Effect.forkChild);
+  const initExitCode = yield* Fiber.join(init);
+  const sign =
+    initExitCode === 0
+      ? yield* signImage(image, seed, dryRun)
+      : { exitCode: initExitCode, output: "" };
+  if (sign.exitCode !== 0) {
+    return { ...image, ...sign, signingFailed: true };
+  }
+
+  const latest = yield* Fiber.join(head);
+  const { tag, attestation } = yield* Effect.all(
+    {
+      attestation: Effect.gen(function* attestWithProvenance() {
+        const inspect = yield* Fiber.join(provenance);
+        if (inspect.exitCode !== 0) {
+          return inspect;
+        }
+        const attest = yield* attestImage(image, dryRun);
+        return { ...attest, output: inspect.output + attest.output };
+      }),
+      tag: tagImage(image, sha, latest, dryRun),
+    },
+    { concurrency: "unbounded" }
+  );
+  return {
+    ...image,
+    exitCode: tag.exitCode || attestation.exitCode,
+    output: sign.output + tag.output + attestation.output,
+    signingFailed: false,
+  };
+});
+
 export const publish = Effect.fn("publish")(function* publish(
   args: readonly string[],
   env: NodeJS.ProcessEnv
@@ -307,64 +341,69 @@ export const publish = Effect.fn("publish")(function* publish(
     return 1;
   }
 
-  const seed = path.join(temp, "tuf-seed");
-  const init = yield* execute(dryRun, "cosign", ["initialize"], {
-    tufRoot: seed,
-  });
-  yield* printOutput(init.output);
-  if (init.exitCode !== 0) {
-    return init.exitCode;
-  }
-  const results = yield* Effect.forEach(
+  const images = yield* Effect.forEach(
     parsed.success,
     ({ name }) => {
       const slug = name.replaceAll("/", "-");
-      return signImage(
-        {
-          digestFile: path.join(temp, "staged", `digest-${slug}`, "digest"),
-          image: `ghcr.io/${repo}/${name}`,
-          name,
-          provenance: path.join(temp, `provenance-${slug}.json`),
-          tufRoot: path.join(temp, `tuf-${slug}`),
-        },
-        seed,
-        dryRun
-      );
+      return validateDigest({
+        digestFile: path.join(temp, "staged", `digest-${slug}`, "digest"),
+        image: `ghcr.io/${repo}/${name}`,
+        name,
+        provenance: path.join(temp, `provenance-${slug}.json`),
+        tufRoot: path.join(temp, `tuf-${slug}`),
+      });
     },
     { concurrency: "unbounded" }
   );
-  let status = 0;
-  const signed = [];
-  for (const result of results) {
-    if (result.exitCode === 0) {
-      signed.push(result);
-    } else {
-      yield* printImageLog(result);
-      yield* Console.log(
-        `::error::publish ${result.name} failed during signing (exit ${result.exitCode})`
-      );
-      status ||= result.exitCode;
+
+  let results;
+  if (images.some(({ exitCode }) => exitCode === 0)) {
+    const seed = path.join(temp, "tuf-seed");
+    const init = yield* Effect.gen(function* initialize() {
+      const result = yield* execute(dryRun, "cosign", ["initialize"], {
+        tufRoot: seed,
+      });
+      yield* printOutput(result.output);
+      return result.exitCode;
+    }).pipe(Effect.forkChild);
+    const lookup = shouldTagLatest(repo, sha, dryRun);
+    const head = yield* (
+      dryRun ? Fiber.join(init).pipe(Effect.andThen(lookup)) : lookup
+    ).pipe(Effect.forkChild);
+    results = yield* Effect.forEach(
+      images,
+      (image) =>
+        image.exitCode === 0
+          ? publishImage(image, seed, init, head, sha, dryRun)
+          : Effect.succeed({ ...image, signingFailed: true }),
+      { concurrency: "unbounded" }
+    );
+    const initExitCode = yield* Fiber.join(init);
+    if (initExitCode !== 0) {
+      return initExitCode;
     }
+    yield* Fiber.join(head);
+  } else {
+    results = images.map((image) => ({ ...image, signingFailed: true }));
   }
-  if (signed.length === 0) {
-    return status;
-  }
-  const latest = yield* shouldTagLatest(repo, sha, dryRun);
-  const released = yield* Effect.forEach(
-    signed,
-    (result) => releaseImage(result, sha, latest, dryRun),
-    { concurrency: "unbounded" }
-  );
-  for (const result of released) {
+
+  let signingStatus = 0;
+  let releaseStatus = 0;
+  for (const result of results) {
     yield* printImageLog(result);
     if (result.exitCode !== 0) {
+      const phase = result.signingFailed ? " during signing" : "";
       yield* Console.log(
-        `::error::publish ${result.name} failed (exit ${result.exitCode})`
+        `::error::publish ${result.name} failed${phase} (exit ${result.exitCode})`
       );
-      status ||= result.exitCode;
+      if (result.signingFailed) {
+        signingStatus ||= result.exitCode;
+      } else {
+        releaseStatus ||= result.exitCode;
+      }
     }
   }
-  return status;
+  return signingStatus || releaseStatus;
 });
 
 if (isMain(import.meta.url)) {

@@ -322,7 +322,7 @@ it.live(
       expect(yield* run("--github-output", "")).toBe(`${all}\n`);
       expect(yield* run("--github-output", "0".repeat(40))).toBe(`${all}\n`);
       expect(readFileSync(output, "utf-8")).toBe(
-        `previous=value\nimages=[]\nimages=[]\nrenovate=true\nimages=${all}\nrenovate=true\nimages=${all}\nrenovate=true\n`
+        `previous=value\nimages=[]\nimages=[]\nimages=${all}\nimages=${all}\n`
       );
     });
   },

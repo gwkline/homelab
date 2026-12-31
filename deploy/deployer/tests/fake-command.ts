@@ -219,6 +219,10 @@ export const fakeCommand = (
           "e2e-head-green",
           "release-success",
           "release-not-needed",
+          "release-rerun-failed",
+          "release-rerun-pending",
+          "release-rerun-cancelled",
+          "release-rerun-success",
         ].includes(scenario)
           ? commits[0]
           : sha,

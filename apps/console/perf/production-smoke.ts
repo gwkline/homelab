@@ -84,36 +84,37 @@ const run = Effect.gen(function* smoke() {
       const manifest = yield* decodeBundleManifest(
         yield* fs.readFileString(path.join(WEB_DIST, ".vite/manifest.json"))
       );
-      const galleryChunk = manifest["src/gallery/route.ts"]?.file;
-      if (galleryChunk === undefined) {
-        return yield* failPerf(
-          "production manifest has no Gallery route chunk"
-        );
+      if (manifest["src/gallery/route.ts"] !== undefined) {
+        return yield* failPerf("production manifest ships the Gallery route");
       }
-      const galleryChunkUrl = new URL(galleryChunk, `${origin}/`).href;
-      if (initialAssets.urls.includes(galleryChunkUrl)) {
+      const issuesChunk = manifest["src/issues/issues-page.ts"]?.file;
+      if (issuesChunk === undefined) {
+        return yield* failPerf("production manifest has no Issues page chunk");
+      }
+      const issuesChunkUrl = new URL(issuesChunk, `${origin}/`).href;
+      if (initialAssets.urls.includes(issuesChunkUrl)) {
         return yield* failPerf(
-          "Gallery JavaScript loaded during the cold /machines navigation"
+          "Issues JavaScript loaded during the cold /machines navigation"
         );
       }
 
       yield* tryPerfPromise(() =>
         page.evaluate(() => performance.clearResourceTimings())
       );
-      yield* tryPerfPromise(() => page.goto(`${origin}/gallery`));
+      yield* tryPerfPromise(() => page.goto(`${origin}/issues`));
       yield* tryPerfPromise(() =>
         page
-          .getByRole("heading", { name: "Design gallery" })
+          .getByRole("heading", { exact: true, name: "Issues" })
           .waitFor({ state: "visible" })
       );
       yield* tryPerfPromise(() => page.evaluate(() => document.fonts.ready));
-      const galleryAssets = yield* tryPerfPromise(() => captureAssets(page));
+      const issuesAssets = yield* tryPerfPromise(() => captureAssets(page));
       if (
-        !galleryAssets.urls.includes(galleryChunkUrl) ||
-        galleryAssets.compressedBodyBytes === 0
+        !issuesAssets.urls.includes(issuesChunkUrl) ||
+        issuesAssets.compressedBodyBytes === 0
       ) {
         return yield* failPerf(
-          `visiting Gallery did not transfer its lazy chunk: ${inspect(galleryAssets)}`
+          `visiting Issues did not transfer its lazy chunk: ${inspect(issuesAssets)}`
         );
       }
       if (externalRequests.length > 0) {
@@ -123,9 +124,9 @@ const run = Effect.gen(function* smoke() {
       }
 
       yield* reportAssets("cold /machines", initialAssets);
-      yield* reportAssets("first /gallery visit", galleryAssets);
+      yield* reportAssets("first /issues visit", issuesAssets);
       yield* Console.log(
-        "production smoke: standalone server served authenticated same-origin RPC and synthetic K8s/metrics; Gallery JavaScript stayed lazy until visited"
+        "production smoke: standalone server served authenticated same-origin RPC and synthetic K8s/metrics; Issues JavaScript stayed lazy until visited"
       );
       yield* tryPerfPromise(() => cdp.detach());
     })

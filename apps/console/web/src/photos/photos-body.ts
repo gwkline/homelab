@@ -68,7 +68,10 @@ const Assets = PhotosPage.fragment((h) =>
   })
 );
 
-export const Body = PhotosPage.fragment((h) => {
+export const Body = PhotosPage.fragment((h, denied: boolean) => {
+  if (denied) {
+    return Failure(h, "denied");
+  }
   const status = AsyncResult.value(h.queries.status);
   if (Option.isNone(status)) {
     return SkeletonRows(h, { label: "Checking Immich", rows: 3 });

@@ -1,3 +1,6 @@
+import { NodeRuntime } from "@effect/platform-node";
+import { Console, Data, Effect, Exit, Runtime, Schema } from "effect";
+
 import {
   prepareReview,
   prepareSyntheticReview,
@@ -8,51 +11,103 @@ import {
   loadKnowledgeConfig,
   loadSyntheticConfig,
 } from "./config.ts";
+import type { AppConfig } from "./config.ts";
 import { ingestCorpus, readCorpus } from "./ingest.ts";
-import { createKnowledgeClient } from "./knowledge-client.ts";
+import { KnowledgeClient, KnowledgeClientLive } from "./knowledge-client.ts";
+import type { KnowledgeOperations } from "./knowledge-client.ts";
 import { createChatClient } from "./llm-client.ts";
 import { createRewriter } from "./rewrite.ts";
 import { createRewriteServer } from "./server.ts";
 
-// Review commands that need no Knowledge service or bearer.
-const offlineReviews = new Map([
-  [
-    "ab-score",
-    // @effect-diagnostics-next-line asyncFunction:off
-    async (keyPath: string, votesPath: string) =>
-      JSON.stringify(await scoreReview(keyPath, votesPath)),
-  ],
-  [
-    "ab-synthetic",
-    // @effect-diagnostics-next-line asyncFunction:off
-    async (pairsPath: string, keyPath: string) => {
-      const config = loadSyntheticConfig();
-      const count = await prepareSyntheticReview(pairsPath, keyPath, config);
-      return `Prepared ${count} blind pairs`;
-    },
-  ],
-]);
+class CommandError extends Data.TaggedError("CommandError")<{
+  readonly stage:
+    | "arguments"
+    | "configuration"
+    | "corpus"
+    | "review"
+    | "output"
+    | "listen";
+}> {}
 
-// @effect-diagnostics-next-line asyncFunction:off
-const main = async ([
-  command = "serve",
-  first,
-  second,
-  third,
-  ...rest
-]: string[]) => {
-  if (command === "ingest" && first && !second) {
-    const config = loadKnowledgeConfig();
-    const knowledge = createKnowledgeClient(config);
-    const records = await readCorpus(first);
-    const result = await ingestCorpus(config, knowledge, records);
-    process.stdout.write(`${JSON.stringify(result)}\n`);
-    return;
+const configure = <A>(load: () => A) =>
+  Effect.try({
+    catch: () => new CommandError({ stage: "configuration" }),
+    try: load,
+  });
+
+const prepare = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({
+    catch: () => new CommandError({ stage: "review" }),
+    try: run,
+  });
+
+const jsonOutput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const formatResult = (value: unknown) =>
+  jsonOutput(value).pipe(
+    Effect.mapError(() => new CommandError({ stage: "output" }))
+  );
+
+const serve = (config: AppConfig, knowledge: KnowledgeOperations) =>
+  Effect.scoped(
+    Effect.gen(function* serveUntilInterrupted() {
+      const chat = createChatClient(config);
+      const context = yield* Effect.context();
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          createRewriteServer({
+            readToken: config.readToken,
+            ready: () =>
+              Effect.runPromiseWith(context)(
+                Effect.all([knowledge.ready(), Effect.promise(chat.ready)], {
+                  concurrency: "unbounded",
+                }).pipe(Effect.map((checks) => checks.every(Boolean)))
+              ),
+            rewrite: createRewriter(config, knowledge, chat),
+          })
+        ),
+        (listener) =>
+          Effect.callback((resume) => {
+            listener.close(() => resume(Effect.void));
+          })
+      );
+      return yield* Effect.callback<never, CommandError>((resume) => {
+        const onError = () =>
+          resume(Effect.fail(new CommandError({ stage: "listen" })));
+        server.once("error", onError);
+        server.listen(config.port);
+        return Effect.sync(() => {
+          server.off("error", onError);
+        });
+      });
+    })
+  );
+
+export const runCommand = Effect.fnUntraced(function* runCommand(
+  [command = "serve", first, second, third, ...rest]: readonly string[],
+  env: NodeJS.ProcessEnv
+) {
+  if (command === "ab-score" && first && second && !third) {
+    return yield* formatResult(
+      yield* prepare(() => scoreReview(first, second))
+    );
   }
-  const offline = offlineReviews.get(command);
-  if (offline && first && second && !third) {
-    process.stdout.write(`${await offline(first, second)}\n`);
-    return;
+  if (command === "ab-synthetic" && first && second && !third) {
+    const config = yield* configure(() => loadSyntheticConfig(env));
+    const count = yield* prepare(() =>
+      prepareSyntheticReview(first, second, config)
+    );
+    return `Prepared ${count} blind pairs`;
+  }
+  if (command === "ingest" && first && !second) {
+    const config = yield* configure(() => loadKnowledgeConfig(env));
+    const { forConfig } = yield* KnowledgeClient;
+    const records = yield* Effect.tryPromise({
+      catch: () => new CommandError({ stage: "corpus" }),
+      try: () => readCorpus(first),
+    });
+    return yield* formatResult(
+      yield* ingestCorpus(config, forConfig(config), records)
+    );
   }
   if (
     command === "ab-prepare" &&
@@ -61,49 +116,46 @@ const main = async ([
     third &&
     rest.length === 0
   ) {
-    const config = loadConfig();
+    const config = yield* configure(() => loadConfig(env));
+    const { forConfig } = yield* KnowledgeClient;
     const rewrite = createRewriter(
       config,
-      createKnowledgeClient(config),
+      forConfig(config),
       createChatClient(config)
     );
-    const count = await prepareReview(first, second, third, rewrite);
-    process.stdout.write(`Prepared ${count} blind pairs\n`);
-    return;
+    const count = yield* prepare(() =>
+      prepareReview(first, second, third, rewrite)
+    );
+    return `Prepared ${count} blind pairs`;
   }
   if (command === "serve" && !first) {
-    const config = loadConfig();
-    const knowledge = createKnowledgeClient(config);
-    const chat = createChatClient(config);
-    const server = createRewriteServer({
-      readToken: config.readToken,
-      // @effect-diagnostics-next-line asyncFunction:off
-      ready: async () => {
-        const checks = await Promise.all([knowledge.ready(), chat.ready()]);
-        return checks.every(Boolean);
-      },
-      rewrite: createRewriter(config, knowledge, chat),
-    });
-    server.on("error", () => {
-      process.stderr.write("Could not listen for rewrite requests\n");
-      process.exitCode = 1;
-    });
-    server.listen(config.port);
-    for (const signal of ["SIGTERM", "SIGINT"] as const) {
-      process.once(signal, () => server.close());
-    }
-    return;
+    const config = yield* configure(() => loadConfig(env));
+    const { forConfig } = yield* KnowledgeClient;
+    return yield* serve(config, forConfig(config));
   }
-  throw new Error(
-    "Usage: write-like-gavin [serve | ingest <corpus> | ab-prepare <cases.json> <pairs.json> <key.json> | ab-synthetic <pairs.json> <key.json> | ab-score <key.json> <votes.json>]"
-  );
-};
+  return yield* new CommandError({ stage: "arguments" });
+});
 
-try {
-  await main(process.argv.slice(2));
-} catch {
-  process.stderr.write(
-    "Command failed; check the arguments, configuration and upstream availability (see README).\n"
+const logFailure = (error: unknown) =>
+  Console.error(
+    error instanceof CommandError && error.stage === "listen"
+      ? "Could not listen for rewrite requests"
+      : "Command failed; check the arguments, configuration and upstream availability (see README)."
   );
-  process.exitCode = 1;
+
+if (import.meta.main) {
+  NodeRuntime.runMain(
+    runCommand(process.argv.slice(2), process.env).pipe(
+      Effect.tap(Console.log),
+      Effect.tapError(logFailure),
+      Effect.provide(KnowledgeClientLive)
+    ),
+    {
+      disableErrorReporting: true,
+      teardown: (exit, onExit) =>
+        Exit.hasInterrupts(exit)
+          ? onExit(0)
+          : Runtime.defaultTeardown(exit, onExit),
+    }
+  );
 }

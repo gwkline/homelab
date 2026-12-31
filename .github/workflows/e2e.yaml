@@ -21,6 +21,8 @@ on:
       - packages/domain/**
       - packages/fixtures/**
       - packages/k8s/**
+      - packages/personal-tasks/**
+      - packages/personal-tracker/**
       - packages/process/**
       - packages/telemetry/**
       - packages/victoriametrics/**

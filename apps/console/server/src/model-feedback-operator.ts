@@ -1,7 +1,7 @@
 import { ActionRpcs, ModelFeedbackRpcs } from "@homelab/api/actions";
 import type { ModelFeedbackRecord } from "@homelab/api/actions";
 import type { FeedbackResult } from "@homelab/api/models";
-import { Config, Context, Effect, Layer } from "effect";
+import { Config, Context, Effect, FileSystem, Layer } from "effect";
 import type { Duration, Scope } from "effect";
 import type { Headers } from "effect/http";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -25,6 +25,7 @@ export const ModelFeedbackOperatorLive = Layer.effect(
   ModelFeedbackOperator,
   Effect.gen(function* () {
     const auth = yield* callerAuth;
+    const fs = yield* FileSystem.FileSystem;
     const endpoint = yield* Config.option(
       Config.String("CONSOLE_ACTION_EXECUTOR")
     );
@@ -39,7 +40,9 @@ export const ModelFeedbackOperatorLive = Layer.effect(
         if (endpoint._tag === "None" || !login) {
           return null;
         }
-        yield* tailnetCallerFrom(auth, headers);
+        yield* tailnetCallerFrom(auth, headers).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs)
+        );
         return yield* request.pipe(
           Effect.scoped,
           Effect.provide(

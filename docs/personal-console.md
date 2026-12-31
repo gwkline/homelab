@@ -12,6 +12,8 @@ Enable only after owner approval. Set these variables in the Console server's en
 | `CONSOLE_PERSONAL_OWNER` | Unset | Required. Use the exact, case-sensitive user **name** from a single entry in `CONSOLE_AUTH_DIR/users`, not the tailnet login address. A missing, empty, or non-unique owner fails closed. |
 | `CONSOLE_PERSONAL_STORAGE_MODE` | `memory` | Use `memory` for a nonpersistent preview or `file` for isolated local persistence. |
 | `CONSOLE_PERSONAL_STORE_PATH` | Unset | Required in `file` mode. Use a dedicated JSON file in a private directory writable by the Console process. Do not share the file across processes or replicas. |
+| `CONSOLE_PERSONAL_TASKS_STORE_PATH` | `<CONSOLE_PERSONAL_STORE_PATH>.tasks.json` | Optional dedicated task snapshot override in `file` mode. |
+| `CONSOLE_PERSONAL_TRACKER_STORE_PATH` | `<CONSOLE_PERSONAL_STORE_PATH>.tracker.json` | Optional dedicated tracker snapshot override in `file` mode. |
 | `CONSOLE_PERSONAL_STALE_HOURS` | `168` | Number of hours since the last item update before the desk is marked stale. Stale items can still be reviewed or updated. |
 
 Access requires a same-origin browser request and a tailnet login from the Console's trusted ingress. Do not enable trusted tailnet headers on an untrusted ingress.
@@ -28,3 +30,10 @@ Invalid stored data is reported as invalid, and an inaccessible store is reporte
 ## Source boundary
 
 Admission denies by default: only the exact scope `manual` is accepted. Missing, unknown, mixed, and legacy scopes are rejected before any adapter, index, fetch, log, or store call. Updates cannot change the source scope or claim a client identity. Rejections return fixed, redacted errors rather than echoing input or private records. The Personal API sends `Cache-Control: no-store, private` on both successful and failed responses.
+
+## Server APIs
+
+- `GET /api/personal/tasks` lists task records; `GET /api/personal/tasks/:id` reads one. `POST /api/personal/tasks` records a manual task with a title, an idempotency key, and `sourceProvenance: { "kind": "manual", "sourceId": "console" }`. Per-task POST actions are `claim`, `confirm-commitment`, `block`, and `verify`. Claims have a lease; verification requires its token, a current revision, evidence, and confirmation of proposed commitments. After a restart, `POST /api/personal/tasks/recover` explicitly recovers expired claims. Nothing runs or recovers on a schedule.
+- `GET /api/personal/tracker` lists tracker records. `GET /api/personal/tracker/decisions` returns decision cards and reminder proposals only; optional `asOf` (ISO instant) and `timeZone` (IANA name) default to the current time and UTC. `POST /api/personal/tracker/items` adds a manual record. Under `/api/personal/tracker/items/:id`, use PATCH `dates` to correct dates and POST `observations`, `snooze`, `confirm-refund`, or `close` for manual updates. A proposed reminder never triggers delivery.
+
+All routes use the same owner gate. They do not accept a submitted owner or use external data sources. Keep the three file stores separate and use one Console process per snapshot. These APIs do not add a web interface: the Personal desk still needs task list/detail and lifecycle controls, plus tracker decision views and manual edit controls.

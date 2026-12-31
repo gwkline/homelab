@@ -33,8 +33,12 @@ const sourceState = (
 
 const photosState = (photos: PhotosReading) => {
   switch (photos?.state) {
-    case "unknown": {
+    case "unknown":
+    case "unavailable": {
       return "unavailable";
+    }
+    case "denied": {
+      return "denied";
     }
     case "stale": {
       return "stale";
@@ -112,7 +116,9 @@ export const watchEvidence = (
               },
             ]
           : []),
-        ...recoveryFindings(photos?.recovery),
+        ...recoveryFindings(
+          photos && "recovery" in photos ? photos.recovery : undefined
+        ),
       ],
       waiting: watchSources
         .filter(({ id, state }) => id !== "photos" && state === "waiting")

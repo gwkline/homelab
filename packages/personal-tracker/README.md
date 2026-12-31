@@ -1,6 +1,6 @@
 # Personal tracker
 
-A manual, owner-scoped decision view and store for the personal desk (#992, under #993). The library is independently testable; it is **not wired** to the Console, durable task runner, or reminder outbox. It creates no route, jobs, scheduled reads, or outgoing actions.
+A manual, owner-scoped decision view and store for the personal desk (#992, under #993). The [Console personal API](../../docs/personal-console.md#server-apis) exposes manual tracker operations and reminder proposals. The library does not connect to the task runner or reminder outbox and creates no jobs, scheduled reads, or outgoing actions.
 
 - Enter dates, prices and evidence manually. The view separates renewal notices and dates, watched prices, return cutoffs, outstanding refunds and warranty expiry. A passed refund date is not evidence that a refund arrived; only owner confirmation with evidence verifies it.
 - Use `updateDates(scope, itemId, patch)` with the item's kind and the dates to correct. Omitted dates stay unchanged. A correction keeps the same item ID and dedupe key and advances its revision.

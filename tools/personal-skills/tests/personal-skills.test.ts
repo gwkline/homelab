@@ -237,10 +237,10 @@ effect.each([
   { args: () => ["manifest"], invocation: "missing manifest argument" },
   { args: () => ["manifest", makeRoot()], invocation: "missing manifest file" },
   { args: () => ["--help"], invocation: "unsupported help flag" },
-  { args: () => ["--"], invocation: "bare option delimiter", smoke: true },
-])("the CLI rejects: $invocation", ({ args, smoke }) =>
+  { args: () => ["--"], invocation: "bare option delimiter" },
+])("the CLI rejects: $invocation", ({ args }) =>
   Effect.gen(function* rejectInvocation() {
-    const invalid = smoke ? cli(args()) : yield* invoke(args());
+    const invalid = yield* invoke(args());
     assert.equal(invalid.status, 1);
     assert.match(invalid.stderr, /^usage: /u);
     assert.equal(invalid.stdout, "");

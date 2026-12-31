@@ -12,3 +12,4 @@ resources:
   - netpol.yaml
   - jobs.yaml
   - pvc-backups.yaml
+  - overview-evidence-rbac.yaml

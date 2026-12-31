@@ -19,6 +19,7 @@ export class PhotoAssets extends Query.InfiniteService<PhotoAssets>()(
     args: assetArgs,
     cursor: Schema.String,
     error: PhotosProblem,
+    idleTimeToLive: "0 seconds",
     items: (page: AssetPage) => page.items,
     key: (asset: PhotoAsset) => asset.id,
     next: (page: AssetPage) => Option.fromNullishOr(page.nextCursor),

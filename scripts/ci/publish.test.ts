@@ -84,13 +84,106 @@ const exercise = Effect.fnUntraced(
       yield* fs.writeFileString(file, raw);
     }
 
+    const preparing = yield* Deferred.make<boolean>();
     const signing = yield* Deferred.make<boolean>();
-    const tagging = yield* Deferred.make<boolean>();
+    const workerTag = yield* Deferred.make<boolean>();
+    const releaseGates = new Map<string, Deferred.Deferred<boolean>>();
+    for (const name of names) {
+      releaseGates.set(ref(name), yield* Deferred.make<boolean>());
+    }
+    const releaseStarted = new Set<string>();
+    const signed = new Set<string>();
+    const inspected = new Set<string>();
+    let initFinished = false;
+    let headFinished = false;
+    let headStarted = false;
+    let inspectStarted = 0;
     let signStarted = 0;
-    let signFinished = 0;
-    let tagStarted = 0;
     const calls: Call[] = [];
     const logs: string[] = [];
+
+    const startRelease = Effect.fnUntraced(function* startRelease(
+      call: Call,
+      phase: "create" | "attest",
+      imageRef: string
+    ) {
+      expect(headFinished).toBe(true);
+      expect(signed.has(imageRef)).toBe(true);
+      if (phase === "attest") {
+        expect(inspected.has(imageRef)).toBe(true);
+        expect(yield* fs.readFileString(String(call.args[5]))).toBe(provenance);
+      }
+      if (phase === "create" && imageRef === ref("factory/worker")) {
+        yield* Deferred.succeed(workerTag, true);
+      }
+      const release = releaseGates.get(imageRef);
+      if (release && releaseStarted.has(imageRef)) {
+        yield* Deferred.succeed(release, true);
+      }
+      releaseStarted.add(imageRef);
+    });
+
+    const start = Effect.fnUntraced(function* start(call: Call) {
+      let phase = call.binary === "docker" ? call.args[2] : call.args[0];
+      if (call.binary === "gh") {
+        headStarted = true;
+        phase = "head";
+      }
+      const imageRef = String(
+        phase === "inspect" ? call.args[3] : call.args.at(-1)
+      );
+      if (phase === "inspect") {
+        inspectStarted += 1;
+      }
+      if (headStarted && inspectStarted === names.length) {
+        yield* Deferred.succeed(preparing, true);
+      }
+      if (call.binary === "cp" || phase === "sign") {
+        expect(initFinished).toBe(true);
+      }
+      if (phase === "sign") {
+        signStarted += 1;
+        if (signStarted === names.length) {
+          yield* Deferred.succeed(signing, true);
+        }
+      }
+      if (phase === "create" || phase === "attest") {
+        yield* startRelease(call, phase, imageRef);
+      }
+      return { imageRef, phase };
+    });
+
+    const finish = Effect.fnUntraced(function* finish({
+      imageRef,
+      phase,
+    }: Effect.Success<ReturnType<typeof start>>) {
+      if (phase === "initialize") {
+        yield* Deferred.await(preparing);
+        initFinished = true;
+      }
+      if (phase === "head") {
+        yield* Deferred.await(signing);
+        headFinished = true;
+      }
+      if (phase === "sign") {
+        yield* Deferred.await(signing);
+        if (imageRef === ref("console")) {
+          yield* Deferred.await(workerTag);
+        }
+        signed.add(imageRef);
+      }
+      if (phase === "inspect") {
+        if (imageRef === ref("factory/worker")) {
+          yield* Deferred.await(workerTag);
+        }
+        inspected.add(imageRef);
+      }
+      const release = releaseGates.get(imageRef);
+      if ((phase === "create" || phase === "attest") && release) {
+        yield* Deferred.await(release);
+      }
+    });
+
     const fake = make(
       Effect.fnUntraced(function* spawn(command) {
         if (command._tag !== "StandardCommand") {
@@ -103,33 +196,12 @@ const exercise = Effect.fnUntraced(
           tufRoot: command.options.env?.TUF_ROOT,
         };
         calls.push(call);
-        const isSign = call.binary === "cosign" && call.args[0] === "sign";
-        const isTag = call.binary === "docker" && call.args[2] === "create";
-        if (isSign) {
-          signStarted += 1;
-          if (signStarted === names.length) {
-            yield* Deferred.succeed(signing, true);
-          }
-        }
-        if (isTag) {
-          tagStarted += 1;
-          if (tagStarted === names.length) {
-            yield* Deferred.succeed(tagging, true);
-          }
-        }
-        if (scenario.concurrent && call.binary === "gh") {
-          expect(signFinished).toBe(names.length);
-        }
-
+        const started = scenario.concurrent ? yield* start(call) : undefined;
         const reply = scenario.reply?.(call) ?? defaultReply(call);
         const exitCode = ExitCode(reply.exitCode ?? 0);
         const exitStatus = Effect.gen(function* waitForExit() {
-          if (scenario.concurrent && isSign) {
-            yield* Deferred.await(signing);
-            signFinished += 1;
-          }
-          if (scenario.concurrent && isTag) {
-            yield* Deferred.await(tagging);
+          if (started) {
+            yield* finish(started);
           }
           return { _tag: "Exited" as const, code: exitCode };
         });
@@ -193,29 +265,29 @@ it.live(
 );
 
 it.live(
-  "signs in parallel before checking main once, then tags and attests in parallel",
+  "overlaps preparation and signing, then tags and attests each signed image independently",
   () =>
     Effect.gen(function* checkPublish() {
       const { calls, exitCode, logs, predicates, temp } = yield* exercise({
         concurrent: true,
       });
       expect(exitCode).toBe(0);
-      expect(calls[0]).toMatchObject({
+      expect(calls).toContainEqual({
         args: ["initialize"],
         binary: "cosign",
+        extendEnv: true,
         tufRoot: path.join(temp, "tuf-seed"),
       });
-      expect(calls.filter(({ binary }) => binary === "gh")).toMatchObject([
-        {
-          args: [
-            "api",
-            `repos/${repo}/git/ref/heads/main`,
-            "--jq",
-            ".object.sha",
-          ],
-        },
-      ]);
-      const headAt = calls.findIndex(({ binary }) => binary === "gh");
+      const lookups = calls.filter(({ binary }) => binary === "gh");
+      expect(lookups).toHaveLength(1);
+      for (const lookup of lookups) {
+        expect(lookup.args).toStrictEqual([
+          "api",
+          `repos/${repo}/git/ref/heads/main`,
+          "--jq",
+          ".object.sha",
+        ]);
+      }
       for (const [name, slug] of [
         ["factory/worker", "factory-worker"],
         ["console", "console"],
@@ -228,53 +300,57 @@ it.live(
           extendEnv: true,
           tufRoot: undefined,
         });
-        expect(calls.slice(0, headAt)).toContainEqual({
+        expect(calls).toContainEqual({
           args: ["sign", "--yes", ref(name)],
           binary: "cosign",
           extendEnv: true,
           tufRoot: root,
         });
-        expect(
-          calls.slice(headAt + 1).filter(({ args }) => args.includes(ref(name)))
-        ).toMatchObject([
-          {
-            args: [
-              "buildx",
-              "imagetools",
-              "create",
-              "--tag",
-              `${image(name)}:sha-1234567`,
-              "--tag",
-              `${image(name)}:latest`,
-              ref(name),
-            ],
-            binary: "docker",
-          },
-          {
-            args: [
-              "buildx",
-              "imagetools",
-              "inspect",
-              ref(name),
-              "--format",
-              "{{ json .Provenance.SLSA }}",
-            ],
-            binary: "docker",
-          },
-          {
-            args: [
-              "attest",
-              "--yes",
-              "--type",
-              "slsaprovenance1",
-              "--predicate",
-              predicate,
-              ref(name),
-            ],
-            binary: "cosign",
-            tufRoot: root,
-          },
-        ]);
+        const release = calls.filter(
+          ({ args }) => args.includes(ref(name)) && args[0] !== "sign"
+        );
+        expect(release).toHaveLength(3);
+        expect(release).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              args: [
+                "buildx",
+                "imagetools",
+                "create",
+                "--tag",
+                `${image(name)}:sha-1234567`,
+                "--tag",
+                `${image(name)}:latest`,
+                ref(name),
+              ],
+              binary: "docker",
+            }),
+            expect.objectContaining({
+              args: [
+                "buildx",
+                "imagetools",
+                "inspect",
+                ref(name),
+                "--format",
+                "{{ json .Provenance.SLSA }}",
+              ],
+              binary: "docker",
+            }),
+            expect.objectContaining({
+              args: [
+                "attest",
+                "--yes",
+                "--type",
+                "slsaprovenance1",
+                "--predicate",
+                predicate,
+                ref(name),
+              ],
+              binary: "cosign",
+              tufRoot: root,
+            }),
+          ])
+        );
       }
       expect(predicates).toStrictEqual([provenance, provenance]);
       expect(logs).not.toContain(provenance.trim());
@@ -319,20 +395,58 @@ it.live.each([
 );
 
 it.live(
-  "reports missing and invalid staged digests and skips the head check when none signed",
+  "reports missing and invalid staged digests without spawning commands when none are valid",
   () =>
     Effect.gen(function* checkDigests() {
       const result = yield* exercise({ digests: { console: `${digest} \n` } });
       expect(result.exitCode).toBe(1);
-      expect(result.calls.map(({ binary }) => binary).toSorted()).toStrictEqual(
-        ["cosign", "cp", "cp"]
-      );
+      expect(result.calls).toStrictEqual([]);
       expect(result.logs).toContain(
         "::error::missing staged digest for factory/worker"
       );
       expect(result.logs).toContain(
         `::error::invalid staged digest for console: ${digest} `
       );
+    })
+);
+
+it.live("only prepares and publishes siblings with valid staged digests", () =>
+  Effect.gen(function* checkPartialDigests() {
+    const result = yield* exercise({ digests: { console: digest } });
+    expect(result.exitCode).toBe(1);
+    expect(
+      result.calls.filter(({ args }) => args.includes(ref("factory/worker")))
+    ).toStrictEqual([]);
+    expect(
+      result.calls.find(({ args }) => args[2] === "create")?.args.at(-1)
+    ).toBe(ref("console"));
+    expect(result.logs).toContain(
+      "::error::missing staged digest for factory/worker"
+    );
+  })
+);
+
+it.live(
+  "preserves the initialization error without copying roots or releasing images",
+  () =>
+    Effect.gen(function* checkInitFailure() {
+      const result = yield* exercise({
+        reply: ({ args }) =>
+          args[0] === "initialize"
+            ? { exitCode: 19, stderr: "init refused\n" }
+            : undefined,
+      });
+      expect(result.exitCode).toBe(19);
+      expect(result.logs).toContain("init refused");
+      expect(
+        result.calls.filter(
+          ({ binary, args }) =>
+            binary === "cp" ||
+            args[0] === "sign" ||
+            args[0] === "attest" ||
+            args[2] === "create"
+        )
+      ).toStrictEqual([]);
     })
 );
 
@@ -374,6 +488,12 @@ it.live(
             : undefined,
       });
       expect(result.exitCode).toBe(29);
+      expect(
+        result.calls.find(
+          ({ args }) =>
+            args[2] === "create" && args.at(-1) === ref("factory/worker")
+        )
+      ).toBeDefined();
       expect(result.logs).toContain(
         "inspect refused\n::endgroup::\n::error::publish factory/worker failed (exit 29)"
       );
@@ -404,6 +524,28 @@ it.live(
       expect(
         result.calls.find(({ args }) => args[2] === "create")?.args
       ).toContain(`${image("console")}:latest`);
+    })
+);
+
+it.live(
+  "preserves tag error precedence when tagging and attestation both fail",
+  () =>
+    Effect.gen(function* checkTagFailure() {
+      const result = yield* exercise({
+        names: ["console"],
+        reply: ({ args }) => {
+          if (args[2] === "create") {
+            return { exitCode: 33, stderr: "tag refused\n" };
+          }
+          return args[0] === "attest"
+            ? { exitCode: 34, stderr: "attest refused\n" }
+            : undefined;
+        },
+      });
+      expect(result.exitCode).toBe(33);
+      expect(result.logs).toContain(
+        "tag refused\ninspect diagnostics\nattest refused"
+      );
     })
 );
 

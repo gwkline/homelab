@@ -195,18 +195,6 @@ const workflowState = (
   return latest.status === "completed" ? latest.conclusion : latest.status;
 };
 
-const newestRunByCommit = <A extends { sha: string }>(
-  records: readonly A[]
-) => {
-  const newest = new Map<string, A>();
-  for (const record of records) {
-    if (!newest.has(record.sha)) {
-      newest.set(record.sha, record);
-    }
-  }
-  return newest;
-};
-
 const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
   object: KubeObject,
   cwd: string
@@ -769,7 +757,7 @@ const fullPass = (work: string, pass: PassState) =>
     )).trim();
     const release = cutover ? yield* readRuns("release", pass) : [];
     const published = new Set(
-      [...newestRunByCommit(release).values()]
+      release
         .filter(
           ({ conclusion, status }) =>
             status === "completed" && conclusion === "success"
@@ -808,13 +796,17 @@ const fullPass = (work: string, pass: PassState) =>
       );
     }
     const index = commits.findIndex(
-      (sha, offset) =>
-        green.has(sha) && newestE2ePassed.get(sha) && imageEligible(sha, offset)
+      (sha) => green.has(sha) && newestE2ePassed.get(sha)
     );
     const sha = commits[index];
     if (sha === undefined) {
       return yield* fail(
         `no commit in the last ${depth} on main has green ci and e2e with published images; applying nothing`
+      );
+    }
+    if (!imageEligible(sha, index)) {
+      return yield* fail(
+        `${short(sha)} has no successful release; applying nothing`
       );
     }
     yield* out(

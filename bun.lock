@@ -25,6 +25,10 @@
         "yaml": "2.9.1",
       },
     },
+    "apps/backup-alerts": {
+      "name": "@homelab/backup-alerts",
+      "version": "0.1.0",
+    },
     "apps/email-triage": {
       "name": "@homelab/email-triage",
       "version": "0.1.0",
@@ -90,8 +94,12 @@
       "name": "@homelab/write-like-gavin",
       "version": "0.1.0",
       "dependencies": {
+        "@effect/platform-node": "4.2.1",
         "@homelab/domain": "workspace:*",
         "effect": "4.2.1",
+      },
+      "devDependencies": {
+        "@effect/vitest": "4.2.1",
       },
     },
     "deploy/email-classifier": {
@@ -503,6 +511,8 @@
     "@homelab/domain": ["@homelab/domain@workspace:packages/domain"],
 
     "@homelab/email-classifier-ops": ["@homelab/email-classifier-ops@workspace:deploy/email-classifier"],
+
+    "@homelab/backup-alerts": ["@homelab/backup-alerts@workspace:apps/backup-alerts"],
 
     "@homelab/email-triage": ["@homelab/email-triage@workspace:apps/email-triage"],
 

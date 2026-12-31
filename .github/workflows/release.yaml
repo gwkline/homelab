@@ -53,7 +53,6 @@ jobs:
             /deploy/*/package.json
             /models/*/package.json
             /packages/*/package.json
-            /scripts/ci/package.json
             /tools/*/package.json
       - run: git cat-file -e HEAD:.github/workflows/release.yaml
       - run: ./scripts/ci/install-bun.sh
@@ -74,7 +73,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -113,13 +112,13 @@ jobs:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
           outputs: |
-            type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+            type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,compression=gzip,compression-level=1
           labels: ${{ steps.meta.outputs.labels }}
           sbom: generator=${{ env.SBOM_GENERATOR }}
           provenance: mode=max
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
           # Keep only runtime layers for images with costly cache exports.
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["hermes","t3code","ops","console","knowledge-embedder"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["hermes","t3code","ops","console","knowledge-embedder","email-classifier-gateway","email-triage"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
 
       # Matrix jobs cannot hand outputs to their counterparts, so each digest
       # travels as an artifact. A failed build or smoke test uploads none.
@@ -148,6 +147,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.images != '[]' && (needs.stage.result == 'success' || needs.stage.result == 'failure')
     name: publish
+    # Keep the keyless signing identity off the homelab cluster.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -159,30 +159,47 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/bun-cli/package*.json
+            /scripts/ci/install-bun.sh
+            /scripts/ci/install-cosign.sh
+            /scripts/ci/publish.ts
+            /scripts/ci/gate-cli.ts
+            /package.json
+            /bun.lock
+            /bunfig.toml
+            /apps/*/package.json
+            /deploy/*/package.json
+            /models/*/package.json
+            /packages/*/package.json
+            /tools/*/package.json
 
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      # Bun runs publish.ts directly, so this job skips Node setup and overlaps
+      # Cosign download, GHCR login, and root-only Bun dependency install.
+      - name: Set up Bun, Cosign, and registry auth
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/ci/install-cosign.sh &
+          cosign_pid=$!
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin &
+          login_pid=$!
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts --filter homelab || status=$?
+          wait "$cosign_pid" || status=$?
+          wait "$login_pid" || status=$?
+          exit "$status"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: digest-*
           path: ${{ runner.temp }}/staged
 
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-        with:
-          cosign-release: v2.6.5
-
       - name: Sign, tag, and attest staged images
         env:
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
           IMAGES_JSON: ${{ needs.changes.outputs.images }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/publish.ts
+        run: bun scripts/ci/publish.ts

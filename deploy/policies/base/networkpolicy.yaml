@@ -27,6 +27,8 @@ spec:
         values:
           - cloudbeaver
           - console-actions
+          - email-triage
+          - email-triage-health
           - executor
           - executor-backup
           - grafana
@@ -40,6 +42,9 @@ spec:
           - victoriametrics-backup
           - write-like-gavin
       - key: homelab.gwkline.io/ssd-headroom-managed
+        operator: NotIn
+        values: ["true"]
+      - key: homelab.gwkline.io/backup-alert-delivery
         operator: NotIn
         values: ["true"]
   policyTypes: [Egress]

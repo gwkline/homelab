@@ -30,6 +30,7 @@ export const Probabilities = Schema.Record(Schema.String, Schema.Finite);
 // recorded fixtures decode without ceremony.
 export const PredictionRow = Schema.Struct({
   confidence: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
+  degraded: Schema.optionalKey(Schema.Boolean),
   failed: Schema.optionalKey(Schema.Boolean),
   from: Schema.optionalKey(Schema.String),
   id: Schema.optionalKey(Schema.String),
@@ -147,7 +148,11 @@ export const initialRunState: RunState = {
 
 export interface VerificationFailure {
   readonly id: string;
-  readonly problem: string;
+  readonly problem:
+    | "readback_missing"
+    | "readback_error"
+    | "inbox_present"
+    | "unread_lost";
 }
 
 export interface RunSummary {
@@ -198,19 +203,30 @@ export const runStamp = (millis: number): string => {
 // itself. A declined write (mismatched elicitation echo) is a gmail
 // failure that must never be retried.
 export class TriageError extends Data.TaggedError("TriageError")<{
+  readonly auth?: boolean;
   readonly declined?: boolean;
   readonly kind: "gmail" | "pipeline";
   readonly message: string;
+  readonly scope?: boolean;
+  readonly status?: number;
 }> {}
 
 export const gmailFailure = (
   message: string,
-  options?: { readonly declined?: boolean }
+  options?: {
+    readonly auth?: boolean;
+    readonly declined?: boolean;
+    readonly scope?: boolean;
+    readonly status?: number;
+  }
 ): TriageError =>
   new TriageError({
     kind: "gmail",
     message,
+    ...(options?.auth === true ? { auth: true } : {}),
     ...(options?.declined === true ? { declined: true } : {}),
+    ...(options?.scope === true ? { scope: true } : {}),
+    ...(options?.status === undefined ? {} : { status: options.status }),
   });
 
 export const pipelineFailure = (message: string): TriageError =>

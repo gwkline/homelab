@@ -11,6 +11,7 @@ spec:
   jobTemplate:
     spec:
       activeDeadlineSeconds: 1200
+      backoffLimit: 0
       template:
         metadata:
           labels:
@@ -18,7 +19,9 @@ spec:
         spec:
           automountServiceAccountToken: false
           containers:
-            - env:
+            - args:
+                - --dry-run
+              env:
                 - name: GMAIL_TRANSPORT
                   value: executor
                 - name: EXECUTOR_URL
@@ -30,12 +33,37 @@ spec:
                       name: executor-pat
                       optional: false
                 - name: CLASSIFIER_URL
-                  value: http://email-classifier.email-agent.svc.cluster.local
+                  value: http://email-classifier.email-agent.svc.cluster.local/predict
+                - name: EMAIL_CLASSIFIER_WORKERS
+                  value: "1"
                 - name: LOG_SINK
                   value: stdout
+                - name: MAX_PER_RUN
+                  value: "16"
                 - name: RUNS_DIR
-                  value: /tmp/email-triage-runs
-              image: ghcr.io/gwkline/homelab/email-triage:latest@sha256:18031dd17bdd5a9873b641ce582ee9634e73f9c3442df267f78d9bc9380bfc02
+                  value: /var/lib/triage/runs
+                - name: TRIAGE_HEALTH_DIR
+                  value: /var/lib/triage-health
+                - name: TRIAGE_MODE
+                  value: dry-run
+                - name: TRIAGE_PERSONAL_ACCOUNT
+                  valueFrom:
+                    secretKeyRef:
+                      key: email
+                      name: email-triage-scope
+                - name: TRIAGE_PERSONAL_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      key: account-id
+                      name: email-triage-scope
+                - name: TRIAGE_PERSONAL_ONLY
+                  valueFrom:
+                    secretKeyRef:
+                      key: personal-only
+                      name: email-triage-scope
+                - name: TRIAGE_STATE_DIR
+                  value: /var/lib/triage
+              image: ghcr.io/gwkline/homelab/email-triage@sha256:18031dd17bdd5a9873b641ce582ee9634e73f9c3442df267f78d9bc9380bfc02
               imagePullPolicy: Always
               name: triage
               resources:
@@ -56,13 +84,27 @@ spec:
               volumeMounts:
                 - mountPath: /tmp
                   name: tmp
+                - mountPath: /var/lib/triage
+                  name: state
+                - mountPath: /var/lib/triage-health
+                  name: health
           restartPolicy: Never
           securityContext:
+            fsGroup: 1000
+            fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
           volumes:
             - emptyDir:
                 sizeLimit: 128Mi
               name: tmp
+            - name: state
+              persistentVolumeClaim:
+                claimName: email-triage-state
+            - name: health
+              persistentVolumeClaim:
+                claimName: email-triage-health
   schedule: 15 * * * *
+  startingDeadlineSeconds: 900
   successfulJobsHistoryLimit: 3
+  suspend: true

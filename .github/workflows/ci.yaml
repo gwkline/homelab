@@ -20,15 +20,13 @@ concurrency:
 permissions: {}
 
 env:
-  # BuildKit runs every build and, in `stage`, holds the push credential.
+  # BuildKit runs every unsigned image build.
   # renovate: datasource=docker depName=moby/buildkit
   BUILDKIT_IMAGE: moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
-  # renovate: datasource=docker depName=docker/buildkit-syft-scanner
-  SBOM_GENERATOR: docker/buildkit-syft-scanner:1.12.1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -37,30 +35,58 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        id: setup-node
         with:
           node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Select affected workspaces
+      - name: Install dependencies and fetch main history
+        env:
+          LAST_GREEN_LOOKUP_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}
+        run: |
+          lookup_token="$LAST_GREEN_LOOKUP_TOKEN"
+          unset LAST_GREEN_LOOKUP_TOKEN
+          lookup_pid=""
+          if [[ "$GITHUB_EVENT_NAME" == push && "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            GH_TOKEN="$lookup_token" gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yaml --branch main --status success --limit 10 --json headSha,event \
+              --jq 'first(.[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")) | .headSha // empty' > "$RUNNER_TEMP/last-green-main-sha" &
+            lookup_pid=$!
+          fi
+          unset lookup_token
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          if [[ -n "$lookup_pid" ]]; then
+            base=""
+            if wait "$lookup_pid" && candidate="$(< "$RUNNER_TEMP/last-green-main-sha")" &&
+              [[ "$candidate" =~ ^[a-f0-9]{40}$ ]]; then
+              base="$candidate"
+            fi
+            printf 'CI_PREFETCHED_LAST_GREEN_SHA=%s\n' "$base" >> "$GITHUB_ENV"
+          fi
+          exit "$status"
+      - name: Select affected workspaces and verify gates
         id: scope
         env:
-          GH_TOKEN: ${{ github.token }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci/ci-workspaces.ts scope
-      - name: Verify required Console gates
-        run: node scripts/ci/ci-gates.ts
-      # Oxlint and the anti-slop gate, then knip on active workspaces.
-      - name: Lint (including Console)
         run: |
-          pids=()
-          npm run lint & pids+=("$!")
-          npx oxfmt --check . & pids+=("$!")
+          bun tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin" &
+          tools_pid=$!
+          bun scripts/ci/ci-gates.ts &
+          gates_pid=$!
           status=0
-          for pid in "${pids[@]}"; do
-            wait "$pid" || status=$?
-          done
+          bun scripts/ci/ci-workspaces.ts scope || status=$?
+          wait "$tools_pid" || status=$?
+          wait "$gates_pid" || status=$?
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           exit "$status"
       - name: Restore TypeScript build info
         id: tsbuildinfo
@@ -72,14 +98,51 @@ jobs:
             packages/*/tsconfig.tsbuildinfo
           key: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: tsbuildinfo-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}-
-      - name: Typecheck (including Console)
-        if: steps.scope.outputs.workspaces != '[]'
+      - name: Lint, format, typecheck, and verify
         env:
           CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+          CI_SHELL_FIXTURES: ${{ steps.scope.outputs.shell_fixtures }}
+          VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
+          VERIFY_HISTORY_SCAN: "true"
+          VERIFY_KUSTOMIZE: ${{ steps.scope.outputs.verify_kustomize }}
+          VERIFY_PERSONAL_SKILLS: ${{ steps.scope.outputs.verify_personal_skills }}
+          VERIFY_TS_SLOP: "false"
         run: |
-          # Restored outputs may be newer than this checkout; still compare input contents.
-          find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} +
-          node scripts/ci/ci-workspaces.ts typecheck
+          run_lint() {
+            ./node_modules/.bin/oxlint . || return "$?"
+            node scripts/ci/ts-slop.ts &
+            slop_pid=$!
+            ./node_modules/.bin/knip --workspace apps/console --workspace packages/api --workspace packages/design --workspace packages/domain --workspace packages/k8s --workspace packages/victoriametrics --workspace packages/fixtures &
+            knip_pid=$!
+            lint_status=0
+            wait "$slop_pid" || lint_status=$?
+            wait "$knip_pid" || lint_status=$?
+            return "$lint_status"
+          }
+          run_typecheck() {
+            if [[ "$CI_WORKSPACES" != '[]' ]]; then
+              # Restored outputs may be newer than this checkout; still compare input contents.
+              find apps packages -name node_modules -prune -o -name tsconfig.tsbuildinfo -exec touch -t 200001010000 {} + &&
+                node scripts/ci/ci-workspaces.ts typecheck
+            fi
+          }
+          run_validation() {
+            ./scripts/verify.sh || return "$?"
+            if [[ "$CI_SHELL_FIXTURES" != false ]]; then
+              npm --prefix tools/skills run build &&
+                node scripts/ci/lanes.ts shell-fixtures
+            fi
+          }
+          pids=()
+          run_lint & pids+=("$!")
+          npx oxfmt --check . & pids+=("$!")
+          run_typecheck & pids+=("$!")
+          run_validation & pids+=("$!")
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
       - name: Save TypeScript build info
         if: github.ref == 'refs/heads/main' && steps.scope.outputs.workspaces != '[]' && steps.tsbuildinfo.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -88,146 +151,66 @@ jobs:
             apps/**/tsconfig.tsbuildinfo
             packages/*/tsconfig.tsbuildinfo
           key: ${{ steps.tsbuildinfo.outputs.cache-primary-key }}
-
-  console:
-    needs: [changes]
-    if: needs.changes.outputs.console != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install Chromium and build Console web assets
+      # renovate.json changed: validate it, then list every dependency the
+      # managers extract and the update each would get.
+      - name: Read Renovate version
+        if: steps.scope.outputs.renovate == 'true'
         run: |
-          npx playwright install --only-shell chromium &
-          chromium_pid=$!
-          (cd apps/console && npx vite build) &
-          build_pid=$!
-          status=0
-          wait "$chromium_pid" || status=$?
-          wait "$build_pid" || status=$?
-          exit "$status"
-      - name: Console Gallery keyboard and axe
-        run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
-
-      # apps/console is deliberately not an npm workspace (the
-      # symlinked-link resolution broke on these runners), so the perf
-      # command runs from the app directory, resolving the hoisted
-      # vite and the root node_modules like every other console script.
-      - name: Console budgets and production smoke
-        working-directory: apps/console
-        run: npm run perf
-
-  unit-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+          version=$(node -p 'require("./.github/renovate-cli/package.json").dependencies.renovate')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf 'RENOVATE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: renovate-cli-cache
+        if: steps.scope.outputs.renovate == 'true'
         with:
-          persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Select affected workspaces
-        id: scope
+          path: ${{ runner.temp }}/renovate-cli
+          key: renovate-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-${{ env.RENOVATE_VERSION }}-${{ hashFiles('.github/renovate-cli/package-lock.json') }}
+      - name: Install Renovate CLI
+        if: steps.scope.outputs.renovate == 'true' && steps.renovate-cli-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/renovate-cli"
+          cp .github/renovate-cli/package*.json "$RUNNER_TEMP/renovate-cli/"
+          npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund
+      - run: '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict'
+        if: steps.scope.outputs.renovate == 'true'
+      - name: Dry run
+        if: steps.scope.outputs.renovate == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/ci/ci-workspaces.ts scope
-      - name: Install classifier proxy test dependencies
-        # A full run leaves the classifier suite to shard 2.
-        if: contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
+          # Read-only token for GitHub release and tag lookups.
+          GITHUB_COM_TOKEN: ${{ github.token }}
+          LOG_LEVEL: warn
         run: |
-          python3 -m venv "$RUNNER_TEMP/classifier-test"
-          "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
-          echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
-      - name: Install pinned tools for Photos and scoped TypeScript fixtures
-        if: steps.scope.outputs.photos != 'false' || (steps.scope.outputs.workspaces != 'all' && steps.scope.outputs.typescript_fixtures != 'false')
-        run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Unit tests (including Console)
-        env:
-          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
-          CI_VITEST_SHARD: ${{ steps.scope.outputs.workspaces == 'all' && '1/2' || '' }}
-          CI_TYPESCRIPT_FIXTURES: ${{ steps.scope.outputs.typescript_fixtures }}
-          CI_FIXTURE_SUITES: ${{ steps.scope.outputs.fixture_suites }}
-          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
-        run: |
-          pids=()
-          npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")
-          npm run eval:style -w apps/knowledge & pids+=("$!")
-          if [[ "$CI_WORKSPACES" != all && "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
-            node scripts/ci/lanes.ts typescript-fixtures & pids+=("$!")
-          fi
-          status=0
-          node scripts/ci/ci-workspaces.ts test || status=$?
-          # Workspace tests and Photos fixtures can build into the same directory.
-          if [[ "$CI_PHOTOS" != false ]]; then
-            node scripts/ci/lanes.ts photos-fixtures || status=$?
-          fi
-          for pid in "${pids[@]}"; do
-            wait "$pid" || status=$?
-          done
-          exit "$status"
+          "$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate" \
+            --platform=local --dry-run=lookup --onboarding=false \
+            --report-type=file --report-path="${RUNNER_TEMP}/renovate.json"
+          jq -r '.repositories[].packageFiles | to_entries[] | .key as $m | .value[] | .packageFile as $f
+            | .deps[] | select(.skipReason == null)
+            | [$m, $f, .depName, (.currentValue // .currentDigest // "-"), ([.updates[]? | .newValue // .newDigest] | join(" ") | if . == "" then "-" else . end)]
+            | @tsv' "${RUNNER_TEMP}/renovate.json" | sort | column -t -s "$(printf '\t')"
 
-  unit-tests-shard-2:
+  e2e:
     needs: [changes]
-    if: needs.changes.outputs.unit_tests_shard_2 != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    if: >-
+      needs.changes.outputs.console != 'false' || needs.changes.outputs.knowledge_postgres != 'false' || needs.changes.outputs.photos_runtime != 'false'
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install classifier proxy test dependencies
+      # Start image work before Node setup and dependency installation.
+      - name: Start Training Postgres in the background
+        if: needs.changes.outputs.console != 'false'
         run: |
-          python3 -m venv "$RUNNER_TEMP/classifier-test"
-          "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
-          echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
-      - name: Unit tests (Vitest shard 2/2)
-        env:
-          CI_WORKSPACES: all
-          CI_VITEST_SHARD: "2/2"
-        run: node scripts/ci/ci-workspaces.ts test
-
-  # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
-  # service lifecycle), against the cluster's Postgres extensions.
-  knowledge-postgres:
-    needs: [changes]
-    if: needs.changes.outputs.knowledge_postgres != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      # The image pull overlaps Node setup and the dependency install, so this
-      # is shell: the repository's scripts have no dependencies yet.
+          (
+            status=0
+            bash apps/console/tests/support/training-postgres.sh start || status=$?
+            echo "$status" > "$RUNNER_TEMP/console-training-pg.status"
+          ) </dev/null > "$RUNNER_TEMP/console-training-pg.log" 2>&1 &
       - name: Start Postgres with pgvector and pg_textsearch in the background
+        if: needs.changes.outputs.knowledge_postgres != 'false'
         run: |
           (
             status=0
@@ -238,100 +221,8 @@ jobs:
               status=$?
             echo "$status" > "$RUNNER_TEMP/knowledge-pg.status"
           ) </dev/null > "$RUNNER_TEMP/knowledge-pg.log" 2>&1 &
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Wait for Postgres readiness
-        run: node scripts/ci/knowledge-pg.ts
-      - name: Knowledge suites against Postgres
-        env:
-          DATABASE_URL: postgresql://postgres:knowledge@localhost:5432/knowledge
-        run: npm test -w apps/knowledge
-
-  validate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          # Full history for the gitleaks mainline scan below.
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      # verify.sh includes TypeScript-backed boundary fixtures.
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Select affected checks
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin" &
-          tools_pid=$!
-          status=0
-          node scripts/ci/ci-workspaces.ts scope || status=$?
-          wait "$tools_pid" || status=$?
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          exit "$status"
-      - run: ./scripts/verify.sh
-        env:
-          VERIFY_DEPLOYER: ${{ steps.scope.outputs.deployer }}
-          # Secret scan of the first-parent mainline, beside the other checks.
-          VERIFY_HISTORY_SCAN: "true"
-          # `check` runs it in `npm run lint` on every run.
-          VERIFY_TS_SLOP: "false"
-      - name: Build skills-sync
-        if: steps.scope.outputs.shell_fixtures != 'false'
-        run: npm --prefix tools/skills run build
-      - name: Skills-sync checks and shell fixture tests
-        if: steps.scope.outputs.shell_fixtures != 'false'
-        run: node scripts/ci/lanes.ts shell-fixtures
-
-  typescript-fixtures:
-    needs: [changes]
-    if: needs.changes.outputs.typescript_fixtures != 'false' && needs.changes.outputs.unit_tests_shard_2 != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Install pinned tools for render fixtures
-        run: |
-          node tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: TypeScript fixture tests
-        env:
-          CI_FIXTURE_SUITES: ${{ needs.changes.outputs.fixture_suites }}
-        run: node scripts/ci/lanes.ts typescript-fixtures
-
-  photos-runtime-smoke:
-    needs: [changes]
-    if: needs.changes.outputs.photos_runtime != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
       - name: Prefetch pinned Photos images
+        if: needs.changes.outputs.photos_runtime != 'false'
         run: |
           dir="$RUNNER_TEMP/photos-pull"
           mkdir -p "$dir"
@@ -351,32 +242,194 @@ jobs:
         with:
           node-version: 24
       - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts --production --filter ./apps/photos
+      - run: >-
+          bun install --frozen-lockfile --ignore-scripts ${{ needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}
+      - name: Install Chromium system dependencies on ARC
+        if: runner.environment == 'self-hosted' && needs.changes.outputs.console != 'false'
+        run: npx playwright install-deps chromium
+      - name: Install Chromium and build Console web assets
+        if: needs.changes.outputs.console != 'false'
+        # The browser specs open /gallery; `npm run perf` rebuilds without it.
+        env:
+          VITE_CONSOLE_GALLERY: "true"
+        run: |
+          npx playwright install --only-shell chromium &
+          chromium_pid=$!
+          (cd apps/console && npx vite build) &
+          build_pid=$!
+          status=0
+          wait "$chromium_pid" || status=$?
+          wait "$build_pid" || status=$?
+          exit "$status"
+      - name: Console Gallery keyboard and axe
+        if: needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_WEB_BUILT: "1"
+        run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/data-primitives.spec.ts apps/console/e2e/overview/primitives-a11y.spec.ts
+      - name: Prepare disposable Training databases
+        if: needs.changes.outputs.console != 'false'
+        run: |
+          for ((attempt = 0; attempt < 120; attempt += 1)); do
+            if [[ -s "$RUNNER_TEMP/console-training-pg.status" ]]; then
+              break
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/console-training-pg.log"
+          test "$(cat "$RUNNER_TEMP/console-training-pg.status")" = 0
+          bash apps/console/tests/support/training-postgres.sh prepare
+      - name: Training production integration
+        if: needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_TRAINING_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/training_integration
+        run: npm --prefix apps/console test -- tests/training-live.test.ts
+      - name: Training browser fixtures
+        if: needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_TRAINING_ENABLED: "false"
+          CONSOLE_WEB_BUILT: "1"
+        run: npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts --grep-invert 'aggregate outcomes show a matched window'
+      - name: Training browser against seeded Postgres
+        if: needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_TRAINING_ENABLED: "true"
+          CONSOLE_TRAINING_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/training_browser
+          CONSOLE_WEB_BUILT: "1"
+        run: |
+          node apps/console/tests/support/seed-training.ts
+          npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/training.spec.ts --grep 'aggregate outcomes show a matched window' --output "$RUNNER_TEMP/console-training-results"
+      - name: Upload synthetic Training screenshots
+        if: needs.changes.outputs.console != 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: console-training-screenshots
+          path: ${{ runner.temp }}/console-training-results/**/training-*.png
+          if-no-files-found: error
+
+      # apps/console is deliberately not an npm workspace (the
+      # symlinked-link resolution broke on these runners), so the perf
+      # command runs from the app directory, resolving the hoisted
+      # vite and the root node_modules like every other console script.
+      - name: Console budgets and production smoke
+        if: needs.changes.outputs.console != 'false'
+        working-directory: apps/console
+        run: npm run perf
+
+      - name: Wait for Postgres readiness
+        if: needs.changes.outputs.knowledge_postgres != 'false'
+        run: node scripts/ci/knowledge-pg.ts
+      - name: Run Knowledge suites against Postgres
+        if: needs.changes.outputs.knowledge_postgres != 'false'
+        env:
+          DATABASE_URL: postgresql://postgres:knowledge@localhost:5432/knowledge
+        run: npm run test:pg -w apps/knowledge
       - name: Exercise Photos sharing in disposable containers
+        if: needs.changes.outputs.photos_runtime != 'false'
         timeout-minutes: 12
         run: node deploy/photos/tests/runtime.ts
 
-  # Optional checks and unsigned builds for PRs and branch runs.
+  tests:
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.ref == 'refs/heads/main' && 1 || 0) }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install dependencies and fetch main history
+        run: |
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          exit "$status"
+      - name: Select affected workspaces
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bun scripts/ci/ci-workspaces.ts scope
+      - name: Install classifier proxy test dependencies
+        if: steps.scope.outputs.workspaces == 'all' || contains(steps.scope.outputs.workspaces, '"deploy/email-classifier"')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/classifier-test"
+          "$RUNNER_TEMP/classifier-test/bin/python3" -m pip install -r deploy/email-classifier/requirements-test.txt
+          echo "$RUNNER_TEMP/classifier-test/bin" >> "$GITHUB_PATH"
+      - name: Install pinned tools for Photos and TypeScript fixtures
+        if: steps.scope.outputs.photos != 'false' || steps.scope.outputs.typescript_fixtures != 'false'
+        run: |
+          bun tools/fetch-pinned/src/main.ts install ci-tools --bindir "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install build tools on ARC
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! command -v cc >/dev/null || ! command -v make >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential
+          fi
+      - name: Unit tests (including Console)
+        env:
+          CI_WORKSPACES: ${{ steps.scope.outputs.workspaces }}
+          CI_TYPESCRIPT_FIXTURES: ${{ steps.scope.outputs.typescript_fixtures }}
+          CI_FIXTURE_SUITES: ${{ steps.scope.outputs.fixture_suites }}
+          CI_PHOTOS: ${{ steps.scope.outputs.photos }}
+        run: |
+          pids=()
+          npm run eval -w apps/knowledge -- --json --subset & pids+=("$!")
+          npm run eval:style -w apps/knowledge & pids+=("$!")
+          status=0
+          node scripts/ci/ci-workspaces.ts test || status=$?
+          root_tests_passed=0
+          passed_workspaces=
+          if [[ "$CI_WORKSPACES" == all && "$status" == 0 ]]; then
+            root_tests_passed=1
+          elif [[ "$status" == 0 ]]; then
+            passed_workspaces="$CI_WORKSPACES"
+          fi
+          # Workspace tests and Photos fixtures can build into the same directory.
+          if [[ "$CI_PHOTOS" != false ]]; then
+            CI_ROOT_TESTS_PASSED="$root_tests_passed" node scripts/ci/lanes.ts photos-fixtures || status=$?
+          fi
+          if [[ "$CI_TYPESCRIPT_FIXTURES" != false ]]; then
+            CI_ROOT_TESTS_PASSED="$root_tests_passed" CI_PASSED_WORKSPACES="$passed_workspaces" node scripts/ci/lanes.ts typescript-fixtures || status=$?
+          fi
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
+
+  # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
+  # service lifecycle), against the cluster's Postgres extensions.
+  # Optional checks and unsigned image builds whose inputs changed.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
     outputs:
       images: ${{ steps.diff.outputs.images }}
-      renovate: ${{ steps.diff.outputs.renovate }}
       console: ${{ steps.scope.outputs.console }}
-      unit_tests_shard_2: ${{ steps.scope.outputs.unit_tests_shard_2 }}
       knowledge_postgres: ${{ steps.scope.outputs.knowledge_postgres }}
-      typescript_fixtures: ${{ steps.scope.outputs.typescript_fixtures }}
-      fixture_suites: ${{ steps.scope.outputs.fixture_suites }}
       photos_runtime: ${{ steps.scope.outputs.photos_runtime }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && 1 || 0 }}
           sparse-checkout-cone-mode: false
           # packages/github is here for scope resolution.
           sparse-checkout: |
@@ -402,8 +455,20 @@ jobs:
             /tools/host-ops/src/*-main.ts
             /packages/github/vitest.config.ts
       # Bun runs both scope scripts, so this job skips the Node setup.
-      - run: ./scripts/ci/install-bun.sh
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install dependencies and fetch main history
+        run: |
+          history_pid=""
+          if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            git fetch --no-tags --unshallow origin "$GITHUB_SHA" &
+            history_pid=$!
+          fi
+          status=0
+          ./scripts/ci/install-bun.sh &&
+            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts --filter homelab || status=$?
+          if [[ -n "$history_pid" ]]; then
+            wait "$history_pid" || status=$?
+          fi
+          exit "$status"
       - name: Select affected checks
         id: scope
         env:
@@ -415,79 +480,22 @@ jobs:
           BASE: ${{ steps.scope.outputs.base }}
         run: bun scripts/ci/image-scope.ts --github-output "$BASE"
 
-  # renovate.json changed: validate it, then list every dependency the
-  # managers extract and the update each would get.
-  renovate:
+  # Build unsigned images alongside the checks; release builds and publishes on main.
+  image:
     needs: [changes]
-    if: needs.changes.outputs.renovate == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        id: setup-node
-        with:
-          node-version: 24
-      - name: Read Renovate version
-        run: |
-          version=$(node -p 'require("./.github/renovate-cli/package.json").dependencies.renovate')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
-          printf 'RENOVATE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: renovate-cli-cache
-        with:
-          path: ${{ runner.temp }}/renovate-cli
-          key: renovate-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-node.outputs.node-version }}-${{ env.RENOVATE_VERSION }}-${{ hashFiles('.github/renovate-cli/package-lock.json') }}
-      - name: Install Renovate CLI
-        if: steps.renovate-cli-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/renovate-cli"
-          cp .github/renovate-cli/package*.json "$RUNNER_TEMP/renovate-cli/"
-          npm ci --prefix "$RUNNER_TEMP/renovate-cli" --no-audit --no-fund
-      - run: '"$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate-config-validator" --strict'
-      - name: Dry run
-        env:
-          # Read-only token for GitHub release and tag lookups.
-          GITHUB_COM_TOKEN: ${{ github.token }}
-          LOG_LEVEL: warn
-        run: |
-          "$RUNNER_TEMP/renovate-cli/node_modules/.bin/renovate" \
-            --platform=local --dry-run=lookup --onboarding=false \
-            --report-type=file --report-path="${RUNNER_TEMP}/renovate.json"
-          jq -r '.repositories[].packageFiles | to_entries[] | .key as $m | .value[] | .packageFile as $f
-            | .deps[] | select(.skipReason == null)
-            | [$m, $f, .depName, (.currentValue // .currentDigest // "-"), ([.updates[]? | .newValue // .newDigest] | join(" ") | if . == "" then "-" else . end)]
-            | @tsv' "${RUNNER_TEMP}/renovate.json" | sort | column -t -s "$(printf '\t')"
-
-  # Pull requests and branch runs: build and smoke-test with no registry
-  # credential. Reads main's build cache and never writes it.
-  build:
-    needs:
-      [
-        changes,
-        check,
-        console,
-        unit-tests,
-        unit-tests-shard-2,
-        knowledge-postgres,
-        validate,
-        typescript-fixtures,
-        photos-runtime-smoke,
-      ]
-    if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.console.result == 'success' || needs.console.result == 'skipped') && needs.unit-tests.result == 'success' && (needs.unit-tests-shard-2.result == 'success' || needs.unit-tests-shard-2.result == 'skipped') && needs.validate.result == 'success' && (needs.typescript-fixtures.result == 'success' || needs.typescript-fixtures.result == 'skipped') && (needs.photos-runtime-smoke.result == 'success' || needs.photos-runtime-smoke.result == 'skipped') && (needs.knowledge-postgres.result == 'success' || needs.knowledge-postgres.result == 'skipped') && needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
-    name: build ${{ matrix.image.name }}
+    if: needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
+    name: image ${{ matrix.image.name }}
     strategy:
+      # One image failing must not cancel the others mid-build.
+      fail-fast: false
       matrix:
         image: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image.name }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -501,34 +509,25 @@ jobs:
         with:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
-          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}/${{ matrix.image.name }}:buildcache
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
 
+  # PR branch protection requires this status; the deployer uses the workflow
+  # conclusion on main, where a failed job already fails the run.
   ci:
     if: always() && github.event_name == 'pull_request'
     needs:
       - check
-      - console
-      - unit-tests
-      - unit-tests-shard-2
-      - knowledge-postgres
-      - validate
-      - typescript-fixtures
-      - photos-runtime-smoke
+      - e2e
+      - tests
       - changes
-      - renovate
-      - build
-    runs-on: ubuntu-latest
+      - image
+    runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require Console and repository checks
         run: |
           test "${{ needs.check.result }}" = success
-          test "${{ needs.console.result }}" = success || test "${{ needs.console.result }}" = skipped
-          test "${{ needs.unit-tests.result }}" = success
-          test "${{ needs.unit-tests-shard-2.result }}" = success || test "${{ needs.unit-tests-shard-2.result }}" = skipped
-          test "${{ needs.knowledge-postgres.result }}" = success || test "${{ needs.knowledge-postgres.result }}" = skipped
-          test "${{ needs.validate.result }}" = success
-          test "${{ needs.typescript-fixtures.result }}" = success || test "${{ needs.typescript-fixtures.result }}" = skipped
-          test "${{ needs.photos-runtime-smoke.result }}" = success || test "${{ needs.photos-runtime-smoke.result }}" = skipped
+          test "${{ needs.e2e.result }}" = success || test "${{ needs.e2e.result }}" = skipped
+          test "${{ needs.tests.result }}" = success
           test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

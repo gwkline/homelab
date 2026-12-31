@@ -69,6 +69,36 @@ const e2eRuns = (scenario: string) => {
   };
 };
 
+const releaseOutcomes: Readonly<Record<string, readonly string[]>> = {
+  "release-rerun-failed": ["success", "failure"],
+  "release-rerun-pending": ["success", "in_progress"],
+  "release-rerun-cancelled": ["success", "cancelled"],
+  "release-rerun-success": ["failure", "success"],
+  "release-pending": ["in_progress"],
+  "release-cancelled": ["cancelled"],
+  "release-failed": ["failure"],
+  "release-missing": [],
+};
+
+const releaseRuns = (scenario: string) => [
+  ...(releaseOutcomes[scenario] ?? ["success"]).map((outcome, index) => ({
+    // The title records the triggering SHA, not the release workflow's own HEAD.
+    head_sha: "9".repeat(40),
+    display_title: `release ${commits[0]}`,
+    event: "workflow_run",
+    status: outcome === "in_progress" ? outcome : "completed",
+    conclusion: outcome === "in_progress" ? null : outcome,
+    updated_at: `2026-06-01T0${index}:00:00Z`,
+  })),
+  {
+    head_sha: commits[0],
+    display_title: "ignored CI run",
+    event: "workflow_run",
+    status: "completed",
+    conclusion: "success",
+  },
+];
+
 const forbidden = () => new Response(null, { status: 403 });
 
 // oxlint-disable-next-line complexity -- The fixture dispatches HTTP requests for all parity scenarios.
@@ -91,45 +121,8 @@ const fakeResponse = (
     if (scenario === "release-denied") {
       return forbidden();
     }
-    const pending = scenario === "release-pending";
-    const conclusion = scenario === "release-failed" ? "failure" : "success";
-    const failedRerun =
-      scenario === "release-rerun-failed"
-        ? [
-            {
-              head_sha: "9".repeat(40),
-              display_title: `release ${commits[0]}`,
-              event: "workflow_run",
-              status: "completed",
-              conclusion: "failure",
-              updated_at: "2026-06-01T01:00:00Z",
-            },
-          ]
-        : [];
     return Response.json({
-      workflow_runs:
-        scenario === "release-missing"
-          ? []
-          : [
-              {
-                // workflow_run.head_sha in the run title is not the release run's
-                // own HEAD, which may be a newer revision of the default branch.
-                head_sha: "9".repeat(40),
-                display_title: `release ${commits[0]}`,
-                event: "workflow_run",
-                status: pending ? "in_progress" : "completed",
-                conclusion: pending ? null : conclusion,
-                updated_at: "2026-06-01T00:00:00Z",
-              },
-              ...failedRerun,
-              {
-                head_sha: commits[0],
-                display_title: "ignored CI run",
-                event: "workflow_run",
-                status: "completed",
-                conclusion: "success",
-              },
-            ],
+      workflow_runs: releaseRuns(scenario),
     });
   }
   if (url.includes("/actions/workflows/e2e.yaml/")) {

@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import nodePath from "node:path";
 
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { SYNTHETIC_CASES, SYNTHETIC_EXEMPLARS } from "./ab-synthetic.ts";
 import type { SyntheticCase, SyntheticChannel } from "./ab-synthetic.ts";
@@ -204,7 +204,7 @@ const syntheticKnowledge = (namespace: string, channel: SyntheticChannel) => ({
           },
         };
       });
-    return Promise.resolve({
+    return Effect.succeed({
       mode: "bm25" as const,
       namespace,
       results,

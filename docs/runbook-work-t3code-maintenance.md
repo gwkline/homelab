@@ -6,11 +6,11 @@ Work T3 is a single-replica StatefulSet. A pod-template change can replace the s
 
 Do this as one operator cutover, **only in an approved maintenance window**. Merging the pin PR alone does not update either live CronJob, install classifier RBAC, or activate the gate: the deployer does not apply its own base.
 
-1. **Preflight.** Gavin's read-only observations, to re-verify at cutover: both deployer CronJobs use the old `ops` image, Work T3 is Ready, the classifier is Ready, and the classifier's deployer RBAC is missing. Record each schedule's prior suspension setting and the image reference and runtime image ID of each worker's last successful Pod. Save the prior applied render for rollback. Inspect the `agents/deployer-rollback` ConfigMap for a queued rollback or an open, unused Work approval; resolve either with the operator before resuming so the first new pass cannot act on it unexpectedly. Wait for green CI and E2E on `main`. Verify the exact digest shared by both rendered CronJobs (not a tag), using its CI signer:
+1. **Preflight.** Gavin's read-only observations, to re-verify at cutover: both deployer CronJobs use the old `ops` image, Work T3 is Ready, the classifier is Ready, and the classifier's deployer RBAC is missing. Record each schedule's prior suspension setting and the image reference and runtime image ID of each worker's last successful Pod. Save the prior applied render for rollback. Inspect the `agents/deployer-rollback` ConfigMap for a queued rollback or an open, unused Work approval; resolve either with the operator before resuming so the first new pass cannot act on it unexpectedly. Wait for green CI and E2E on `main`. Verify the exact digest shared by both rendered CronJobs (not a tag) against the main release signer or the pre-cutover CI signer:
 
    ```sh
    cosign verify \
-     --certificate-identity 'https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main' \
+     --certificate-identity-regexp '^https://github\.com/gwkline/homelab/\.github/workflows/(ci|release)\.yaml@refs/heads/main$' \
      --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
      'ghcr.io/gwkline/homelab/ops@sha256:ec03429c6e77fd9ee1233f85e28438d9c0bedf8bd0bdf554e716a850265e89ea'
    ```

@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 
 import { Namespace, TopK } from "./config.ts";
 import type { AppConfig } from "./config.ts";
-import type { createKnowledgeClient } from "./knowledge-client.ts";
+import type { KnowledgeOperations } from "./knowledge-client.ts";
 import type { ChatMessage, createChatClient } from "./llm-client.ts";
 
 const text = (limit: number) => Schema.String.check(Schema.isMaxLength(limit));
@@ -82,7 +82,7 @@ const messagesFor = (
 export const createRewriter =
   (
     config: Pick<AppConfig, "defaultTopK" | "model" | "namespace">,
-    knowledge: Pick<ReturnType<typeof createKnowledgeClient>, "search">,
+    knowledge: Pick<KnowledgeOperations, "search">,
     chat: Pick<ReturnType<typeof createChatClient>, "complete">
   ) =>
   (input: RewriteRequest) =>
@@ -101,16 +101,14 @@ export const createRewriter =
           .flatMap((value) => (value?.trim() ? [value.trim()] : []))
           .join("\n")
           .slice(0, 2000);
-        const search = yield* Effect.tryPromise({
-          catch: upstreamFailure,
-          try: () =>
-            knowledge.search({
-              ...(input.filters ? { filters: input.filters } : {}),
-              namespace,
-              query,
-              topK: input.topK ?? config.defaultTopK,
-            }),
-        });
+        const search = yield* knowledge
+          .search({
+            ...(input.filters ? { filters: input.filters } : {}),
+            namespace,
+            query,
+            topK: input.topK ?? config.defaultTopK,
+          })
+          .pipe(Effect.mapError(upstreamFailure));
         if (
           search.namespace !== namespace ||
           search.results.some((hit) => hit.namespace !== namespace)

@@ -330,16 +330,7 @@ const imageScope = Effect.fnUntraced(function* imageScope(
   const json = yield* Schema.encodeEffect(imageSelection)(selected);
   yield* Console.log(json);
   if (outputPath !== undefined) {
-    const renovate =
-      !base ||
-      (yield* Effect.result(
-        git("diff", "--quiet", base, "HEAD", "--", "renovate.json")
-      ))._tag === "Failure";
-    yield* fs.writeFileString(
-      outputPath,
-      `images=${json}\n${renovate ? "renovate=true\n" : ""}`,
-      { flag: "a" }
-    );
+    yield* fs.writeFileString(outputPath, `images=${json}\n`, { flag: "a" });
   }
 });
 

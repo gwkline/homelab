@@ -17,6 +17,10 @@ import {
   isAllowedEgressCidr,
   parseGitOwner,
 } from "./verify-checks.ts";
+import {
+  hasLocalRenderInputs,
+  renderTreeIndex,
+} from "./verify-kustomize-scope.ts";
 
 it("parseGitOwner extracts owner from HTTPS and SSH remote URLs", () => {
   expect(parseGitOwner("https://github.com/gwkline/homelab.git")).toBe(
@@ -37,6 +41,7 @@ it("checkKustomizeLayout validates bases, components, and approved trials", () =
     ["deploy/console/trial/kustomization.yaml", "resources: []\n"],
     ["deploy/console/trial/photos/kustomization.yaml", "resources: []\n"],
     ["deploy/hermes/trial/desktop/kustomization.yaml", "resources: []\n"],
+    ["deploy/victoriametrics/notify/kustomization.yaml", "resources: []\n"],
     ["deploy/hermes/trial/other/kustomization.yaml", "resources: []\n"],
     ["deploy/other/overlay/kustomization.yaml", "resources: []\n"],
   ]);
@@ -50,6 +55,51 @@ it("checkKustomizeLayout validates bases, components, and approved trials", () =
     "kustomization outside deploy/<component>/base or an approved trial: deploy/hermes/trial/other/kustomization.yaml",
     "kustomization outside deploy/<component>/base or an approved trial: deploy/other/overlay/kustomization.yaml",
   ]);
+});
+
+it("verify only skips rendering for tracked local Kustomize inputs", () => {
+  const config = "clusters/home/base/kustomization.yaml";
+  const entry = (file: string) => `100644 ${"a".repeat(40)} 0\t${file}`;
+  const index = renderTreeIndex(
+    [
+      config,
+      "deploy/console/base/kustomization.yaml",
+      "deploy/app.yaml",
+      "apps/knowledge/kustomization.yaml",
+    ].map(entry)
+  );
+  if (index === null) {
+    throw new Error("expected a tracked manifest index");
+  }
+  expect(
+    hasLocalRenderInputs(
+      config,
+      "resources: [../../../deploy/console/base, ../../../deploy/app.yaml]",
+      index
+    )
+  ).toBe(true);
+  for (const yaml of [
+    "resources: [../../../apps/knowledge]",
+    "components: [../../../deploy/unknown]",
+    "bases: [https://example.com/repo]",
+    "resources: [/deploy/console/base]",
+    "resources: [nested/../app.yaml]",
+    "resources: not-a-list",
+    "generators: [plugin.yaml]",
+  ]) {
+    expect(hasLocalRenderInputs(config, yaml, index), yaml).toBe(false);
+  }
+  expect(() => hasLocalRenderInputs(config, "resources: [", index)).toThrow();
+  expect(renderTreeIndex([])).toBeNull();
+  expect(
+    renderTreeIndex([entry(config), `120000 ${"a".repeat(40)} 0\tdeploy/link`])
+  ).toBeNull();
+  expect(
+    renderTreeIndex([
+      entry(config),
+      `160000 ${"a".repeat(40)} 0\tdeploy/module`,
+    ])
+  ).toBeNull();
 });
 
 it("expandCronField and findCronJobScheduleCollisions detect equivalent schedules", () => {
