@@ -1797,3 +1797,32 @@ it.effect(
       expect(deferred.cursor?.gmailHistoryId).toBe("105");
     }).pipe(Effect.provide(reconciliationLayers))
 );
+
+it.effect(
+  "generates Console PublicId-compatible default run IDs after lexicographically higher explicit run IDs",
+  () =>
+    Effect.gen(function* testPublicIdCompatibleRunId() {
+      const first = yield* runEmailReconciliation({
+        asOf: now,
+        cursorKey: "cursor-a",
+        horizonDays: 7,
+        mode: "live",
+        optIn: true,
+        runId: "smoke-1",
+        sourceProvenance: validProvenance,
+      });
+      expect(first.status).toBe("succeeded");
+
+      const second = yield* runEmailReconciliation({
+        asOf: now,
+        cursorKey: "cursor-b",
+        horizonDays: 7,
+        mode: "live",
+        optIn: true,
+        sourceProvenance: validProvenance,
+      });
+      expect(second.status).toBe("succeeded");
+      expect(second.runId > first.runId).toBe(true);
+      expect(/^[\w][\w.-]{0,127}$/u.test(second.runId)).toBe(true);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
