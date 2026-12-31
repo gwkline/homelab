@@ -2129,7 +2129,10 @@ describe("legacy publication backfill", () => {
     expect(migration).toContain("SELECT completed_at AS event_at, 0 AS kind");
     expect(migration).toContain("SELECT at, 1,");
     expect(migration).toContain(
-      "ORDER BY event_at, published_seq NULLS FIRST, kind,"
+      "ORDER BY event_at, published_seq NULLS LAST, kind,"
+    );
+    expect(migration).toContain(
+      "published_seq IS NULL AND max(published_seq) OVER prior_history IS NOT NULL"
     );
   });
 
