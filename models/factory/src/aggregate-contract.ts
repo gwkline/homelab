@@ -461,14 +461,14 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_audit
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY published_seq DESC NULLS LAST, id DESC
+      ORDER BY published_seq DESC NULLS LAST, model_reconciliation_audit.at DESC, id DESC
       LIMIT ${effectiveLimit}`
           : sql`SELECT id, run_id, task_id, source_id, source_scope, at::text AS at, mode, status, summary, actor
       FROM model_reconciliation_audit
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY published_seq DESC NULLS LAST, id DESC
+      ORDER BY published_seq DESC NULLS LAST, model_reconciliation_audit.at DESC, id DESC
       LIMIT ${effectiveLimit}`
       ).pipe(
         Effect.flatMap(decodeAuditRows),

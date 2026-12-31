@@ -14,6 +14,8 @@ Rollout counts only reconciled outcomes linked to the candidate artifact and exp
 
 ### 1. Migrations and Restricted DB Roles
 
+Migration 002 restores a shared publication order for legacy run and audit rows before making it mandatory. When legacy timestamps conflict with a known publication order, the migration stops rather than guessing which evidence is newer. Preserve those rows and reconcile their order before retrying.
+
 Apply migrations in order as the database owner (no live changes are run during development):
 
 ```sh

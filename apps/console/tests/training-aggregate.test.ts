@@ -62,12 +62,63 @@ it("reads the newest publication using the shared identifier shapes", async () =
   ).toContain("ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC");
 });
 
+const auditResponse = (
+  text: string,
+  runAt: number,
+  runSeq: number | null,
+  auditSeq: number | null,
+  later: boolean,
+  succeeded: boolean | undefined
+) => {
+  const usesEitherNull =
+    /a\.published_seq IS NULL OR r\.published_seq IS NULL\s+THEN a\.at >= r\.completed_at/u.test(
+      text
+    );
+  const audit = {
+    at: runAt + (later ? 1000 : -500),
+    id: `audit-${"0".repeat(64)}`,
+    status: succeeded ? "succeeded" : "skipped-overlap",
+  };
+  const legacyAudits = [
+    {
+      at: audit.at - 1000,
+      id: `audit-${"a".repeat(64)}`,
+      status: "succeeded",
+    },
+    audit,
+  ];
+  const byTime = text.includes("at DESC, id DESC");
+  const latest =
+    auditSeq === null
+      ? (legacyAudits.toSorted(
+          (a, b) => (byTime ? b.at - a.at : 0) || b.id.localeCompare(a.id)
+        )[0] ?? audit)
+      : audit;
+  const legacyBlocks = usesEitherNull
+    ? latest.at >= runAt
+    : runSeq === null && (auditSeq !== null || latest.at >= runAt);
+  const blocks =
+    runSeq === null || auditSeq === null ? legacyBlocks : auditSeq > runSeq;
+  return [
+    String(latest.at),
+    latest.status,
+    latest.status !== "succeeded" && blocks ? "\u0001" : "\u0000",
+  ];
+};
+
 it.each([
-  { newerSkip: false, result: "serving-unavailable" },
-  { newerSkip: true, result: "stale-evidence" },
+  { runSeq: 2, auditSeq: 1, later: true, blocked: false },
+  { runSeq: 2, auditSeq: 1, later: true, blocked: false, succeeded: true },
+  { runSeq: 2, auditSeq: 3, later: false, blocked: true },
+  { runSeq: 2, auditSeq: null, later: true, blocked: true },
+  { runSeq: 2, auditSeq: null, later: false, blocked: false },
+  { runSeq: null, auditSeq: 3, later: true, blocked: true },
+  { runSeq: null, auditSeq: 3, later: false, blocked: false },
+  { runSeq: null, auditSeq: null, later: true, blocked: true },
+  { runSeq: null, auditSeq: null, later: false, blocked: false },
 ])(
-  "uses publication order for audit and release gating ($newerSkip)",
-  async ({ newerSkip, result }) => {
+  "gates release for run $runSeq and audit $auditSeq (later clock: $later)",
+  async ({ runSeq, auditSeq, later, blocked, succeeded }) => {
     // slop: fixture cutoff is fresh relative to the release handler's clock.
     const at = Date.now() - 1000;
     const runAt = at - 500;
@@ -88,18 +139,13 @@ it.each([
           "ORDER BY published_seq DESC NULLS LAST, at DESC, id DESC"
         );
         expect(text).toContain("a.published_seq > r.published_seq");
-        expect(text).toContain(
-          "a.published_seq IS NULL AND r.published_seq IS NULL AND a.at >= r.completed_at"
-        );
         return {
           _tag: "rows",
           columns: aggregateColumns,
           rows: [
             [
               fixture,
-              String(newerSkip ? runAt - 500 : runAt),
-              newerSkip ? "skipped-overlap" : "succeeded",
-              newerSkip ? "\u0001" : "\u0000",
+              ...auditResponse(text, runAt, runSeq, auditSeq, later, succeeded),
             ],
           ],
         };
@@ -133,11 +179,14 @@ it.each([
       )
     );
     expect(outcome.view.audit?.status).toBe(
-      newerSkip ? "skipped-overlap" : "succeeded"
+      succeeded ? "succeeded" : "skipped-overlap"
     );
+    expect(outcome.view.auditBlocksRun).toBe(blocked);
     expect(outcome.view.freshness.status).toBe("fresh");
-    expect(outcome.live._tag).toBe(newerSkip ? "pending" : "available");
-    expect(outcome.releaseResult).toBe(result);
-    expect(healthChecks).toBe(newerSkip ? 0 : 2);
+    expect(outcome.live._tag).toBe(blocked ? "pending" : "available");
+    expect(outcome.releaseResult).toBe(
+      blocked ? "stale-evidence" : "serving-unavailable"
+    );
+    expect(healthChecks).toBe(blocked ? 0 : 2);
   }
 );

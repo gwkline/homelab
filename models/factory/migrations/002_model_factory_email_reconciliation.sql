@@ -114,9 +114,58 @@ ALTER TABLE model_reconciliation_audit ADD COLUMN IF NOT EXISTS published_seq bi
 ALTER TABLE model_reconciliation_audit ALTER COLUMN published_seq
     SET DEFAULT nextval('model_reconciliation_runs_published_seq');
 
+-- Preserve known publication order; legacy timestamps only supply missing order.
+DO $$
+DECLARE
+    event record;
+    last_known bigint;
+    next_publication bigint;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM model_reconciliation_runs WHERE published_seq IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM model_reconciliation_audit WHERE published_seq IS NULL)
+    THEN
+        RETURN;
+    END IF;
+
+    FOR event IN
+        SELECT *
+        FROM (
+            SELECT completed_at AS event_at, 1 AS kind, source_id, run_id AS id, published_seq
+                FROM model_reconciliation_runs
+            UNION ALL
+            SELECT at, CASE WHEN status = 'succeeded' THEN 0 ELSE 2 END, '', id, published_seq
+                FROM model_reconciliation_audit
+        ) history
+        ORDER BY event_at, kind, id COLLATE "C", source_id COLLATE "C"
+    LOOP
+        IF event.published_seq IS NOT NULL THEN
+            IF event.published_seq <= last_known THEN
+                RAISE EXCEPTION 'Incompatible reconciliation history: legacy timestamps conflict with known publication order'
+                    USING ERRCODE = '55000',
+                          HINT = 'Preserve existing rows and reconcile their publication order before upgrading.';
+            END IF;
+            last_known := event.published_seq;
+        END IF;
+
+        next_publication := nextval('model_reconciliation_runs_published_seq');
+        IF event.kind = 1 THEN
+            UPDATE model_reconciliation_runs SET published_seq = next_publication
+            WHERE source_id = event.source_id AND run_id = event.id;
+        ELSE
+            UPDATE model_reconciliation_audit SET published_seq = next_publication
+            WHERE id = event.id;
+        END IF;
+    END LOOP;
+END;
+$$;
+
+ALTER TABLE model_reconciliation_runs ALTER COLUMN published_seq SET NOT NULL;
+ALTER TABLE model_reconciliation_audit ALTER COLUMN published_seq SET NOT NULL;
+
 DROP INDEX IF EXISTS model_reconciliation_audit_task_source_time_idx;
-CREATE INDEX IF NOT EXISTS model_reconciliation_audit_task_source_publish_order_idx
-    ON model_reconciliation_audit (task_id, source_id, published_seq DESC NULLS LAST, id DESC);
+DROP INDEX IF EXISTS model_reconciliation_audit_task_source_publish_order_idx;
+CREATE INDEX model_reconciliation_audit_task_source_publish_order_idx
+    ON model_reconciliation_audit (task_id, source_id, published_seq DESC NULLS LAST, at DESC, id DESC);
 
 -- Sanitized view of artifact lineage and stage metadata for Console read-only role.
 CREATE OR REPLACE VIEW model_artifacts_public AS

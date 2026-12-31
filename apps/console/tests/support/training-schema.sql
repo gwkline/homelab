@@ -9,7 +9,7 @@ CREATE TABLE model_reconciliation_runs (
     source_id text NOT NULL,
     source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     completed_at bigint NOT NULL CHECK (completed_at >= 0),
-    published_seq bigint DEFAULT nextval('model_reconciliation_runs_published_seq'),
+    published_seq bigint NOT NULL DEFAULT nextval('model_reconciliation_runs_published_seq'),
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     data jsonb NOT NULL,
     PRIMARY KEY (source_id, run_id),
@@ -30,7 +30,7 @@ CREATE TABLE model_reconciliation_audit (
     source_id text NOT NULL,
     source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     at bigint NOT NULL CHECK (at >= 0),
-    published_seq bigint DEFAULT nextval('model_reconciliation_runs_published_seq'),
+    published_seq bigint NOT NULL DEFAULT nextval('model_reconciliation_runs_published_seq'),
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     status text NOT NULL CHECK (status IN ('succeeded', 'failed', 'skipped-overlap')),
     summary text NOT NULL,
@@ -38,7 +38,7 @@ CREATE TABLE model_reconciliation_audit (
 );
 
 CREATE INDEX model_reconciliation_audit_task_source_publish_order_idx
-    ON model_reconciliation_audit (task_id, source_id, published_seq DESC NULLS LAST, id DESC);
+    ON model_reconciliation_audit (task_id, source_id, published_seq DESC NULLS LAST, at DESC, id DESC);
 
 CREATE VIEW model_artifacts_public AS
 SELECT

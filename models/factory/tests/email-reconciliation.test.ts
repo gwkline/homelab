@@ -1921,6 +1921,30 @@ it.effect(
         };
       }
       if (query.includes("FROM model_reconciliation_audit")) {
+        const older = [
+          `audit-${"a".repeat(64)}`,
+          "pg-run-1",
+          "email-classifier",
+          "personal-mail-v1",
+          "dedicated-personal",
+          String(now),
+          "live",
+          "succeeded",
+          "reconciled",
+          "email-reconciler",
+        ];
+        const later = [
+          `audit-${"0".repeat(64)}`,
+          "overlap",
+          "email-classifier",
+          "personal-mail-v1",
+          "dedicated-personal",
+          String(now + 1000),
+          "live",
+          "skipped-overlap",
+          "skipped-overlap",
+          "email-reconciler",
+        ];
         return {
           _tag: "rows",
           columns: [
@@ -1935,20 +1959,9 @@ it.effect(
             { name: "summary" },
             { name: "actor" },
           ],
-          rows: [
-            [
-              `audit-${"a".repeat(64)}`,
-              "pg-run-1",
-              "email-classifier",
-              "personal-mail-v1",
-              "dedicated-personal",
-              String(now),
-              "live",
-              "succeeded",
-              "reconciled",
-              "email-reconciler",
-            ],
-          ],
+          rows: query.includes("model_reconciliation_audit.at DESC, id DESC")
+            ? [later, older]
+            : [older, later],
         };
       }
       return {
@@ -1975,7 +1988,9 @@ it.effect(
       expect(snapshot.freshness.status).toBe("fresh");
       expect(snapshot.lastCompletedRun?.runId).toBe("pg-run-1");
       expect(snapshot.lastCompletedRun?.lossAvailable).toBe(false);
-      expect(snapshot.audit).toHaveLength(1);
+      expect(snapshot.audit).toHaveLength(2);
+      expect(snapshot.audit[0]?.status).toBe("skipped-overlap");
+      expect(snapshot.freshness.lastAttemptedRunAt).toBe(now + 1000);
       const queries = fake.queries().map(({ text }) => text);
       const publishLock = queries.findIndex((query) =>
         query.includes("pg_advisory_xact_lock")
@@ -1995,7 +2010,9 @@ it.effect(
         queries.find((query) =>
           query.includes("FROM model_reconciliation_audit")
         )
-      ).toContain("ORDER BY published_seq DESC NULLS LAST, id DESC");
+      ).toContain(
+        "ORDER BY published_seq DESC NULLS LAST, model_reconciliation_audit.at DESC, id DESC"
+      );
 
       const [auditEntry] = snapshot.audit;
       expect(auditEntry).toBeDefined();
@@ -2070,6 +2087,17 @@ it.effect(
         "SET DEFAULT nextval('model_reconciliation_runs_published_seq')"
       );
       expect(migrationSql).toContain("model_reconciliation_audit");
+      for (const table of [
+        "model_reconciliation_runs",
+        "model_reconciliation_audit",
+      ]) {
+        expect(migrationSql).toContain(
+          `ALTER TABLE ${table} ALTER COLUMN published_seq SET NOT NULL`
+        );
+      }
+      expect(migrationSql).toContain(
+        "legacy timestamps conflict with known publication order"
+      );
       expect(migrationSql).toContain("model_artifacts_public");
 
       const rolesSql = readFileSync(

@@ -86,9 +86,10 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
     yield* sql`SELECT r.data::text AS data, a.at::text AS at, a.status,
     COALESCE(a.status <> 'succeeded' AND (
       r.data IS NULL
-      OR (a.published_seq IS NOT NULL AND
-        (r.published_seq IS NULL OR a.published_seq > r.published_seq))
-      OR (a.published_seq IS NULL AND r.published_seq IS NULL AND a.at >= r.completed_at)
+      OR CASE WHEN a.published_seq IS NULL OR r.published_seq IS NULL
+        THEN a.at >= r.completed_at
+        ELSE a.published_seq > r.published_seq
+      END
     ), false) AS blocks_run
     FROM (VALUES (1)) AS anchor(n)
     LEFT JOIN LATERAL (
