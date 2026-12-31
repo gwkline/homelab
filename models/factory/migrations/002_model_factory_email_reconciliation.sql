@@ -110,8 +110,13 @@ CREATE TABLE IF NOT EXISTS model_reconciliation_audit (
     actor text NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS model_reconciliation_audit_task_source_time_idx
-    ON model_reconciliation_audit (task_id, source_id, at DESC, id DESC);
+ALTER TABLE model_reconciliation_audit ADD COLUMN IF NOT EXISTS published_seq bigint;
+ALTER TABLE model_reconciliation_audit ALTER COLUMN published_seq
+    SET DEFAULT nextval('model_reconciliation_runs_published_seq');
+
+DROP INDEX IF EXISTS model_reconciliation_audit_task_source_time_idx;
+CREATE INDEX IF NOT EXISTS model_reconciliation_audit_task_source_publish_order_idx
+    ON model_reconciliation_audit (task_id, source_id, published_seq DESC NULLS LAST, id DESC);
 
 -- Sanitized view of artifact lineage and stage metadata for Console read-only role.
 CREATE OR REPLACE VIEW model_artifacts_public AS

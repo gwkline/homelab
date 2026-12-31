@@ -461,14 +461,14 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_audit
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY at DESC, id DESC
+      ORDER BY published_seq DESC NULLS LAST, id DESC
       LIMIT ${effectiveLimit}`
           : sql`SELECT id, run_id, task_id, source_id, source_scope, at::text AS at, mode, status, summary, actor
       FROM model_reconciliation_audit
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY at DESC, id DESC
+      ORDER BY published_seq DESC NULLS LAST, id DESC
       LIMIT ${effectiveLimit}`
       ).pipe(
         Effect.flatMap(decodeAuditRows),
@@ -529,6 +529,7 @@ export const PostgresAggregateReadStore = Layer.effect(
 );
 
 export interface InMemoryAggregateData {
+  /** Audit publications in commit order, newest first. */
   readonly audit: readonly AggregateAuditEntry[];
   /** Publications in commit order, oldest first. */
   readonly runs: readonly EmailAggregateRunRecord[];
@@ -552,7 +553,6 @@ export const makeInMemoryAggregateReadStore = (
                   entry.sourceScope === "dedicated-personal" &&
                   (sourceId === undefined || entry.sourceId === sourceId)
               )
-              .toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id))
               .slice(0, effectiveLimit)
           ),
           Effect.flatMap(Effect.forEach(sanitizeAggregateAuditEntry))
@@ -591,7 +591,6 @@ export const makeInMemoryAggregateReadStore = (
                   entry.sourceScope === "dedicated-personal" &&
                   (sourceId === undefined || entry.sourceId === sourceId)
               )
-              .toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id))
               .slice(0, DEFAULT_AUDIT_LIMIT),
             sanitizeAggregateAuditEntry
           );

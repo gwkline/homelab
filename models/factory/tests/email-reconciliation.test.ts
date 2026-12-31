@@ -1730,6 +1730,54 @@ it.effect(
   }
 );
 
+it.effect("reads audits in publication order after clock rollback", () =>
+  Effect.gen(function* auditPublicationOrder() {
+    const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+    const lockKey = scopeKeyForSource(
+      "email-classifier:reconcile",
+      validProvenance.sourceId
+    );
+    const run = (runId: string) =>
+      runEmailReconciliation({
+        mode: "live",
+        optIn: true,
+        runId,
+        sourceProvenance: validProvenance,
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
+    const auditStatuses = Effect.gen(function* readAuditStatuses() {
+      const { audit, runs } = yield* Ref.get(ref);
+      const reader = yield* makeInMemoryAggregateReadStore({
+        audit,
+        runs: [...runs.values()],
+      });
+      const snapshot = yield* reader.service.readSnapshot();
+      const entries = yield* reader.service.listAudit();
+      expect(snapshot.audit).toEqual(entries);
+      expect(snapshot.freshness.lastAttemptedRunAt).toBe(entries[0]?.at);
+      return entries.map(({ status }) => status);
+    });
+    yield* TestClock.setTime(now);
+    expect(yield* service.acquireLock(lockKey, "holder", now, 60_000)).toBe(
+      true
+    );
+    expect((yield* run("earlier-skip")).status).toBe("skipped-overlap");
+    yield* service.releaseLock(lockKey, "holder");
+    yield* TestClock.setTime(now - 500);
+    expect((yield* run("later-success")).status).toBe("succeeded");
+    expect(yield* auditStatuses).toEqual(["succeeded", "skipped-overlap"]);
+    yield* TestClock.setTime(now - 1000);
+    expect(
+      yield* service.acquireLock(lockKey, "holder", now - 1000, 60_000)
+    ).toBe(true);
+    expect((yield* run("latest-skip")).status).toBe("skipped-overlap");
+    expect(yield* auditStatuses).toEqual([
+      "skipped-overlap",
+      "succeeded",
+      "skipped-overlap",
+    ]);
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
 it.effect(
   "does not advance cursor on partial failure and safely resumes on retry",
   () => {
@@ -1943,6 +1991,28 @@ it.effect(
           query.includes("FROM model_reconciliation_runs")
         )
       ).toContain("ORDER BY published_seq DESC NULLS LAST, completed_at DESC");
+      expect(
+        queries.find((query) =>
+          query.includes("FROM model_reconciliation_audit")
+        )
+      ).toContain("ORDER BY published_seq DESC NULLS LAST, id DESC");
+
+      const [auditEntry] = snapshot.audit;
+      expect(auditEntry).toBeDefined();
+      if (auditEntry !== undefined) {
+        expect(yield* stateStore.appendAudit(auditEntry)).toBe(true);
+      }
+      const auditQueries = fake
+        .queries()
+        .slice(queries.length)
+        .map(({ text }) => text);
+      const auditLock = auditQueries.indexOf(queries[publishLock] ?? "");
+      const auditInsert = auditQueries.findIndex((query) =>
+        query.includes("INSERT INTO model_reconciliation_audit")
+      );
+      expect(auditLock).toBeGreaterThan(auditQueries.indexOf("BEGIN"));
+      expect(auditInsert).toBeGreaterThan(auditLock);
+      expect(auditQueries.indexOf("COMMIT")).toBeGreaterThan(auditInsert);
 
       expect(
         (yield* Effect.result(

@@ -1,13 +1,15 @@
 -- Test-only copy of the Console-facing reconciliation contract in PR #984.
 BEGIN;
 
+CREATE SEQUENCE model_reconciliation_runs_published_seq;
+
 CREATE TABLE model_reconciliation_runs (
     run_id text NOT NULL,
     task_id text NOT NULL,
     source_id text NOT NULL,
     source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     completed_at bigint NOT NULL CHECK (completed_at >= 0),
-    published_seq bigint GENERATED ALWAYS AS IDENTITY,
+    published_seq bigint DEFAULT nextval('model_reconciliation_runs_published_seq'),
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     data jsonb NOT NULL,
     PRIMARY KEY (source_id, run_id),
@@ -28,14 +30,15 @@ CREATE TABLE model_reconciliation_audit (
     source_id text NOT NULL,
     source_scope text NOT NULL CHECK (source_scope = 'dedicated-personal'),
     at bigint NOT NULL CHECK (at >= 0),
+    published_seq bigint DEFAULT nextval('model_reconciliation_runs_published_seq'),
     mode text NOT NULL CHECK (mode IN ('dry-run', 'live')),
     status text NOT NULL CHECK (status IN ('succeeded', 'failed', 'skipped-overlap')),
     summary text NOT NULL,
     actor text NOT NULL
 );
 
-CREATE INDEX model_reconciliation_audit_task_source_time_idx
-    ON model_reconciliation_audit (task_id, source_id, at DESC, id DESC);
+CREATE INDEX model_reconciliation_audit_task_source_publish_order_idx
+    ON model_reconciliation_audit (task_id, source_id, published_seq DESC NULLS LAST, id DESC);
 
 CREATE VIEW model_artifacts_public AS
 SELECT

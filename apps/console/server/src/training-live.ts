@@ -39,7 +39,7 @@ const toRun = (
 });
 
 // slop: the layer builds both the read snapshot and independently guarded releases.
-const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
+export const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
   Layer.effect(
     TrainingSource,
     // slop: complete snapshot and database error classification share one service.
@@ -52,15 +52,9 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         unknown
       > {
         const now = yield* Clock.currentTimeMillis;
-        const { audit, freshness, run } = yield* readTrainingAggregate(
-          sql,
-          now
-        );
-        if (
-          audit &&
-          audit.at >= (run?.completedAt ?? 0) &&
-          audit.status !== "succeeded"
-        ) {
+        const { audit, auditBlocksRun, freshness, run } =
+          yield* readTrainingAggregate(sql, now);
+        if (auditBlocksRun && audit) {
           return {
             _tag: audit.status === "failed" ? "failed" : "pending",
             freshness,

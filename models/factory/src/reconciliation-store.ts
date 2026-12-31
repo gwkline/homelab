@@ -285,6 +285,8 @@ const decodeCorrectionRows = Schema.decodeUnknownEffect(
 export const makePostgresReconciliationStateStore = Effect.gen(
   function* makePostgresReconciliationStateStore() {
     const { sql, transaction } = yield* Postgres;
+    // Serialize sequence assignment for both kinds of publication through commit.
+    const lockPublication = sql`SELECT pg_advisory_xact_lock(1824786491, 1)`;
 
     return ReconciliationStateStore.of({
       acquireLock: (lockKey, ownerRunId, now, ttlMs) =>
@@ -302,14 +304,17 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           return rows.length === 1;
         }),
       appendAudit: (input) =>
-        Effect.gen(function* appendAudit() {
-          const entry = yield* sanitizeAggregateAuditEntry(input);
-          const rows =
-            yield* sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
+        transaction(
+          Effect.gen(function* appendAudit() {
+            const entry = yield* sanitizeAggregateAuditEntry(input);
+            yield* lockPublication;
+            const rows =
+              yield* sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
         VALUES (${entry.id}, ${entry.runId}, ${entry.taskId}, ${entry.sourceId}, ${entry.sourceScope}, ${entry.at}, ${entry.mode}, ${entry.status}, ${entry.summary}, ${entry.actor})
         ON CONFLICT (id) DO NOTHING RETURNING id`;
-          return rows.length === 1;
-        }),
+            return rows.length === 1;
+          })
+        ),
       deleteByMessageId: (taskId, messageId) =>
         transaction(
           Effect.gen(function* deleteMessage() {
@@ -445,8 +450,7 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           Effect.gen(function* publishRun() {
             const sanitized = yield* assertSanitizedAggregate(run);
             const data = yield* encodeRun(sanitized);
-            // Hold publication order through the outer transaction's commit.
-            yield* sql`SELECT pg_advisory_xact_lock(1824786491, 1)`;
+            yield* lockPublication;
             const rows = yield* sql`
             INSERT INTO model_reconciliation_runs (run_id, task_id, source_id, source_scope, completed_at, mode, data)
             VALUES (${sanitized.runId}, ${sanitized.taskId}, ${sanitized.sourceId}, ${sanitized.sourceScope}, ${sanitized.completedAt}, ${sanitized.mode}, ${data}::jsonb)
@@ -631,6 +635,13 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
   function* makeInMemoryReconciliationStateStore() {
     const ref = yield* Ref.make(initialMemoryState());
     const commitGate = yield* Semaphore.make(1);
+    const serializePublication = <A>(effect: Effect.Effect<A>) =>
+      Effect.gen(function* serialize() {
+        const journals = yield* CommitUndo;
+        return yield* journals.has(ref)
+          ? effect
+          : commitGate.withPermit(effect);
+      });
     const modify = <A>(
       change: (
         state: InMemoryReconciliationState
@@ -668,12 +679,14 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
       appendAudit: (input) =>
         Effect.gen(function* appendAudit() {
           const entry = yield* sanitizeAggregateAuditEntry(input);
-          return yield* modify((state) => {
-            if (state.audit.some(({ id }) => id === entry.id)) {
-              return [false, state];
-            }
-            return [true, { ...state, audit: [entry, ...state.audit] }];
-          });
+          return yield* serializePublication(
+            modify((state) => {
+              if (state.audit.some(({ id }) => id === entry.id)) {
+                return [false, state];
+              }
+              return [true, { ...state, audit: [entry, ...state.audit] }];
+            })
+          );
         }),
       deleteByMessageId: (taskId, messageId) =>
         modify((state) => {
@@ -759,13 +772,15 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
         Effect.gen(function* publishInMemory() {
           const sanitized = yield* assertSanitizedAggregate(run);
           const compositeKey = runMapKey(sanitized.sourceId, sanitized.runId);
-          return yield* modify((state) => {
-            if (state.runs.has(compositeKey)) {
-              return [false, state];
-            }
-            const nextRuns = new Map(state.runs).set(compositeKey, sanitized);
-            return [true, { ...state, runs: nextRuns }];
-          });
+          return yield* serializePublication(
+            modify((state) => {
+              if (state.runs.has(compositeKey)) {
+                return [false, state];
+              }
+              const nextRuns = new Map(state.runs).set(compositeKey, sanitized);
+              return [true, { ...state, runs: nextRuns }];
+            })
+          );
         }),
       recordCorrection: (correction) =>
         Effect.gen(function* recordInMemory() {

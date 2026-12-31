@@ -67,15 +67,12 @@ export type AggregateLineage = typeof Lineage.Type;
 const rows = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
-      data: Schema.fromJsonString(Run),
-    })
-  )
-);
-const audits = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      at: Schema.FiniteFromString,
-      status: Schema.Literals(["succeeded", "failed", "skipped-overlap"]),
+      at: Schema.NullOr(Schema.FiniteFromString),
+      blocks_run: Schema.Boolean,
+      data: Schema.NullOr(Schema.fromJsonString(Run)),
+      status: Schema.NullOr(
+        Schema.Literals(["succeeded", "failed", "skipped-overlap"])
+      ),
     })
   )
 );
@@ -85,18 +82,30 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
   sql: Postgres["Service"]["sql"],
   now: number
 ) {
-  const latest = yield* sql`SELECT r.data::text AS data
-    FROM model_reconciliation_runs r
-    WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
-    ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1`.pipe(
-    Effect.flatMap(rows)
-  );
-  const auditRows = yield* sql`SELECT at::text AS at, status
-    FROM model_reconciliation_audit
-    WHERE task_id = 'email-classifier' AND mode = 'live'
-    ORDER BY at DESC, id DESC LIMIT 1`.pipe(Effect.flatMap(audits));
-  const run = latest[0]?.data ?? null;
-  const [audit] = auditRows;
+  const [latest] =
+    yield* sql`SELECT r.data::text AS data, a.at::text AS at, a.status,
+    COALESCE(a.status <> 'succeeded' AND (
+      r.data IS NULL OR (a.published_seq IS NOT NULL AND
+        (r.published_seq IS NULL OR a.published_seq > r.published_seq))
+    ), false) AS blocks_run
+    FROM (VALUES (1)) AS anchor(n)
+    LEFT JOIN LATERAL (
+      SELECT r.data, r.published_seq
+      FROM model_reconciliation_runs r
+      WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
+      ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1
+    ) r ON true
+    LEFT JOIN LATERAL (
+      SELECT at, status, published_seq
+      FROM model_reconciliation_audit
+      WHERE task_id = 'email-classifier' AND mode = 'live'
+      ORDER BY published_seq DESC NULLS LAST, id DESC LIMIT 1
+    ) a ON true`.pipe(Effect.flatMap(rows));
+  const run = latest?.data ?? null;
+  const audit =
+    latest && latest.at !== null && latest.status !== null
+      ? { at: latest.at, status: latest.status }
+      : undefined;
   const completed = run?.completedAt ?? null;
   const freshnessStatus = (): "empty" | "fresh" | "stale" => {
     if (completed === null) {
@@ -112,5 +121,5 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
     staleAfterMs,
     status: freshnessStatus(),
   };
-  return { audit, freshness, run };
+  return { audit, auditBlocksRun: latest?.blocks_run ?? false, freshness, run };
 });

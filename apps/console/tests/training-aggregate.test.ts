@@ -1,0 +1,138 @@
+// @effect-diagnostics asyncFunction:off
+import { fakeLayer, fakePostgres } from "@homelab/pg/fake";
+import { Postgres } from "@homelab/pg/postgres";
+import { Effect, Layer } from "effect";
+import { expect, it } from "vitest";
+
+import { readTrainingAggregate } from "../server/src/training-aggregate.ts";
+import { trainingLive } from "../server/src/training-live.ts";
+import { TrainingSource } from "../server/src/training-source.ts";
+import { promote } from "./support/training-outcomes.ts";
+import { publishTrainingRun } from "./support/training-run.ts";
+
+const aggregateColumns = [
+  { name: "data" },
+  { name: "at" },
+  { name: "status" },
+  { name: "blocks_run", typeOid: 16 },
+];
+it("reads the newest publication using the shared identifier shapes", async () => {
+  const at = 1_770_000_000_000;
+  const fixtures: string[] = [];
+  const fake = fakePostgres(({ text, parameters }) => {
+    if (text.includes("INSERT INTO model_reconciliation_runs")) {
+      const data = parameters.at(-1);
+      if (typeof data === "string") {
+        fixtures.push(data);
+      }
+      return { _tag: "rows", columns: [], rows: [] };
+    }
+    if (text.includes("FROM model_reconciliation_runs")) {
+      const selected = text.includes("ORDER BY r.published_seq DESC")
+        ? fixtures.at(-1)
+        : fixtures[0];
+      return {
+        _tag: "rows",
+        columns: aggregateColumns,
+        rows: [[selected ?? null, null, null, "\u0000"]],
+      };
+    }
+    return {
+      _tag: "rows",
+      columns: [{ name: "at" }, { name: "status" }],
+      rows: [],
+    };
+  });
+  // slop: Vitest is the program entry point.
+  const view = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* publishTrainingRun(at, at, 65, "earlier-publication");
+      yield* publishTrainingRun(at, at - 500, 64);
+      const { sql } = yield* Postgres;
+      return yield* readTrainingAggregate(sql, at - 500);
+    }).pipe(Effect.provide(fakeLayer(fake)))
+  );
+  expect(view.run?.runId).toBe("test-run");
+  expect(view.run?.completedAt).toBe(at - 500);
+  expect(view.freshness.status).toBe("fresh");
+  expect(
+    fake
+      .queries()
+      .find(({ text }) => text.includes("FROM model_reconciliation_runs"))?.text
+  ).toContain("ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC");
+});
+
+it.each([
+  { newerSkip: false, result: "serving-unavailable" },
+  { newerSkip: true, result: "stale-evidence" },
+])(
+  "uses publication order for audit and release gating ($newerSkip)",
+  async ({ newerSkip, result }) => {
+    // slop: fixture cutoff is fresh relative to the release handler's clock.
+    const at = Date.now() - 1000;
+    const runAt = at - 500;
+    let fixture: string | null = null;
+    const fake = fakePostgres(({ text, parameters }) => {
+      if (text.includes("INSERT INTO model_reconciliation_runs")) {
+        fixture = parameters.at(-1) ?? null;
+      }
+      if (text.includes("pg_try_advisory_xact_lock")) {
+        return {
+          _tag: "rows",
+          columns: [{ name: "locked", typeOid: 16 }],
+          rows: [["t"]],
+        };
+      }
+      if (text.includes("FROM model_reconciliation_runs")) {
+        expect(text).toContain("ORDER BY published_seq DESC NULLS LAST");
+        expect(text).toContain("a.published_seq > r.published_seq");
+        return {
+          _tag: "rows",
+          columns: aggregateColumns,
+          rows: [
+            [
+              fixture,
+              String(newerSkip ? runAt - 500 : runAt),
+              newerSkip ? "skipped-overlap" : "succeeded",
+              newerSkip ? "\u0001" : "\u0000",
+            ],
+          ],
+        };
+      }
+      return { _tag: "rows", columns: [], rows: [] };
+    });
+    let healthChecks = 0;
+    const sourceLayer = trainingLive({
+      readHealth: Effect.sync(() => {
+        healthChecks += 1;
+        return null;
+      }),
+      releaseConfigured: true,
+      switchModel: () => Effect.succeed("failed"),
+    });
+    // slop: Vitest is the program entry point.
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* publishTrainingRun(runAt, runAt, 65);
+        const postgres = yield* Postgres;
+        const view = yield* readTrainingAggregate(postgres.sql, runAt);
+        const source = yield* TrainingSource;
+        const live = yield* source.read;
+        const releaseResult = yield* source.change(
+          "synthetic-operator",
+          promote
+        );
+        return { live, view, releaseResult };
+      }).pipe(
+        Effect.provide(sourceLayer.pipe(Layer.provideMerge(fakeLayer(fake))))
+      )
+    );
+    expect(outcome.view.audit?.status).toBe(
+      newerSkip ? "skipped-overlap" : "succeeded"
+    );
+    expect(outcome.view.freshness.status).toBe("fresh");
+    expect(outcome.live._tag).toBe(newerSkip ? "pending" : "available");
+    expect(outcome.releaseResult).toBe(result);
+    expect(healthChecks).toBe(newerSkip ? 0 : 2);
+  }
+);
