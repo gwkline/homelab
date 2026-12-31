@@ -73,6 +73,7 @@ it.effect(
       assert.include(search, "Sunday, 20 December 2026");
       assert.include(search, "Saturday, 12 December 2026");
       assert.notInclude(text, "Load more");
+      assert.notInclude(text, "End of photos");
       assert.include(text, "Favorites only");
     })
 );
@@ -89,6 +90,7 @@ it.effect("shows albums, then one album's photos under its name", () =>
     assert.include(one, "Family");
     assert.include(one, "5 items");
     assert.notInclude(one, "Load more");
+    assert.notInclude(one, "End of photos");
   })
 );
 
