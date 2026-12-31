@@ -23,6 +23,19 @@ export const invalidBucketLists = [
   ...[-1, 1.5].map((count) => [{ count, timeBucket: "2026-12-01" }]),
 ];
 
+export const outlyingBuckets = (timeBucket: string) => [
+  { count: 1, timeBucket: "0000-01-01" },
+  { count: 1, timeBucket },
+  { count: 2, timeBucket: "10000-12-01" },
+];
+
+export const outlyingAsset = ({ pathname }: URL) =>
+  Response.json(
+    pathname === "/api/users/me"
+      ? { id: "user" }
+      : { ...columnar, localOffsetHours: [-14.5], ratio: [0] }
+  );
+
 const encoded = (column: Record<string, readonly unknown[]>) =>
   JSON.stringify({ ...columnar, ...column });
 
@@ -31,9 +44,8 @@ export const invalidColumnarPayloads = [
   encoded({ ownerId: ["user", "another"] }),
   encoded({ city: [] }),
   encoded({ fileCreatedAt: ["invalid"] }),
-  ...[0, -0.75].map((ratio) => encoded({ ratio: [ratio] })),
+  encoded({ ratio: [-0.75] }),
   encoded({ ratio: [0] }).replace('"ratio":[0]', '"ratio":[1e309]'),
-  ...[-14.25, 14.25].map((offset) => encoded({ localOffsetHours: [offset] })),
   encoded({ localOffsetHours: [-3.5] }).replace(
     '"localOffsetHours":[-3.5]',
     '"localOffsetHours":[1e309]'

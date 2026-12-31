@@ -21,6 +21,8 @@ import {
   invalidBucketLists,
   invalidColumnarPayloads,
   invalidRequests,
+  outlyingAsset,
+  outlyingBuckets,
   searchWithThumbhash,
   thumbhashCases,
 } from "./support/photos-bucket-payloads.ts";
@@ -49,6 +51,29 @@ const upstream = (respond: (url: URL) => Response) =>
       Effect.sync(() => HttpClientResponse.fromWeb(request, respond(url)))
     ),
   });
+
+it.effect("keeps photos with rounded ratios and outlying offsets", () =>
+  Effect.gen(function* () {
+    const { request } = yield* photosApp(upstream(outlyingAsset));
+    const result = yield* read(
+      yield* request(bucket),
+      TimeBucketAssetsResponse
+    );
+    assert.isAbove(result.items[0]?.ratio ?? 0, 0);
+    assert.strictEqual(result.items[0]?.takenAt, "2026-12-31T13:15:00");
+  })
+);
+
+it.effect("omits unrepresentable years without losing supported buckets", () =>
+  Effect.gen(function* () {
+    const valid = { count: 1, timeBucket: december };
+    const { request } = yield* photosApp(
+      upstream(() => Response.json(outlyingBuckets(december)))
+    );
+    const result = yield* read(yield* request(buckets), TimeBucketsResponse);
+    assert.deepStrictEqual(result.buckets, [valid]);
+  })
+);
 
 it.effect(
   "counts the whole library and applies album and favorite filters",

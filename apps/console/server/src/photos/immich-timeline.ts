@@ -9,6 +9,7 @@ import {
   Asset,
   ImmichTimeBucket,
   ImmichTimeBucketAssets,
+  isDisplayMonth,
   MonthBucket,
   photoAsset,
   photoBucketAssets,
@@ -51,7 +52,10 @@ export const timeBuckets = Effect.fnUntraced(function* (
     ),
     Schema.Array(ImmichTimeBucket)
   );
-  return { buckets, state: "ready" } satisfies typeof TimeBucketsResponse.Type;
+  return {
+    buckets: buckets.filter(({ timeBucket }) => isDisplayMonth(timeBucket)),
+    state: "ready",
+  } satisfies typeof TimeBucketsResponse.Type;
 });
 
 export const timeBucket = Effect.fnUntraced(function* (
