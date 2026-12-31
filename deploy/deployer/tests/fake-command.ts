@@ -152,13 +152,21 @@ const stalledPods: Record<string, readonly FixturePod[]> = {
   ],
 };
 
+export type HermesLiveMutation = (live: {
+  apiVersion: string;
+  kind: string;
+  metadata: Record<string, unknown>;
+}) => unknown;
+
 // oxlint-disable-next-line complexity -- The fixture dispatches tool calls for all parity scenarios.
 export const fakeCommand = (
   tool: string,
   args: readonly string[],
   scenario: string,
   trace: string,
-  stdin: () => string
+  stdin: () => string,
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) => {
   let output = "";
   let stderr = "";
@@ -442,29 +450,48 @@ export const fakeCommand = (
               }
               if (scenario === "hermes-deploy-invalid-live") {
                 stdout("{");
+              } else if (scenario === "hermes-deploy-incomplete-live") {
+                json({ metadata: {} });
               } else if (
                 hold !== undefined ||
                 hermesScaledDown ||
                 scenario.endsWith("-running")
               ) {
-                json({
+                const liveHold =
+                  scenario === "hermes-deploy-hold-during-diff-running" &&
+                  count('"diff"') > 0
+                    ? '{"id":"late-hold","reason":"fixture cutover"}'
+                    : hold;
+                const hermesLive = {
                   ...live,
                   kind: "StatefulSet",
                   metadata: {
                     ...live.metadata,
                     annotations: {
                       ...live.metadata.annotations,
-                      ...(hold === undefined ? {} : { [hermesHold]: hold }),
+                      ...(liveHold === undefined
+                        ? {}
+                        : { [hermesHold]: liveHold }),
                     },
                     name: "hermes",
                   },
                   spec: { ...live.spec, replicas: hermesScaledDown ? 0 : 1 },
-                });
+                };
+                json(
+                  mutateHermesLive ? mutateHermesLive(hermesLive) : hermesLive
+                );
               }
             }
             break;
           }
-          if (resource === "configmap" && scenario.startsWith("pass-")) {
+          if (resource === "configmap" && previousPass !== undefined) {
+            json({
+              data: { outcome: "{}" },
+              metadata: {
+                annotations: { "deployer.homelab/pass": previousPass },
+              },
+            });
+          } else if (resource === "configmap" && scenario.startsWith("pass-")) {
             json({
               data: { outcome: "{}" },
               metadata: {
@@ -629,6 +656,8 @@ export const fakeCommand = (
             );
           } else if (hermesRollback && scenario.endsWith("-invalid-live")) {
             stdout("{");
+          } else if (hermesRollback && mutateHermesLive && foundApply === 0) {
+            json(mutateHermesLive(live));
           } else {
             json(
               foundApply > 1 ||

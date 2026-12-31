@@ -347,7 +347,7 @@ const checkRollbackHold = Effect.fnUntraced(function* checkRollbackHold(
       queue,
       id,
       "failed",
-      "Could not verify the legacy Hermes hold."
+      `Could not verify the legacy Hermes hold. ${annotation.failure}`
     );
   }
   if (parseHermesHold(annotation.success)) {

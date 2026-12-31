@@ -22,8 +22,10 @@ import {
 import { TestClock } from "effect/testing";
 
 import { deployProgram, DeployerReconciler } from "../src/deploy.ts";
+import { hermesHoldAnnotation } from "../src/hermes-hold.ts";
 import { rollbackProgram } from "../src/rollback.ts";
 import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
+import type { HermesLiveMutation } from "./fake-command.ts";
 import { fakeCommand } from "./fake-command.ts";
 import { fixtureHttp, withFixtureReconciler } from "./parity-effects.ts";
 
@@ -153,7 +155,9 @@ const outputStream = (text: string) =>
 const fixtureSpawner = (
   scenario: string,
   trace: string,
-  kind: "deploy" | "rollback"
+  kind: "deploy" | "rollback",
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) =>
   Layer.effect(
     ChildProcessSpawner,
@@ -179,7 +183,15 @@ const fixtureSpawner = (
               : "";
             const result = yield* Effect.promise(() =>
               Promise.resolve(
-                fakeCommand(command.command, args, scenario, trace, () => stdin)
+                fakeCommand(
+                  command.command,
+                  args,
+                  scenario,
+                  trace,
+                  () => stdin,
+                  previousPass,
+                  mutateHermesLive
+                )
               )
             );
             if (
@@ -219,12 +231,16 @@ const runInProcess = (
   scenario: string,
   kind: "deploy" | "rollback",
   signal: AbortSignal,
-  now?: number
+  now?: number,
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) => {
   const trace = path.join(tmp, "trace");
   writeFileSync(trace, "");
   const runtime = ProcessLive.pipe(
-    Layer.provideMerge(fixtureSpawner(scenario, trace, kind)),
+    Layer.provideMerge(
+      fixtureSpawner(scenario, trace, kind, previousPass, mutateHermesLive)
+    ),
     Layer.merge(NodeFileSystem.layer),
     Layer.merge(fixtureHttp(scenario, trace))
   );
@@ -590,6 +606,7 @@ for (const scenario of ["denied", "timeout", "invalid-json"]) {
 for (const [scenario, message] of [
   ["read-error", /fixture: StatefulSet read failed/u],
   ["invalid-live", /cannot verify legacy Hermes hold; applying nothing/u],
+  ["incomplete-live", /cannot verify legacy Hermes hold; applying nothing/u],
 ] as const) {
   test(`deployer does not apply when the legacy Hermes hold is unreadable: ${scenario}`, (t) => {
     const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-live-"));
@@ -600,12 +617,77 @@ for (const [scenario, message] of [
       "deploy",
       t.signal
     ).then(({ status, stderr, trace }) => {
-      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(trace, /"diff"|"reconcile"|"rollout"/u);
+      assert.equal(
+        status,
+        1,
+        `expected a failed pass, got ${status}: ${stderr}`
+      );
       assert.match(stderr, message);
-      assert.doesNotMatch(trace, /"diff"|"reconcile"/u);
     });
   });
 }
+
+test("a due pass clears the previous Hermes hold record after release", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-release-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const lastPass = (trace: string) => {
+    const line = trace
+      .trimEnd()
+      .split("\n")
+      .findLast((entry) => entry.includes('"patch","configmap"'));
+    assert.ok(line, "expected a pass state patch");
+    const { argv } = JSON.parse(line);
+    const patch = JSON.parse(argv[argv.indexOf("-p") + 1]);
+    return patch.metadata.annotations["deployer.homelab/pass"] as string;
+  };
+  return runInProcess(
+    tmp,
+    "hermes-deploy-held",
+    "deploy",
+    t.signal,
+    Date.parse("2026-01-01T12:00:00Z")
+  )
+    .then((held) => {
+      assert.equal(held.status, 0, held.stderr);
+      const previousPass = lastPass(held.trace);
+      assert.equal(JSON.parse(previousPass).legacyHermes, "held");
+      return runInProcess(
+        tmp,
+        "hermes-deploy-released-running",
+        "deploy",
+        t.signal,
+        Date.parse("2026-01-01T12:11:00Z"),
+        previousPass
+      );
+    })
+    .then((released) => {
+      assert.equal(released.status, 0, released.stderr);
+      assert.match(released.trace, /"reconcile","regular"[^\n]+hermes/u);
+      const recorded = JSON.parse(lastPass(released.trace));
+      assert.equal(recorded.legacyHermes, undefined);
+    });
+});
+
+test("a hold added during diff does not stop an already-running pass", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-late-hold-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "hermes-deploy-hold-during-diff-running",
+    "deploy",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    assert.equal(status, 0, stderr);
+    const check = trace.indexOf(
+      '"get","--ignore-not-found","statefulset/hermes"'
+    );
+    const diff = trace.indexOf('"diff"');
+    assert.ok(check !== -1 && check < diff);
+    assert.match(trace, /"diff"[^\n]+hermes/u);
+    assert.match(trace, /"reconcile","regular"[^\n]+hermes/u);
+  });
+});
 
 for (const [scenario, failure] of [
   [
@@ -635,6 +717,240 @@ for (const [scenario, failure] of [
       }
     );
   });
+}
+
+// Fixture scenarios that return a complete live Hermes StatefulSet.
+const hermesScenario = {
+  deploy: {
+    absent: "hermes-deploy-released-running",
+    held: "hermes-deploy-held",
+  },
+  rollback: {
+    absent: "hermes-rollback-zero",
+    held: "hermes-rollback-zero-held",
+  },
+} as const;
+
+const withHermesAnnotation =
+  (key: string, value: string): HermesLiveMutation =>
+  (live) => ({
+    ...live,
+    metadata: {
+      ...live.metadata,
+      annotations: {
+        ...(live.metadata.annotations as Record<string, string>),
+        [key]: value,
+      },
+    },
+  });
+
+const annotationValue = "fixture-annotation-value";
+const invalidHermesResponses: [string, HermesLiveMutation, string?][] = [
+  ...(["apiVersion", "kind"] as const).flatMap((key) =>
+    [
+      ["missing", undefined],
+      ["wrong type", 1],
+      ["wrong value", key === "apiVersion" ? "apps/v9" : "Deployment"],
+    ].map(([label, value]): [string, HermesLiveMutation] => [
+      `${key}: ${label}`,
+      (live) => ({ ...live, [key]: value }),
+    ])
+  ),
+  ...(
+    [
+      ["namespace", "default"],
+      ["name", "other"],
+      ["uid", " \t"],
+    ] as const
+  ).flatMap(([key, wrong]) =>
+    [
+      ["missing", undefined],
+      ["wrong type", 1],
+      ["wrong value", wrong],
+    ].map(([label, value]): [string, HermesLiveMutation] => [
+      `metadata.${key}: ${label}`,
+      (live) => ({ ...live, metadata: { ...live.metadata, [key]: value } }),
+    ])
+  ),
+  ...(
+    [
+      ["deletionTimestamp", ["2026-01-01T12:00:00Z", "", 1, null]],
+      ["annotations", [[], "text", 1, null]],
+    ] as const
+  ).flatMap(([key, values]) =>
+    values.map((value): [string, HermesLiveMutation] => [
+      `metadata.${key}: ${JSON.stringify(value)}`,
+      (live) => ({ ...live, metadata: { ...live.metadata, [key]: value } }),
+    ])
+  ),
+  [
+    "annotation value must be a string",
+    (live) => ({
+      ...live,
+      metadata: {
+        ...live.metadata,
+        annotations: { other: { note: annotationValue } },
+      },
+    }),
+    'expected steady Hermes metadata and a string annotation map: invalid field at ["annotations","other"]',
+  ],
+  ...[
+    hermesHoldAnnotation.replace("legacy", "leg\uFFFDcy"),
+    "",
+    "a/b/c",
+    "a..b/key",
+    `${"a".repeat(254)}/key`,
+    "a".repeat(64),
+    "-bad",
+    "bad-",
+  ].map((key): [string, HermesLiveMutation, string] => [
+    `annotation key: ${JSON.stringify(key)}`,
+    withHermesAnnotation(key, annotationValue),
+    key.includes("\uFFFD")
+      ? `Unicode replacement character in metadata key: ${JSON.stringify(key)}`
+      : `invalid Kubernetes annotation key: ${JSON.stringify(key)}`,
+  ]),
+  ...[
+    "Deployer.Homelab/hermes-legacy-hold",
+    "deployer.homelab/Hermes-Legacy-Hold",
+  ].map((key): [string, HermesLiveMutation, string] => [
+    `case-only hold key: ${key}`,
+    withHermesAnnotation(key, annotationValue),
+    `case-only mismatch for Hermes hold annotation key: ${JSON.stringify(key)}`,
+  ]),
+  [
+    "replacement character in annotation value",
+    withHermesAnnotation("example.com/note", `${annotationValue}\uFFFD`),
+    'Unicode replacement character in metadata value at key: "example.com/note"',
+  ],
+  [
+    "replacement character in a nested metadata key",
+    (live) => ({
+      ...live,
+      metadata: {
+        ...live.metadata,
+        managedFields: [{ fieldsV1: { "f:broken\uFFFD": {} } }],
+      },
+    }),
+    'Unicode replacement character in metadata key: "f:broken\uFFFD"',
+  ],
+  [
+    "replacement character in a metadata label",
+    (live) => ({
+      ...live,
+      metadata: { ...live.metadata, labels: { app: "hermes\uFFFD" } },
+    }),
+    'Unicode replacement character in metadata value at key: "app"',
+  ],
+  ["incomplete object", () => ({ metadata: {} })],
+  [
+    "List wrapper",
+    (live) => ({ apiVersion: "v1", kind: "List", items: [live] }),
+  ],
+];
+
+for (const [label, mutate, diagnostic] of invalidHermesResponses) {
+  for (const worker of ["deploy", "rollback"] as const) {
+    test(`legacy Hermes ${worker} rejects live response: ${label}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-identity-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        hermesScenario[worker].absent,
+        worker,
+        t.signal,
+        undefined,
+        undefined,
+        mutate
+      ).then(({ status, stderr, trace }) => {
+        const workloadMutation =
+          /"apply"|"reconcile"|"rollout"|"delete"|"patch","statefulset\/hermes"/u.test(
+            trace
+          );
+        assert.equal(workloadMutation, false, "unexpected workload mutation");
+        assert.equal(status, 1, stderr);
+        if (worker === "deploy") {
+          assert.match(
+            stderr,
+            /cannot verify legacy Hermes hold; applying nothing/u
+          );
+          assert.doesNotMatch(trace, /"diff"/u);
+        } else {
+          assert.ok(
+            /"patch","configmap"[^\n]+Could not verify the legacy Hermes hold\./u.test(
+              trace
+            ),
+            "expected a failed rollback outcome explaining the hold read error"
+          );
+        }
+        if (diagnostic) {
+          let output = stderr;
+          if (worker === "rollback") {
+            const patch = trace
+              .split("\n")
+              .findLast((line) => line.includes('"patch","configmap"'));
+            assert.ok(patch);
+            const { argv } = JSON.parse(patch);
+            const { data } = JSON.parse(argv[argv.indexOf("-p") + 1]);
+            output = JSON.parse(data.outcome).message;
+          }
+          assert.ok(
+            output.includes(diagnostic),
+            `missing diagnostic: ${diagnostic}`
+          );
+          assert.ok(
+            !output.includes(annotationValue),
+            "annotation value leaked"
+          );
+        }
+      });
+    });
+  }
+}
+
+for (const key of [
+  "Example.COM/note",
+  "UpperCase123",
+  "example.com/Uppercase_Is_OK_123",
+  "My.Example.COM/My_Key-1.2",
+  "UPPER/lower",
+  "a.B-c.d/Name",
+  "\u0130.Example/\u212Aey",
+]) {
+  for (const worker of ["deploy", "rollback"] as const) {
+    for (const hold of ["absent", "held"] as const) {
+      test(`legacy Hermes ${worker} accepts annotation ${key} when ${hold}`, (t) => {
+        const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-key-"));
+        t.after(() => rmSync(tmp, { recursive: true, force: true }));
+        return runInProcess(
+          tmp,
+          hermesScenario[worker][hold],
+          worker,
+          t.signal,
+          undefined,
+          undefined,
+          withHermesAnnotation(key, "healthy")
+        ).then(({ status, stderr, stdout, trace }) => {
+          if (worker === "deploy") {
+            assert.equal(status, 0, stderr);
+            if (hold === "held") {
+              assert.match(stdout, /holding agents\/statefulset\/hermes/u);
+              assert.doesNotMatch(trace, /"reconcile","regular"[^\n]+hermes/u);
+            } else {
+              assert.match(trace, /"reconcile","regular"[^\n]+hermes/u);
+            }
+          } else if (hold === "held") {
+            assert.equal(status, 1, stderr);
+            assert.match(trace, /Legacy Hermes is held/u);
+            assert.doesNotMatch(trace, /"apply"/u);
+          } else {
+            assert.equal(status, 0, stderr);
+            assert.match(trace, /"apply"/u);
+          }
+        });
+      });
+    }
+  }
 }
 
 for (const [scenario, expected] of [

@@ -724,8 +724,8 @@ const applyRegular = Effect.fnUntraced(function* applyRegular(
     );
     if (hermesLive !== "") {
       const annotation = yield* readHermesHoldAnnotation(hermesLive).pipe(
-        Effect.catch(() =>
-          fail("cannot verify legacy Hermes hold; applying nothing")
+        Effect.catch((error) =>
+          fail(`cannot verify legacy Hermes hold; applying nothing: ${error}`)
         )
       );
       hold = parseHermesHold(annotation);
