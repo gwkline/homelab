@@ -151,12 +151,17 @@ const parseAssetTimestamp = (utc: string) => {
   return DateTime.make(zone ? utc : `${utc}Z`);
 };
 
+const offsetLimit = 14;
+
 const localTime = (utc: string, offsetHours: number) =>
   parseAssetTimestamp(utc).pipe(
     Option.flatMap((time) =>
       DateTime.make(
         DateTime.toEpochMillis(time) +
-          Math.round(Math.max(-14, Math.min(14, offsetHours)) * 3_600_000)
+          Math.round(
+            Math.max(-offsetLimit, Math.min(offsetLimit, offsetHours)) *
+              3_600_000
+          )
       )
     ),
     Option.map((time) => DateTime.formatIso(time).slice(0, 19)),

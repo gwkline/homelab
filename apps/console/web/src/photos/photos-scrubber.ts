@@ -1,43 +1,110 @@
-import { DateTime, Effect, Option, Schema, Stream } from "effect";
-import { Component, Mount } from "effect/ui";
+import { DateTime, Effect, Option, Queue, Schema, Stream } from "effect";
+import { Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { blockAt } from "./photos-archive.ts";
 import type { ArchiveBlock } from "./photos-archive.ts";
-import type { ZoomLevel } from "./photos-layout.ts";
+import { ZoomLevel } from "./photos-layout.ts";
 import { Message } from "./photos-message.ts";
+
+const monthFormat = new Intl.DateTimeFormat("en-GB", {
+  month: "long",
+  timeZone: "UTC",
+  year: "numeric",
+});
 
 export const monthLabel = (key: string) =>
   Option.match(DateTime.make(key), {
     onNone: () => key,
-    onSome: (date) =>
-      DateTime.formatUtc(date, {
-        locale: "en-GB",
-        month: "long",
-        year: "numeric",
-      }),
+    onSome: (date) => monthFormat.format(DateTime.toEpochMillis(date)),
   });
 
-export const jumpTo = (key: string, zoom: ZoomLevel) =>
-  Message.Zoomed({ focus: { id: null, y: 0 }, jump: key, zoom });
+export const jumpTo = (key: string, zoom: ZoomLevel, end = false) =>
+  Message.Zoomed({ end, focus: { id: null, y: 0 }, jump: key, zoom });
 
 const percent = (value: number, total: number) =>
   `${(100 * value) / (total || 1)}%`;
 const dateLabel = (key: string) => (key.length === 4 ? key : monthLabel(key));
 
-const followDate = Mount.make(
-  "FollowPhotoDate",
-  { args: { value: Schema.String } },
-  (node: HTMLInputElement, initial, changes) => {
-    const set = ({ value }: { readonly value: string }) =>
-      Effect.sync(() => {
-        node.value = value;
-      });
-    return set(initial).pipe(
-      Effect.andThen(Stream.runForEach(changes, set)),
-      Effect.as(Component.noop)
-    );
-  }
+const ScrubPoints = Schema.Array(
+  Schema.Struct({ key: Schema.String, top: Schema.Finite })
+);
+const Rail = Mount.makeStream(
+  "PhotoDateRail",
+  { args: { points: ScrubPoints, total: Schema.Finite, zoom: ZoomLevel } },
+  (node: HTMLElement, initial, changes) =>
+    Stream.callback<typeof Message.Type>((queue) =>
+      Effect.gen(function* () {
+        let args = initial;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const stop = new AbortController();
+            const opts = { signal: stop.signal };
+            const pill = node.parentElement?.previousElementSibling;
+            const choose = (event: PointerEvent) => {
+              const rect = node.getBoundingClientRect();
+              const offset = (event.clientY - rect.top) / rect.height;
+              const trackEnd = 1;
+              const fraction = Math.max(0, Math.min(trackEnd, offset));
+              node.style.setProperty("--preview", percent(fraction, 1));
+              const key = args.points.findLast(
+                ({ top }) => top <= fraction * args.total
+              )?.key;
+              if (key && pill) {
+                pill.textContent = dateLabel(key);
+              }
+              return { end: fraction === 1, key };
+            };
+            node.addEventListener(
+              "pointerdown",
+              (event) => {
+                if (event.isPrimary && event.button === 0) {
+                  node.setPointerCapture(event.pointerId);
+                  node.focus({ preventScroll: true });
+                  choose(event);
+                }
+              },
+              opts
+            );
+            node.addEventListener(
+              "pointermove",
+              (event) => {
+                if (node.hasPointerCapture(event.pointerId)) {
+                  choose(event);
+                }
+              },
+              opts
+            );
+            node.addEventListener(
+              "pointerup",
+              (event) => {
+                if (node.hasPointerCapture(event.pointerId)) {
+                  const { end, key } = choose(event);
+                  if (key) {
+                    Queue.offerUnsafe(queue, jumpTo(key, args.zoom, end));
+                  }
+                }
+              },
+              opts
+            );
+            node.addEventListener(
+              "lostpointercapture",
+              () => node.style.removeProperty("--preview"),
+              opts
+            );
+            return stop;
+          }),
+          (stop) => Effect.sync(() => stop.abort())
+        );
+        yield* changes.pipe(
+          Stream.runForEach((next) =>
+            Effect.sync(() => {
+              args = next;
+            })
+          ),
+          Effect.forkScoped
+        );
+      })
+    )
 );
 
 const keyboardIndex = (key: string, index: number, last: number) => {
@@ -72,7 +139,9 @@ export const Scrubber = (
   if (active === undefined || blocks.length < 2) {
     return null;
   }
-  const position = String(Math.round(active.top));
+  const currentIndex = blocks.indexOf(active);
+  const position =
+    currentIndex === blocks.length - 1 ? "100%" : percent(active.top, total);
   const years = [...Map.groupBy(blocks, ({ key }) => key.slice(0, 4))];
   return h.div.class("photos-scrubber").children(
     h.output
@@ -88,19 +157,26 @@ export const Scrubber = (
           .style({ top: percent(months[0]?.top ?? 0, total) })
           .children(year)
       ),
-      // ui-field: the labelled range provides reversible keyboard and pointer scrubbing
-      h.input
-        .class("photos-scrubber-range")
+      h.div
+        .class("photos-scrubber-rail")
         .attrs({
           "aria-label": "Jump to date",
+          "aria-orientation": "vertical",
+          "aria-valuemax": String(blocks.length - 1),
+          "aria-valuemin": "0",
+          "aria-valuenow": String(currentIndex),
           "aria-valuetext": dateLabel(active.key),
-          max: String(Math.round(total - 1) || 1),
-          min: "0",
-          step: "1",
-          type: "range",
-          value: position,
+          role: "slider",
+          tabindex: "0",
         })
-        .onMount(followDate({ value: position }))
+        .style({ "--position": position })
+        .onMount(
+          Rail({
+            points: blocks.map(({ key, top }) => ({ key, top })),
+            total,
+            zoom,
+          })
+        )
         .on(
           "keydown",
           ({ key }) => {
@@ -110,14 +186,10 @@ export const Scrubber = (
               blocks.length - 1
             );
             const target = index === null ? undefined : blocks[index];
-            return target ? jumpTo(target.key, zoom) : undefined;
+            return target ? jumpTo(target.key, zoom, key === "End") : undefined;
           },
           { preventDefault: true }
         )
-        .on("change", ({ value }) => {
-          const block = blockAt(blocks, Number(value));
-          return jumpTo(block?.key ?? active.key, zoom);
-        })
     ),
     h.select
       .class("photos-scrubber-select")

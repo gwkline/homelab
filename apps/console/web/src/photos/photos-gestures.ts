@@ -4,6 +4,8 @@ import { Mount } from "effect/ui";
 import { defaultZoom, levels } from "./photos-layout.ts";
 import type { ZoomLevel } from "./photos-layout.ts";
 import { Message } from "./photos-message.ts";
+import { zoomMotion } from "./photos-zoom-motion.ts";
+import type { Preview } from "./photos-zoom-motion.ts";
 
 export const stepZoom = (zoom: ZoomLevel, delta: number) =>
   levels[
@@ -14,9 +16,11 @@ const focusAt = (node: HTMLElement, x: number, y: number) => {
   const tile = node.ownerDocument
     .elementFromPoint(x, y)
     ?.closest("[data-photo-id]");
+  const viewport = node.getBoundingClientRect();
   return {
     id: tile instanceof HTMLElement ? (tile.dataset.photoId ?? null) : null,
-    y: Math.max(0, y - node.getBoundingClientRect().top),
+    x: x - viewport.left,
+    y: Math.max(0, y - viewport.top),
   };
 };
 
@@ -50,7 +54,7 @@ const blocked = (node: HTMLElement) =>
   node.dataset.viewer === "true" ||
   node.ownerDocument.querySelector("dialog[open]") !== null;
 
-const wheelListener = (node: HTMLElement, change: Change) => {
+const wheelListener = (node: HTMLElement, change: Change, preview: Preview) => {
   let wheelAmount = 0;
   let lastWheel = 0;
   return (event: WheelEvent) => {
@@ -68,6 +72,11 @@ const wheelListener = (node: HTMLElement, change: Change) => {
     }
     ({ timeStamp: lastWheel } = event);
     wheelAmount += event.deltaY * (event.deltaMode === 0 ? 1 : 20);
+    preview(
+      1 - Math.tanh(wheelAmount / 65) * 0.07,
+      event.clientX,
+      event.clientY
+    );
     if (Math.abs(wheelAmount) >= 65) {
       change(
         stepZoom(zoomOf(node), wheelAmount < 0 ? 1 : -1),
@@ -79,7 +88,7 @@ const wheelListener = (node: HTMLElement, change: Change) => {
   };
 };
 
-const touchListener = (node: HTMLElement, change: Change) => {
+const touchListener = (node: HTMLElement, change: Change, preview: Preview) => {
   let distance: number | null = null;
   return (event: TouchEvent) => {
     const point = pinch(event);
@@ -89,6 +98,13 @@ const touchListener = (node: HTMLElement, change: Change) => {
     }
     event.preventDefault();
     const previous = distance ?? point.distance;
+    if (point.distance !== previous) {
+      preview(
+        1 + Math.tanh(point.distance / previous - 1) * 0.22,
+        point.x,
+        point.y
+      );
+    }
     if (point.distance > previous * 1.28 || point.distance < previous / 1.28) {
       change(
         stepZoom(zoomOf(node), point.distance > previous ? 1 : -1),
@@ -168,6 +184,7 @@ const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
   const document = node.ownerDocument;
   const window = document.defaultView;
   const stop = new AbortController();
+  const preview = zoomMotion(node);
   let frame = 0;
   const change: Change = (level, x, y) => {
     if (level !== zoomOf(node)) {
@@ -197,10 +214,10 @@ const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
       );
     });
   };
-  const touch = touchListener(node, change);
+  const touch = touchListener(node, change, preview);
   const opts = { signal: stop.signal };
   node.addEventListener("scroll", schedule, opts);
-  node.addEventListener("wheel", wheelListener(node, change), {
+  node.addEventListener("wheel", wheelListener(node, change, preview), {
     ...opts,
     passive: false,
   });

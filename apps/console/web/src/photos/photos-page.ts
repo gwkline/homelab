@@ -222,7 +222,7 @@ export const PhotosPageLive = PhotosPage.make({
           q: value || undefined,
         }).pipe(Command.asNoop)
       ),
-    Zoomed: ($, { focus, jump, zoom }) => {
+    Zoomed: ($, { end, focus, jump, zoom }) => {
       const { archive, viewer } = $.model;
       if (viewer !== null || (jump === null && archive.zoom === zoom)) {
         return $.model;
@@ -231,7 +231,7 @@ export const PhotosPageLive = PhotosPage.make({
         archive: reposition(
           indexOf($.queries.buckets),
           archive,
-          { ...archive, zoom },
+          { ...archive, atEnd: end ?? false, zoom },
           focus,
           jump
         ),

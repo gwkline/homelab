@@ -44,6 +44,7 @@
 .photos-archive-scroll {
   height: max(calc(var(--s12) * 6), 68dvh);
   overflow: auto;
+  overflow-x: hidden;
   overflow-anchor: none;
   scrollbar-width: none;
   position: relative;
@@ -105,6 +106,29 @@
   text-align: start;
 }
 
+.photos-period-copy {
+  display: grid;
+  gap: var(--s1);
+}
+
+.photos-period-covers {
+  display: flex;
+  gap: var(--s1);
+  inline-size: min(55%, 24rem);
+  block-size: var(--s12);
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+}
+
+.photos-period-covers img {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  object-fit: cover;
+  background-size: cover;
+  background-position: center;
+}
+
 .photos-period strong {
   font-size: var(--text-lg);
 }
@@ -121,7 +145,7 @@
 }
 
 .photos-scrubber {
-  width: var(--s12);
+  width: calc(var(--s12) + var(--s2));
   min-height: 0;
   position: relative;
   display: flex;
@@ -134,12 +158,11 @@
   position: relative;
   flex: 1;
   margin-block: var(--s3);
-  border-inline-end: var(--hairline) solid var(--border);
 }
 
 .photos-scrubber-tick {
   position: absolute;
-  inset-inline: 0 var(--s2);
+  inset-inline: 0 var(--s6);
   transform: translateY(-50%);
   color: var(--fg-muted);
   font-size: var(--text-xs);
@@ -148,16 +171,35 @@
   font-variant-numeric: tabular-nums;
 }
 
-.photos-scrubber-range {
+.photos-scrubber-rail {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  writing-mode: vertical-lr;
-  direction: ltr;
-  accent-color: var(--accent);
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: var(--s6);
+  touch-action: none;
   cursor: ns-resize;
+}
+
+.photos-scrubber-rail::before,
+.photos-scrubber-rail::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 50%;
+  border-radius: var(--r-md);
+  pointer-events: none;
+}
+
+.photos-scrubber-rail::before {
+  inset-block: 0;
+  border-inline-start: var(--hairline) solid var(--border);
+}
+
+.photos-scrubber-rail::after {
+  inset-block-start: var(--preview, var(--position));
+  inline-size: var(--s3);
+  block-size: var(--s3);
+  background: var(--accent);
+  transform: translate(-50%, -50%);
 }
 
 .photos-scrubber-date {
@@ -180,7 +222,15 @@
 }
 
 .photos-scrubber-select {
-  max-inline-size: 100%;
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  inline-size: 10rem;
+  max-inline-size: 60vw;
+}
+
+.photos-scrubber:has(.photos-scrubber-select) {
+  padding-block-end: var(--s8);
 }
 
 @media (prefers-reduced-motion: reduce) {

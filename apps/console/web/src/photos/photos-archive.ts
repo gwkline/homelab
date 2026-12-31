@@ -3,17 +3,14 @@ import type { TimeBucket } from "@homelab/api/photos";
 import { Schema } from "effect";
 
 import {
-  bucketPadding,
   estimateBucketHeight,
   groupBucketsByYear,
-  headingHeight,
   inWindow,
-  packJustifiedRows,
   rowGap,
-  targetHeight,
   ZoomLevel,
 } from "./photos-layout.ts";
-import type { JustifiedRow } from "./photos-layout.ts";
+import { rowsFor } from "./photos-month-rows.ts";
+import type { MonthRows, Row } from "./photos-month-rows.ts";
 
 export const Viewport = Schema.Struct({
   height: Schema.Finite,
@@ -29,7 +26,12 @@ const BucketState = Schema.Struct({
 });
 
 export const ArchiveState = Schema.Struct({
+  atEnd: Schema.Boolean,
   entries: Schema.Record(Schema.String, BucketState),
+  focalMonth: Schema.NullOr(Schema.String),
+  focalShift: Schema.NullOr(
+    Schema.Struct({ id: Schema.String, x: Schema.Finite })
+  ),
   scope: Schema.String,
   scroll: Schema.NullOr(
     Schema.Struct({ sequence: Schema.Finite, top: Schema.Finite })
@@ -45,6 +47,7 @@ export type ArchiveState = typeof ArchiveState.Type;
 
 export const ArchiveFocus = Schema.Struct({
   id: Schema.NullOr(Schema.String),
+  x: Schema.optional(Schema.Finite),
   y: Schema.Finite,
 });
 export type ArchiveFocus = typeof ArchiveFocus.Type;
@@ -53,7 +56,10 @@ export const initialArchive = (
   scope: string,
   zoom: ZoomLevel
 ): ArchiveState => ({
+  atEnd: false,
   entries: {},
+  focalMonth: null,
+  focalShift: null,
   scope,
   scroll: null,
   selected: null,
@@ -62,66 +68,7 @@ export const initialArchive = (
   zoom,
 });
 
-interface Row {
-  readonly day: string | null;
-  readonly height: number;
-  readonly row: JustifiedRow<BucketAsset> | null;
-  readonly top: number;
-}
-
-interface MonthRows {
-  readonly height: number;
-  readonly indices: ReadonlyMap<string, number>;
-  readonly photos: ReadonlyMap<string, Row>;
-  readonly rows: readonly Row[];
-}
-
-const layoutCache = new WeakMap<
-  readonly BucketAsset[],
-  {
-    readonly layout: MonthRows;
-    readonly width: number;
-    readonly zoom: ZoomLevel;
-  }
->();
-const monthCacheLimit = 48;
-
-const rowsFor = (
-  items: readonly BucketAsset[],
-  width: number,
-  zoom: ZoomLevel
-): MonthRows => {
-  const cached = layoutCache.get(items);
-  if (cached?.width === width && cached.zoom === zoom) {
-    return cached.layout;
-  }
-  const photos = new Map<string, Row>();
-  const rows: Row[] = [];
-  let top = headingHeight;
-  for (const [day, assets] of Map.groupBy(items, ({ takenAt }) =>
-    takenAt.slice(0, 10)
-  )) {
-    rows.push({ day, height: headingHeight, row: null, top });
-    top += headingHeight;
-    for (const row of packJustifiedRows(
-      assets,
-      width,
-      targetHeight(width, zoom),
-      rowGap
-    )) {
-      const positioned = { day: null, height: row.height, row, top };
-      rows.push(positioned);
-      for (const photo of row.items) {
-        photos.set(photo.id, positioned);
-      }
-      top += row.height + rowGap;
-    }
-  }
-  const indices = new Map(items.map((item, index) => [item.id, index]));
-  const layout = { height: top + bucketPadding, indices, photos, rows };
-  layoutCache.set(items, { layout, width, zoom });
-  return layout;
-};
+const monthCacheLimit = 150;
 
 export interface ArchiveBlock {
   readonly count: number;
@@ -164,7 +111,7 @@ export const archiveLayout = (
   return { blocks, height };
 };
 
-export const blockAt = (blocks: readonly ArchiveBlock[], top: number) =>
+const blockAt = (blocks: readonly ArchiveBlock[], top: number) =>
   inWindow(blocks, top, top + 1)[0] ?? blocks.at(-1);
 
 export const activeBlock = (
@@ -187,7 +134,13 @@ export const moveViewport = (
   buckets: readonly (typeof TimeBucket.Type)[]
 ): ArchiveState => {
   const moved = Math.abs(state.viewport.top - viewport.top) > 1;
-  const next = { ...state, selected: moved ? null : state.selected, viewport };
+  const next = {
+    ...state,
+    atEnd: !moved && state.atEnd,
+    focalShift: moved ? null : state.focalShift,
+    selected: moved ? null : state.selected,
+    viewport,
+  };
   if (!moved || state.zoom === "years" || state.zoom === "months") {
     return next;
   }
@@ -229,6 +182,45 @@ const zoomFocusY = (state: ArchiveState, height: number, y: number) =>
     ? 0
     : y;
 
+const photoX = (row: Row | undefined, id: string, fraction: number) => {
+  const pack = row?.row;
+  const index = pack?.items.findIndex((item) => item.id === id) ?? -1;
+  if (!pack || index < 0) {
+    return null;
+  }
+  const left = pack.widths
+    .slice(0, index)
+    .reduce((sum, width) => sum + width + rowGap, 0);
+  return left + (pack.widths[index] ?? 0) * fraction;
+};
+
+const alignPhoto = (target: ArchiveBlock, focus: ArchiveFocus) => {
+  if (focus.id === null || focus.x === undefined) {
+    return null;
+  }
+  const x = photoX(target.month?.photos.get(focus.id), focus.id, 0.5);
+  return x === null ? null : { id: focus.id, x: focus.x - x };
+};
+
+const selectedMonth = (
+  previous: ArchiveState,
+  next: ArchiveState,
+  origin: ArchiveBlock | undefined,
+  focus: ArchiveFocus
+) => {
+  if (previous.zoom === next.zoom) {
+    return next.selected;
+  }
+  if (focus.id !== null) {
+    return null;
+  }
+  const remembered = previous.focalMonth;
+  const year = previous.selected ?? origin?.key;
+  return previous.zoom === "years" && year && remembered?.startsWith(year)
+    ? remembered
+    : previous.selected;
+};
+
 export const reposition = (
   buckets: readonly (typeof TimeBucket.Type)[],
   previous: ArchiveState,
@@ -240,8 +232,9 @@ export const reposition = (
   const after = archiveLayout(buckets, next);
   const focusY = zoomFocusY(previous, before.height, focus.y);
   const origin = blockAt(before.blocks, previous.viewport.top + focusY);
-  const requested =
-    jump ?? (previous.zoom === next.zoom ? next.selected : null);
+  const changed = previous.zoom !== next.zoom;
+  const overview = next.zoom === "years" || next.zoom === "months";
+  const requested = jump ?? selectedMonth(previous, next, origin, focus);
   const key = requested ?? origin?.key ?? "";
   const target = after.blocks.find(
     (block) => block.key.startsWith(key) || key.startsWith(block.key)
@@ -249,33 +242,42 @@ export const reposition = (
   if (!target) {
     return next;
   }
-  const offset =
-    requested || !origin
-      ? 0
-      : anchorOffset(
-          origin,
-          target,
-          focus,
-          previous.viewport.top + focusY - origin.top
-        );
-  const desired = target.top + offset - focusY;
-  const top = Math.max(
-    0,
-    Math.min(after.height - next.viewport.height, desired)
+  const atEnd = !changed && next.atEnd;
+  const selected = requested || (changed && overview) ? target.key : null;
+  const focalMonth = key.length === 4 ? previous.focalMonth : key;
+  const focalShift = changed ? alignPhoto(target, focus) : next.focalShift;
+  const entries = jump || changed ? touchMonth(next, target.key) : next.entries;
+  return scrollToTarget(
+    { ...next, atEnd, entries, focalMonth, focalShift, selected },
+    target,
+    after.height,
+    previous.viewport.top,
+    origin,
+    { ...focus, y: focusY }
   );
-  const selected = requested && top < target.top ? target.key : null;
-  const entries =
-    jump || previous.zoom !== next.zoom
-      ? touchMonth(next, target.key)
-      : next.entries;
+};
+
+const scrollToTarget = (
+  next: ArchiveState,
+  target: ArchiveBlock,
+  height: number,
+  previousTop: number,
+  origin: ArchiveBlock | undefined,
+  focus: ArchiveFocus
+): ArchiveState => {
+  const offset =
+    origin && !next.selected
+      ? anchorOffset(origin, target, focus, previousTop + focus.y - origin.top)
+      : 0;
+  const anchored = next.selected ? target.top : target.top + offset - focus.y;
+  const desired = next.atEnd ? height : anchored;
+  const top = Math.max(0, Math.min(height - next.viewport.height, desired));
   if (top === next.viewport.top) {
-    return { ...next, entries, selected };
+    return next;
   }
   return {
     ...next,
-    entries,
-    scroll: { sequence: (previous.scroll?.sequence ?? 0) + 1, top },
-    selected,
+    scroll: { sequence: (next.scroll?.sequence ?? 0) + 1, top },
     viewport: { ...next.viewport, top },
   };
 };

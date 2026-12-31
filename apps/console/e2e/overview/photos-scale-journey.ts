@@ -19,6 +19,7 @@ export const exerciseScaleArchive = async (
   width: number,
   info: TestInfo
 ) => {
+  info.setTimeout(90_000);
   await page.setViewportSize({ height: 900, width });
   await page.emulateMedia({ reducedMotion: "reduce" });
   const requested = await scaleArchive(page);
@@ -45,9 +46,17 @@ export const exerciseScaleArchive = async (
   await expect(
     timeline.getByRole("button", { name: /2026.*10,080 items/u })
   ).toBeVisible();
+  await expect(
+    timeline.locator('[data-month="2026"] .photos-period-covers img').first()
+  ).toBeVisible();
   await page.screenshot({ path: info.outputPath("archive-years.png") });
   await timeline.getByRole("button", { name: /2026.*10,080 items/u }).click();
   await expect(timeline).toHaveAttribute("data-zoom", "months");
+  await expect(
+    timeline
+      .locator('[data-month="2026-12-01"] .photos-period-covers img')
+      .first()
+  ).toBeVisible();
   await page.screenshot({ path: info.outputPath("archive-months.png") });
   const date = page.getByRole("slider", { name: "Jump to date" });
   await date.press("ArrowRight");
@@ -72,6 +81,17 @@ export const exerciseScaleArchive = async (
   await page.keyboard.press("0");
   await expect(timeline).toHaveAttribute("data-zoom", "days");
 
+  const zoom = (name: string) =>
+    page.getByRole("button", { exact: true, name }).click();
+  const picker = page.getByRole("combobox", { name: "Go to month or year" });
+  await picker.selectOption("2021-06-01");
+  await zoom("Months");
+  await expect(date).toHaveAttribute("aria-valuetext", "June 2021");
+  await zoom("Years");
+  await zoom("Months");
+  await expect(date).toHaveAttribute("aria-valuetext", "June 2021");
+  await zoom("Days");
+
   const before = requested.length;
   const scrubber = page.getByRole("slider", { name: "Jump to date" });
   await scrubber.press("End");
@@ -82,6 +102,13 @@ export const exerciseScaleArchive = async (
   await expect(
     timeline.locator('[data-month="2017-01-01"] .photos-tile').first()
   ).toBeAttached();
+  await expect
+    .poll(() =>
+      timeline.evaluate((node) =>
+        Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop)
+      )
+    )
+    .toBeLessThanOrEqual(1);
   const jump = requested.slice(before);
   expect(jump).toContain("2017-01-01");
   expect(

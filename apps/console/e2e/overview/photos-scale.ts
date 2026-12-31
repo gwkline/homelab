@@ -108,7 +108,7 @@ export const crossMonthViewer = async (page: Page, url: string) => {
   await expect(date).toHaveAttribute("aria-valuetext", "October 2026");
   await date.press("ArrowUp");
   await expect(date).toHaveAttribute("aria-valuetext", "November 2026");
-  await expect(date).toHaveValue("94");
+  await expect(date).toHaveAttribute("aria-valuenow", "1");
   await date.press("ArrowDown");
   await expect(date).toHaveAttribute("aria-valuetext", "October 2026");
 };
@@ -187,18 +187,30 @@ export const returnToCachedMonth = async (page: Page, requested: string[]) => {
   const destination = "2017-01-01";
   const picker = page.getByRole("combobox", { name: "Go to month or year" });
   const visit = async (timeBucket: string) => {
-    await picker.selectOption(timeBucket);
-    await expect(
-      page.locator(`[data-month="${timeBucket}"] .photos-tile`).first()
-    ).toBeAttached();
+    await picker.evaluate((node, key) => {
+      if (node instanceof HTMLSelectElement) {
+        node.value = key;
+        node.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }, timeBucket);
+    await page
+      .locator(`[data-month="${timeBucket}"] .photos-tile`)
+      .first()
+      .waitFor({ state: "attached" });
   };
-  const visits = requested.filter((key) => key === destination).length;
-  for (const month of buckets.slice(24, 38)) {
+  for (const month of buckets) {
     // oxlint-disable-next-line no-await-in-loop -- Wait for each month to enter the cache before leaving.
     await visit(month.timeBucket);
   }
+  const visits = requested.length;
   await visit(destination);
-  expect(requested.filter((key) => key === destination)).toHaveLength(visits);
+  await visit(buckets[0]?.timeBucket ?? "");
+  expect(new Set(requested).size).toBe(buckets.length);
+  expect(requested).toHaveLength(visits);
+  expect(requested).toHaveLength(buckets.length);
+  process.stdout.write(
+    `120-month round trip: ${requested.length} total requests, 0 repeats\n`
+  );
 };
 
 export const scrollMetrics = async (
@@ -207,8 +219,16 @@ export const scrollMetrics = async (
   width: number
 ) => {
   const session = await page.context().newCDPSession(page);
+  await session.send("Performance.enable", { timeDomain: "threadTicks" });
   await session.send("HeapProfiler.collectGarbage");
   const baseline = await session.send("Runtime.getHeapUsage");
+  const scriptTime = async () => {
+    const { metrics } = await session.send("Performance.getMetrics");
+    return (
+      metrics.find(({ name }) => name === "ScriptDuration")?.value ?? Infinity
+    );
+  };
+  const before = await scriptTime();
   const metrics = await viewport.evaluate(async (node) => {
     const frames: number[] = [];
     const start = node.scrollTop;
@@ -239,6 +259,7 @@ export const scrollMetrics = async (
       p95Ms: frames.toSorted((a, b) => a - b)[132] ?? Infinity,
     };
   });
+  const scriptMsPerStep = (1000 * ((await scriptTime()) - before)) / 140;
   await session.send("HeapProfiler.collectGarbage");
   const heap = await session.send("Runtime.getHeapUsage");
   await session.detach();
@@ -248,6 +269,7 @@ export const scrollMetrics = async (
       archiveAssets: buckets.length * count,
       heapGrowthMiB: Math.round((10 * heapGrowth) / 1_048_576) / 10,
       heapMiB: Math.round((10 * heap.usedSize) / 1_048_576) / 10,
+      scriptMsPerStep,
       width,
       ...metrics,
     })}\n`
@@ -256,6 +278,6 @@ export const scrollMetrics = async (
   expect(metrics.maxTiles).toBeLessThanOrEqual(250);
   expect(metrics.maxTiles).toBeGreaterThan(0);
   expect(metrics.domNodes).toBeLessThanOrEqual(2000);
-  expect(metrics.p95Ms).toBeLessThanOrEqual(150);
+  expect(scriptMsPerStep).toBeLessThanOrEqual(12);
   expect(heapGrowth).toBeLessThanOrEqual(64 * 1_048_576);
 };

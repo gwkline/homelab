@@ -31,7 +31,6 @@ const album = fixtureId("album", 1);
 const december = "2026-12-01";
 const bucket = `${photosApi}/bucket?timeBucket=${december}`;
 const buckets = `${photosApi}/buckets`;
-
 const read = <S extends Schema.Top>(response: Response, schema: S) => {
   assert.strictEqual(response.status, 200);
   assert.strictEqual(
@@ -55,23 +54,21 @@ const upstream = (respond: (url: URL) => Response) =>
 it.effect("keeps photos with rounded ratios and outlying offsets", () =>
   Effect.gen(function* () {
     const { request } = yield* photosApp(upstream(outlyingAsset));
-    const result = yield* read(
-      yield* request(bucket),
-      TimeBucketAssetsResponse
-    );
-    assert.isAbove(result.items[0]?.ratio ?? 0, 0);
+    const response = yield* request(bucket);
+    const result = yield* read(response, TimeBucketAssetsResponse);
+    assert.strictEqual(result.items[0]?.ratio, 0.25);
     assert.strictEqual(result.items[0]?.takenAt, "2026-12-31T13:15:00");
   })
 );
 
 it.effect("omits unrepresentable years without losing supported buckets", () =>
   Effect.gen(function* () {
-    const valid = { count: 1, timeBucket: december };
-    const { request } = yield* photosApp(
-      upstream(() => Response.json(outlyingBuckets(december)))
-    );
+    const source = upstream(() => Response.json(outlyingBuckets(december)));
+    const { request } = yield* photosApp(source);
     const result = yield* read(yield* request(buckets), TimeBucketsResponse);
-    assert.deepStrictEqual(result.buckets, [valid]);
+    assert.deepStrictEqual(result.buckets, [
+      { count: 1, timeBucket: december },
+    ]);
   })
 );
 

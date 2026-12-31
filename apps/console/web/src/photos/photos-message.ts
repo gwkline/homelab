@@ -31,6 +31,7 @@ export const Message = UiSchema.TaggedEnum({
   ToggledFavorites: {},
   UpdatedSearch: { value: Schema.String },
   Zoomed: {
+    end: Schema.optional(Schema.Boolean),
     focus: ArchiveFocus,
     jump: Schema.NullOr(Schema.String),
     zoom: ZoomLevel,

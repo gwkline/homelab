@@ -211,12 +211,10 @@ test("anchors a month while a bucket above it finishes loading", ({
 }) => anchorOnHydration(page, library.url));
 
 for (const width of [390, 1440]) {
-  test(`zooms and scrubs a 100,800-photo archive at ${width}px`, async ({
+  test(`zooms and scrubs a 100,800-photo archive at ${width}px`, ({
     library,
     page,
-  }, info) => {
-    await exerciseScaleArchive(page, library.url, width, info);
-  });
+  }, info) => exerciseScaleArchive(page, library.url, width, info));
 
   test(`recovers a slow failed month at ${width}px`, async ({
     library,

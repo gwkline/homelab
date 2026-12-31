@@ -73,26 +73,33 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
     node.scrollTo({ behavior: "instant", top: 1200 })
   );
   await expect.poll(() => scrollTop(timeline)).toBe(1200);
-  const photo = await timeline.evaluate((node) => {
-    const bounds = node.getBoundingClientRect();
-    const tiles = [...node.querySelectorAll<HTMLElement>("[data-photo-id]")];
-    const tile = tiles.find((element) => {
-      const { bottom, top } = element.getBoundingClientRect();
-      return top > bounds.top + 150 && bottom < bounds.bottom - 30;
+  const pick = () =>
+    timeline.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      const tiles = [...node.querySelectorAll<HTMLElement>("[data-photo-id]")];
+      const tile = tiles.find((element) => {
+        const { bottom, top } = element.getBoundingClientRect();
+        return top > bounds.top + 150 && bottom < bounds.bottom - 30;
+      });
+      if (!tile) {
+        return null;
+      }
+      const { height, left, top, width } = tile.getBoundingClientRect();
+      const y = top + height / 2;
+      return {
+        id: tile.dataset.photoId,
+        offset: y - bounds.top,
+        x: left + width / 2,
+        y,
+      };
     });
-    if (!tile) {
-      return null;
-    }
-    const { height, left, top, width } = tile.getBoundingClientRect();
-    const y = top + height / 2;
-    return {
-      id: tile.dataset.photoId,
-      offset: y - bounds.top,
-      x: left + width / 2,
-      y,
-    };
-  });
-  expect(photo).not.toBeNull();
+  let photo: Awaited<ReturnType<typeof pick>> = null;
+  await expect
+    .poll(async () => {
+      photo = await pick();
+      return photo?.id;
+    })
+    .toBeTruthy();
   const { id, offset, x, y } = photo ?? { id: "", offset: 0, x: 0, y: 0 };
   await page.mouse.move(x, y);
   await page.keyboard.down("Control");
@@ -111,4 +118,15 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
         : Math.abs(bounds.y + bounds.height / 2 - viewport.y - offset);
     })
     .toBeLessThan(12);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ({ pointerX, pointerY }) =>
+          document
+            .elementFromPoint(pointerX, pointerY)
+            ?.closest<HTMLElement>("[data-photo-id]")?.dataset.photoId,
+        { pointerX: x, pointerY: y }
+      )
+    )
+    .toBe(id);
 };

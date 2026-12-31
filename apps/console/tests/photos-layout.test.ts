@@ -179,17 +179,17 @@ it("keeps a clamped jump selected until the viewport scrolls elsewhere", () => {
 
 it("retains a touched month and evicts the least recently used at the limit", () => {
   const month = { items: [photo(0)], retry: 0, unavailable: false };
-  const keys = Array.from({ length: 49 }, (_, i) => `${2026 - i}-01-01`);
+  const keys = Array.from({ length: 151 }, (_, i) => `${2026 - i}-01-01`);
   const [first = "", second = ""] = keys;
   let { entries } = initialArchive("", "days");
-  for (const key of keys.slice(0, 48)) {
+  for (const key of keys.slice(0, 150)) {
     entries = updateMonth(entries, key, month);
   }
   const index = keys.map((timeBucket) => ({ count: 1, timeBucket }));
   const initial = { ...initialArchive("", "days"), entries };
   const visited = moveViewport(initial, { ...initial.viewport, top: 2 }, index);
-  const bounded = updateMonth(visited.entries, keys[48] ?? "", month);
-  assert.lengthOf(Object.keys(bounded), 48);
+  const bounded = updateMonth(visited.entries, keys[150] ?? "", month);
+  assert.lengthOf(Object.keys(bounded), 150);
   assert.strictEqual(bounded[first], month);
   assert.notProperty(bounded, second);
 });

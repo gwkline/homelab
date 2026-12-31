@@ -12,16 +12,14 @@ import { stepZoom, watchArchive } from "./photos-gestures.ts";
 import { bucketPadding, inWindow, levels, rowGap } from "./photos-layout.ts";
 import type { JustifiedRow, ZoomLevel } from "./photos-layout.ts";
 import { Message } from "./photos-message.ts";
-import { jumpTo, monthLabel, Scrubber } from "./photos-scrubber.ts";
+import { Card, countLabel } from "./photos-period-card.ts";
+import { monthLabel, Scrubber } from "./photos-scrubber.ts";
 import { thumbhashUrl } from "./photos-thumbhash.ts";
 
 type H = Html.H<typeof Message.Type>;
 const size = (value: number) => `${value}px`;
 const title = (level: ZoomLevel) =>
   level.charAt(0).toUpperCase() + level.slice(1);
-const formatCount = new Intl.NumberFormat("en");
-const countLabel = (count: number) =>
-  `${formatCount.format(count)} ${count === 1 ? "item" : "items"}`;
 const statusClearance = 44;
 const maxOverscan = 240;
 const DayHeading = (h: H, day: string) =>
@@ -81,11 +79,19 @@ const PhotoRow = (
   h: H,
   row: JustifiedRow<BucketAsset>,
   key: string,
-  indices: ReadonlyMap<string, number>
+  indices: ReadonlyMap<string, number>,
+  shift: ArchiveState["focalShift"]
 ) =>
   h.div
     .class("photos-justified-row")
-    .style({ gap: size(rowGap), height: size(row.height) })
+    .style({
+      gap: size(rowGap),
+      height: size(row.height),
+      translate:
+        shift && row.items.some(({ id }) => id === shift.id)
+          ? `${size(shift.x)} 0`
+          : "none",
+    })
     .children(
       row.items.map((item, index) => {
         const placeholder = thumbhashUrl(item.thumbhash);
@@ -133,17 +139,6 @@ const PhotoRow = (
       })
     );
 
-const Card = (h: H, block: ArchiveBlock, zoom: ZoomLevel) =>
-  // ui-button: each summary opens the corresponding period at the next level
-  h.button
-    .class("button", "button-secondary", "button-md", "photos-period")
-    .attrs({ type: "button" })
-    .on("click", jumpTo(block.key, zoom === "years" ? "months" : "days"))
-    .children(
-      h.strong.children(zoom === "years" ? block.key : monthLabel(block.key)),
-      h.span.children(countLabel(block.count))
-    );
-
 const PendingMonth = (h: H, block: ArchiveBlock, state: ArchiveState) => {
   const entry = state.entries[block.key];
   if (entry?.unavailable) {
@@ -181,7 +176,8 @@ const blockView = (
   block: ArchiveBlock,
   state: ArchiveState,
   start: number,
-  end: number
+  end: number,
+  coverMonth: string
 ) => {
   const rows =
     block.month &&
@@ -197,7 +193,7 @@ const blockView = (
     .style({ height: size(block.height), top: size(block.top) })
     .children(
       state.zoom === "years" || state.zoom === "months"
-        ? Card(h, block, state.zoom)
+        ? Card(h, block, state, coverMonth)
         : h.div.children(
             // ui-heading: this month groups the dated rows in the archive
             h.h2.class("photos-month-label").children(monthLabel(block.key)),
@@ -231,7 +227,8 @@ const blockView = (
                             h,
                             positioned.row,
                             block.key,
-                            block.month.indices
+                            block.month.indices,
+                            state.focalShift
                           )
                         : DayHeading(h, positioned.day ?? "")
                     )
@@ -279,7 +276,21 @@ export const ArchiveTimeline = (
               .class("photos-archive-sheet")
               .style({ height: size(height) })
               .children(
-                visible.map((block) => blockView(h, block, state, start, end))
+                visible.map((block) =>
+                  blockView(
+                    h,
+                    block,
+                    state,
+                    start,
+                    end,
+                    block.key.length === 4
+                      ? (buckets.find(
+                          ({ count, timeBucket }) =>
+                            count > 0 && timeBucket.startsWith(block.key)
+                        )?.timeBucket ?? "")
+                      : block.key
+                  )
+                )
               )
           ),
         Scrubber(h, blocks, height, current, state.zoom)
