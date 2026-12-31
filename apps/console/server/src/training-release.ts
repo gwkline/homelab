@@ -141,11 +141,8 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
           : "conflict";
       }
       const now = yield* Clock.currentTimeMillis;
-      const { auditBlocksRun, freshness, run } = yield* readTrainingAggregate(
-        sql,
-        now
-      );
-      if (!run || freshness.status !== "fresh" || auditBlocksRun) {
+      const { freshness, run } = yield* readTrainingAggregate(sql, now);
+      if (!run || freshness.status !== "fresh") {
         return "stale-evidence";
       }
       const currentRef = run.lineage.current;

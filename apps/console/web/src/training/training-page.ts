@@ -27,6 +27,8 @@ const trainingNotices = {
   pending: "Waiting for email reconciliation to finish.",
   "permission-denied":
     "Console does not have permission to read training results.",
+  skipped:
+    "Email reconciliation was skipped because another run was in progress.",
   unconfigured: "No training run source connected.",
   unreachable: "The training results store cannot be reached.",
 } as const;

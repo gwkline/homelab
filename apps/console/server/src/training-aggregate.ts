@@ -12,7 +12,12 @@ import {
   AggregateShadowComparisonSchema,
   AggregateShadowModelSummarySchema,
   EmailAggregateRunRecordSchema,
-  reconciliationAuditBlocksRun,
+  mainReconciliationFields,
+  mainReconciliationJoins,
+  publicationReconciliationBlocker,
+  ReconciliationAuditBlocker,
+  reconciliationFreshness,
+  RECONCILIATION_STALE_AFTER_MS,
 } from "@homelab/model-factory/aggregate-contract";
 import type { Postgres } from "@homelab/pg/postgres";
 import { Effect, Schema } from "effect";
@@ -68,25 +73,21 @@ export type AggregateLineage = typeof Lineage.Type;
 const rows = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
-      at: Schema.NullOr(Schema.FiniteFromString),
-      blocks_run: Schema.Boolean,
+      ...mainReconciliationFields,
       data: Schema.NullOr(Schema.fromJsonString(Run)),
-      status: Schema.NullOr(
-        Schema.Literals(["succeeded", "failed", "skipped-overlap"])
-      ),
+      publication_blocker: Schema.NullOr(ReconciliationAuditBlocker),
     })
   )
 );
-const staleAfterMs = 36 * 60 * 60 * 1000;
 
 export const readTrainingAggregate = Effect.fnUntraced(function* (
   sql: Postgres["Service"]["sql"],
   now: number
 ) {
-  const [latest] =
-    yield* sql`SELECT r.data::text AS data, a.at::text AS at, a.status,
-    CASE WHEN r.data IS NULL THEN COALESCE(a.status <> 'succeeded', false)
-      ELSE ${reconciliationAuditBlocksRun(sql)} END AS blocks_run
+  const [latest] = yield* sql`SELECT r.data::text AS data,
+    mr.completed_at::text AS main_completed_at, ma.at::text AS main_audit_at, ma.status AS main_audit_status,
+    CASE WHEN r.data IS NULL THEN NULLIF(a.status, 'succeeded')
+      ELSE ${publicationReconciliationBlocker(sql)} END AS publication_blocker
     FROM (VALUES (1)) AS anchor(n)
     LEFT JOIN LATERAL (
       SELECT r.data, r.task_id, r.source_scope, r.completed_at, r.published_seq
@@ -95,31 +96,25 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
       ORDER BY r.published_seq DESC, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1
     ) r ON true
     LEFT JOIN LATERAL (
-      SELECT at, status, published_seq
+      SELECT status
       FROM model_reconciliation_audit
       WHERE task_id = 'email-classifier' AND mode = 'live'
       ORDER BY published_seq DESC, at DESC, id DESC LIMIT 1
-    ) a ON true`.pipe(Effect.flatMap(rows));
+    ) a ON true
+    ${mainReconciliationJoins(sql)}`.pipe(Effect.flatMap(rows));
   const run = latest?.data ?? null;
-  const audit =
-    latest && latest.at !== null && latest.status !== null
-      ? { at: latest.at, status: latest.status }
-      : undefined;
+  const publicationBlocker = latest?.publication_blocker ?? null;
   const completed = run?.completedAt ?? null;
-  const auditBlocksRun = latest?.blocks_run ?? false;
-  const freshnessStatus = (): "empty" | "fresh" | "stale" => {
-    if (completed === null) {
-      return "empty";
-    }
-    return auditBlocksRun || completed > now || now - completed > staleAfterMs
-      ? "stale"
-      : "fresh";
-  };
   const freshness = {
     horizonDays: run?.horizonDays ?? 7,
     lastCompletedRunAt: completed,
-    staleAfterMs,
-    status: freshnessStatus(),
+    staleAfterMs: RECONCILIATION_STALE_AFTER_MS,
+    status: reconciliationFreshness(
+      completed,
+      publicationBlocker !== null,
+      latest,
+      now
+    ),
   };
-  return { audit, auditBlocksRun, freshness, run };
+  return { freshness, publicationBlocker, run };
 });

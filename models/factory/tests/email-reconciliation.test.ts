@@ -1943,8 +1943,22 @@ it.effect(
           : { ...sampleRun, mode: "dry-run", runId: "newer-dry-run" };
         return {
           _tag: "rows",
-          columns: [{ name: "data" }, { name: "blocks_run", typeOid: 16 }],
-          rows: [[JSON.stringify(selected), "\u0001"]],
+          columns: [
+            { name: "data" },
+            { name: "main_completed_at" },
+            { name: "main_audit_at" },
+            { name: "main_audit_status" },
+            { name: "publication_blocker" },
+          ],
+          rows: [
+            [
+              JSON.stringify(selected),
+              String(now),
+              String(now + 1000),
+              "skipped-overlap",
+              "skipped-overlap",
+            ],
+          ],
         };
       }
       if (query.includes("FROM model_reconciliation_audit")) {
@@ -2032,7 +2046,7 @@ it.effect(
         queries.find((query) =>
           query.includes("FROM model_reconciliation_runs")
         )
-      ).toContain("ORDER BY published_seq DESC, completed_at DESC");
+      ).toContain("ORDER BY r.published_seq DESC, r.completed_at DESC");
       expect(
         queries.find((query) =>
           query.includes("FROM model_reconciliation_runs")
@@ -2087,6 +2101,22 @@ it.effect(
       expect(memorySnapshot.freshness.status).toBe("stale");
       expect(memorySnapshot.audit).toEqual([]);
       expect(yield* memory.service.listAudit()).toEqual([]);
+
+      const afterFuture = yield* makeInMemoryAggregateReadStore({
+        audit: [],
+        auditCountsByRun: new Map(),
+        runs: [
+          { ...sampleRun, runId: "future", completedAt: now + 1000 },
+          sampleRun,
+        ],
+      });
+      const blocked = yield* afterFuture.service.readSnapshot({ now });
+      expect(blocked.lastCompletedRun?.runId).toBe("pg-run-1");
+      expect(blocked.freshness.status).toBe("stale");
+      expect(
+        (yield* afterFuture.service.readSnapshot({ now: now + 1000 })).freshness
+          .status
+      ).toBe("fresh");
 
       expect(
         (yield* Effect.result(
@@ -2193,6 +2223,12 @@ describe("reconciliation migration replay", () => {
   it("gates replay refusal on a comparison against the installed manifest", () => {
     expect(migration).toMatch(
       /IF manifest IS DISTINCT FROM expected THEN[^;]+;\s+RAISE EXCEPTION 'Incompatible reconciliation schema: definitions differ for %'/u
+    );
+  });
+
+  it("includes all non-internal reconciliation triggers in replay drift detection", () => {
+    expect(migration).toMatch(
+      /jsonb_build_object\('triggers', jsonb_object_agg\(t\.tgname,\s+jsonb_build_array\(pg_get_triggerdef\(t\.oid\), t\.tgenabled\)\)\)\s+FROM pg_trigger t WHERE t\.tgrelid = c\.oid AND NOT t\.tgisinternal\s+HAVING count\(\*\) > 0\s*\)/u
     );
   });
 });

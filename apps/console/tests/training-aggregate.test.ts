@@ -12,9 +12,10 @@ import { publishTrainingRun } from "./support/training-run.ts";
 
 const aggregateColumns = [
   { name: "data" },
-  { name: "at" },
-  { name: "status" },
-  { name: "blocks_run", typeOid: 16 },
+  { name: "main_completed_at" },
+  { name: "main_audit_at" },
+  { name: "main_audit_status" },
+  { name: "publication_blocker" },
 ];
 it("reads the newest publication using the shared identifier shapes", async () => {
   const at = 1_770_000_000_000;
@@ -34,7 +35,7 @@ it("reads the newest publication using the shared identifier shapes", async () =
       return {
         _tag: "rows",
         columns: aggregateColumns,
-        rows: [[selected ?? null, null, null, "\u0000"]],
+        rows: [[selected ?? null, String(at), null, null, null]],
       };
     }
     return {
@@ -54,7 +55,7 @@ it("reads the newest publication using the shared identifier shapes", async () =
   );
   expect(view.run?.runId).toBe("test-run");
   expect(view.run?.completedAt).toBe(at - 500);
-  expect(view.freshness.status).toBe("fresh");
+  expect(view.freshness.status).toBe("stale");
   expect(
     fake
       .queries()
@@ -69,9 +70,9 @@ it.each([
     offset: 1000,
     blocked: true,
     status: "succeeded",
-    hiddenBlocker: true,
+    hiddenBlocker: "skipped-overlap",
     freshness: "stale",
-    live: "pending",
+    live: "skipped",
     result: "stale-evidence",
     health: 0,
   },
@@ -80,7 +81,8 @@ it.each([
     auditSeq: 1,
     offset: 0,
     blocked: true,
-    status: "failed",
+    status: "succeeded",
+    hiddenBlocker: "failed",
     freshness: "stale",
     live: "failed",
     result: "stale-evidence",
@@ -92,7 +94,7 @@ it.each([
     offset: -1,
     blocked: false,
     status: "succeeded",
-    hiddenBlocker: true,
+    hiddenBlocker: "skipped-overlap",
     freshness: "fresh",
     live: "available",
     result: "serving-unavailable",
@@ -105,7 +107,7 @@ it.each([
     blocked: true,
     status: "skipped-overlap",
     freshness: "stale",
-    live: "pending",
+    live: "skipped",
     result: "stale-evidence",
     health: 0,
   },
@@ -143,6 +145,18 @@ it.each([
     result: "stale-evidence",
     health: 1,
   },
+  {
+    name: "future timestamp-ranked run before a normal publication",
+    futureMain: true,
+    auditSeq: 0,
+    offset: 0,
+    blocked: false,
+    status: null,
+    freshness: "stale",
+    live: "available",
+    result: "stale-evidence",
+    health: 1,
+  },
 ])(
   "gates release with $name",
   async ({
@@ -155,6 +169,7 @@ it.each([
     result,
     health,
     future,
+    futureMain,
     hiddenBlocker,
   }) => {
     // slop: fixture cutoff is relative to the release handler's clock.
@@ -178,22 +193,27 @@ it.each([
           "b.published_seq > r.published_seq OR b.at >= r.completed_at"
         );
         expect(text).toContain("b.status <> 'succeeded'");
+        expect(text).toContain("ORDER BY r.completed_at DESC, r.run_id DESC");
+        expect(text).toContain("ORDER BY at DESC, id DESC");
         expect(text).not.toMatch(
           /published_seq IS NULL|legacy_audit|NULLS LAST/u
         );
-        const hasBlocker =
-          hiddenBlocker || status === "failed" || status === "skipped-overlap";
-        const auditBlocks =
-          Boolean(hasBlocker) && (auditSeq > 2 || offset >= 0);
+        const candidate =
+          hiddenBlocker ?? (status === "succeeded" ? null : status);
+        const publicationBlocker =
+          auditSeq > 2 || offset >= 0 ? candidate : null;
         return {
           _tag: "rows",
           columns: aggregateColumns,
           rows: [
             [
               fixture,
+              fixture === null
+                ? null
+                : String(futureMain ? now + 60_000 : runAt),
               status === null ? null : String(runAt + offset),
               status,
-              auditBlocks ? "\u0001" : "\u0000",
+              publicationBlocker,
             ],
           ],
         };
@@ -228,10 +248,14 @@ it.each([
         Effect.provide(sourceLayer.pipe(Layer.provideMerge(fakeLayer(fake))))
       )
     );
-    expect(outcome.view.audit?.status ?? null).toBe(status);
-    expect(outcome.view.auditBlocksRun).toBe(blocked);
+    expect(outcome.view.publicationBlocker !== null).toBe(blocked);
     expect(outcome.view.freshness.status).toBe(freshness);
     expect(outcome.live._tag).toBe(live);
+    if (outcome.live._tag === "available" && freshness === "stale") {
+      expect(outcome.live.releaseBlockedReason).toBe(
+        "Reconciliation evidence is stale."
+      );
+    }
     expect(outcome.releaseResult).toBe(result);
     expect(healthChecks).toBe(health);
   }

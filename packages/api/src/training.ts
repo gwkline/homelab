@@ -192,6 +192,7 @@ export const TrainingData = Schema.Union([
   Schema.TaggedStruct("empty", trainingAvailability),
   Schema.TaggedStruct("failed", trainingAvailability),
   Schema.TaggedStruct("pending", trainingAvailability),
+  Schema.TaggedStruct("skipped", trainingAvailability),
   Schema.TaggedStruct("permission-denied", {}),
   Schema.TaggedStruct("unreachable", {}),
   Schema.TaggedStruct("unconfigured", {}),

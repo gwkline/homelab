@@ -64,6 +64,15 @@ To verify against a bounded private slice after applying migrations:
 2. Run one bounded live pass with explicit opt-in (`--batch-size 10 --horizon-days 7 --run-id smoke-1`), then immediately rerun with the exact same input (`--batch-size 10 --horizon-days 7 --run-id smoke-2`).
 3. Verify the immediate rerun reports `imported=0`, adds zero duplicate rows in `model_predictions` / `model_outcomes`, and publishes a fresh sanitized row in `model_reconciliation_runs` readable by `model_factory_console_reader`.
 
+Release evidence must pass both the timestamp-ordered and publication-ordered checks. Publication order can keep release blocked even when the timestamp-ordered check passes:
+
+- A failure published after a successful run still blocks if the clock moved backward.
+- A failure at the successful run's exact cutoff still blocks even if the timestamp check's audit ID tie-break picks the success.
+- A newly published historical rerun whose cutoff is older than 36 hours supersedes fresh evidence.
+- A future-dated skipped or failed audit blocks until a successful live run has a cutoff strictly later than the audit, which means waiting for the clock to pass that timestamp.
+
+Clear these blocks by publishing a new successful live reconciliation with a fresh, non-future cutoff strictly later than the blocking evidence.
+
 ### 4. Reset an earlier PR schema or retire reconciliation
 
 1. Disable/stop invoking `reconcile:email` (set `MODEL_FACTORY_OPT_IN=false` or remove the scheduled trigger).

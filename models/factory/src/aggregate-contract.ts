@@ -370,12 +370,29 @@ export class AggregateReadStore extends Context.Service<
 
 const DEFAULT_RUN_LIMIT = 20;
 const DEFAULT_AUDIT_LIMIT = 50;
-const DEFAULT_STALE_AFTER_MS = 36 * 60 * 60 * 1000;
+export const RECONCILIATION_STALE_AFTER_MS = 36 * 60 * 60 * 1000;
 const DEFAULT_HORIZON_DAYS = 7;
+
+const AuditStatus = AggregateAuditEntrySchema.fields.status;
+export const ReconciliationAuditBlocker = Schema.Literals([
+  "failed",
+  "skipped-overlap",
+]);
+export const mainReconciliationFields = {
+  main_audit_at: Schema.NullOr(Schema.FiniteFromString),
+  main_audit_status: Schema.NullOr(AuditStatus),
+  main_completed_at: Schema.NullOr(Schema.FiniteFromString),
+};
 
 const runJson = Schema.fromJsonString(EmailAggregateRunRecordSchema);
 const decodeRunRows = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ blocks_run: Schema.Boolean, data: runJson }))
+  Schema.Array(
+    Schema.Struct({
+      ...mainReconciliationFields,
+      data: runJson,
+      publication_blocker: Schema.NullOr(ReconciliationAuditBlocker),
+    })
+  )
 );
 const decodeAuditRows = Schema.decodeUnknownEffect(
   Schema.Array(
@@ -394,36 +411,80 @@ const decodeAuditRows = Schema.decodeUnknownEffect(
   )
 );
 
-export const reconciliationAuditBlocksRun = (
+export const mainReconciliationJoins = (
   sql: Postgres["Service"]["sql"],
   sourceId?: SourceId
-) => sql`EXISTS (
-    SELECT 1 FROM model_reconciliation_audit b
+) => sql`
+    LEFT JOIN LATERAL (
+      SELECT r.completed_at
+      FROM model_reconciliation_runs r
+      WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
+        AND r.source_id = COALESCE(${sourceId ?? null}::text, r.source_id)
+      ORDER BY r.completed_at DESC, r.run_id DESC LIMIT 1
+    ) mr ON true
+    LEFT JOIN LATERAL (
+      SELECT at, status
+      FROM model_reconciliation_audit
+      WHERE task_id = 'email-classifier' AND mode = 'live'
+        AND source_id = COALESCE(${sourceId ?? null}::text, source_id)
+      ORDER BY at DESC, id DESC LIMIT 1
+    ) ma ON true`;
+
+export const publicationReconciliationBlocker = (
+  sql: Postgres["Service"]["sql"],
+  sourceId?: SourceId
+) => sql`(
+    SELECT b.status FROM model_reconciliation_audit b
     WHERE b.task_id = r.task_id AND b.source_scope = r.source_scope AND b.mode = 'live'
       AND b.source_id = COALESCE(${sourceId ?? null}::text, b.source_id)
       AND b.status <> 'succeeded'
       AND (b.published_seq > r.published_seq OR b.at >= r.completed_at)
+    ORDER BY (b.status = 'failed') DESC, b.published_seq DESC LIMIT 1
   )`;
+
+const cutoffIsFresh = (cutoff: number, now: number, staleAfterMs: number) =>
+  cutoff <= now && now - cutoff <= staleAfterMs;
+
+export const reconciliationFreshness = (
+  publicationCutoff: number | null,
+  publicationBlocker: boolean,
+  main:
+    | {
+        readonly main_completed_at: number | null;
+        readonly main_audit_at: number | null;
+        readonly main_audit_status: AggregateAuditEntry["status"] | null;
+      }
+    | undefined,
+  now: number,
+  staleAfterMs = RECONCILIATION_STALE_AFTER_MS
+): AggregateFreshness["status"] => {
+  if (publicationCutoff === null) {
+    return "empty";
+  }
+  const mainCutoff = main?.main_completed_at ?? null;
+  const mainAuditAt = main?.main_audit_at ?? null;
+  const mainFresh =
+    mainCutoff !== null &&
+    cutoffIsFresh(mainCutoff, now, RECONCILIATION_STALE_AFTER_MS) &&
+    !(
+      mainAuditAt !== null &&
+      mainAuditAt >= mainCutoff &&
+      main?.main_audit_status !== "succeeded"
+    );
+  const publicationFresh =
+    cutoffIsFresh(publicationCutoff, now, staleAfterMs) && !publicationBlocker;
+  return mainFresh && publicationFresh ? "fresh" : "stale";
+};
 
 const computeFreshness = (
   lastRun: EmailAggregateRunRecord | null,
   audit: readonly AggregateAuditEntry[],
-  auditBlocksRun: boolean,
-  now: number,
+  status: AggregateFreshness["status"],
   staleAfterMs: number
 ): AggregateFreshness => {
   const lastCompletedRunAt = lastRun?.completedAt ?? null;
   const lastAttemptedRunAt = audit[0]?.at ?? lastCompletedRunAt;
   const horizonDays = lastRun?.horizonDays ?? DEFAULT_HORIZON_DAYS;
-  let status: AggregateFreshness["status"] = "empty";
-  if (lastCompletedRunAt !== null) {
-    status =
-      auditBlocksRun ||
-      lastCompletedRunAt > now ||
-      now - lastCompletedRunAt > staleAfterMs
-        ? "stale"
-        : "fresh";
-  }
   return {
     cursorPredictedAt: null,
     gmailHistoryId: null,
@@ -452,20 +513,24 @@ export const makePostgresAggregateReadStore = Effect.gen(
 
     const readRuns = (limit: number, sourceId?: SourceId) =>
       (sourceId === undefined
-        ? sql`SELECT data::text AS data, ${reconciliationAuditBlocksRun(sql)} AS blocks_run
+        ? sql`SELECT r.data::text AS data, ${publicationReconciliationBlocker(sql)} AS publication_blocker,
+      mr.completed_at::text AS main_completed_at, ma.at::text AS main_audit_at, ma.status AS main_audit_status
       FROM model_reconciliation_runs r
-      WHERE task_id = ${"email-classifier"}
-        AND source_scope = ${"dedicated-personal"}
-        AND mode = 'live'
-      ORDER BY published_seq DESC, completed_at DESC, run_id COLLATE "C" DESC
+      ${mainReconciliationJoins(sql)}
+      WHERE r.task_id = ${"email-classifier"}
+        AND r.source_scope = ${"dedicated-personal"}
+        AND r.mode = 'live'
+      ORDER BY r.published_seq DESC, r.completed_at DESC, r.run_id COLLATE "C" DESC
       LIMIT ${limit}`
-        : sql`SELECT data::text AS data, ${reconciliationAuditBlocksRun(sql, sourceId)} AS blocks_run
+        : sql`SELECT r.data::text AS data, ${publicationReconciliationBlocker(sql, sourceId)} AS publication_blocker,
+      mr.completed_at::text AS main_completed_at, ma.at::text AS main_audit_at, ma.status AS main_audit_status
       FROM model_reconciliation_runs r
-      WHERE task_id = ${"email-classifier"}
-        AND source_scope = ${"dedicated-personal"}
-        AND source_id = ${sourceId}
-        AND mode = 'live'
-      ORDER BY published_seq DESC, completed_at DESC, run_id COLLATE "C" DESC
+      ${mainReconciliationJoins(sql, sourceId)}
+      WHERE r.task_id = ${"email-classifier"}
+        AND r.source_scope = ${"dedicated-personal"}
+        AND r.source_id = ${sourceId}
+        AND r.mode = 'live'
+      ORDER BY r.published_seq DESC, r.completed_at DESC, r.run_id COLLATE "C" DESC
       LIMIT ${limit}`
       ).pipe(Effect.flatMap(decodeRunRows));
 
@@ -517,19 +582,26 @@ export const makePostgresAggregateReadStore = Effect.gen(
         Effect.gen(function* readSnapshot() {
           const now = options.now ?? (yield* Clock.currentTimeMillis);
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
-          const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+          const staleAfterMs =
+            options.staleAfterMs ?? RECONCILIATION_STALE_AFTER_MS;
           const sourceId = yield* decodeSourceId(options.sourceId);
           const runRows = yield* readRuns(limit, sourceId);
           const runs = runRows.map(({ data }) => data);
           const audit = yield* listAudit(DEFAULT_AUDIT_LIMIT, sourceId);
           const lastCompletedRun = runs[0] ?? null;
+          const publicationBlocker = runRows[0]?.publication_blocker ?? null;
           return {
             audit,
             freshness: computeFreshness(
               lastCompletedRun,
               audit,
-              runRows[0]?.blocks_run ?? false,
-              now,
+              reconciliationFreshness(
+                lastCompletedRun?.completedAt ?? null,
+                publicationBlocker !== null,
+                runRows[0],
+                now,
+                staleAfterMs
+              ),
               staleAfterMs
             ),
             lastCompletedRun,
@@ -556,6 +628,24 @@ export interface InMemoryAggregateData {
   /** Publications in commit order, oldest first. */
   readonly runs: readonly EmailAggregateRunRecord[];
 }
+
+const latestTimestampAudit = (
+  audit: readonly AggregateAuditEntry[],
+  inScope: (entry: AggregateAuditEntry) => boolean
+) => {
+  let latest: AggregateAuditEntry | null = null;
+  for (const entry of audit) {
+    if (
+      inScope(entry) &&
+      (latest === null ||
+        entry.at > latest.at ||
+        (entry.at === latest.at && entry.id > latest.id))
+    ) {
+      latest = entry;
+    }
+  }
+  return latest;
+};
 
 export const makeInMemoryAggregateReadStore = (
   initial?: InMemoryAggregateData
@@ -597,18 +687,17 @@ export const makeInMemoryAggregateReadStore = (
         Effect.gen(function* readSnapshot() {
           const now = options.now ?? (yield* Clock.currentTimeMillis);
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
-          const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+          const staleAfterMs =
+            options.staleAfterMs ?? RECONCILIATION_STALE_AFTER_MS;
           const sourceId = yield* decodeSourceId(options.sourceId);
           const { audit, auditCountsByRun, runs } = yield* Ref.get(ref);
-          const sortedRuns = runs
-            .filter(
-              (run) =>
-                run.sourceScope === "dedicated-personal" &&
-                run.mode === "live" &&
-                (sourceId === undefined || run.sourceId === sourceId)
-            )
-            .toReversed()
-            .slice(0, limit);
+          const liveRuns = runs.filter(
+            (run) =>
+              run.sourceScope === "dedicated-personal" &&
+              run.mode === "live" &&
+              (sourceId === undefined || run.sourceId === sourceId)
+          );
+          const sortedRuns = liveRuns.toReversed().slice(0, limit);
           const inScope = (entry: AggregateAuditEntry) =>
             entry.sourceScope === "dedicated-personal" &&
             entry.mode === "live" &&
@@ -618,6 +707,13 @@ export const makeInMemoryAggregateReadStore = (
             sanitizeAggregateAuditEntry
           );
           const lastCompletedRun = sortedRuns[0] ?? null;
+          let mainCutoff: number | null = null;
+          for (const run of liveRuns) {
+            if (mainCutoff === null || run.completedAt > mainCutoff) {
+              mainCutoff = run.completedAt;
+            }
+          }
+          const mainAudit = latestTimestampAudit(audit, inScope);
           const auditBlocksRun =
             lastCompletedRun !== null &&
             audit.some(
@@ -633,8 +729,17 @@ export const makeInMemoryAggregateReadStore = (
             freshness: computeFreshness(
               lastCompletedRun,
               sortedAudit,
-              auditBlocksRun,
-              now,
+              reconciliationFreshness(
+                lastCompletedRun?.completedAt ?? null,
+                auditBlocksRun,
+                {
+                  main_audit_at: mainAudit?.at ?? null,
+                  main_audit_status: mainAudit?.status ?? null,
+                  main_completed_at: mainCutoff,
+                },
+                now,
+                staleAfterMs
+              ),
               staleAfterMs
             ),
             lastCompletedRun,
