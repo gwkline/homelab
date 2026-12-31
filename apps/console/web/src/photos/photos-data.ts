@@ -9,11 +9,13 @@ import { OneAlbum } from "./one-album.ts";
 import { PhotoAlbums } from "./photo-albums.ts";
 import { PhotoBuckets } from "./photo-archive-data.ts";
 import { PhotoAssets } from "./photo-assets.ts";
+import { LoadPhotoMonth } from "./photo-month-request.ts";
 import { SetFavorite } from "./set-favorite.ts";
 
 export const PhotosServices = Layer.mergeAll(
   ArchivePhoto.layer,
   ImmichStatus.layer,
+  LoadPhotoMonth.layer,
   PhotoAssets.layer,
   PhotoBuckets.layer,
   PhotoAlbums.layer,

@@ -169,13 +169,19 @@ export const receiveArchiveMonth = (
   {
     items,
     retry,
+    scope,
     timeBucket,
   }: {
     readonly items: readonly BucketAsset[] | null;
     readonly retry: number;
+    readonly scope: string;
     readonly timeBucket: string;
   }
 ) => {
+  if (archive.scope !== scope || archive.loadingMonths[timeBucket] !== retry) {
+    return { archive, viewer };
+  }
+  const { [timeBucket]: _finished, ...loadingMonths } = archive.loadingMonths;
   const entries = updateMonth(archive.entries, timeBucket, {
     items,
     retry,
@@ -184,11 +190,35 @@ export const receiveArchiveMonth = (
   const updated = reposition(
     buckets,
     archive,
-    { ...archive, entries },
+    { ...archive, entries, loadingMonths },
     { id: null, y: 0 },
     null
   );
   return finishArchiveStep(updated, buckets, viewer, timeBucket);
+};
+
+export const beginArchiveMonth = (
+  archive: ArchiveState,
+  {
+    retry,
+    scope,
+    timeBucket,
+  }: { retry: number; scope: string; timeBucket: string }
+) => {
+  const entry = archive.entries[timeBucket];
+  if (
+    archive.scope !== scope ||
+    (entry?.retry ?? 0) !== retry ||
+    entry?.items ||
+    archive.loadingMonths[timeBucket] !== undefined ||
+    entry?.unavailable
+  ) {
+    return null;
+  }
+  return {
+    ...archive,
+    loadingMonths: { ...archive.loadingMonths, [timeBucket]: retry },
+  };
 };
 
 export const withFavorite = (

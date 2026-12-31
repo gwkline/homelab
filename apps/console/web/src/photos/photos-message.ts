@@ -19,6 +19,11 @@ export const Message = UiSchema.TaggedEnum({
     scope: Schema.String,
     timeBucket: Schema.String,
   },
+  MonthRequested: {
+    retry: Schema.Finite,
+    scope: Schema.String,
+    timeBucket: Schema.String,
+  },
   MonthRetried: { timeBucket: Schema.String },
   OpenedBucketPhoto: {
     asset: BucketAsset,

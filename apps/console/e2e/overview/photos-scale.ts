@@ -158,6 +158,10 @@ export const anchorOnHydration = async (page: Page, url: string) => {
       name: "Photo archive timeline",
     });
     await expect.poll(() => requested).toContain("2026-12-01");
+    await page.getByRole("button", { exact: true, name: "Months" }).click();
+    await expect(timeline).toHaveAttribute("data-zoom", "months");
+    await page.getByRole("button", { exact: true, name: "Days" }).click();
+    await expect(timeline).toHaveAttribute("data-zoom", "days");
     await page
       .getByRole("combobox", { name: "Go to month or year" })
       .selectOption("2026-11-01");
@@ -179,6 +183,9 @@ export const anchorOnHydration = async (page: Page, url: string) => {
         return Math.abs((current?.y ?? -Infinity) - y);
       })
       .toBeLessThan(4);
+    expect(requested.filter((month) => month === "2026-12-01")).toEqual([
+      "2026-12-01",
+    ]);
   };
   await run().finally(() => newest.resolve(null));
 };

@@ -8,8 +8,10 @@ import { HtmlSubscription } from "effect/ui/html";
 import { immichHref } from "../overview/photos-service.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { archiveScope } from "./photo-archive-data.ts";
+import { LoadPhotoMonth } from "./photo-month-request.ts";
 import {
   adjacentPhotos,
+  beginArchiveMonth,
   fromBucket,
   loadedAssets,
   neighbors,
@@ -73,14 +75,14 @@ export const PhotosPageLive = PhotosPage.make({
         ],
   update: {
     AccessDenied: ($) =>
-      $.evolve({
+      $.run(Command.interrupt(LoadPhotoMonth)).evolve({
         archive: initialArchive("", defaultZoom),
         denied: true,
         failed: false,
         viewer: null,
       }),
     ArchiveChanged: ($, { scope }) =>
-      $.evolve({
+      $.run(Command.interrupt(LoadPhotoMonth)).evolve({
         archive: initialArchive(scope, $.model.archive.zoom),
         failed: false,
         viewer: null,
@@ -118,26 +120,20 @@ export const PhotosPageLive = PhotosPage.make({
       }),
     FailedFavorite: ($) => $.evolve({ failed: true }),
     LoadedMore: ($) => $.loadMore("assets"),
-    MonthLoaded: ($, { items, retry, scope, timeBucket }) => {
-      const { archive } = $.model;
-      if (
-        archive.scope !== scope ||
-        (archive.entries[timeBucket]?.retry ?? 0) !== retry
-      ) {
-        return $.model;
-      }
-      return $.evolve(
+    MonthLoaded: ($, args) =>
+      $.evolve(
         receiveArchiveMonth(
-          archive,
+          $.model.archive,
           indexOf($.queries.buckets),
           $.model.viewer,
-          {
-            items,
-            retry,
-            timeBucket,
-          }
+          args
         )
-      );
+      ),
+    MonthRequested: ($, args) => {
+      const archive = beginArchiveMonth($.model.archive, args);
+      return archive
+        ? $.evolve({ archive }).run(LoadPhotoMonth.make(args))
+        : $.model;
     },
     MonthRetried: ($, { timeBucket }) => {
       const { archive } = $.model;

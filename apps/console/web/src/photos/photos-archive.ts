@@ -32,6 +32,7 @@ export const ArchiveState = Schema.Struct({
   focalShift: Schema.NullOr(
     Schema.Struct({ id: Schema.String, x: Schema.Finite })
   ),
+  loadingMonths: Schema.Record(Schema.String, Schema.Finite),
   scope: Schema.String,
   scroll: Schema.NullOr(
     Schema.Struct({ sequence: Schema.Finite, top: Schema.Finite })
@@ -60,6 +61,7 @@ export const initialArchive = (
   entries: {},
   focalMonth: null,
   focalShift: null,
+  loadingMonths: {},
   scope,
   scroll: null,
   selected: null,

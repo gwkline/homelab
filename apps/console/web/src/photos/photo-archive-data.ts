@@ -1,13 +1,13 @@
 import {
   photosApi,
   PhotosProblem,
-  TimeBucketAssetsResponse,
   TimeBucketsResponse,
 } from "@homelab/api/photos";
 import { Effect, Schema } from "effect";
 import { HttpClient } from "effect/http";
 import { Mount, Query } from "effect/ui";
 
+import { monthArgs } from "./photo-month-request.ts";
 import { load } from "./photos-load.ts";
 import { Message } from "./photos-message.ts";
 
@@ -61,32 +61,7 @@ export class PhotoBuckets extends Query.Service<PhotoBuckets>()(
 }
 
 export const hydrateMonth = Mount.make(
-  "HydratePhotoMonth",
-  {
-    args: {
-      retry: Schema.Finite,
-      scope: Schema.String,
-      timeBucket: Schema.String,
-    },
-  },
-  (_node: HTMLElement, { retry, scope, timeBucket }) =>
-    Effect.gen(function* () {
-      const client = yield* HttpClient.HttpClient;
-      const params = new URLSearchParams(scope);
-      params.set("timeBucket", timeBucket);
-      return yield* load(
-        client,
-        `${photosApi}/bucket?${params}`,
-        TimeBucketAssetsResponse
-      ).pipe(
-        Effect.match({
-          onFailure: ({ state }) =>
-            state === "denied"
-              ? Message.AccessDenied()
-              : Message.MonthLoaded({ items: null, retry, scope, timeBucket }),
-          onSuccess: ({ items }) =>
-            Message.MonthLoaded({ items, retry, scope, timeBucket }),
-        })
-      );
-    })
+  "RequestPhotoMonth",
+  { args: monthArgs },
+  (_node: HTMLElement, args) => Effect.succeed(Message.MonthRequested(args))
 );
