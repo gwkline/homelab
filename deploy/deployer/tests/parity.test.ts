@@ -1081,20 +1081,26 @@ const writeUnverified =
   "The rollback write was sent, but Kubernetes then answered with something other than the requested workload, so the result could not be verified. Check the workload before retrying.";
 const workloadPatch = /"patch","(?:statefulset|deployment)\//u;
 const identityFields = ["apiVersion", "kind", "namespace", "name"] as const;
-// Every way an answer can match (m), omit (a) or contradict (c) apiVersion,
-// kind, namespace and name, in that order, except the fully matching answer.
-const identityStates = ["m", "a", "c"] as const;
-const identityShapes = identityStates
-  .flatMap((apiVersion) =>
-    identityStates.flatMap((kind) =>
-      identityStates.flatMap((namespace) =>
-        identityStates.map(
-          (name) => `id${apiVersion}${kind}${namespace}${name}`
+// Every way an answer can match (m), omit (a), contradict (c) or null (n)
+// apiVersion, kind, namespace and name, in that order, except the fully
+// matching answer, plus a kind in another casing (k).
+const identityStates = ["m", "a", "c", "n"] as const;
+const identityShapes = [
+  ...identityStates
+    .flatMap((apiVersion) =>
+      identityStates.flatMap((kind) =>
+        identityStates.flatMap((namespace) =>
+          identityStates.map(
+            (name) => `id${apiVersion}${kind}${namespace}${name}`
+          )
         )
       )
     )
-  )
-  .filter((shape) => shape !== "idmmmm");
+    .filter((shape) => shape !== "idmmmm"),
+  "idmkmm",
+];
+// Only a field that is left out keeps an answer from being another object.
+const contradictsRequest = (shape: string) => /[ckn]/u.test(shape.slice(2));
 const identityCases = [...identityFields, ...identityShapes];
 // A pod list item may carry any name, so only its other fields vary.
 const podCases = [
@@ -1209,6 +1215,26 @@ for (const field of identityCases) {
     });
   });
 
+  test(`deploy patches no history when the read after the rollout wait is another workload: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-resync-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.match(trace, /"rollout","status","deployment\/app"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned a different workload than agents\/deployment\/app; not recording its rollout/u
+      );
+      assert.doesNotMatch(stderr, /fixture-other|apps\/v9|app-uid/u);
+    });
+  });
+
   test(`deploy applies nothing when the live read is another workload: ${field}`, (t) => {
     const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
     t.after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -1253,7 +1279,7 @@ for (const field of identityCases) {
   for (const stage of ["work", "projected"] as const) {
     // An answer with no contradicting field is only unverified, so Work still
     // waits for its approval instead of stopping the pass.
-    const contradicts = !field.startsWith("id") || field.includes("c");
+    const contradicts = !field.startsWith("id") || contradictsRequest(field);
     test(`Work T3 deploy ${contradicts ? "spends no approval when" : "still needs approval when no field contradicts and"} the ${stage} answer is not the requested workload: ${field}`, (t) => {
       const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
       t.after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -1283,8 +1309,8 @@ for (const field of identityCases) {
     });
   }
 
-  for (const stage of ["queue", "claim"] as const) {
-    test(`Work T3 deploy stops when the approval ${stage} is another object: ${field}`, (t) => {
+  for (const stage of ["queue", "approval", "claim"] as const) {
+    test(`Work T3 deploy stops when the approval ${stage === "approval" ? "queue read after the pass record" : stage} is another object: ${field}`, (t) => {
       const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
       t.after(() => rmSync(tmp, { recursive: true, force: true }));
       return runInProcess(
@@ -1309,7 +1335,7 @@ for (const field of identityCases) {
 // The pass record is only used when its annotations can be read, but an answer
 // with unreadable ones that names another object still stops the pass.
 for (const shape of identityShapes) {
-  const contradicts = shape.includes("c");
+  const contradicts = contradictsRequest(shape);
   test(`deploy ${contradicts ? "applies nothing" : "runs without a pass record"} when an unreadable queue answer ${contradicts ? "contradicts" : "omits part of"} the queue identity: ${shape}`, (t) => {
     const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
     t.after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -1476,6 +1502,131 @@ for (const [scenario, allowed] of [
           /"delete"|"patch","statefulset\/work-t3code"/u
         );
       }
+    });
+  });
+}
+
+// The README's regular-worker table, row by row: the order of the steps that
+// change something or wait, for an answer that is another object at each stage.
+const stageSteps = (trace: string) =>
+  trace
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => {
+      const { argv, tool } = JSON.parse(line) as {
+        argv: string[];
+        tool: string;
+      };
+      const args = argv.filter((arg) => !arg.startsWith("-"));
+      const [first = "", second = "", third = "", fourth = ""] = args;
+      if (tool === "alchemy") {
+        return `reconcile ${second}`;
+      }
+      if (tool === "git") {
+        return first === "clone" ? "clone" : "";
+      }
+      if (tool !== "kubectl" || first === "kustomize") {
+        return "";
+      }
+      if (first === "diff") {
+        return "diff";
+      }
+      if (third === "configmap") {
+        const claim = line.includes("maintenance-consumed") ? " claim" : "";
+        return `${second} queue${claim}`;
+      }
+      if (second === "apply") {
+        return "dry-run work";
+      }
+      return second === "rollout" ? `rollout ${fourth}` : `${second} ${third}`;
+    })
+    .filter((step) => step !== "");
+const rolloutOf = (...names: string[]) => [
+  ...names.map((name) => `get ${name}`),
+  ...names.map((name) => `rollout ${name}`),
+  ...names.map((name) => `get ${name}`),
+  ...names.map((name) => `patch ${name}`),
+];
+const app = "deployment/app";
+const desktop = "statefulset/t3code-desktop";
+const workSet = "statefulset/work-t3code";
+const opened = ["get queue", "patch queue", "clone", `get ${app}`];
+const regular = [...opened, "diff", "reconcile regular"];
+const batches = [...regular, `get ${desktop}`, "diff", "reconcile desktop"];
+const workRead = [...batches, `get ${workSet}`, "dry-run work"];
+const stageRows: readonly [string, string, readonly string[]][] = [
+  ["pass-record queue read", "unverified-queue-kind", ["get queue"]],
+  [
+    "kept-revision read of the regular batch",
+    "unverified-live-kind",
+    [...opened, "patch queue"],
+  ],
+  [
+    "kept-revision read of the desktop batch",
+    "work-deploy-unverified-desktop-kind-approved",
+    [
+      ...regular,
+      `get ${desktop}`,
+      `get ${workSet}`,
+      "dry-run work",
+      "get queue",
+      "patch queue claim",
+      "reconcile workT3code",
+      "patch queue",
+      ...rolloutOf(app, workSet),
+      "patch queue",
+    ],
+  ],
+  [
+    "Work read",
+    "work-deploy-unverified-work-kind-approved",
+    [...workRead, ...rolloutOf(app, desktop), "patch queue"],
+  ],
+  [
+    "Work dry-run answer",
+    "work-deploy-unverified-projected-kind-approved",
+    [...workRead, ...rolloutOf(app, desktop), "patch queue"],
+  ],
+  [
+    "approval queue read",
+    "work-deploy-unverified-approval-kind-approved",
+    [...workRead, "get queue", ...rolloutOf(app, desktop), "patch queue"],
+  ],
+  [
+    "approval claim answer",
+    "work-deploy-unverified-claim-kind-approved",
+    [
+      ...workRead,
+      "get queue",
+      "patch queue claim",
+      ...rolloutOf(app, desktop),
+      "patch queue",
+    ],
+  ],
+  [
+    "first rollout read",
+    "unverified-sync-kind",
+    [...regular, `get ${app}`, "patch queue"],
+  ],
+  [
+    "read after the rollout wait",
+    "unverified-resync-kind",
+    [...regular, `get ${app}`, `rollout ${app}`, `get ${app}`, "patch queue"],
+  ],
+];
+for (const [stage, scenario, steps] of stageRows) {
+  test(`deploy runs exactly the documented steps when the ${stage} is another object`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-stage-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      scenario,
+      "deploy",
+      t.signal,
+      workFixtureTime
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.deepEqual(stageSteps(trace), steps);
     });
   });
 }

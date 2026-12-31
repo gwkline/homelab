@@ -504,7 +504,8 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   const args = ["-n", ns];
   const get = ["-n", ns, "get", name, "-o", "json"];
   const identity = Effect.fnUntraced(function* identity(input: string) {
-    const [kind = "", workload = ""] = name.split("/");
+    const [resource = "", workload = ""] = name.split("/");
+    const kind = resource === "deployment" ? "Deployment" : "StatefulSet";
     if (!isRequestedObject(input, "apps/v1", kind, ns, workload)) {
       return yield* fail(
         `Kubernetes returned a different workload than ${ns}/${name}; not recording its rollout`

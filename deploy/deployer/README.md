@@ -93,20 +93,20 @@ Console action operators can pause new runs from **Apps**, wait for any running 
 
 "Unverified" means the outcome says the write was sent but its result could not be verified, so the workload, and for a StatefulSet its pods, may already have changed; check it before retrying. A rollback is recorded as applied only when every answer matched. Outcomes and logs for these stops name no object fields or annotation values.
 
-The regular worker applies only manifests rendered from git, but it holds the answers it reads to the same rule. In both workers one rule decides: an answer whose `apiVersion`, kind, namespace or name is present and differs from the request is another object and stops, whichever other fields are missing. An answer that leaves a field out is also refused wherever the object must be identified. The two exceptions keep their earlier meaning when no present field contradicts the request: a Work T3 read or dry-run answer that cannot be read still only makes Work need its approval, and a queue answer that cannot be read still only means there is no pass record.
+The regular worker applies only manifests rendered from git, but it holds the answers it reads to the same rule. In both workers one rule decides: an answer in which `apiVersion`, kind, namespace or name is present with anything but the exact requested value is another object and stops, whichever other fields are missing. A `null`, a value that is not a string and a kind in another casing (`statefulset` for `StatefulSet`) all count as another value; only a field that is left out does not. An answer that leaves a field out is also refused wherever the object must be identified. The two exceptions keep their earlier meaning when every field that is present matches the request: a Work T3 read or dry-run answer that cannot be read still only makes Work need its approval, and a queue answer that cannot be read still only means there is no pass record.
 
-A stop in the regular worker always fails the pass, but what still runs depends on where it happens:
+A regular pass that gets past its first queue read writes its pass record to the queue ConfigMap as failed before it clones, and writes it again when the pass ends, so both writes appear in every row below but the first. A stop always fails the pass, but what still runs depends on where it happens:
 
 | Answer that is another object | What has already happened | What still runs |
 | --- | --- | --- |
-| Queue read for the pass record | Nothing | Nothing; no clone, reconcile or patch |
-| Workload read for the kept revision, regular batch | Nothing in this pass | Only the failed pass record is written to the queue |
-| Workload read for the kept revision, desktop batch | The regular batch was reconciled | The desktop batch is not reconciled. Work T3 is still tried, and workloads already reconciled get their rollout check and history patch |
-| Work T3 read or dry-run answer, approval queue read | The regular and any desktop batch were reconciled | Work is not reconciled and no approval is claimed. Workloads already reconciled get their rollout check and history patch |
+| Queue read for the pass record | Nothing | Nothing; no pass record, clone, reconcile or patch |
+| Workload read for the kept revision, regular batch | The first pass record and the clone | No diff or reconcile of any batch and no rollout check; only the closing pass record |
+| Workload read for the kept revision, desktop batch | The above, and the regular batch was reconciled | The desktop batch is not reconciled. Work T3 is still tried, with its approval if it needs one. Workloads already reconciled get their rollout check and history patch |
+| Work T3 read or dry-run answer | The regular and any desktop batch were reconciled | Work is not reconciled and the approval queue is not read. Workloads already reconciled get their rollout check and history patch |
+| Approval queue read | As above, and Work was read and dry-run | Work is not reconciled and no approval is claimed. Workloads already reconciled get their rollout check and history patch |
 | Work approval claim answer | As above, and the approval is claimed in the queue | Work is not reconciled. Workloads already reconciled get their rollout check and history patch |
-| Workload read for the rollout history | Every batch was reconciled | That workload's rollout is not waited for and its history is not patched; other workloads' checks and patches still run |
-
-After every row but the first, the pass ends by writing its failed pass record to the queue ConfigMap.
+| First workload read for the rollout history | Every batch was reconciled | That workload's rollout is not waited for and its history is not patched; other workloads' checks and patches still run |
+| Workload read after the rollout wait | Every batch was reconciled and that workload's `rollout status` ran | That workload's history is not patched; other workloads' checks and patches still run |
 
 It does not restore related objects or replica counts. Apps detail shows the latest request's pending, applied or failed outcome, and **Activity** records the audited request and revision. The Console and its executor are protected from Console actions. Resuming reapplies the latest green revision from `main`.
 

@@ -368,9 +368,17 @@ test("a rebuilt image at the same commit is recorded again", () =>
     })
   ));
 
-// One rule for every identity check: a field that is present and differs makes
-// the answer another object, whichever other fields are missing.
-const identityStates = ["match", "absent", "differ", "null", "number"] as const;
+// One rule for every identity check: a field that is present with anything but
+// the exact requested value makes the answer another object, whichever other
+// fields are missing. Only a field that is left out is unreadable.
+const identityStates = [
+  "match",
+  "absent",
+  "differ",
+  "miscased",
+  "null",
+  "number",
+] as const;
 for (const apiVersion of identityStates) {
   for (const kind of identityStates) {
     for (const namespace of identityStates) {
@@ -383,6 +391,9 @@ for (const apiVersion of identityStates) {
             }
             if (state === "differ") {
               return `${value}-other`;
+            }
+            if (state === "miscased") {
+              return value.toUpperCase();
             }
             if (state === "number") {
               return 7;
@@ -404,7 +415,7 @@ for (const apiVersion of identityStates) {
           );
           assert.equal(
             isAnotherObject(answer, ...request),
-            states.some((state) => state === "differ" || state === "number")
+            states.some((state) => state !== "match" && state !== "absent")
           );
         });
       }
@@ -412,8 +423,34 @@ for (const apiVersion of identityStates) {
   }
 }
 
-test("an answer with no readable identity is neither requested nor another object", () => {
-  for (const answer of ["", "{", "[]", "7", "{}", '{"metadata":"app"}']) {
+test("a kind in another casing is another object", () => {
+  for (const kind of ["statefulset", "STATEFULSET", "Statefulset", ""]) {
+    const answer = stringify({
+      apiVersion: "apps/v1",
+      kind,
+      metadata: { name: "app", namespace: "agents" },
+    });
+    assert.equal(
+      isRequestedObject(answer, "apps/v1", "StatefulSet", "agents", "app"),
+      false
+    );
+    assert.equal(
+      isAnotherObject(answer, "apps/v1", "StatefulSet", "agents", "app"),
+      true
+    );
+  }
+});
+
+test("an answer with no identity field is neither requested nor another object", () => {
+  for (const answer of [
+    "",
+    "{",
+    "[]",
+    "7",
+    "{}",
+    '{"metadata":"app"}',
+    '{"metadata":null}',
+  ]) {
     assert.equal(
       isRequestedObject(answer, "apps/v1", "StatefulSet", "agents", "app"),
       false

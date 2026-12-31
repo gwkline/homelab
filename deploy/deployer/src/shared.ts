@@ -219,8 +219,9 @@ const identityNames = Schema.decodeUnknownOption(
 
 /**
  * How a kubectl response relates to the object that was asked for. A field
- * that is present and differs makes the answer another object whichever other
- * fields are missing, so a partial answer cannot hide a mismatch.
+ * that is present with anything but the exact requested value makes the answer
+ * another object whichever other fields are missing, so a partial answer cannot
+ * hide a mismatch. Kind is compared in the casing the API server returns.
  */
 const requestedIdentity = (
   input: string,
@@ -235,26 +236,23 @@ const requestedIdentity = (
   }
   const names = identityNames(returned.value.metadata);
   const metadata = names._tag === "Some" ? names.value : {};
-  const returnedKind = returned.value.kind;
   const fields = [
-    [returned.value.apiVersion, returned.value.apiVersion === apiVersion],
-    [
-      returnedKind,
-      typeof returnedKind === "string" &&
-        returnedKind !== "" &&
-        returnedKind.toLowerCase() === kind.toLowerCase(),
-    ],
-    [metadata.namespace, metadata.namespace === namespace],
-    [metadata.name, metadata.name === name],
+    [returned.value.apiVersion, apiVersion],
+    [returned.value.kind, kind],
+    [metadata.namespace, namespace],
+    [metadata.name, name],
   ] as const;
+  // Null, a non-string or another casing is a value the request did not ask for.
   if (
     fields.some(
-      ([value, same]) => !same && value !== undefined && value !== null
+      ([value, expected]) => value !== undefined && value !== expected
     )
   ) {
     return "another";
   }
-  return fields.every(([, same]) => same) ? "requested" : "unreadable";
+  return fields.every(([value, expected]) => value === expected)
+    ? "requested"
+    : "unreadable";
 };
 
 /**

@@ -271,17 +271,18 @@ export const fakeCommand = (
     const [, field] = scenario.split(`unverified-${stage}-`);
     return field?.replace(/-approved$/u, "");
   };
-  // A field is a name ("kind") or a shape such as "idmacm": one letter each for
+  // A field is a name ("kind") or a shape such as "idmacn": one letter each for
   // apiVersion, kind, namespace and name, saying whether the answer matches the
-  // request (m), leaves the field out (a) or contradicts it (c). A trailing "b"
-  // also makes the annotations unreadable.
+  // request (m), leaves the field out (a), contradicts it (c), sets it to null
+  // (n) or, for kind, lowercases it (k). A trailing "b" also makes the
+  // annotations unreadable.
   const misnamed = <
     T extends { apiVersion: string; kind: string; metadata: object },
   >(
     value: T,
     field: string | undefined
   ) => {
-    const shaped = /^id(?<states>[mac]{4})(?<unreadable>b?)$/u.exec(
+    const shaped = /^id(?<states>[mackn]{4})(?<unreadable>b?)$/u.exec(
       field ?? ""
     )?.groups;
     const state = (index: number, name: string) => {
@@ -298,6 +299,12 @@ export const fakeCommand = (
       const kept = state(index, name);
       if (kept === "m") {
         return {};
+      }
+      if (kept === "k") {
+        return { kind: value.kind.toLowerCase() };
+      }
+      if (kept === "n") {
+        return { [name]: null };
       }
       return kept === "c" ? other : { [name]: undefined };
     };
@@ -559,6 +566,20 @@ export const fakeCommand = (
               }
             } else if (unverified("live")) {
               json(misnamed(live, unverified("live")));
+            } else if (
+              unverified("desktop") &&
+              args.includes("statefulset/t3code-desktop")
+            ) {
+              json(
+                misnamed(
+                  {
+                    ...live,
+                    kind: "StatefulSet",
+                    metadata: { ...live.metadata, name: "t3code-desktop" },
+                  },
+                  unverified("desktop")
+                )
+              );
             }
             break;
           }
@@ -593,7 +614,16 @@ export const fakeCommand = (
               },
             });
           } else if (resource === "configmap" && (workDeploy || workRollback)) {
-            json(misnamed(queueFixture, unverified("queue")));
+            // "approval" answers wrongly only after the pass-record read.
+            json(
+              misnamed(
+                queueFixture,
+                unverified("queue") ??
+                  (count('"get","configmap"') > 1
+                    ? unverified("approval")
+                    : undefined)
+              )
+            );
           } else if (resource === "configmap" && unverified("queue")) {
             json(misnamed(queueFixture, unverified("queue")));
           } else if (resource === "configmap") {
@@ -803,7 +833,9 @@ export const fakeCommand = (
                   scenario === "work-rollback-resumed"
                   ? restored
                   : live,
-                unverified("sync")
+                // "resync" answers wrongly only once the rollout wait has run.
+                unverified("sync") ??
+                  (count('"rollout"') > 0 ? unverified("resync") : undefined)
               )
             );
           }
