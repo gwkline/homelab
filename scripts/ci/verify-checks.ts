@@ -106,6 +106,7 @@ export const checkKustomizeLayout = (
       file === "deploy/hermes/trial/desktop-backup-b2/kustomization.yaml" ||
       file ===
         "deploy/hermes/trial/desktop-standalone-ingress/kustomization.yaml" ||
+      file === "deploy/hermes/trial/protected-api/kustomization.yaml" ||
       file === "deploy/victoriametrics/notify/kustomization.yaml" ||
       /^deploy\/console\/trial(?:\/(?:egress-opt-in|photos))?\/kustomization\.yaml$/u.test(
         file
