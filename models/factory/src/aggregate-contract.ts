@@ -4,6 +4,7 @@ import { Clock, Context, Effect, Layer, Ref, Schema } from "effect";
 import type { SqlError } from "effect/sql/SqlError";
 
 import type { ArtifactRecord } from "./promote.ts";
+import { SourceIdSchema } from "./source-provenance.ts";
 import type { SourceId } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability } from "./specs.ts";
 
@@ -33,9 +34,7 @@ const ArtifactId = Identifier.check(
 const ModelVersion = Identifier.check(
   Schema.isPattern(/^[a-z0-9][a-z0-9._+-]{0,127}$/iu)
 );
-const AggregateSourceId = Identifier.check(
-  Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,127}$/iu)
-);
+const AggregateSourceId = SourceIdSchema;
 const AuditId = AggregateRunIdSchema;
 const fixedVocabulary = (values: readonly string[]) =>
   Schema.String.check(Schema.makeFilter((value) => values.includes(value)));

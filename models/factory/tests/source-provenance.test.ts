@@ -56,7 +56,52 @@ it.effect("rejects domain-like source IDs at schema and direct admission", () =>
     });
     expect(Schema.is(SourceIdSchema)(provenance.sourceId)).toBe(false);
     expect(Schema.is(SourceIdSchema)(directProvenance.sourceId)).toBe(true);
+    expect(Schema.is(SourceIdSchema)("18c81bdbc123abcd")).toBe(false);
+    expect(Schema.is(SourceIdSchema)("ya29.token-fixture")).toBe(false);
   })
+);
+
+it.effect(
+  "publishes aggregates cleanly for dotted admitted source IDs like personal-mail.v1",
+  () =>
+    Effect.gen(function* testDottedSourceId() {
+      const provenance: SourceProvenance = {
+        corpusKind: "dedicated-personal-log",
+        establishedAt: now,
+        establishedBy: "operator",
+        isolationStatus: "verified-isolated",
+        scope: "dedicated-personal",
+        sourceId: "personal-mail.v1",
+      };
+      const layers = Layer.mergeAll(
+        InMemoryOutcomeStore,
+        InMemoryReconciliationStateStore,
+        Layer.succeed(InboxHistory, {
+          observe: () => Effect.succeed(null),
+        })
+      );
+      const dryRun = yield* runEmailReconciliation({
+        asOf: now,
+        horizonDays: 7,
+        mode: "dry-run",
+        optIn: false,
+        runId: "dotted-source-dry",
+        sourceProvenance: provenance,
+      }).pipe(Effect.provide(layers));
+      expect(dryRun.status).toBe("succeeded");
+      expect(dryRun.aggregate?.sourceId).toBe("personal-mail.v1");
+
+      const live = yield* runEmailReconciliation({
+        asOf: now,
+        horizonDays: 7,
+        mode: "live",
+        optIn: true,
+        runId: "dotted-source-live",
+        sourceProvenance: provenance,
+      }).pipe(Effect.provide(layers));
+      expect(live.status).toBe("succeeded");
+      expect(live.aggregate?.sourceId).toBe("personal-mail.v1");
+    })
 );
 
 it.effect(

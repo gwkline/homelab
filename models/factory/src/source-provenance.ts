@@ -5,13 +5,18 @@ import { EpochMs, NonEmpty } from "./specs.ts";
 
 const DOMAIN_LIKE_SOURCE_ID =
   /(?:^|[_:])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\.?(?=$|[_:])/u;
+const HEX_MAIL_ID = /^[a-f0-9]{16,}$/u;
+const JWT_LIKE_SOURCE_ID = /^[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]*$/u;
 
 // Opaque, non-identifying source namespace (never an email address, domain, or OAuth identity).
 export const SourceIdSchema = NonEmpty.check(
   Schema.makeFilter(
     (value) =>
       /^[a-z0-9][a-z0-9._:-]{1,63}$/u.test(value) &&
-      !DOMAIN_LIKE_SOURCE_ID.test(value),
+      !DOMAIN_LIKE_SOURCE_ID.test(value) &&
+      !HEX_MAIL_ID.test(value) &&
+      !JWT_LIKE_SOURCE_ID.test(value) &&
+      !value.startsWith("ya29."),
     {
       description:
         "Opaque lowercase source identifier (2-64 chars, no email addresses, domains, or raw identities)",
