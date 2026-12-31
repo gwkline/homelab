@@ -454,7 +454,10 @@ for (const [scenario, skipped, reason] of [
               stdout
             );
             assert.doesNotMatch(trace, /"rollout"/u);
-            assert.doesNotMatch(trace, workloadPatch);
+            assert.doesNotMatch(
+              trace,
+              /"patch","(?:deployment|statefulset)\/app"/u
+            );
           } else {
             assert.equal(status, 1, stderr);
             assert.match(
