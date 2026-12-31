@@ -152,12 +152,13 @@ it.live("a delete that does not prove the object keeps the incident", () =>
         [2, 1, 0]
       );
     }
+    // A row listed without a uid cannot be matched to any delete.
     assert.deepEqual(
       yield* countsAfter(
         [resource(unproven, "False")],
         [["DELETED", row("failed", "one", "False")]]
       ),
-      [1, 1, 0]
+      [1, 0, 1]
     );
     assert.deepEqual(
       yield* countsAfter(items, [
