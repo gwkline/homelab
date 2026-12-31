@@ -1,5 +1,7 @@
 // The Immich v4 responses the proxy reads, and their projection onto the
 // Console's own shapes. Everything not named here is dropped.
+import { Buffer } from "node:buffer";
+
 import type { BucketAsset, PhotoAlbum, PhotoAsset } from "@homelab/api/photos";
 import { DateTime, Effect, Option, Schema } from "effect";
 
@@ -7,6 +9,10 @@ import { ImmichFailure } from "./immich-failure.ts";
 
 const text = Schema.optional(Schema.NullOr(Schema.String));
 const number = Schema.optional(Schema.NullOr(Schema.Finite));
+
+export const MonthBucket = Schema.String.check(
+  Schema.isPattern(/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])-01$/u)
+);
 
 const Exif = Schema.Struct({
   city: text,
@@ -29,7 +35,7 @@ const Asset = Schema.Struct({
   localDateTime: Schema.String,
   originalFileName: Schema.String,
   ownerId: Schema.String,
-  thumbhash: text,
+  thumbhash: Schema.optionalKey(Schema.Unknown),
   type: Schema.String,
   width: number,
 });
@@ -45,8 +51,8 @@ export const SearchResponse = Schema.Struct({
 });
 
 export const ImmichTimeBucket = Schema.Struct({
-  count: Schema.Finite,
-  timeBucket: Schema.String,
+  count: Schema.Natural,
+  timeBucket: MonthBucket,
 });
 
 export const ImmichTimeBucketAssets = Schema.Struct({
@@ -54,13 +60,15 @@ export const ImmichTimeBucketAssets = Schema.Struct({
   country: Schema.optional(Schema.Array(Schema.NullOr(Schema.String))),
   duration: Schema.Array(Schema.NullOr(Schema.Finite)),
   fileCreatedAt: Schema.Array(Schema.String),
-  id: Schema.Array(Schema.String),
+  id: Schema.Array(Schema.String.check(Schema.isUUID())),
   isFavorite: Schema.Array(Schema.Boolean),
   isImage: Schema.Array(Schema.Boolean),
-  localOffsetHours: Schema.Array(Schema.Finite),
+  localOffsetHours: Schema.Array(
+    Schema.Finite.check(Schema.isBetween({ maximum: 14, minimum: -14 }))
+  ),
   ownerId: Schema.Array(Schema.String),
-  ratio: Schema.Array(Schema.Finite),
-  thumbhash: Schema.Array(Schema.NullOr(Schema.String)),
+  ratio: Schema.Array(Schema.Finite.check(Schema.isGreaterThan(0))),
+  thumbhash: Schema.Array(Schema.Unknown),
 });
 
 export const Album = Schema.Struct({
@@ -75,6 +83,16 @@ export const Album = Schema.Struct({
 
 const joined = (parts: (string | null | undefined)[], separator: string) =>
   parts.filter(Boolean).join(separator) || null;
+
+const photoThumbhash = (value: unknown) => {
+  if (typeof value !== "string" || value.length < 4 || value.length > 128) {
+    return null;
+  }
+  const canonical = Buffer.from(value, "base64").toString("base64");
+  return value === canonical || value === canonical.replace(/[=]+$/u, "")
+    ? value
+    : null;
+};
 
 const assetType = (type: string) => {
   if (type === "IMAGE") {
@@ -108,7 +126,7 @@ export const photoAsset = (
     place: joined([exif?.city, exif?.country], ", "),
     sizeBytes: exif?.fileSizeInByte ?? null,
     takenAt: asset.localDateTime,
-    thumbhash: asset.thumbhash ?? null,
+    thumbhash: photoThumbhash(asset.thumbhash),
     type: assetType(asset.type),
     width: asset.width ?? null,
   };
@@ -116,8 +134,24 @@ export const photoAsset = (
 
 const malformedBucket = () => new ImmichFailure({ state: "unreachable" });
 
+const assetTimestamp =
+  /^(?<date>\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?<zone>Z|[+-]\d{2}:\d{2})?$/u;
+
+const parseAssetTimestamp = (utc: string) => {
+  const { date, zone } = assetTimestamp.exec(utc)?.groups ?? {};
+  if (
+    !date ||
+    !Option.exists(DateTime.make(date), (day) =>
+      DateTime.formatIso(day).startsWith(date)
+    )
+  ) {
+    return Option.none();
+  }
+  return DateTime.make(zone ? utc : `${utc}Z`);
+};
+
 const localTime = (utc: string, offsetHours: number) =>
-  DateTime.make(utc).pipe(
+  parseAssetTimestamp(utc).pipe(
     Option.flatMap((time) =>
       DateTime.make(
         DateTime.toEpochMillis(time) + Math.round(offsetHours * 3_600_000)
@@ -132,6 +166,8 @@ export const photoBucketAssets = Effect.fnUntraced(function* (
   me: typeof Me.Type | null
 ) {
   if (
+    new Set(columnar.id.map((id) => id.toLowerCase())).size !==
+      columnar.id.length ||
     Object.values(columnar).some(
       (column) => column && column.length !== columnar.id.length
     )
@@ -155,8 +191,7 @@ export const photoBucketAssets = Effect.fnUntraced(function* (
       isImage === undefined ||
       offset === undefined ||
       ownerId === undefined ||
-      ratio === undefined ||
-      thumbhash === undefined
+      ratio === undefined
     ) {
       return yield* malformedBucket();
     }
@@ -172,7 +207,7 @@ export const photoBucketAssets = Effect.fnUntraced(function* (
       place: joined([columnar.city?.[index], columnar.country?.[index]], ", "),
       ratio,
       takenAt,
-      thumbhash,
+      thumbhash: photoThumbhash(thumbhash),
       type: isImage ? "image" : "video",
     });
   }

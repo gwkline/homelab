@@ -1,5 +1,6 @@
 import { it } from "@effect/vitest";
 import {
+  AssetPage,
   photosApi,
   TimeBucketAssetsResponse,
   TimeBucketsResponse,
@@ -14,6 +15,15 @@ import {
 } from "../server/src/photos/immich-fixture.ts";
 import { ImmichUpstream } from "../server/src/photos/immich-upstream.ts";
 import { photosApp } from "./support/photos-app.ts";
+import {
+  bucketWithThumbhash,
+  columnar,
+  invalidBucketLists,
+  invalidColumnarPayloads,
+  invalidRequests,
+  searchWithThumbhash,
+  thumbhashCases,
+} from "./support/photos-bucket-payloads.ts";
 
 const album = fixtureId("album", 1);
 const december = "2026-12-01";
@@ -133,6 +143,7 @@ it.effect("rejects invalid bucket queries before contacting Immich", () =>
       `${photosApi}/bucket`,
       `${photosApi}/bucket?timeBucket=2026-12`,
       `${photosApi}/bucket?timeBucket=2026-12-01T00:00:00.000Z`,
+      ...invalidRequests.map((query) => `${photosApi}/bucket${query}`),
       `${bucket}&album=invalid`,
       `${buckets}?favorite=false`,
       `${buckets}?album=invalid`,
@@ -184,18 +195,6 @@ it.effect(
     })
 );
 
-const columnar = {
-  duration: [null],
-  fileCreatedAt: ["2027-01-01T03:15:00"],
-  id: ["asset"],
-  isFavorite: [false],
-  isImage: [true],
-  localOffsetHours: [-3.5],
-  ownerId: ["user"],
-  ratio: [0.75],
-  thumbhash: [null],
-};
-
 it.effect(
   "decodes missing location columns and a negative offset across years",
   () =>
@@ -217,27 +216,62 @@ it.effect(
 );
 
 it.effect(
-  "rejects inconsistent columns and invalid upstream dates as gateway errors",
+  "rejects invalid upstream month keys, counts, and asset columns as gateway errors",
   () =>
     Effect.gen(function* () {
-      for (const payload of [
-        { ...columnar, ratio: [] },
-        { ...columnar, ownerId: ["user", "another"] },
-        { ...columnar, city: [] },
-        { ...columnar, fileCreatedAt: ["invalid"] },
-      ]) {
+      const malformed = [
+        ...invalidBucketLists.map((payload) => ({
+          body: JSON.stringify(payload),
+          route: buckets,
+        })),
+        ...invalidColumnarPayloads.map((body) => ({ body, route: bucket })),
+      ];
+      for (const { body, route } of malformed) {
         const { request } = yield* photosApp(
-          upstream((url) =>
-            Response.json(
-              url.pathname === "/api/users/me" ? { id: "user" } : payload
-            )
+          upstream(({ pathname }) =>
+            pathname === "/api/users/me"
+              ? Response.json({ id: "user" })
+              : new Response(body)
           )
         );
-        const response = yield* request(bucket);
-        assert.strictEqual(response.status, 502);
+        const response = yield* request(route);
+        assert.strictEqual(response.status, 502, body);
         assert.deepStrictEqual(yield* Effect.promise(() => response.json()), {
           state: "unreachable",
         });
       }
     })
+);
+
+it.effect("drops invalid ThumbHash values without rejecting photos", () =>
+  Effect.gen(function* () {
+    const { request } = yield* photosApp(
+      upstream(({ pathname }) => {
+        if (pathname === "/api/users/me") {
+          return Response.json({ id: "user" });
+        }
+        return Response.json(
+          pathname === "/api/search/metadata"
+            ? searchWithThumbhash()
+            : bucketWithThumbhash()
+        );
+      })
+    );
+    const search = yield* read(
+      yield* request(`${photosApi}/assets`),
+      AssetPage
+    );
+    const month = yield* read(yield* request(bucket), TimeBucketAssetsResponse);
+    const expected = thumbhashCases.map((value, index) =>
+      index < 3 ? value : null
+    );
+    assert.deepStrictEqual(
+      search.items.map(({ thumbhash }) => thumbhash),
+      expected
+    );
+    assert.deepStrictEqual(
+      month.items.map(({ thumbhash }) => thumbhash),
+      expected
+    );
+  })
 );
