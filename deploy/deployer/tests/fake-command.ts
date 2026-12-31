@@ -25,6 +25,7 @@ export const commits = [
 ];
 const workWindow = "deployer.homelab/work-t3code-maintenance-window";
 const workConsumed = "deployer.homelab/work-t3code-maintenance-consumed";
+const hermesHold = "deployer.homelab/hermes-legacy-hold";
 const workApproval = (scenario: string) => {
   const window = JSON.stringify({
     ...(scenario.endsWith("-break-glass")
@@ -184,7 +185,18 @@ export const fakeCommand = (
   const id = "aaaa0000-1111-2222-3333-444444444444";
   const workDeploy = scenario.startsWith("work-deploy-");
   const workRollback = scenario.startsWith("work-rollback-");
-  const stateful = workRollback || scenario.startsWith("stateful");
+  const hermesDeploy = scenario.startsWith("hermes-deploy-");
+  const hermesRollback = scenario.startsWith("hermes-rollback-");
+  const hermesScaledDown = scenario.includes("-zero");
+  const hermesQueueMissing = scenario.startsWith("hermes-deploy-queue-missing");
+  let hold: string | undefined;
+  if (scenario.endsWith("-held")) {
+    hold = JSON.stringify({ id: "fixture-hold", reason: "fixture cutover" });
+  } else if (scenario.endsWith("-malformed")) {
+    hold = "{";
+  }
+  const stateful =
+    workRollback || hermesRollback || scenario.startsWith("stateful");
   const kind = stateful ? "StatefulSet" : "Deployment";
   const revision = "deployer.homelab/revision";
   const history = "deployer.homelab/history";
@@ -195,8 +207,8 @@ export const fakeCommand = (
     kind,
     metadata: workRollback
       ? { namespace: "work", name: "work-t3code" }
-      : { namespace: "agents", name: "app" },
-    spec: { replicas: 3 },
+      : { namespace: "agents", name: hermesRollback ? "hermes" : "app" },
+    spec: { replicas: hermesRollback && hermesScaledDown ? 0 : 3 },
   };
   const template = (name: string) => ({
     metadata: {},
@@ -215,6 +227,7 @@ export const fakeCommand = (
       generation: 11,
       resourceVersion: "99",
       annotations: {
+        ...(!hermesDeploy && hold !== undefined ? { [hermesHold]: hold } : {}),
         [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
         [intent]: JSON.stringify(shape),
         [history]: JSON.stringify({
@@ -353,6 +366,10 @@ export const fakeCommand = (
             stdout(
               `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
             );
+          } else if (resource === "deploy/hermes/base" && hermesDeploy) {
+            stdout(
+              `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: hermes\n  namespace: agents\nspec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
+            );
           } else if (
             resource === "deploy/t3code-desktop/base" &&
             (scenario.startsWith("desktop-") || workDeploy)
@@ -419,6 +436,32 @@ export const fakeCommand = (
         }
         case "get": {
           if (resource === "--ignore-not-found") {
+            if (ns === "agents" && args.includes("statefulset/hermes")) {
+              if (scenario === "hermes-deploy-read-error") {
+                stop(1, "fixture: StatefulSet read failed\n");
+              }
+              if (scenario === "hermes-deploy-invalid-live") {
+                stdout("{");
+              } else if (
+                hold !== undefined ||
+                hermesScaledDown ||
+                scenario.endsWith("-running")
+              ) {
+                json({
+                  ...live,
+                  kind: "StatefulSet",
+                  metadata: {
+                    ...live.metadata,
+                    annotations: {
+                      ...live.metadata.annotations,
+                      ...(hold === undefined ? {} : { [hermesHold]: hold }),
+                    },
+                    name: "hermes",
+                  },
+                  spec: { ...live.spec, replicas: hermesScaledDown ? 0 : 1 },
+                });
+              }
+            }
             break;
           }
           if (resource === "configmap" && scenario.startsWith("pass-")) {
@@ -439,9 +482,31 @@ export const fakeCommand = (
           } else if (resource === "configmap" && (workDeploy || workRollback)) {
             json(queueFixture);
           } else if (resource === "configmap") {
+            if (scenario === "hermes-deploy-queue-denied-held") {
+              stop(
+                1,
+                'Error from server (Forbidden): configmaps "deployer-rollback" is forbidden\n'
+              );
+            }
+            if (scenario === "hermes-deploy-queue-timeout-held") {
+              stop(1, "error: context deadline exceeded\n");
+            }
+            if (scenario === "hermes-deploy-queue-invalid-json-held") {
+              stdout("{");
+              break;
+            }
+            if (hermesQueueMissing) {
+              stop(
+                1,
+                'Error from server (NotFound): configmaps "deployer-rollback" not found\n'
+              );
+            }
             const app = {
               namespace: "agents",
-              name: scenario === "rollback-ineligible" ? "console" : "app",
+              name:
+                scenario === "rollback-ineligible"
+                  ? "console"
+                  : shape.metadata.name,
               kind,
               uid: "app-uid",
             };
@@ -562,6 +627,8 @@ export const fakeCommand = (
                   }
                 : live
             );
+          } else if (hermesRollback && scenario.endsWith("-invalid-live")) {
+            stdout("{");
           } else {
             json(
               foundApply > 1 ||
@@ -599,6 +666,12 @@ export const fakeCommand = (
         }
         case "patch": {
           if (resource === "configmap" && args.includes("agents")) {
+            if (hermesQueueMissing) {
+              stop(
+                1,
+                'Error from server (NotFound): configmaps "deployer-rollback" not found\n'
+              );
+            }
             if (flag("-p").includes(workConsumed)) {
               if (scenario.endsWith("-conflict")) {
                 stop(1, "fixture: conflicting claim\n");

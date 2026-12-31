@@ -523,6 +523,120 @@ for (const [scenario, time, expected] of [
 
 const workFixtureTime = Date.parse("2026-01-01T09:00:00Z");
 
+for (const [scenario, message] of [
+  ["off", undefined],
+  ["queue-missing", undefined],
+  ["queue-missing-running", undefined],
+  ["queue-missing-zero", undefined],
+  ["queue-missing-zero-held", /fixture-hold.*fixture cutover/u],
+  ["queue-recreated-zero-held", /fixture-hold.*fixture cutover/u],
+  ["released-running", undefined],
+  ["held", /fixture-hold.*fixture cutover/u],
+  ["malformed", /invalid deployer\.homelab\/hermes-legacy-hold annotation/u],
+] as const) {
+  test(`legacy Hermes deploy hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(trace, /"kustomize","deploy\/hermes\/base"/u);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
+      const diff = /"diff"[^\n]+hermes/u;
+      const reconcile = /"reconcile","regular"[^\n]+hermes/u;
+      const sync = /"rollout","status","statefulset\/hermes"/u;
+      const pass = /"patch","configmap"[^\n]+legacyHermes[^\n]+held/u;
+      if (message) {
+        assert.match(stdout, /holding agents\/statefulset\/hermes:/u);
+        assert.match(stdout, message);
+        assert.doesNotMatch(trace, diff);
+        assert.doesNotMatch(trace, reconcile);
+        assert.doesNotMatch(trace, sync);
+        assert.match(trace, pass);
+      } else {
+        assert.doesNotMatch(stdout, /holding/u);
+        assert.match(trace, diff);
+        assert.match(trace, /"diff"[^\n]+hermes[^\n]+replicas[^\n]+: 1/u);
+        assert.match(trace, reconcile);
+        assert.match(trace, sync);
+        assert.doesNotMatch(trace, pass);
+      }
+    });
+  });
+}
+
+for (const scenario of ["denied", "timeout", "invalid-json"]) {
+  test(`deployer reads the Hermes hold independently of the queue: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-queue-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-queue-${scenario}-held`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(stdout, /holding agents\/statefulset\/hermes:/u);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
+      assert.doesNotMatch(trace, /"reconcile","regular"[^\n]+hermes/u);
+    });
+  });
+}
+
+for (const [scenario, message] of [
+  ["read-error", /fixture: StatefulSet read failed/u],
+  ["invalid-live", /cannot verify legacy Hermes hold; applying nothing/u],
+] as const) {
+  test(`deployer does not apply when the legacy Hermes hold is unreadable: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-live-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.match(stderr, message);
+      assert.doesNotMatch(trace, /"diff"|"reconcile"/u);
+    });
+  });
+}
+
+for (const [scenario, failure] of [
+  [
+    "hermes-rollback-zero-held",
+    /"patch","configmap"[^\n]+failed[^\n]+Legacy Hermes is held/u,
+  ],
+  ["hermes-rollback-zero", undefined],
+  [
+    "hermes-rollback-invalid-live",
+    /"patch","configmap"[^\n]+failed[^\n]+Could not verify the legacy Hermes hold/u,
+  ],
+  ["other-rollback-held", undefined],
+] as const) {
+  test(`legacy Hermes rollback hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "rollback-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(tmp, scenario, "rollback", t.signal).then(
+      ({ status, stderr, trace }) => {
+        assert.equal(status, failure ? 1 : 0, stderr);
+        if (failure) {
+          assert.doesNotMatch(trace, /"apply"|"rollout"|"delete"/u);
+          assert.match(trace, failure);
+        } else {
+          assert.match(trace, /"apply"/u);
+          assert.match(trace, /"patch","configmap"[^\n]+applied/u);
+        }
+      }
+    );
+  });
+}
+
 for (const [scenario, expected] of [
   ["unchanged", "healthy"],
   ["image", "deferred"],
