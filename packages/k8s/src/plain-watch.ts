@@ -1,9 +1,10 @@
 // An ordinary watch from a list's resourceVersion delivers every change at
 // once, but opening it proves nothing: an ERROR can still follow. The rows are
-// confirmed by the first bookmark or change it sends, never by time.
+// confirmed by the first line that meets confirmation.ts, never by time.
 import { Effect, Option, Stream } from "effect";
 import type { HttpClient } from "effect/http";
 
+import { confirms } from "./confirmation.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { ResourceEvent } from "./errors.ts";
@@ -32,43 +33,40 @@ export const plainWatch = <A>(
 ) => {
   let proven = false;
   const none: readonly ResourceEvent<A>[] = [];
-  const prove = Effect.gen(function* () {
-    proven = yield* claim;
-    if (!proven) {
-      return none;
-    }
-    confirmed.objects = objects;
-    return [{ type: "SYNC", values: valuesOf(objects) } as const];
-  });
-  const step = (item: WatchItem<A> | null) =>
+  // As listed, before any line changes what is held.
+  const listed = [...objects.values()].map(({ ref }) => ref);
+  const step = (item: WatchItem<A>) =>
     Effect.gen(function* () {
-      if (item === null || item.type === "INITIAL_END") {
-        return proven ? none : yield* prove;
-      }
-      const key = yield* keyOf(identities, item, spec.path);
-      const { ref, type, value } = item;
-      const events: readonly ResourceEvent<A>[] = Option.isSome(value)
-        ? [{ type, value: value.value }]
-        : none;
+      const change = "ref" in item ? item : undefined;
+      const key = change && (yield* keyOf(identities, change, spec.path));
+      const events =
+        change && Option.isSome(change.value)
+          ? [{ type: change.type, value: change.value.value }]
+          : none;
+      const apply = () => {
+        if (change) {
+          applyChange(objects, key, change);
+        }
+      };
       if (proven) {
-        applyChange(objects, key, item);
+        apply();
         return events;
       }
-      // A change naming nothing could have come from anywhere, and so cannot
-      // vouch for the rows; it still shows.
-      if (!ref.name && !ref.uid) {
-        applyChange(objects, key, item);
+      if (!confirms(item, listed, spec.clusterScoped === true)) {
+        apply();
         const values = overConfirmed(confirmed.objects, objects);
-        return vouched()
-          ? none
-          : [{ type: "SYNC", unconfirmed: true, values } as const];
+        return change && !vouched()
+          ? [{ type: "SYNC", unconfirmed: true, values } as const]
+          : none;
       }
-      const before = yield* prove;
-      if (before.length === 0) {
+      proven = yield* claim;
+      if (!proven) {
         return none;
       }
-      applyChange(objects, key, item);
-      return [...before, ...events];
+      // Applied first, so no confirmed reading is older than its proof.
+      apply();
+      confirmed.objects = objects;
+      return [{ type: "SYNC", values: valuesOf(objects) } as const, ...events];
     });
   // A watch that has proved nothing by then is replaced by a new list.
   const unproven = Effect.sleep(SNAPSHOT_MS).pipe(

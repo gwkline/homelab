@@ -1,23 +1,27 @@
 import { Effect, Option } from "effect";
 
-import { decodeWatchLine, objectRef } from "./decode.ts";
+import { decodeWatchLine, objectRef, versionOf } from "./decode.ts";
 import type { ObjectRef } from "./decode.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError } from "./errors.ts";
 
-// The bookmark that says every object held at connect time has been sent.
-interface InitialEnd {
-  readonly type: "INITIAL_END";
+// A bookmark, INITIAL_END being the one that says every object held at
+// connect time has been sent.
+interface Bookmark {
+  readonly type: "BOOKMARK" | "INITIAL_END";
+  readonly resourceVersion?: string | undefined;
 }
 
 export interface Change<A> {
   readonly ref: ObjectRef;
   readonly type: "ADDED" | "MODIFIED" | "DELETED";
+  // The object's own; a listed item is folded without one.
+  readonly resourceVersion?: string | undefined;
   // None for an object the kind's decoder rejects.
   readonly value: Option.Option<A>;
 }
 
-export type WatchItem<A> = Change<A> | InitialEnd;
+export type WatchItem<A> = Change<A> | Bookmark;
 
 // A watch line becomes an event, an ERROR envelope becomes a typed
 // failure, and a single undecodable object is logged and keeps only its
@@ -25,10 +29,10 @@ export type WatchItem<A> = Change<A> | InitialEnd;
 export const eventFor = <A>(
   line: string,
   decode: (json: unknown) => Effect.Effect<A, KubernetesError>
-): Effect.Effect<WatchItem<A> | null, KubernetesError> =>
+): Effect.Effect<WatchItem<A>, KubernetesError> =>
   Effect.flatMap(
     decodeWatchLine(line),
-    (watch): Effect.Effect<WatchItem<A> | null, KubernetesError> => {
+    (watch): Effect.Effect<WatchItem<A>, KubernetesError> => {
       if (watch.type === "ERROR") {
         const code = watch.object.code ?? 0;
         return Effect.fail(
@@ -44,12 +48,13 @@ export const eventFor = <A>(
       if (watch.type === "BOOKMARK") {
         const ends =
           watch.object.metadata.annotations?.["k8s.io/initial-events-end"];
+        const { resourceVersion } = watch.object.metadata;
         if (ends !== "true") {
-          return Effect.succeed(null);
+          return Effect.succeed({ resourceVersion, type: "BOOKMARK" });
         }
         // Without one the marker does not say what the snapshot is current to.
-        return watch.object.metadata.resourceVersion
-          ? Effect.succeed({ type: "INITIAL_END" })
+        return resourceVersion
+          ? Effect.succeed({ resourceVersion, type: "INITIAL_END" })
           : Effect.fail(
               kubernetesError(
                 "watch",
@@ -59,6 +64,7 @@ export const eventFor = <A>(
       }
       const change = (value: Option.Option<A>): Change<A> => ({
         ref: objectRef(watch.object),
+        resourceVersion: versionOf(watch.object),
         type: watch.type,
         value,
       });

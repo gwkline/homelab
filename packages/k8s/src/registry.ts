@@ -10,6 +10,8 @@ export interface KindSpec<A> {
   readonly decode: (json: unknown) => Effect.Effect<A, KubernetesError>;
   readonly name: string;
   readonly path: string;
+  // Its objects have no namespace.
+  readonly clusterScoped?: boolean;
   readonly pollInterval?: Duration.Input;
 }
 

@@ -52,7 +52,7 @@ const fold = <A>(
 // The snapshot as of the end marker. A server that never sends the marker,
 // such as one that ignores WatchList, leaves it to the plain watch.
 export const initialSnapshot = <A>(
-  items: Queue.Dequeue<WatchItem<A> | null, KubernetesError | Cause.Done>,
+  items: Queue.Dequeue<WatchItem<A>, KubernetesError | Cause.Done>,
   path: string,
   identities: Identities,
   deadline: number
@@ -81,9 +81,9 @@ export const initialSnapshot = <A>(
   return Effect.gen(function* () {
     const objects: Objects<A> = new Map();
     let item = yield* nextBefore(deadline);
-    while (item?.type !== "INITIAL_END") {
+    while (item.type !== "INITIAL_END") {
       // A line with nothing to fold, such as a progress bookmark.
-      if (item === null) {
+      if (!("ref" in item)) {
         item = yield* nextBefore(deadline);
         continue;
       }

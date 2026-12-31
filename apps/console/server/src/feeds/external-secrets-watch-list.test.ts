@@ -16,7 +16,7 @@ import type { Answer } from "./external-secrets-fixture.ts";
 
 const failed = {
   object: {
-    ...healthy.object,
+    metadata: { ...healthy.object.metadata, resourceVersion: "3" },
     status: { conditions: [{ status: "False", type: "Ready" }] },
   },
   type: "MODIFIED",
@@ -242,6 +242,23 @@ for (const [what, line] of [
     })
   );
 }
+
+it.live("the first live reading already holds the change that made it", () =>
+  Effect.gen(function* () {
+    const unversionedMark = { object: { metadata: {} }, type: "BOOKMARK" };
+    const api = yield* fakeApi({ lines: [], plain: [unversionedMark, failed] });
+    const changes = yield* feedFor(api.port);
+    const live = yield* changes.pipe(
+      Stream.filter(({ status }) => status === "live"),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption)
+    );
+    assert.deepEqual(
+      live.rows.map((row) => row.condition),
+      ["failed"]
+    );
+  })
+);
 
 it.live("an empty new list leaves a confirmed unknown row until vouched", () =>
   Effect.gen(function* () {

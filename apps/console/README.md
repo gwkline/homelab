@@ -2,9 +2,11 @@
 
 ## When a feed reads "Not confirmed live"
 
-Each watched feed lists first and shows those rows at once. It reads live only once a watch vouches for them: the API server's WatchList end marker where it sends one, otherwise the first bookmark or change from an ordinary watch opened at the list's version. Waiting never counts, because a watch that opened can still answer with an error.
+Each watched feed lists first and shows those rows at once. It reads live only once a watch vouches for them: the API server's WatchList end marker where it sends one, otherwise a line from an ordinary watch opened at the list's version that is a bookmark with a `resourceVersion`, an add or change that names its object in full (namespace where it has one, name and `uid`) with a `resourceVersion`, or a delete naming in full an object in that list. Any other line may change what is shown but confirms nothing. Waiting never counts, because a watch that opened can still answer with an error.
 
-On a server without WatchList, a quiet feed therefore stays unconfirmed until its first bookmark, which k3s sends about once a minute. Kubernetes does not promise bookmarks. A server that sends neither a marker, a bookmark nor a change keeps the feed unconfirmed: rows and changes still show, but never as live, and Console lists again about every ten minutes. Meanwhile pages say "Not confirmed live", Issues never reads all clear for credential sync, and pod logs and actions that need a live feed stay unavailable.
+On a server without WatchList, a quiet feed therefore stays unconfirmed until its first bookmark or qualifying change. k3s sends a bookmark about once a minute; Kubernetes does not promise any. A server that sends neither a marker nor a qualifying line keeps the feed unconfirmed: rows and changes still show, but never as live, and Console lists again about every ten minutes. Meanwhile pages say "Not confirmed live", Issues never reads all clear for credential sync, and pod logs and actions that need a live feed stay unavailable.
+
+Failing and unknown rows that an earlier confirmed reading held stay on screen while the feed is unconfirmed, with no age limit: only a confirmed reading or proof about that object removes them.
 
 ## Machines fleet publisher
 

@@ -149,6 +149,12 @@ export const objectRef = (object: unknown): ObjectRef =>
     }),
   });
 
+export const versionOf = (object: unknown): string | undefined =>
+  Option.match(refOption(object), {
+    onNone: (): string | undefined => undefined,
+    onSome: ({ metadata }) => textOf(metadata["resourceVersion"]),
+  });
+
 const NODE_ROLE = /^node-role\.kubernetes\.io\/(?<role>\S+)$/u;
 
 const nodeRoles = (

@@ -12,20 +12,44 @@ import type { Watched } from "./held-watch.ts";
 
 const lineJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+type Body = ReadableStreamDefaultController<Uint8Array>;
+type Watch = "watchList" | "plain";
+
 // `lists` answers each list in turn, the last one for good; with none, a list
 // sends its headers and never its body. `send` and `close` act on the latest
-// plain watch.
+// plain watch, `list` on the latest WatchList, and `cancelled` names each
+// watch whose body the client has given up on.
 export const relisting = (
   watched: Watched,
   server: "refuses" | "ignores",
-  lists: readonly (readonly unknown[])[]
+  lists: readonly (readonly unknown[])[],
+  plainStatus = 200
 ) =>
   Effect.gen(function* () {
     const statuses: string[] = [];
     const published: ResourceEvent<unknown>[] = [];
-    const plains: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const bodies: Record<Watch, Body[]> = { plain: [], watchList: [] };
+    const cancelled: Watch[] = [];
+    const gone = new Set<Body>();
     let listed = 0;
-    let watchLists = 0;
+    const open = (watch: Watch, status: number) => {
+      let own: Body | undefined;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          cancel: () => {
+            cancelled.push(watch);
+            if (own !== undefined) {
+              gone.add(own);
+            }
+          },
+          start: (controller) => {
+            own = controller;
+            bodies[watch].push(controller);
+          },
+        }),
+        { status }
+      );
+    };
     const respond = (input: unknown) => {
       const url = String(input);
       if (!url.includes("watch=true")) {
@@ -38,18 +62,9 @@ export const relisting = (
         );
       }
       if (url.includes("sendInitialEvents=true")) {
-        watchLists += 1;
-        return new Response(new ReadableStream(), {
-          status: server === "refuses" ? 422 : 200,
-        });
+        return open("watchList", server === "refuses" ? 422 : 200);
       }
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          start: (controller) => {
-            plains.push(controller);
-          },
-        })
-      );
+      return open("plain", plainStatus);
     };
     yield* Effect.flatMap(Kubernetes, (kubernetes) =>
       watched(kubernetes, {
@@ -84,29 +99,30 @@ export const relisting = (
       ),
       Effect.forkScoped
     );
-    const onLatest = (
-      act: (plain: ReadableStreamDefaultController<Uint8Array>) => void
-    ) =>
+    // A line crosses several fibers before it is published.
+    const settled = Effect.repeat(delivered, { times: 5 });
+    const onLatest = (watch: Watch, act: (body: Body) => void) =>
       Effect.andThen(
         delivered,
         Effect.andThen(
           Effect.sync(() => {
-            const plain = plains.at(-1);
-            if (plain !== undefined) {
-              act(plain);
+            const body = bodies[watch].at(-1);
+            if (body !== undefined && !gone.has(body)) {
+              act(body);
             }
           }),
-          delivered
+          settled
         )
       );
+    const write = (line: unknown) => (body: Body) =>
+      body.enqueue(new TextEncoder().encode(`${lineJson(line)}\n`));
     return {
-      close: onLatest((plain) => plain.close()),
+      cancelled,
+      close: onLatest("plain", (body) => body.close()),
+      list: (line: unknown) => onLatest("watchList", write(line)),
       published,
-      send: (line: unknown) =>
-        onLatest((plain) =>
-          plain.enqueue(new TextEncoder().encode(`${lineJson(line)}\n`))
-        ),
+      send: (line: unknown) => onLatest("plain", write(line)),
       statuses,
-      watchLists: () => watchLists,
+      watchLists: () => bodies.watchList.length,
     };
   });

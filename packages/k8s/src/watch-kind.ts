@@ -5,9 +5,11 @@
 // is one KindSpec — path plus decoder — and nothing else: every kind shares
 // this one story.
 import type { FileSystem } from "effect";
-import { Clock, Deferred, Effect, Option, Schedule, Stream } from "effect";
+import { Clock, Effect, Option, Schedule, Stream } from "effect";
 import type { HttpClient } from "effect/http";
 
+import { arbiter } from "./arbiter.ts";
+import type { Contender } from "./arbiter.ts";
 import type { Endpoint } from "./endpoint.ts";
 import { isUnconfirmed } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
@@ -38,10 +40,10 @@ interface Confirmed<A> {
 const liveEvent = <A>(
   identities: Identities,
   objects: Objects<A>,
-  item: WatchItem<A> | null,
+  item: WatchItem<A>,
   path: string
 ): Effect.Effect<ResourceEvent<A> | null, KubernetesError> => {
-  if (item === null || item.type === "INITIAL_END") {
+  if (!("ref" in item)) {
     return Effect.succeed(null);
   }
   return Effect.map(keyOf(identities, item, path), (key) => {
@@ -100,41 +102,43 @@ const eitherWatch = <A>(
 ) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const listingWon = yield* Deferred.make<true>();
-      const plainWon = yield* Deferred.make<true>();
-      let winner: "listing" | "plain" | undefined;
-      const claim = (watch: "listing" | "plain") =>
-        Effect.suspend(() => {
-          winner ??= watch;
-          return Effect.as(
-            Deferred.succeed(
-              winner === "listing" ? listingWon : plainWon,
-              true
-            ),
-            winner === watch
-          );
+      const race = yield* arbiter;
+      const failures: KubernetesError[] = [];
+      // Until one wins, a watch that fails leaves the other to carry on.
+      const tolerate = <R>(
+        watch: Contender,
+        stream: Stream.Stream<ResourceEvent<A>, KubernetesError, R>
+      ) =>
+        Stream.catchTag(stream, "KubernetesError", (error) => {
+          if (race.winner() === undefined) {
+            failures.push(error);
+          }
+          if (race.winner() === watch || failures.length === 2) {
+            // A refusal is what the attempt reports, whichever came last.
+            return Stream.fail(
+              failures.find(({ status }) => status === 403) ?? error
+            );
+          }
+          return Stream.fromEffectDrain(Effect.logWarning(error.message));
         });
-      const vouched = () => winner !== undefined;
-      const listing = listingWatch(
-        client,
-        endpoint,
-        spec,
-        end,
-        confirmed,
-        claim("listing")
-      ).pipe(
-        // Until it wins, its failure leaves the plain watch to carry on.
-        Stream.catchTag("KubernetesError", (error) =>
-          winner === "listing"
-            ? Stream.fail(error)
-            : Stream.fromEffectDrain(Effect.logWarning(error.message))
-        ),
-        Stream.interruptWhen(Deferred.await(plainWon))
-      );
-      const plain = plainWatch(client, endpoint, spec, listed, confirmed, {
-        claim: claim("plain"),
-        vouched,
-      }).pipe(Stream.interruptWhen(Deferred.await(listingWon)));
+      const listing = tolerate(
+        "listing",
+        listingWatch(
+          client,
+          endpoint,
+          spec,
+          end,
+          confirmed,
+          race.claim("listing")
+        )
+      ).pipe(Stream.interruptWhen(race.lost("listing")));
+      const plain = tolerate(
+        "plain",
+        plainWatch(client, endpoint, spec, listed, confirmed, {
+          claim: race.claim("plain"),
+          vouched: () => race.winner() !== undefined,
+        })
+      ).pipe(Stream.interruptWhen(race.lost("plain")));
       return Stream.merge(plain, listing);
     })
   );

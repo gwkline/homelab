@@ -16,10 +16,14 @@ const object = (slot: number, life = 0) => ({
   generation: 1,
   name: `object-${slot}`,
   namespace: "ns",
+  resourceVersion: "2",
   uid: `uid-${slot}-${life}`,
 });
 
-const bookmark = { object: { metadata: {} }, type: "BOOKMARK" };
+const bookmark = {
+  object: { metadata: { resourceVersion: "2" } },
+  type: "BOOKMARK",
+};
 
 // Every confirmed event reports live again.
 const changesOf = (statuses: readonly string[]) =>
