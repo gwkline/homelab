@@ -501,7 +501,7 @@ with tempfile.TemporaryDirectory() as tmp:
   );
 });
 
-it("rejects restores that do not pass both profiles' non-credential startup checks", () => {
+it("rejects restores with incompatible configs and session schemas in either profile", () => {
   const fixture = String.raw`
 import ast
 import json
@@ -525,7 +525,7 @@ def definitions(path):
 startup = definitions(verify_script.with_name("startup_policy.py"))
 gate = definitions(canonical)
 assert set(startup) - set(gate) == {"check_session_schema"}
-assert all(gate[name] == code for name, code in startup.items() if name in gate)
+assert all(gate[name] == code for name, code in startup.items() if name in gate and name != "check_jobs")
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -586,10 +586,6 @@ with tempfile.TemporaryDirectory() as tmp:
         check_restore()
         check(backup)
         shutil.rmtree(target)
-        jobs.write_text('[{"enabled":true}]')
-        check_restore("cron jobs must be explicitly paused or disabled")
-        check(backup, "cron jobs must be explicitly paused or disabled")
-        assert not target.exists()
         jobs.unlink()
         if jobs.parent.name == "cron":
             jobs.parent.rmdir()
@@ -630,12 +626,21 @@ with tempfile.TemporaryDirectory() as tmp:
   );
 });
 
-it.each(["hard links", "partial snapshots"])(
-  "fails closed on %s",
-  (scenario) => {
-    const fixture = String.raw`
+it.each([
+  ["fails closed on hard links", "hard links"],
+  ["fails closed on partial snapshots", "partial snapshots"],
+  ["stages well-formed jobs and reports only counts", "jobs"],
+  [
+    "skips unreadable excluded trees but rejects unreadable allowed files and hard links",
+    "permissions",
+  ],
+  ["rejects SQLite path swaps during connection", "SQLite swaps"],
+])("%s", (_description, scenario) => {
+  const fixture = String.raw`
 import json
 import os
+import runpy
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -673,6 +678,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if message is not None:
             assert message in result.stderr, result
         assert "synthetic marker" not in result.stdout + result.stderr, result
+        return result.stdout
 
     def reject_backup(message):
         run(backup, message)
@@ -689,6 +695,9 @@ with tempfile.TemporaryDirectory() as tmp:
         reject_backup('Hard-linked state file: "profiles/homelab/config.yaml"')
 
         # Simulate two paths to one inode on a mount that reports just one link.
+        auth.unlink()
+        jobs = homelab / "jobs.json"
+        jobs.hardlink_to(config)
         sys.path.insert(0, str(backup_script.absolute().parent))
         from snapshot_policy import scan_files
         original = Path.lstat
@@ -700,11 +709,14 @@ with tempfile.TemporaryDirectory() as tmp:
             try:
                 scan_files(state, inventory)
             except ValueError as error:
-                assert str(error) == 'Hard-linked state file: "profiles/homelab/config.yaml"', error
+                assert str(error) in {
+                    'Hard-linked state file: "profiles/homelab/config.yaml"',
+                    'Hard-linked state file: "profiles/homelab/jobs.json"',
+                }, error
             else:
                 raise AssertionError("aliased inode passed the metadata scan")
 
-        auth.unlink()
+        jobs.unlink()
         config.write_text(safe_config)
         auth.write_text("synthetic marker")
         for name in ("service.pem.bak", "process.log.1", "disk-reserve.old", "worker.pid"):
@@ -717,7 +729,7 @@ with tempfile.TemporaryDirectory() as tmp:
         outside = root / "outside"
         outside.hardlink_to(target / "profiles/homelab/config.yaml")
         run(verify, 'Hard-linked state file: "profiles/homelab/config.yaml"')
-    else:
+    elif scenario == "partial snapshots":
         inventory.write_text("default notes.md\n")
         note = state / "notes.md"
         reject_backup('Missing inventoried state paths: "notes.md"')
@@ -747,18 +759,126 @@ with tempfile.TemporaryDirectory() as tmp:
         (target / "profiles/homelab/jobs.json").unlink()
         manifest.unlink()
         run(verify, "Snapshot manifest is missing")
+    elif scenario == "jobs":
+        jobs = [directory / name for directory in (state, homelab) for name in ("jobs.json", "cron/jobs.json")]
+        contents = [
+            '[{"enabled":true,"name":"synthetic marker"}]',
+            '{"jobs":[{"enabled":false,"paused":false}]}',
+            '[{"enabled":false}]',
+            '{"jobs":[]}',
+        ]
+        for path, value in zip(jobs, contents):
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(value)
+        run(backup)
+        assert run(verify).endswith("3 cron jobs (2 not paused or disabled)\n")
+        for path, value in zip(jobs, contents):
+            assert (target / path.relative_to(state)).read_text() == value
+        malformed = (
+            ("[{", "Expecting property name"),
+            ('{"jobs":{}}', "expected a list of cron jobs"),
+            ("[false]", "expected a cron job object"),
+            ('[{"enabled":"synthetic marker"}]', "expected boolean cron job flags"),
+            ('[{"status":false}]', "expected text cron job states"),
+        )
+        for value, message in malformed:
+            (target / "jobs.json").write_text(value)
+            run(verify, message)
+        shutil.rmtree(target)
+        for value, message in malformed:
+            jobs[0].write_text(value)
+            reject_backup(message)
+        for path in jobs:
+            path.write_text("[]")
+        run(backup)
+        assert run(verify).endswith("0 cron jobs (0 not paused or disabled)\n")
+    else:
+        sys.path.insert(0, str(backup_script.absolute().parent))
+        publish = runpy.run_path(str(backup_script))["publish_snapshot"]
+        if scenario == "permissions":
+            logs = homelab / "logs"
+            logs.mkdir()
+            config = homelab / "config.yaml"
+            alias = logs / "archived"
+            alias.hardlink_to(config)
+            original_iterdir = Path.iterdir
+            def iterdir(path):
+                if path == logs:
+                    raise PermissionError("excluded tree must not be read")
+                return original_iterdir(path)
+            try:
+                logs.chmod(0)
+                if os.geteuid() != 0:
+                    assert not os.access(logs, os.R_OK)
+                    reject_backup('Hard-linked state file: "profiles/homelab/config.yaml"')
+                with patch.object(Path, "iterdir", iterdir):
+                    try:
+                        publish(volume, target, inventory)
+                    except ValueError as error:
+                        assert str(error) == 'Hard-linked state file: "profiles/homelab/config.yaml"', error
+                    else:
+                        raise AssertionError("hard link inside excluded directory was accepted")
+                    logs.chmod(0o700)
+                    alias.unlink()
+                    alias.write_text("synthetic marker")
+                    logs.chmod(0)
+                    publish(volume, target, inventory)
+                assert not (target / "profiles/homelab/logs").exists()
+                run(verify)
+                shutil.rmtree(target)
+                config.chmod(0)
+                if os.geteuid() != 0:
+                    reject_backup("cannot copy or validate state")
+            finally:
+                logs.chmod(0o700)
+                config.chmod(0o600)
+        elif scenario == "SQLite swaps":
+            database = homelab / "state.db"
+            alternate = root / "alternate.db"
+            parked = root / "original.db"
+            with closing(sqlite3.connect(alternate)) as db:
+                db.execute("CREATE TABLE sessions (turn_started_at INTEGER)")
+                db.execute("INSERT INTO sessions VALUES (2)")
+                db.commit()
+            connect = sqlite3.connect
+            for swap_back in (True, False):
+                def swapped(path, *args, **kwargs):
+                    if path != database.as_uri() + "?mode=ro":
+                        return connect(path, *args, **kwargs)
+                    database.rename(parked)
+                    alternate.rename(database)
+                    try:
+                        return connect(path, *args, **kwargs)
+                    finally:
+                        if swap_back:
+                            database.rename(alternate)
+                            parked.rename(database)
+                try:
+                    with patch.object(sqlite3, "connect", swapped):
+                        publish(volume, target, inventory)
+                except ValueError as error:
+                    message = "SQLite source changed while opening" if swap_back else "State file changed"
+                    assert message in str(error), error
+                    assert not target.exists()
+                else:
+                    raise AssertionError("swapped database was published")
+                finally:
+                    if not swap_back and parked.exists():
+                        database.rename(alternate)
+                        parked.rename(database)
+            run(backup)
+            run(verify)
 `;
-    execFileSync(
-      "python3",
-      [
-        "-B",
-        "-c",
-        fixture,
-        path.join(trial, "sqlite-backup-b2.py"),
-        path.join(trial, "verify-restore-b2.py"),
-        scenario,
-      ],
-      { cwd: root, encoding: "utf-8" }
-    );
-  }
-);
+  execFileSync(
+    "python3",
+    [
+      "-B",
+      "-c",
+      fixture,
+      path.join(trial, "sqlite-backup-b2.py"),
+      path.join(trial, "verify-restore-b2.py"),
+      scenario,
+    ],
+    { cwd: root, encoding: "utf-8" }
+  );
+});

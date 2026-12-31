@@ -10,7 +10,7 @@ from pathlib import Path
 
 from snapshot_policy import (
     CONFIGS, DEFAULT_INVENTORY, JOBS, MANIFEST, STATE_DATABASES, check_integrity,
-    confirm_identity, database_file, manifest_paths, scan_files,
+    confirm_identity, database_file, file_identity, manifest_paths, scan_files,
 )
 from startup_policy import check_config, check_jobs, check_session_schema
 
@@ -34,26 +34,39 @@ def version(metadata):
     return metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns
 
 
-def snapshot_database(source, target, state_database):
+def snapshot_database(source, file, original, target, relative):
+    identity = file_identity(original)
+    state_database = relative in STATE_DATABASES
+    before = source.lstat()
+    confirm_identity(before, relative, identity)
+    if before.st_size != original.st_size:
+        raise ValueError("SQLite source changed before opening")
     with ExitStack() as resources:
         try:
             reader = resources.enter_context(closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)))
+            after = source.lstat()
+            confirm_identity(after, relative, identity)
+            if version(after) != version(before):
+                raise ValueError("SQLite source changed while opening")
             reader.execute("PRAGMA schema_version").fetchone()
         except sqlite3.OperationalError as error:
             if error.sqlite_errorcode & 0xff != sqlite3.SQLITE_READONLY or has_sidecars(source):
                 raise
         else:
             write_database(reader, target, state_database)
+            confirm_identity(source.lstat(), relative, identity)
             return
 
     # Opening an idle WAL database can need writable sidecars even for a read.
     with tempfile.TemporaryDirectory(dir=target.parent) as work:
         copy = Path(work) / "database"
-        before = source.lstat()
-        with source.open("rb") as reader, copy.open("wb") as writer:
-            if version(before) != version(os.fstat(reader.fileno())) or has_sidecars(source):
+        with copy.open("wb") as writer:
+            current = os.fstat(file.fileno())
+            confirm_identity(current, relative, identity)
+            if version(before) != version(current) or has_sidecars(source):
                 raise ValueError("SQLite source changed before copying")
-            shutil.copyfileobj(reader, writer)
+            file.seek(0)
+            shutil.copyfileobj(file, writer)
         if version(before) != version(source.lstat()) or has_sidecars(source):
             raise ValueError("SQLite source changed during copy")
         with closing(sqlite3.connect(copy)) as reader:
@@ -70,7 +83,7 @@ def copy_state(source, stage, inventory):
             original = os.fstat(file.fileno())
             confirm_identity(original, relative, identity)
             if database_file(path, file):
-                snapshot_database(path, target, relative in STATE_DATABASES)
+                snapshot_database(path, file, original, target, relative)
             else:
                 file.seek(0)
                 with target.open("wb") as out:

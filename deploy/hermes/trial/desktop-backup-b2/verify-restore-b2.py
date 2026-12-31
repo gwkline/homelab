@@ -15,13 +15,16 @@ def verify_restore(root, inventory):
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Restored state directory is missing or invalid")
     databases = 0
+    jobs = not_paused = 0
     for relative, identity in scan_files(root, inventory, restoring=True).items():
         path = root / relative
         confirm_identity(path.lstat(), relative, identity)
         if relative in CONFIGS:
             check_config(path)
         elif relative in JOBS:
-            check_jobs(path)
+            total, active = check_jobs(path)
+            jobs += total
+            not_paused += active
         with path.open("rb") as file:
             confirm_identity(os.fstat(file.fileno()), relative, identity)
             if not database_file(path, file):
@@ -32,7 +35,7 @@ def verify_restore(root, inventory):
             if relative in STATE_DATABASES:
                 check_session_schema(connection)
         databases += 1
-    return databases
+    return databases, jobs, not_paused
 
 
 def main():
@@ -41,14 +44,17 @@ def main():
     parser.add_argument("--inventory", type=Path, default=DEFAULT_INVENTORY)
     args = parser.parse_args()
     try:
-        count = verify_restore(args.restore_dir, args.inventory)
+        databases, jobs, not_paused = verify_restore(args.restore_dir, args.inventory)
     except UnicodeError:
         parser.exit(1, "Hermes restore drill failed: expected UTF-8 state metadata\n")
     except ValueError as error:
         parser.exit(1, f"Hermes restore drill failed: {error}\n")
     except (OSError, sqlite3.Error):
         parser.exit(1, "Hermes restore drill failed: cannot read or validate restored state\n")
-    print(f"Hermes restore drill passed: both profiles present, {count} SQLite databases checked")
+    print(
+        f"Hermes restore drill passed: both profiles present, {databases} SQLite databases checked, "
+        f"{jobs} cron jobs ({not_paused} not paused or disabled)"
+    )
 
 
 if __name__ == "__main__":

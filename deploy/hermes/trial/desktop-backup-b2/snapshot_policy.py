@@ -89,14 +89,14 @@ def scan_files(root, inventory, restoring=False):
     unlisted = []
     found_excluded = False
 
-    def visit(directory, skipping=False):
+    def visit(directory):
         nonlocal found_excluded
         for entry in (root / directory).iterdir():
             relative = directory / entry.name
-            ignored = skipping or excluded(entry.name)
-            if ignored:
+            if excluded(entry.name):
                 found_excluded = True
-            if not ignored and relative not in allowed and relative not in directories:
+                continue
+            if relative not in allowed and relative not in directories:
                 unlisted.append(relative.as_posix())
                 continue
             metadata = entry.lstat()
@@ -105,10 +105,7 @@ def scan_files(root, inventory, restoring=False):
                 if identity in observed:
                     aliased.add(identity)
                 observed.add(identity)
-            if ignored:
-                if stat.S_ISDIR(metadata.st_mode):
-                    visit(relative, skipping=True)
-            elif relative in directories and stat.S_ISDIR(metadata.st_mode):
+            if relative in directories and stat.S_ISDIR(metadata.st_mode):
                 found_directories.add(relative)
                 visit(relative)
             elif relative in allowed:

@@ -122,9 +122,14 @@ def check_jobs(path):
     jobs = data.get("jobs") if isinstance(data, dict) else data
     if not isinstance(jobs, list):
         raise ValueError("expected a list of cron jobs")
+    not_paused = 0
     for job in jobs:
         if not isinstance(job, dict):
             raise ValueError("expected a cron job object")
+        if any(key in job and not isinstance(job[key], bool) for key in ("enabled", "paused", "disabled", "active")):
+            raise ValueError("expected boolean cron job flags")
+        if any(key in job and not isinstance(job[key], str) for key in ("state", "status")):
+            raise ValueError("expected text cron job states")
         if (
             job.get("enabled") is not False
             or job.get("paused", True) is not True
@@ -133,7 +138,8 @@ def check_jobs(path):
             or job.get("state", "paused") not in ("paused", "disabled", "completed")
             or job.get("status", "paused") not in ("paused", "disabled")
         ):
-            raise ValueError("cron jobs must be explicitly paused or disabled")
+            not_paused += 1
+    return len(jobs), not_paused
 
 
 def check_session_schema(connection):
