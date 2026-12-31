@@ -29,6 +29,8 @@ export const T3CodeFeedNotice = <M>(
   let message = `Waiting for ${subject} updates…`;
   if (status === "permission-denied") {
     message = `No access to ${subject} data. Any ${subject} shown may be out of date.`;
+  } else if (status === "unconfirmed") {
+    message = `${name} data is not confirmed live. Any ${subject} shown may be incomplete.`;
   } else if (reading.asOf !== null) {
     message = `${name} updates paused. Any ${subject} shown may be out of date.`;
   }

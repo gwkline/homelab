@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import type { RequestListener } from "node:http";
+
 // What a WatchList-capable API server sends ahead of its live lines: the
 // list's items as additions, then the bookmark that ends them.
 import { Option, Schema } from "effect";
@@ -26,3 +29,20 @@ export const initialLines = (list: string): readonly string[] =>
       END_LINE,
     ],
   });
+
+// A plain watch stays open and says nothing, for a script that is about the
+// WatchList alone.
+const holdingPlainWatch =
+  (scripted: RequestListener): RequestListener =>
+  (request, response) => {
+    const url = request.url ?? "";
+    if (url.includes("watch=true") && !url.includes("sendInitialEvents=true")) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.flushHeaders();
+      return;
+    }
+    scripted(request, response);
+  };
+
+export const createHoldingServer = (scripted: RequestListener) =>
+  createServer(holdingPlainWatch(scripted));

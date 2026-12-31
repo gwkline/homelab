@@ -17,6 +17,9 @@ export const freshness = (status: ServicesWatch["servicesStatus"]) => {
     case "reconnecting": {
       return "Reconnecting · showing last observed services where available.";
     }
+    case "unconfirmed": {
+      return "Not confirmed live · showing the latest services received.";
+    }
     case "permission-denied": {
       return "Service access denied. Any services shown are from the last update.";
     }
@@ -80,6 +83,9 @@ export const missingServiceText = (
   if (watch.servicesStatus === "permission-denied") {
     return "Service access denied; this service is not present in the last observed data.";
   }
+  if (watch.servicesStatus === "unconfirmed") {
+    return "Service data is not confirmed live; this service is not in the data received so far.";
+  }
   if (watch.servicesStatus === "reconnecting") {
     return "Service data is reconnecting; this service is not present in the last observed data.";
   }
@@ -112,6 +118,9 @@ export const selectorMatchMessage = (
   if (status === "permission-denied") {
     return "No access to instance data.";
   }
+  if (status === "unconfirmed") {
+    return "Instance data is not confirmed live. Matches may be incomplete.";
+  }
   if (status === "reconnecting") {
     return "Instance updates paused. Matches may be incomplete.";
   }
@@ -127,6 +136,9 @@ export const podStatusLabel = (status: ServicesWatch["podsStatus"]) => {
   }
   if (status === "permission-denied") {
     return "Pod access denied";
+  }
+  if (status === "unconfirmed") {
+    return "Pod data not confirmed live";
   }
   return "Pod data reconnecting";
 };
@@ -146,6 +158,9 @@ export const podReadinessText = (
 const noServicesText = (watch: ServicesWatch) => {
   if (watch.servicesStatus === "permission-denied") {
     return "No saved services are available.";
+  }
+  if (watch.servicesStatus === "unconfirmed") {
+    return "Service data is not confirmed live; no services have been received.";
   }
   if (watch.servicesStatus === "reconnecting") {
     return "Service data reconnecting; no last observed services are available.";

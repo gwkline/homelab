@@ -25,8 +25,8 @@ const sourceState = (
   if (status === "permission-denied") {
     return "denied";
   }
-  if (status === "live" && state !== "down") {
-    return "live";
+  if ((status === "live" || status === "unconfirmed") && state !== "down") {
+    return status;
   }
   if (asOf !== null) {
     return "paused";

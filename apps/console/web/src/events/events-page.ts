@@ -25,6 +25,9 @@ const statusText = (watch: EventsWatch) => {
   if (watch.status === "live") {
     return "Live Events stream";
   }
+  if (watch.status === "unconfirmed") {
+    return "Not confirmed live · showing the latest events received";
+  }
   if (watch.status === "reconnecting") {
     return "Reconnecting · showing the last update";
   }

@@ -44,12 +44,14 @@ export const TrendSample = Schema.Struct({
 export type TrendSample = typeof TrendSample.Type;
 
 // Why a watch stream last changed: live (events flowing), reconnecting
-// (transport dropped, backoff in progress, data is ageing), or
+// (transport dropped, backoff in progress, data is ageing), unconfirmed
+// (rows and changes arrive, but the watch has not yet shown it is healthy), or
 // permission-denied (the API refused us; the last data stays on screen
 // with this state so a broken cluster never looks like an empty one).
 export const WatchStatus = Schema.Literals([
   "live",
   "reconnecting",
+  "unconfirmed",
   "permission-denied",
 ]);
 export type WatchStatus = typeof WatchStatus.Type;

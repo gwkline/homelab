@@ -7,7 +7,7 @@ import { Data } from "effect";
 // connection gap cannot survive the reconnect. ADDED/MODIFIED/DELETED then
 // carry single live objects.
 export type ResourceEvent<A> =
-  // `unconfirmed` rows were listed, but no watch has yet vouched for them.
+  // `unconfirmed` rows are shown, but no watch has yet vouched for them.
   | {
       readonly type: "SYNC";
       readonly values: readonly A[];
@@ -21,15 +21,15 @@ export const isUnconfirmed = (event: ResourceEvent<unknown>): boolean =>
   event.type === "SYNC" && event.unconfirmed === true;
 
 // What a feed's status becomes on an event: only confirmed data is live, and
-// listed rows do not paper over a refused watch.
+// unconfirmed rows do not paper over a refused watch.
 export const statusAfter = (
   event: ResourceEvent<unknown>,
-  current: "live" | "permission-denied" | "reconnecting"
+  current: "live" | "permission-denied" | "reconnecting" | "unconfirmed"
 ) => {
   if (!isUnconfirmed(event)) {
     return "live";
   }
-  return current === "permission-denied" ? current : "reconnecting";
+  return current === "permission-denied" ? current : "unconfirmed";
 };
 
 export type NodeEvent = ResourceEvent<Machine>;

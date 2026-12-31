@@ -12,17 +12,23 @@ import type { Html } from "effect/ui/html";
 
 import type { StatusKind } from "../status.ts";
 
-// The three states the feed itself reports. "stale" and "absent" are not
+// The states the feed itself reports. "stale" and "absent" are not
 // caller claims: the indicator derives them from the caller's age and
 // threshold, so a stale feed cannot be dressed up as live.
-export const freshnessSources = ["live", "reconnecting", "denied"] as const;
+export const freshnessSources = [
+  "live",
+  "reconnecting",
+  "unconfirmed",
+  "denied",
+] as const;
 export const FreshnessSource = Schema.Literals(freshnessSources);
 export type FreshnessSource = typeof FreshnessSource.Type;
 
-// The five words the indicator can speak.
+// The words the indicator can speak.
 export const freshnessStates = [
   "live",
   "reconnecting",
+  "unconfirmed",
   "stale",
   "denied",
   "absent",
@@ -68,8 +74,8 @@ export const freshnessStateOf = (
   if (status === "denied") {
     return "denied";
   }
-  if (status === "reconnecting") {
-    return "reconnecting";
+  if (status === "reconnecting" || status === "unconfirmed") {
+    return status;
   }
   if (age === undefined) {
     return "absent";
@@ -83,6 +89,7 @@ const STATE_WORD: Readonly<Record<FreshnessState, string>> = {
   live: "live",
   reconnecting: "reconnecting",
   stale: "stale",
+  unconfirmed: "not confirmed live",
 };
 
 // The landed status vocabulary: ok for fresh data, warn for the two
@@ -94,6 +101,7 @@ const STATE_STATUS: Readonly<Record<FreshnessState, StatusKind>> = {
   live: "ok",
   reconnecting: "warn",
   stale: "warn",
+  unconfirmed: "info",
 };
 
 export const Freshness = <Message>(

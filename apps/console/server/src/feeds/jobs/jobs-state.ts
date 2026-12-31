@@ -115,6 +115,9 @@ const statusOf = (s: State): Status => {
   if (s.jobStatus === "reconnecting" || s.cronJobStatus === "reconnecting") {
     return "reconnecting";
   }
+  if (s.jobStatus === "unconfirmed" || s.cronJobStatus === "unconfirmed") {
+    return "unconfirmed";
+  }
   return "live";
 };
 export class JobsState extends Context.Service<

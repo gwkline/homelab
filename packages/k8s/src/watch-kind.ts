@@ -1,245 +1,199 @@
 // The generic list-and-watch for any resource kind: listed rows first, still
-// unconfirmed, then the watch's own snapshot (WatchList) and the live lines,
-// retried with backoff on a drop or a refused watch. Moved here from live.ts
-// (SP-11) so a new kind is one KindSpec — path plus decoder — and
-// nothing else: every kind shares this one story.
+// unconfirmed, then whichever vouches for them first of the watch's own
+// snapshot (WatchList) and a plain watch from the list, retried with backoff
+// on a drop or a refused watch. Moved here from live.ts (SP-11) so a new kind
+// is one KindSpec — path plus decoder — and nothing else: every kind shares
+// this one story.
 import type { FileSystem } from "effect";
-import { Cause, Clock, Effect, Schedule, Stream, Option } from "effect";
+import { Clock, Deferred, Effect, Option, Schedule, Stream } from "effect";
 import type { HttpClient } from "effect/http";
-import { HttpClientResponse } from "effect/http";
 
-import { ListJson } from "./decode.ts";
-import { apiRequest, connect } from "./endpoint.ts";
-import type { Connected, Endpoint } from "./endpoint.ts";
-import { isUnconfirmed, kubernetesError } from "./errors.ts";
+import type { Endpoint } from "./endpoint.ts";
+import { isUnconfirmed } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
-import { identify, noIdentities } from "./identities.ts";
+import { noIdentities } from "./identities.ts";
 import type { Identities } from "./identities.ts";
 import { initialSnapshot, SNAPSHOT_MS } from "./initial-events.ts";
+import { snapshot } from "./list.ts";
+import type { Listed } from "./list.ts";
+import { applyChange, overConfirmed, valuesOf } from "./objects.ts";
+import type { Objects } from "./objects.ts";
+import { closed, keyOf, openWatch } from "./open-watch.ts";
+import { plainWatch } from "./plain-watch.ts";
+import type { Vouching } from "./plain-watch.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
 import type { ReconnectHooks, ReconnectPolicy } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
-import { eventFor } from "./watch-event.ts";
 import type { WatchItem } from "./watch-event.ts";
-
-const REQUEST_TIMEOUT = "10 seconds";
-
-// Every response is checked: a 401/403 must surface as itself, never as
-// an empty list or a decode failure.
-const checkedStatus = (
-  response: HttpClientResponse.HttpClientResponse,
-  kind: "list" | "watch",
-  path: string
-): Effect.Effect<HttpClientResponse.HttpClientResponse, KubernetesError> => {
-  const { status } = response;
-  if (status < 200 || status >= 300) {
-    return Effect.fail(
-      kubernetesError(
-        kind,
-        `the API server answered ${status} for ${path}`,
-        status
-      )
-    );
-  }
-  return Effect.succeed(response);
-};
-
-const listOnce = (
-  client: HttpClient.HttpClient,
-  connected: Connected,
-  path: string
-): Effect.Effect<readonly unknown[], KubernetesError> =>
-  apiRequest(connected, path).pipe(
-    client.execute,
-    // Before the timeout check: a timeout must stay a timeout, not be
-    // relabelled as unreachable by the transport-error mapping below.
-    Effect.mapError(() =>
-      kubernetesError("list", `cannot reach the API server listing ${path}`)
-    ),
-    Effect.timeoutOption(REQUEST_TIMEOUT),
-    Effect.flatMap((result) => {
-      if (result._tag === "None") {
-        return Effect.fail(
-          kubernetesError("list", `timed out listing ${path}`)
-        );
-      }
-      return Effect.succeed(result.value);
-    }),
-    Effect.flatMap((response) => checkedStatus(response, "list", path)),
-    Effect.flatMap((response) =>
-      HttpClientResponse.schemaBodyJson(ListJson)(response).pipe(
-        Effect.mapError(() =>
-          kubernetesError("decode", `malformed JSON listing ${path}`)
-        )
-      )
-    ),
-    Effect.map((listed) => listed.items)
-  );
-
-// A polled kind's whole reading.
-const snapshot = <A>(
-  client: HttpClient.HttpClient,
-  endpoint: Endpoint,
-  spec: KindSpec<A>
-) =>
-  Effect.gen(function* () {
-    const connected = yield* connect(endpoint);
-    const items = yield* listOnce(client, connected, spec.path);
-    // One undecodable item in the snapshot is skipped with a warning,
-    // exactly like the watch path: a malformed object must never fail
-    // the attempt, because a transient list failure would re-list
-    // forever against the same object.
-    const decoded: A[] = [];
-    for (const item of items) {
-      const outcome = yield* Effect.exit(spec.decode(item));
-      if (outcome._tag === "Success") {
-        decoded.push(outcome.value);
-      } else {
-        const failure = outcome.cause;
-        const message = Cause.squash(failure);
-        yield* Effect.logWarning(
-          `skipping an undecodable object in the ${spec.path} snapshot: ${message}`
-        );
-      }
-    }
-    return decoded;
-  });
 
 const WATCH_LIST =
   "watch=true&allowWatchBookmarks=true&sendInitialEvents=true&resourceVersionMatch=NotOlderThan";
 
-const openWatch = (
-  client: HttpClient.HttpClient,
-  connected: Connected,
-  path: string
-): Effect.Effect<HttpClientResponse.HttpClientResponse, KubernetesError> => {
-  const unopened = () =>
-    kubernetesError("watch", `cannot open the watch connection for ${path}`);
-  return apiRequest(connected, `${path}?${WATCH_LIST}`).pipe(
-    client.execute,
-    Effect.mapError(unopened),
-    Effect.timeoutOption(REQUEST_TIMEOUT),
-    Effect.flatMap((result) =>
-      result._tag === "None"
-        ? Effect.fail(unopened())
-        : checkedStatus(result.value, "watch", path)
-    )
-  );
-};
+// The rows the last vouched-for watch held, across this subscription's
+// attempts.
+interface Confirmed<A> {
+  objects: Objects<A>;
+}
 
-// A live change holds to the identities the snapshot was built from: one that
-// contradicts them ends the attempt, and the next one reads the truth afresh.
 const liveEvent = <A>(
   identities: Identities,
+  objects: Objects<A>,
   item: WatchItem<A> | null,
   path: string
 ): Effect.Effect<ResourceEvent<A> | null, KubernetesError> => {
   if (item === null || item.type === "INITIAL_END") {
     return Effect.succeed(null);
   }
-  const identified = identify(identities, item);
-  if (identified._tag === "refused") {
-    return Effect.fail(
-      kubernetesError(
-        "watch",
-        `the watch stream for ${path} ${identified.reason}`
-      )
-    );
-  }
-  const { type, value } = item;
-  return Effect.succeed(
-    Option.isSome(value) ? { type, value: value.value } : null
-  );
+  return Effect.map(keyOf(identities, item, path), (key) => {
+    applyChange(objects, key, item);
+    const { type, value } = item;
+    return Option.isSome(value) ? { type, value: value.value } : null;
+  });
 };
 
-// The rows as a list has them, so that reading them never waits on a watch
-// finishing its snapshot. A failed list is left to the watch to report.
-const listedFirst = <A>(
+// The WatchList: its own snapshot, then the live lines.
+const listingWatch = <A>(
   client: HttpClient.HttpClient,
   endpoint: Endpoint,
-  spec: KindSpec<A>
+  spec: KindSpec<A>,
+  end: number,
+  confirmed: Confirmed<A>,
+  claim: Vouching["claim"]
 ) =>
-  snapshot(client, endpoint, spec).pipe(
-    Effect.timeout(SNAPSHOT_MS),
-    Effect.matchEffect({
-      onFailure: (error) =>
-        Effect.as(
-          Effect.logWarning(`cannot list ${spec.path}: ${error.message}`),
-          []
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const lines = yield* openWatch(client, endpoint, spec, WATCH_LIST);
+      const items = yield* Stream.toQueue(lines, { capacity: 16 });
+      const identities = noIdentities();
+      const objects = yield* initialSnapshot(items, spec.path, identities, end);
+      if (!(yield* claim)) {
+        return Stream.empty;
+      }
+      confirmed.objects = objects;
+      return Stream.succeed<ResourceEvent<A>>({
+        type: "SYNC",
+        values: valuesOf(objects),
+      }).pipe(
+        Stream.concat(
+          Stream.fromQueue(items).pipe(
+            Stream.mapEffect((item) =>
+              liveEvent(identities, objects, item, spec.path)
+            ),
+            Stream.filter((event) => event !== null)
+          )
         ),
-      onSuccess: (values) =>
-        Effect.succeed<readonly ResourceEvent<A>[]>([
-          { type: "SYNC", unconfirmed: true, values },
-        ]),
+        Stream.concat(closed(spec.path))
+      );
     })
   );
 
-// The watch's own snapshot, then the live lines. The stream ENDS (typed failure)
-// when the server closes the watch, so the reconnect loop sees a drop.
+// Both watches at once, keeping whichever vouches for the rows first: a
+// WatchList does so without waiting, but not every server sends its end, and
+// the plain watch is delivering changes meanwhile.
+const eitherWatch = <A>(
+  client: HttpClient.HttpClient,
+  endpoint: Endpoint,
+  spec: KindSpec<A>,
+  end: number,
+  confirmed: Confirmed<A>,
+  listed: Listed<A>
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const listingWon = yield* Deferred.make<true>();
+      const plainWon = yield* Deferred.make<true>();
+      let winner: "listing" | "plain" | undefined;
+      const claim = (watch: "listing" | "plain") =>
+        Effect.suspend(() => {
+          winner ??= watch;
+          return Effect.as(
+            Deferred.succeed(
+              winner === "listing" ? listingWon : plainWon,
+              true
+            ),
+            winner === watch
+          );
+        });
+      const vouched = () => winner !== undefined;
+      const listing = listingWatch(
+        client,
+        endpoint,
+        spec,
+        end,
+        confirmed,
+        claim("listing")
+      ).pipe(
+        // Until it wins, its failure leaves the plain watch to carry on.
+        Stream.catchTag("KubernetesError", (error) =>
+          winner === "listing"
+            ? Stream.fail(error)
+            : Stream.fromEffectDrain(Effect.logWarning(error.message))
+        ),
+        Stream.interruptWhen(Deferred.await(plainWon))
+      );
+      const plain = plainWatch(client, endpoint, spec, listed, confirmed, {
+        claim: claim("plain"),
+        vouched,
+      }).pipe(Stream.interruptWhen(Deferred.await(listingWon)));
+      return Stream.merge(plain, listing);
+    })
+  );
+
+// One attempt. The stream ENDS (typed failure) when the server closes the
+// watch, so the reconnect loop sees a drop.
 const openAttempt = <A>(
   client: HttpClient.HttpClient,
   endpoint: Endpoint,
-  spec: KindSpec<A>
+  spec: KindSpec<A>,
+  confirmed: Confirmed<A>
 ): Stream.Stream<ResourceEvent<A>, KubernetesError, FileSystem.FileSystem> => {
   const poll = spec.pollInterval;
   if (poll !== undefined) {
     return Stream.fromEffectSchedule(
       Effect.map(
         snapshot(client, endpoint, spec),
-        (values): ResourceEvent<A> => ({ type: "SYNC", values })
+        ({ objects }): ResourceEvent<A> => ({
+          type: "SYNC",
+          values: valuesOf(objects),
+        })
       ),
       Schedule.spaced(poll)
     );
   }
-  const watched = (end: number) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const connected = yield* connect(endpoint);
-        const response = yield* openWatch(client, connected, spec.path);
-        const lines = response.stream.pipe(
-          Stream.mapError(() =>
-            kubernetesError("watch", `the watch stream for ${spec.path} broke`)
-          ),
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.filter((line) => line.trim() !== ""),
-          Stream.mapEffect((line) => eventFor(line, spec.decode))
-        );
-        const items = yield* Stream.toQueue(lines, { capacity: 16 });
-        const identities = noIdentities();
-        const initial = yield* initialSnapshot(
-          items,
-          spec.path,
-          identities,
-          end
-        );
-        return Stream.succeed(initial).pipe(
-          Stream.concat(
-            Stream.fromQueue(items).pipe(
-              Stream.mapEffect((item) =>
-                liveEvent(identities, item, spec.path)
-              ),
-              Stream.filter((event) => event !== null)
-            )
-          ),
-          Stream.concat(
-            Stream.fail(
-              kubernetesError(
-                "watch",
-                `the watch stream for ${spec.path} closed`
-              )
-            )
-          )
-        );
-      })
-    );
   return Stream.unwrap(
-    Effect.map(Clock.currentTimeMillis, (now) =>
-      Stream.concat(
-        Stream.fromIterableEffect(listedFirst(client, endpoint, spec)),
-        watched(now + SNAPSHOT_MS)
-      )
-    )
+    Effect.gen(function* () {
+      const end = (yield* Clock.currentTimeMillis) + SNAPSHOT_MS;
+      // A failed list is left to the watch to report.
+      const listed = yield* snapshot(client, endpoint, spec).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning(`cannot list ${spec.path}: ${error.message}`)
+        ),
+        Effect.option
+      );
+      const alone = () =>
+        listingWatch(
+          client,
+          endpoint,
+          spec,
+          end,
+          confirmed,
+          Effect.succeed(true)
+        );
+      if (Option.isNone(listed)) {
+        return alone();
+      }
+      return Stream.succeed<ResourceEvent<A>>({
+        type: "SYNC",
+        unconfirmed: true,
+        values: overConfirmed(confirmed.objects, listed.value.objects),
+      }).pipe(
+        Stream.concat(
+          listed.value.resourceVersion
+            ? eitherWatch(client, endpoint, spec, end, confirmed, listed.value)
+            : alone()
+        )
+      );
+    })
   );
 };
 
@@ -253,9 +207,12 @@ export const watchKind = <A>(
   hooks?: ReconnectHooks | undefined,
   reconnectPolicy: ReconnectPolicy = defaultPolicy
 ): Stream.Stream<ResourceEvent<A>, KubernetesError, FileSystem.FileSystem> =>
-  withReconnect(
-    () => openAttempt(client, endpoint, spec),
-    reconnectPolicy,
-    hooks,
-    (event) => !isUnconfirmed(event)
-  );
+  Stream.suspend(() => {
+    const confirmed: Confirmed<A> = { objects: new Map() };
+    return withReconnect(
+      () => openAttempt(client, endpoint, spec, confirmed),
+      reconnectPolicy,
+      hooks,
+      (event) => !isUnconfirmed(event)
+    );
+  });

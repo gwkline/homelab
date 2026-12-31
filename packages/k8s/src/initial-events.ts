@@ -3,12 +3,14 @@
 // An object that does not decode is left out, as it is once live, so one
 // cannot keep its whole feed from going live. A change that cannot be told
 // apart fails the attempt: guessing could drop a failure.
-import { Cause, Clock, Effect, Option, Queue } from "effect";
+import { Cause, Clock, Effect, Queue } from "effect";
 
 import { kubernetesError } from "./errors.ts";
-import type { KubernetesError, ResourceEvent } from "./errors.ts";
+import type { KubernetesError } from "./errors.ts";
 import { identify, NAMELESS } from "./identities.ts";
 import type { Identities } from "./identities.ts";
+import { applyChange } from "./objects.ts";
+import type { Objects } from "./objects.ts";
 import type { Change, WatchItem } from "./watch-event.ts";
 
 // What a slow or partly unreadable collection sends cannot be told from a
@@ -20,7 +22,7 @@ export const SNAPSHOT_MS = 600_000;
 
 // Why a change leaves the snapshot unable to be trusted, if it does.
 const fold = <A>(
-  objects: Map<string | symbol, A>,
+  objects: Objects<A>,
   identities: Identities,
   item: Change<A>
 ): string | undefined => {
@@ -40,24 +42,21 @@ const fold = <A>(
   ) {
     return NAMELESS;
   }
-  // Only a kind that reads an unreadable object as a row keeps a nameless one.
-  const key =
-    identified._tag === "object" ? identified.key : Symbol("nameless");
-  if (item.type === "DELETED") {
-    objects.delete(key);
-  } else if (Option.isSome(item.value)) {
-    objects.set(key, item.value.value);
-  }
+  applyChange(
+    objects,
+    identified._tag === "object" ? identified.key : undefined,
+    item
+  );
 };
 
 // The snapshot as of the end marker. A server that never sends the marker,
-// such as one that ignores WatchList, publishes nothing.
+// such as one that ignores WatchList, leaves it to the plain watch.
 export const initialSnapshot = <A>(
   items: Queue.Dequeue<WatchItem<A> | null, KubernetesError | Cause.Done>,
   path: string,
   identities: Identities,
   deadline: number
-): Effect.Effect<ResourceEvent<A>, KubernetesError> => {
+): Effect.Effect<Objects<A>, KubernetesError> => {
   const unfinished = (how: string) =>
     Effect.fail(
       kubernetesError(
@@ -80,7 +79,7 @@ export const initialSnapshot = <A>(
         : result.value;
     });
   return Effect.gen(function* () {
-    const objects = new Map<string | symbol, A>();
+    const objects: Objects<A> = new Map();
     let item = yield* nextBefore(deadline);
     while (item?.type !== "INITIAL_END") {
       // A line with nothing to fold, such as a progress bookmark.
@@ -94,6 +93,6 @@ export const initialSnapshot = <A>(
       }
       item = yield* nextBefore(deadline);
     }
-    return { type: "SYNC", values: [...objects.values()] };
+    return objects;
   });
 };

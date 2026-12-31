@@ -1,5 +1,3 @@
-import { createServer } from "node:http";
-
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect, Exit, FileSystem, Layer, Logger, Stream } from "effect";
@@ -11,7 +9,7 @@ import type { Endpoint } from "../src/endpoint.ts";
 import { decodePod, podSpec } from "../src/kinds/pod.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
 import { fullPod } from "./pod-fixtures.ts";
-import { initialLines } from "./watch-list.ts";
+import { createHoldingServer, initialLines } from "./watch-list.ts";
 import { watchWireKind } from "./wire-reconnect.ts";
 
 it.effect("a full pod decodes every domain field honestly", () =>
@@ -170,7 +168,7 @@ const startFixtureApi = (
 ): Effect.Effect<number, never, Scope.Scope> =>
   Effect.suspend(() => {
     let attempt = 0;
-    const server = createServer((request, response) => {
+    const server = createHoldingServer((request, response) => {
       if (!(request.url ?? "").includes("sendInitialEvents=true")) {
         response.writeHead(400).end("{}");
         return;

@@ -10,7 +10,6 @@ import { podSummaryOf } from "@homelab/domain/pod";
 import { kubernetesError } from "@homelab/k8s/errors";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
-import type { ReconnectStatus } from "@homelab/k8s/reconnect";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
 
@@ -20,8 +19,8 @@ import {
   allPodFeedToWatch,
   dedupePodEnvelopes,
   machineFeedToWatch,
-  statusFor,
   confirmStatus,
+  statusPublisher,
 } from "./machines-feeds.ts";
 import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
 import { podDetailChangesOf, readPodDetailOf } from "./machines-pod-detail.ts";
@@ -49,7 +48,7 @@ export class MachinesState extends Context.Service<
       const podStatusRef = yield* Ref.make<{
         readonly since: string | null;
         readonly status: MachinesWatch["status"];
-      }>({ since: null, status: "live" });
+      }>({ since: null, status: "reconnecting" });
       const nodeUpdateRef = yield* Ref.make<string | null>(null);
       const podUpdateRef = yield* Ref.make<string | null>(null);
       const usageRef = yield* Ref.make<readonly MachineUsage[]>([]);
@@ -102,15 +101,12 @@ export class MachinesState extends Context.Service<
         });
       });
 
-      const onStatus =
-        (ref: typeof nodeStatusRef, publish: Effect.Effect<void>) =>
-        (update: ReconnectStatus) =>
-          Effect.gen(function* () {
-            yield* Ref.set(ref, statusFor(update, yield* nowIso));
-            yield* publish;
-          });
-      const onNodeStatus = onStatus(nodeStatusRef, publishMachines);
-      const onPodStatus = onStatus(podStatusRef, publishPods);
+      const onNodeStatus = statusPublisher(
+        nodeStatusRef,
+        publishMachines,
+        nowIso
+      );
+      const onPodStatus = statusPublisher(podStatusRef, publishPods, nowIso);
 
       const drainNodes = kubernetes.watchNodes({ onStatus: onNodeStatus }).pipe(
         Stream.mapAccum(

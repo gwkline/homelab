@@ -2,7 +2,6 @@
 // boundary, the registration the generic watch reads, and the wire events
 // (add, modify, delete, and a fresh SYNC after an expired resourceVersion)
 // with a malformed object skipped and logged instead of ending the watch.
-import { createServer } from "node:http";
 import type { Server } from "node:http";
 
 import { NodeFileSystem } from "@effect/platform-node";
@@ -17,7 +16,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { assert } from "vitest";
 
 import { daemonSetSpec, decodeDaemonSet } from "../src/kinds/daemonset.ts";
-import { initialLines } from "./watch-list.ts";
+import { createHoldingServer, initialLines } from "./watch-list.ts";
 import { watchWireKind } from "./wire-reconnect.ts";
 
 // One list body and the watch lines that follow it, indexed by the attempt
@@ -35,7 +34,7 @@ const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
     const lists: string[] = [];
     const watches: (readonly string[])[] = [];
     let attempt = -1;
-    const server: Server = createServer((request, response) => {
+    const server: Server = createHoldingServer((request, response) => {
       // The script is per watch; the list ahead of one does not advance it.
       attempt += Number(request.url?.includes("watch=true"));
       const list = lists[Math.min(attempt, lists.length - 1)] ?? "{}";

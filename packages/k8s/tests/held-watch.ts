@@ -35,11 +35,14 @@ export type Watched = (
 ) => Stream.Stream<ResourceEvent<unknown>, KubernetesError, never>;
 
 // `listed` is what a list answers with; without it the list fails, and only
-// the watch publishes.
+// the WatchList publishes. `send` writes to the WatchList and `plain` to the
+// plain watch from the list, which otherwise stays silent.
 export const heldWatch = (watched: Watched, listed?: readonly unknown[]) =>
   Effect.gen(function* () {
     const body = new TransformStream<Uint8Array, Uint8Array>();
     const writer = body.writable.getWriter();
+    const plainBody = new TransformStream<Uint8Array, Uint8Array>();
+    const plainWriter = plainBody.writable.getWriter();
     const statuses: string[] = [];
     const published: ResourceEvent<unknown>[] = [];
     yield* Effect.flatMap(Kubernetes, (kubernetes) =>
@@ -70,29 +73,44 @@ export const heldWatch = (watched: Watched, listed?: readonly unknown[]) =>
           ])
         )
       ),
-      // One watch response only: a retry must not reach a second, empty body.
-      Effect.provideService(FetchHttpClient.Fetch, (input) =>
-        Promise.resolve(
-          String(input).includes("watch=true")
-            ? new Response(body.readable)
-            : new Response(lineJson({ items: listed ?? [], metadata: {} }), {
-                status: listed === undefined ? 404 : 200,
-              })
-        )
-      ),
+      // One response each: a retry must not reach a second, empty body.
+      Effect.provideService(FetchHttpClient.Fetch, (input) => {
+        const url = String(input);
+        if (!url.includes("watch=true")) {
+          return Promise.resolve(
+            new Response(
+              lineJson({
+                items: listed ?? [],
+                metadata: { resourceVersion: "1" },
+              }),
+              { status: listed === undefined ? 404 : 200 }
+            )
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            url.includes("sendInitialEvents=true")
+              ? body.readable
+              : plainBody.readable
+          )
+        );
+      }),
       Effect.forkScoped
     );
-    const send = (line: unknown) =>
-      Effect.andThen(
-        // A dropped attempt cancels the body, and later lines go nowhere.
-        Effect.tryPromise({
-          catch: () => new Cancelled(),
-          try: () =>
-            writer.write(new TextEncoder().encode(`${lineJson(line)}\n`)),
-        }).pipe(Effect.ignore, Effect.forkScoped({ startImmediately: true })),
-        delivered
-      );
-    return { published, send, statuses };
+    const writeTo =
+      (target: WritableStreamDefaultWriter<Uint8Array>) => (line: unknown) =>
+        Effect.andThen(
+          // A dropped attempt cancels the body, and later lines go nowhere.
+          Effect.tryPromise({
+            catch: () => new Cancelled(),
+            try: () =>
+              target.write(new TextEncoder().encode(`${lineJson(line)}\n`)),
+          }).pipe(Effect.ignore, Effect.forkScoped({ startImmediately: true })),
+          delivered
+        );
+    const send = writeTo(writer);
+    const plain = writeTo(plainWriter);
+    return { plain, published, send, statuses };
   });
 
 // A server that keeps talking without ever ending its snapshot: never silent

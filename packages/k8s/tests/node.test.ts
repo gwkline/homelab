@@ -1,5 +1,3 @@
-import { createServer } from "node:http";
-
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect, Exit, Layer, Logger, Stream } from "effect";
@@ -8,7 +6,7 @@ import { assert } from "vitest";
 
 import type { Endpoint } from "../src/endpoint.ts";
 import { decodeNode, nodeKind } from "../src/kinds/node.ts";
-import { initialLines } from "./watch-list.ts";
+import { createHoldingServer, initialLines } from "./watch-list.ts";
 import { watchWireKind } from "./wire-reconnect.ts";
 
 // The registered node's system information, in the fleet's real versions.
@@ -155,7 +153,7 @@ const startApi = (script: Script) =>
         new Promise<{ close: Effect.Effect<void>; endpoint: Endpoint }>(
           (resolve, reject) => {
             let attempt = 0;
-            const server = createServer((request, response) => {
+            const server = createHoldingServer((request, response) => {
               const url = request.url ?? "";
               const list =
                 script.lists[Math.min(attempt, script.lists.length - 1)];

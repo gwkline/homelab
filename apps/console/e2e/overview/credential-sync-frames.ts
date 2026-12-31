@@ -41,7 +41,7 @@ interface CredentialSync {
   failing?: number;
   lastUpdatedAt?: string | null;
   observed?: number;
-  status?: "live" | "permission-denied" | "reconnecting";
+  status?: "live" | "permission-denied" | "reconnecting" | "unconfirmed";
   unknown?: number;
 }
 
@@ -128,3 +128,23 @@ export const synthetic = async (
   };
   return Object.assign(publish, { drop, restore });
 };
+
+// Readings that must never pass for healthy, and what Issues says of each.
+export const unhealthy = [
+  [
+    "denied",
+    { lastUpdatedAt: null, observed: 0, status: "permission-denied" },
+    "No access to credential sync data",
+  ],
+  ["unknown", { unknown: 29 }, "Credential sync status unknown"],
+  [
+    "paused",
+    { observed: 3, status: "reconnecting" },
+    "Credential sync updates paused",
+  ],
+  [
+    "unconfirmed",
+    { observed: 3, status: "unconfirmed" },
+    "Credential sync is not confirmed live",
+  ],
+] as const;

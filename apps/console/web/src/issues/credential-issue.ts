@@ -15,6 +15,7 @@ const gapMessages = {
   denied: "No access to credential sync data",
   paused: "Credential sync updates paused",
   unavailable: "Credential sync data is unavailable",
+  unconfirmed: "Credential sync is not confirmed live",
   waiting: "Checking credential sync…",
 } as const;
 
@@ -30,7 +31,7 @@ export const CredentialRow = IssuesPageDef.fragment(
             .attrs({ role: "status" })
             .children(
               reading.asOf
-                ? `${gapMessages[state]} · Last known at ${localTimestamp(reading.asOf)}`
+                ? `${gapMessages[state]} · ${state === "unconfirmed" ? "Updated" : "Last known"} at ${localTimestamp(reading.asOf)}`
                 : gapMessages[state]
             );
     if (!incident) {

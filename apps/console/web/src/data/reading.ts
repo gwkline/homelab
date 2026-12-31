@@ -9,11 +9,18 @@ import { Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 
 // The transport-and-fold view of one query. "reconnecting" is the
-// fold's own report, carried in the data; "denied" is the fold's
+// fold's own report, carried in the data, as is "unconfirmed" (updates
+// arrive, but the watch has not yet shown it is healthy); "denied" is the fold's
 // permanent refusal, also carried in the data — the freshness chrome
 // owns that story; "down" is the transport's failure, with the
 // last-known data still shown.
-type DataState = "connecting" | "denied" | "down" | "live" | "reconnecting";
+type DataState =
+  | "connecting"
+  | "denied"
+  | "down"
+  | "live"
+  | "reconnecting"
+  | "unconfirmed";
 
 // What every page renders from: the data it has (or last had), the
 // state, and the instant that data is "as of" — null until the server
@@ -31,17 +38,18 @@ export interface Reading<A> {
 // reported.
 export interface EnvelopeLike {
   readonly lastUpdatedAt: string | null;
-  readonly status: "live" | "permission-denied" | "reconnecting";
+  readonly status:
+    | "live"
+    | "permission-denied"
+    | "reconnecting"
+    | "unconfirmed";
 }
 
 const stateOfEnvelope = (status: EnvelopeLike["status"]): DataState => {
-  if (status === "live") {
-    return "live";
+  if (status === "permission-denied") {
+    return "denied";
   }
-  if (status === "reconnecting") {
-    return "reconnecting";
-  }
-  return "denied";
+  return status;
 };
 
 const fromEnvelope = <A extends EnvelopeLike>(envelope: A): Reading<A> => ({

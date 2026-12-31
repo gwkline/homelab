@@ -3,7 +3,11 @@ import type { Input } from "effect/ui/View";
 
 // The envelope's status, as the api package defines it. Declared here
 // as its shape so the design package stays independent of the api.
-type WatchStatus = "live" | "reconnecting" | "permission-denied";
+type WatchStatus =
+  | "live"
+  | "reconnecting"
+  | "unconfirmed"
+  | "permission-denied";
 
 // A page title row with an optional actions slot.
 export const PageHeader = <M>(
@@ -48,6 +52,9 @@ export const Freshness = <M>(
   );
 
 const statusWord = (status: WatchStatus): string => {
+  if (status === "unconfirmed") {
+    return "not confirmed live";
+  }
   if (status === "live") {
     return "live";
   }
@@ -58,6 +65,9 @@ const statusWord = (status: WatchStatus): string => {
 };
 
 const statusData = (status: WatchStatus): string => {
+  if (status === "unconfirmed") {
+    return "info";
+  }
   if (status === "live") {
     return "ok";
   }

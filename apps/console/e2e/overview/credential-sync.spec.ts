@@ -2,7 +2,7 @@ import { expect } from "playwright/test";
 import type { WebSocketRoute } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-import { sync, synthetic } from "./credential-sync-frames.ts";
+import { sync, synthetic, unhealthy } from "./credential-sync-frames.ts";
 import { invalidFrameJourneys } from "./credential-sync-invalid.ts";
 
 for (const [device, viewport] of [
@@ -59,19 +59,7 @@ for (const [device, viewport] of [
       ).toBeVisible();
     });
 
-    for (const [name, data, message] of [
-      [
-        "denied",
-        { lastUpdatedAt: null, observed: 0, status: "permission-denied" },
-        "No access to credential sync data",
-      ],
-      ["unknown", { unknown: 29 }, "Credential sync status unknown"],
-      [
-        "unconfirmed",
-        { observed: 3, status: "reconnecting" },
-        "Credential sync updates paused",
-      ],
-    ] as const) {
+    for (const [name, data, message] of unhealthy) {
       test(`${name} evidence is not reported as healthy`, async ({
         console,
         page,

@@ -33,7 +33,7 @@ export const combined = (
   if (values.has("reconnecting")) {
     return "reconnecting";
   }
-  return "live";
+  return values.has("unconfirmed") ? "unconfirmed" : "live";
 };
 export const initial: State = {
   deployments: new Map(),

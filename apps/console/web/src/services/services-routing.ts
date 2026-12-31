@@ -39,6 +39,13 @@ export const declaredPort = (
       : candidate.name === portName
   );
 
+const unverified = (status: ServicesWatch["servicesStatus"]) => {
+  if (status === "permission-denied") {
+    return "denied";
+  }
+  return status === "unconfirmed" ? "not confirmed live" : "stale";
+};
+
 export const routePort = (
   route: IngressBackend,
   service: Service,
@@ -61,7 +68,7 @@ export const routePort = (
   }
   return serviceStatus === "live"
     ? `Unmapped: Service does not declare ${label}`
-    : `Unknown: cannot verify ${label} while Service data is ${serviceStatus === "permission-denied" ? "denied" : "stale"}`;
+    : `Unknown: cannot verify ${label} while Service data is ${unverified(serviceStatus)}`;
 };
 
 export const routeMappingAvailability = (
@@ -80,6 +87,9 @@ export const routeMappingAvailability = (
   if (servicesStatus === "reconnecting") {
     return "Service data is stale or reconnecting; Ingress backend mappings may be incomplete.";
   }
+  if (ingressesStatus === "unconfirmed" || servicesStatus === "unconfirmed") {
+    return "Route data is not confirmed live; mappings may be incomplete.";
+  }
   return null;
 };
 
@@ -91,6 +101,9 @@ export const emptyIngressRoutesText = (
     return detail
       ? "Ingress access denied; inbound routes are unknown."
       : "Ingress access denied; route mapping is unavailable.";
+  }
+  if (ingressesStatus === "unconfirmed") {
+    return "Ingress data is not confirmed live; no routes have been received for this view.";
   }
   if (ingressesStatus === "reconnecting") {
     return detail

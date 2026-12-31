@@ -1,5 +1,11 @@
 # Console
 
+## When a feed reads "Not confirmed live"
+
+Each watched feed lists first and shows those rows at once. It reads live only once a watch vouches for them: the API server's WatchList end marker where it sends one, otherwise the first bookmark or change from an ordinary watch opened at the list's version. Waiting never counts, because a watch that opened can still answer with an error.
+
+On a server without WatchList, a quiet feed therefore stays unconfirmed until its first bookmark, which k3s sends about once a minute. Kubernetes does not promise bookmarks. A server that sends neither a marker, a bookmark nor a change keeps the feed unconfirmed: rows and changes still show, but never as live, and Console lists again about every ten minutes. Meanwhile pages say "Not confirmed live", Issues never reads all clear for credential sync, and pod logs and actions that need a live feed stay unavailable.
+
 ## Machines fleet publisher
 
 Machines keeps its live Kubernetes watch for registered-node readiness. A separate, read-only-to-the-cluster publisher runs the Console image in `CONSOLE_FLEET_PUBLISHER_ONLY` mode every five minutes. It reads registered nodes and contact times, assigned work and its CPU and memory requests, service backends, routes, and bound volumes. It validates a version `"1"` [Machines snapshot](../../packages/domain/src/machine-fleet.ts) before replacing the single data key in `agents/console-fleet-snapshot`. The Console server reads that file from a read-only volume via `CONSOLE_FLEET_SNAPSHOT_PATH`; it gains no API permissions.

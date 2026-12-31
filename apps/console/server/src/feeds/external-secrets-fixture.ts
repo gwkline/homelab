@@ -43,34 +43,59 @@ export const expired = { object: { code: 410 }, type: "ERROR" };
 export interface Answer {
   readonly ends?: boolean;
   readonly lines: readonly unknown[];
+  // What the plain watch from the list sends; it is silent otherwise.
+  readonly plain?: readonly unknown[];
+  // What every list after the first holds.
+  readonly relisted?: readonly unknown[];
   readonly status?: number;
 }
 
-// Answers every ExternalSecret watch the same way and keeps each response so
+const answerPlain = (response: ServerResponse, lines: readonly unknown[]) => {
+  response.writeHead(200, { "content-type": "application/json" });
+  response.flushHeaders();
+  for (const line of lines) {
+    response.write(`${encodeJson(line)}\n`);
+  }
+};
+
+// Answers every ExternalSecret WatchList the same way and keeps each response so
 // a test can write to it later. Lists answer too, as a real server's would.
 export const fakeApi = (answer: Answer) =>
   Effect.acquireRelease(
     Effect.callback<{
+      plains: ServerResponse[];
       port: number;
       retried: Promise<boolean>;
       server: Server;
       urls: string[];
       watches: ServerResponse[];
     }>((resume) => {
+      const plains: ServerResponse[] = [];
       const urls: string[] = [];
+      let lists = 0;
       const watches: ServerResponse[] = [];
       const second = Promise.withResolvers<boolean>();
       const server = createServer((request, response) => {
         const url = request.url ?? "";
         const stores = url.includes("clustersecretstores");
         if (stores || !url.includes("watch=true")) {
+          const later = !stores && lists > 0 ? answer.relisted : undefined;
+          lists += Number(!stores);
           response.writeHead(200, { "content-type": "application/json" });
           response.end(
             encodeJson({
-              items: stores ? [] : [healthy.object],
+              items: stores ? [] : (later ?? [healthy.object]),
               metadata: { resourceVersion: "1" },
             })
           );
+          return;
+        }
+        if (
+          !url.includes("sendInitialEvents=true") &&
+          answer.status === undefined
+        ) {
+          plains.push(response);
+          answerPlain(response, answer.plain ?? []);
           return;
         }
         urls.push(url);
@@ -93,6 +118,7 @@ export const fakeApi = (answer: Answer) =>
         const address = server.address();
         resume(
           Effect.succeed({
+            plains,
             port: typeof address === "object" ? (address?.port ?? 0) : 0,
             retried: second.promise,
             server,

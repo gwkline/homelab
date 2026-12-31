@@ -145,15 +145,17 @@ const InstanceNotice = Page.fragment((h, watch: PodsWatch, live: boolean) => {
   if (live || !watch.lastUpdatedAt) {
     return null;
   }
-  const paused =
-    watch.status === "permission-denied"
-      ? "No access to instance data"
-      : "Instance updates paused";
+  let gap = "Instance updates paused";
+  if (watch.status === "permission-denied") {
+    gap = "No access to instance data";
+  } else if (watch.status === "unconfirmed") {
+    gap = "Instance data is not confirmed live";
+  }
   return h.p
     .class("issues-notice")
     .attrs({ role: "status" })
     .children(
-      `${paused} · Last known at ${localTimestamp(watch.lastUpdatedAt)}`
+      `${gap} · ${watch.status === "unconfirmed" ? "Updated" : "Last known"} at ${localTimestamp(watch.lastUpdatedAt)}`
     );
 });
 

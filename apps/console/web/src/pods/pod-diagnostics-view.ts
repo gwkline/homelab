@@ -125,6 +125,9 @@ const eventSourceMessage = (reading: Reading<EventsWatch>): string | null => {
   if (reading.state === "down" || reading.data?.status === "reconnecting") {
     return "Warning updates paused. Showing the last available reports.";
   }
+  if (reading.data?.status === "unconfirmed") {
+    return "Warnings are not confirmed live. Newer reports may be missing.";
+  }
   return reading.data === null ? "Loading warnings…" : null;
 };
 

@@ -2,7 +2,7 @@
 // tests drive: real HTTP, real sockets, scripted list and watch answers.
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import type { Server } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -34,6 +34,61 @@ export interface FakeApi {
   readonly connections: number[];
 }
 
+const answerWatch = (
+  res: ServerResponse,
+  {
+    lines,
+    list,
+    refusals,
+  }: {
+    lines: readonly string[];
+    list: ScriptedList | undefined;
+    refusals: readonly number[];
+  }
+) => {
+  const [refusal] = refusals;
+  res.writeHead(refusal ?? 200, { "content-type": "application/json" });
+  // A group that opens on an error or closes empty never got as far as
+  // the initial events.
+  const [first] = lines;
+  const fails = first === "" || first === GONE_LINE;
+  if (refusal === undefined && list !== undefined && !fails) {
+    for (const line of initialLines(list.body)) {
+      res.write(`${line}\n`);
+    }
+  }
+  for (const line of lines) {
+    res.write(`${line}\n`);
+  }
+  // A quiet watch stays open; [""] is one that closes without an event.
+  if (lines.length > 0 || refusals.length > 0) {
+    res.end();
+    return;
+  }
+  res.flushHeaders();
+};
+
+const isPlainWatch = (url: string) =>
+  url.includes("watch=true") && !url.includes("sendInitialEvents=true");
+
+// A plain watch says nothing unless the group is one no watch survives.
+const answerPlainWatch = (
+  res: ServerResponse,
+  group: readonly string[],
+  refusals: readonly number[]
+) => {
+  const [refusal] = refusals;
+  const [opening] = group;
+  res.writeHead(refusal ?? 200, { "content-type": "application/json" });
+  if (refusal !== undefined) {
+    res.end();
+  } else if (opening === "" || opening === GONE_LINE) {
+    res.end(group.map((line) => `${line}\n`).join(""));
+  } else {
+    res.flushHeaders();
+  }
+};
+
 export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
   Effect.suspend(() => {
     const tokens: string[] = [];
@@ -42,9 +97,21 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
     const watchRefusals: number[] = [];
     const connections: number[] = [];
     let connection = 0;
+    let listedAt = 0;
 
     const server: Server = createServer((req, res) => {
       const url = req.url ?? "";
+      if (isPlainWatch(url)) {
+        answerPlainWatch(
+          res,
+          watches[Math.min(listedAt + 1, watches.length - 1)] ?? [],
+          watchRefusals
+        );
+        return;
+      }
+      if (!url.includes("watch=true")) {
+        listedAt = connection;
+      }
       connections.push(connection);
       tokens.push(req.headers.authorization ?? "");
       const at = connection;
@@ -66,26 +133,11 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
         return;
       }
 
-      const lines = watches[Math.min(at + 1, watches.length - 1)] ?? [];
-      res.writeHead(refusal ?? 200, { "content-type": "application/json" });
-      // A group that opens on an error or closes empty never got as far as
-      // the initial events.
-      const [first] = lines;
-      const fails = first === "" || first === GONE_LINE;
-      if (refusal === undefined && list !== undefined && !fails) {
-        for (const line of initialLines(list.body)) {
-          res.write(`${line}\n`);
-        }
-      }
-      for (const line of lines) {
-        res.write(`${line}\n`);
-      }
-      // A quiet watch stays open; [""] is one that closes without an event.
-      if (lines.length > 0 || watchRefusals.length > 0) {
-        res.end();
-        return;
-      }
-      res.flushHeaders();
+      answerWatch(res, {
+        lines: watches[Math.min(at + 1, watches.length - 1)] ?? [],
+        list,
+        refusals: watchRefusals,
+      });
     });
 
     return Effect.acquireRelease(

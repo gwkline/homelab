@@ -13,7 +13,7 @@ import { podSummaryOf } from "@homelab/domain/pod";
 import { statusAfter } from "@homelab/k8s/errors";
 import type { ResourceEvent } from "@homelab/k8s/errors";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
-import { Ref, Stream } from "effect";
+import { Effect, Ref, Stream } from "effect";
 
 import { podsOnMachine } from "./machines-folds.ts";
 
@@ -71,7 +71,7 @@ export interface PodFeed {
 
 // A reconnect status becomes the envelope's facts: which state the
 // reader is looking at and when it began.
-export const statusFor = (
+const statusFor = (
   update: ReconnectStatus,
   since: string
 ): {
@@ -86,6 +86,25 @@ export const statusFor = (
   }
   return { since, status: "live" };
 };
+
+export const statusPublisher =
+  (
+    ref: Ref.Ref<{
+      readonly since: string | null;
+      readonly status: WatchStatus;
+    }>,
+    publish: Effect.Effect<void>,
+    now: Effect.Effect<string>
+  ) =>
+  (update: ReconnectStatus) =>
+    Effect.gen(function* () {
+      // Live is published with the rows that show it, never ahead of them.
+      if (update._tag === "live") {
+        return;
+      }
+      yield* Ref.set(ref, statusFor(update, yield* now));
+      yield* publish;
+    });
 
 // An event moves the status only when it changes what the reader is looking at.
 export const confirmStatus = (

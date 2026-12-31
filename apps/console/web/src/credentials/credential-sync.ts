@@ -67,6 +67,9 @@ export const credentialSourceState = ({
   if (data?.status === "live" && state === "live") {
     return "live";
   }
+  if (data?.status === "unconfirmed" && state === "unconfirmed") {
+    return "unconfirmed";
+  }
   if (asOf !== null) {
     return "paused";
   }

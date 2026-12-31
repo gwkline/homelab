@@ -21,7 +21,10 @@ export const healthRoutes = (
         Effect.flatMap(MachinesState, (state) =>
           Effect.flatMap(state.machines, (watch) =>
             Effect.succeed(
-              watch.status === "live" && watch.lastUpdatedAt !== null
+              // Unconfirmed rows are a working read of the cluster, and a
+              // server that sends no bookmarks may never confirm them.
+              (watch.status === "live" || watch.status === "unconfirmed") &&
+                watch.lastUpdatedAt !== null
                 ? HttpServerResponse.text(
                     `ok machines=${watch.machines.length}`
                   )

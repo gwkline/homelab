@@ -88,10 +88,7 @@ export const PodLogsRpcHandlers = Layer.mergeAll(
               input.name
             );
             const initial = yield* observations.pipe(
-              Stream.filter(
-                (watch) =>
-                  watch.availability !== "loading" || watch.status !== "live"
-              ),
+              Stream.filter((watch) => watch.availability !== "loading"),
               Stream.runHead
             );
             const initialContainer = Option.isSome(initial)

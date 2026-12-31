@@ -44,5 +44,8 @@ export const combinedStatus = (
   if (statuses.includes("permission-denied")) {
     return "permission-denied";
   }
-  return statuses.includes("reconnecting") ? "reconnecting" : "live";
+  if (statuses.includes("reconnecting")) {
+    return "reconnecting";
+  }
+  return statuses.includes("unconfirmed") ? "unconfirmed" : "live";
 };

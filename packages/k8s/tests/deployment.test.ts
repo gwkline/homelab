@@ -1,7 +1,6 @@
 // The Deployment decoder checks domain honesty and watch add/modify/delete/resync.
 // Malformed objects are skipped; the fake server speaks real sockets.
 import { writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import type { Server } from "node:http";
 
 import { NodeFileSystem } from "@effect/platform-node";
@@ -26,7 +25,7 @@ import {
   deploymentSpec,
 } from "../src/kinds/deployment.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
-import { initialLines } from "./watch-list.ts";
+import { createHoldingServer, initialLines } from "./watch-list.ts";
 import { KubernetesWireLive } from "./wire-reconnect.ts";
 
 const TOKEN_FILE = "/tmp/k8s-deployment-test-token";
@@ -86,7 +85,7 @@ const startApi = (
       () =>
         new Promise<FakeApi>((resolve, reject) => {
           let attempt = 0;
-          const server: Server = createServer((request, response) => {
+          const server: Server = createHoldingServer((request, response) => {
             if (!(request.url ?? "").includes("sendInitialEvents=true")) {
               response.writeHead(400).end("{}");
               return;

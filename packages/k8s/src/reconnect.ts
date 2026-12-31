@@ -70,7 +70,8 @@ const sleepBackoff = (
   next: number
 ): Effect.Effect<void> =>
   Effect.flatMap(delayFor(policy, next), (ms) =>
-    Effect.sleep(Duration.millis(ms))
+    // Whole milliseconds, so elapsed times add up exactly.
+    Effect.sleep(Duration.millis(Math.round(ms)))
   );
 
 export interface ReconnectHooks {
