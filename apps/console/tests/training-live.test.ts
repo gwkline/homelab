@@ -29,6 +29,7 @@ import {
 } from "./support/training-outcomes.ts";
 import {
   publishTrainingRun,
+  setTrainingSchemaVersion,
   trainingSourceId,
   writeTrainingArtifacts,
 } from "./support/training-run.ts";
@@ -185,6 +186,9 @@ it.skipIf(!database)(
       expect(serving.version).toBe("mock-v2");
       expect(await db(candidateStage)).toEqual([{ stage: "promote" }]);
       expect(await production(read)).toMatchObject(rollbackRelease);
+      expect
+        .soft(await production(read))
+        .toHaveProperty("releases.0.servingVerified", true);
       serving.unhealthy = true;
       expect(await production(change())).toBe("serving-unavailable");
       expect(await production(read)).toMatchObject({
@@ -193,6 +197,9 @@ it.skipIf(!database)(
         ...rollbackRelease,
       });
       expect(await production(read)).not.toHaveProperty("releaseBlockedReason");
+      expect
+        .soft(await production(read))
+        .toHaveProperty("releases.0.servingVerified", false);
       await publish(completedAt - 48 * 60 * 60 * 1000, 65);
       expect(await production(change())).toBe("stale-evidence");
       expect(await production(read)).toMatchObject({
@@ -207,8 +214,20 @@ it.skipIf(!database)(
           "Email reconciliation did not complete successfully.",
         ...rollbackRelease,
       });
+      await db(setTrainingSchemaVersion(2));
+      const malformed = await production(read);
+      expect.soft(malformed).toMatchObject({
+        _tag: "available",
+        promotionBlockedReason:
+          "Email reconciliation did not complete successfully.",
+        ...rollbackRelease,
+      });
+      expect(malformed).not.toHaveProperty("releaseBlockedReason");
       expect(await production(change(rollback))).toBe("applied");
       expect(serving.version).toBe("mock-v1");
+      const malformedWithoutRollback = await production(read);
+      expect(malformedWithoutRollback).toEqual({ _tag: "failed" });
+      await db(setTrainingSchemaVersion(1));
       await db(clearAudit(trainingSourceId));
       expect(await production(read)).toMatchObject({
         releases: [{ previousRunId: null, servingRunId: "current" }],

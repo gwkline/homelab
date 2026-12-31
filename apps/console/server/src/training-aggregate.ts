@@ -103,7 +103,7 @@ const staleAfterMs = 36 * 60 * 60 * 1000;
 export const reconciliationBlock = (
   audit: typeof Audit.Type | undefined,
   run: AggregateRun | null
-) => {
+): "failed" | "pending" | undefined => {
   if (
     !audit ||
     audit.at < (run?.completedAt ?? 0) ||

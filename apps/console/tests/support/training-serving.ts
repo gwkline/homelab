@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { decodeSwitch, encode } from "./training-outcomes.ts";
 
-export const syntheticServing = () => {
+export const syntheticServing = (pausePromotion = true) => {
   let holdSwitch: (() => void) | undefined;
   const state = {
     failReadback: true,
@@ -59,7 +59,7 @@ export const syntheticServing = () => {
     }
     state.mutations.push(targetVersion);
     state.version = targetVersion;
-    if (!state.failReadback && targetVersion === "mock-v2") {
+    if (pausePromotion && !state.failReadback && targetVersion === "mock-v2") {
       await new Promise<void>((resolve) => {
         holdSwitch = resolve;
       });

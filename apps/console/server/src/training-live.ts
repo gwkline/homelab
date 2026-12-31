@@ -41,6 +41,25 @@ const toRun = (
   version: lineage.modelVersion,
 });
 
+const readReconciliation = (sql: Postgres["Service"]["sql"], now: number) =>
+  readTrainingAggregate(sql, now).pipe(
+    Effect.map(({ audit, freshness, run }) => ({
+      blocked: reconciliationBlock(audit, run),
+      freshness,
+      run,
+    })),
+    // oxlint-disable-next-line promise/prefer-await-to-then -- Effect error recovery.
+    Effect.catch((error) =>
+      isSqlError(error)
+        ? Effect.fail(error)
+        : Effect.succeed({
+            blocked: "failed" as const,
+            freshness: undefined,
+            run: null,
+          })
+    )
+  );
+
 // slop: the layer builds both the read snapshot and independently guarded releases.
 const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
   Layer.effect(
@@ -55,11 +74,7 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         unknown
       > {
         const now = yield* Clock.currentTimeMillis;
-        const { audit, freshness, run } = yield* readTrainingAggregate(
-          sql,
-          now
-        );
-        const blocked = reconciliationBlock(audit, run);
+        const { blocked, freshness, run } = yield* readReconciliation(sql, now);
         const candidate = run?.lineage.candidate ?? null;
         const current = run?.lineage.current ?? null;
         const actual = serving ? yield* serving.readHealth : null;
@@ -81,7 +96,10 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
           pending.from_id === servingId &&
           canRecoverRelease(pending, actual);
         if (!rollback && !recoverable && (blocked || !run)) {
-          return { _tag: blocked ?? "empty", freshness };
+          return {
+            _tag: blocked ?? "empty",
+            ...(freshness === undefined ? {} : { freshness }),
+          };
         }
         const previous = recoverable
           ? servingId
@@ -96,7 +114,7 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
             blocked === "failed"
               ? "Email reconciliation did not complete successfully."
               : "Waiting for email reconciliation to finish.";
-        } else if (freshness.status === "stale") {
+        } else if (freshness?.status === "stale") {
           promoteReason = "Reconciliation evidence is stale.";
         } else if (!actual) {
           promoteReason =
@@ -136,6 +154,7 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
                     model: "email-classifier",
                     previousRunId: previous,
                     servingRunId: servingId,
+                    servingVerified: actual !== null,
                   },
                 ],
           runs: [
@@ -155,7 +174,7 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
               : []),
           ],
           samples: [],
-          ...(run
+          ...(run && freshness
             ? {
                 snapshot: {
                   coverage: run.coverage,

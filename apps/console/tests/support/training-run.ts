@@ -5,6 +5,15 @@ import { encode, testOutcomes } from "./training-outcomes.ts";
 
 export const trainingSourceId = "synthetic-source";
 
+export const setTrainingSchemaVersion = (version: number) =>
+  Effect.flatMap(
+    Postgres,
+    ({ sql }) =>
+      sql`UPDATE model_reconciliation_runs
+        SET data = jsonb_set(data, '{schemaVersion}', to_jsonb(${version}::int))
+        WHERE source_id = ${trainingSourceId} AND run_id = 'test-run'`
+  );
+
 const trainingArtifacts = (completedAt: number) => {
   const createdAt = completedAt - 10 * 24 * 60 * 60 * 1000;
   const baseArtifact = {
