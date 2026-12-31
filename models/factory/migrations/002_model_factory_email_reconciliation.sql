@@ -149,16 +149,16 @@ BEGIN
                 OR (published_seq IS NULL AND max(published_seq) OVER prior_kind IS NOT NULL) AS conflict
             FROM history
             WINDOW prior_history AS (
-                ORDER BY event_at, kind, id COLLATE "C", source_id COLLATE "C"
+                ORDER BY event_at, published_seq NULLS FIRST, kind, id COLLATE "C", source_id COLLATE "C"
                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
             ), prior_kind AS (
-                PARTITION BY kind ORDER BY event_at, id COLLATE "C", source_id COLLATE "C"
+                PARTITION BY kind ORDER BY event_at, published_seq NULLS FIRST, id COLLATE "C", source_id COLLATE "C"
                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
             )
         )
         SELECT *, bool_or(conflict) OVER () AS has_conflict
         FROM validated
-        ORDER BY event_at, kind, id COLLATE "C", source_id COLLATE "C"
+        ORDER BY event_at, published_seq NULLS FIRST, kind, id COLLATE "C", source_id COLLATE "C"
     LOOP
         IF event.has_conflict THEN
             RAISE EXCEPTION 'Incompatible reconciliation history: legacy timestamps conflict with known publication order'

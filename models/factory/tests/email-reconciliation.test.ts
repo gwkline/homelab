@@ -2125,10 +2125,12 @@ describe("legacy publication backfill", () => {
     "utf-8"
   );
 
-  it("ranks runs before audits at an equal cutoff", () => {
+  it("ranks runs before audits at an equal cutoff while preserving known published_seq", () => {
     expect(migration).toContain("SELECT completed_at AS event_at, 0 AS kind");
     expect(migration).toContain("SELECT at, 1,");
-    expect(migration).toContain("ORDER BY event_at, kind,");
+    expect(migration).toContain(
+      "ORDER BY event_at, published_seq NULLS FIRST, kind,"
+    );
   });
 
   it("refuses a legacy run that could displace a sequenced publication", () => {
