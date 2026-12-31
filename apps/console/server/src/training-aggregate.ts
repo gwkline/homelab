@@ -12,6 +12,7 @@ import {
   AggregateShadowComparisonSchema,
   AggregateShadowModelSummarySchema,
   EmailAggregateRunRecordSchema,
+  reconciliationAuditBlocksRun,
 } from "@homelab/model-factory/aggregate-contract";
 import type { Postgres } from "@homelab/pg/postgres";
 import { Effect, Schema } from "effect";
@@ -84,13 +85,11 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
 ) {
   const [latest] =
     yield* sql`SELECT r.data::text AS data, a.at::text AS at, a.status,
-    COALESCE(a.status <> 'succeeded' AND (
-      r.data IS NULL
-      OR a.published_seq > r.published_seq
-    ), false) AS blocks_run
+    CASE WHEN r.data IS NULL THEN COALESCE(a.status <> 'succeeded', false)
+      ELSE ${reconciliationAuditBlocksRun(sql)} END AS blocks_run
     FROM (VALUES (1)) AS anchor(n)
     LEFT JOIN LATERAL (
-      SELECT r.data, r.completed_at, r.published_seq
+      SELECT r.data, r.task_id, r.source_scope, r.completed_at, r.published_seq
       FROM model_reconciliation_runs r
       WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
       ORDER BY r.published_seq DESC, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1
@@ -107,11 +106,12 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
       ? { at: latest.at, status: latest.status }
       : undefined;
   const completed = run?.completedAt ?? null;
+  const auditBlocksRun = latest?.blocks_run ?? false;
   const freshnessStatus = (): "empty" | "fresh" | "stale" => {
     if (completed === null) {
       return "empty";
     }
-    return completed > now || now - completed > staleAfterMs
+    return auditBlocksRun || completed > now || now - completed > staleAfterMs
       ? "stale"
       : "fresh";
   };
@@ -121,5 +121,5 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
     staleAfterMs,
     status: freshnessStatus(),
   };
-  return { audit, auditBlocksRun: latest?.blocks_run ?? false, freshness, run };
+  return { audit, auditBlocksRun, freshness, run };
 });

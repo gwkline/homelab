@@ -1228,6 +1228,7 @@ it.effect(
       const state = yield* Ref.get(ref);
       const reader = yield* makeInMemoryAggregateReadStore({
         audit: state.audit,
+        auditCountsByRun: state.auditCountsByRun,
         runs: [...state.runs.values()],
       });
       expect(first.aggregate?.completedAt).toBe(now);
@@ -1744,18 +1745,23 @@ it.effect("reads audits in publication order after clock rollback", () =>
         runId,
         sourceProvenance: validProvenance,
       }).pipe(Effect.provideService(ReconciliationStateStore, service));
-    const auditStatuses = Effect.gen(function* readAuditStatuses() {
-      const { audit, runs } = yield* Ref.get(ref);
-      const reader = yield* makeInMemoryAggregateReadStore({
-        audit,
-        runs: [...runs.values()],
+    const auditStatuses = (freshness: "stale" | "fresh") =>
+      Effect.gen(function* readAuditStatuses() {
+        const { audit, auditCountsByRun, runs } = yield* Ref.get(ref);
+        const reader = yield* makeInMemoryAggregateReadStore({
+          audit,
+          auditCountsByRun,
+          runs: [...runs.values()],
+        });
+        const snapshot = yield* reader.service.readSnapshot({
+          now: now + 10_000,
+        });
+        const entries = yield* reader.service.listAudit();
+        expect(snapshot.audit).toEqual(entries);
+        expect(snapshot.freshness.lastAttemptedRunAt).toBe(entries[0]?.at);
+        expect(snapshot.freshness.status).toBe(freshness);
+        return entries.map(({ status }) => status);
       });
-      const snapshot = yield* reader.service.readSnapshot();
-      const entries = yield* reader.service.listAudit();
-      expect(snapshot.audit).toEqual(entries);
-      expect(snapshot.freshness.lastAttemptedRunAt).toBe(entries[0]?.at);
-      return entries.map(({ status }) => status);
-    });
     yield* TestClock.setTime(now);
     expect(yield* service.acquireLock(lockKey, "holder", now, 60_000)).toBe(
       true
@@ -1764,17 +1770,35 @@ it.effect("reads audits in publication order after clock rollback", () =>
     yield* service.releaseLock(lockKey, "holder");
     yield* TestClock.setTime(now - 500);
     expect((yield* run("later-success")).status).toBe("succeeded");
-    expect(yield* auditStatuses).toEqual(["succeeded", "skipped-overlap"]);
+    expect(yield* auditStatuses("stale")).toEqual([
+      "succeeded",
+      "skipped-overlap",
+    ]);
     yield* TestClock.setTime(now - 1000);
     expect(
       yield* service.acquireLock(lockKey, "holder", now - 1000, 60_000)
     ).toBe(true);
     expect((yield* run("latest-skip")).status).toBe("skipped-overlap");
-    expect(yield* auditStatuses).toEqual([
+    expect(yield* auditStatuses("stale")).toEqual([
       "skipped-overlap",
       "succeeded",
       "skipped-overlap",
     ]);
+    yield* service.releaseLock(lockKey, "holder");
+    yield* TestClock.setTime(now);
+    expect((yield* run("tied-success")).status).toBe("succeeded");
+    expect((yield* auditStatuses("stale"))[0]).toBe("succeeded");
+    yield* TestClock.setTime(now + 1);
+    expect((yield* run("strictly-later-success")).status).toBe("succeeded");
+    expect((yield* auditStatuses("fresh"))[0]).toBe("succeeded");
+    yield* TestClock.setTime(now - 1);
+    expect(yield* service.acquireLock(lockKey, "holder", now - 1, 60_000)).toBe(
+      true
+    );
+    expect((yield* run("rollback-skip-after-fresh")).status).toBe(
+      "skipped-overlap"
+    );
+    expect((yield* auditStatuses("stale"))[0]).toBe("skipped-overlap");
   }).pipe(Effect.provide(reconciliationLayers))
 );
 
@@ -1919,8 +1943,8 @@ it.effect(
           : { ...sampleRun, mode: "dry-run", runId: "newer-dry-run" };
         return {
           _tag: "rows",
-          columns: [{ name: "data" }],
-          rows: [[JSON.stringify(selected)]],
+          columns: [{ name: "data" }, { name: "blocks_run", typeOid: 16 }],
+          rows: [[JSON.stringify(selected), "\u0001"]],
         };
       }
       if (query.includes("FROM model_reconciliation_audit")) {
@@ -1988,7 +2012,7 @@ it.effect(
         now: now + 1000,
         staleAfterMs: 60_000,
       });
-      expect(snapshot.freshness.status).toBe("fresh");
+      expect(snapshot.freshness.status).toBe("stale");
       expect(snapshot.lastCompletedRun?.runId).toBe("pg-run-1");
       expect(snapshot.lastCompletedRun?.lossAvailable).toBe(false);
       expect(snapshot.audit).toHaveLength(2);
@@ -2011,7 +2035,16 @@ it.effect(
       ).toContain("ORDER BY published_seq DESC, completed_at DESC");
       expect(
         queries.find((query) =>
-          query.includes("FROM model_reconciliation_audit")
+          query.includes("FROM model_reconciliation_runs")
+        )
+      ).toContain(
+        "b.published_seq > r.published_seq OR b.at >= r.completed_at"
+      );
+      expect(
+        queries.find((query) =>
+          query.includes(
+            "ORDER BY published_seq DESC, model_reconciliation_audit.at DESC"
+          )
         )
       ).toContain(
         "ORDER BY published_seq DESC, model_reconciliation_audit.at DESC, id DESC"
@@ -2039,6 +2072,7 @@ it.effect(
       ).toBe("stale");
 
       const memory = yield* makeInMemoryAggregateReadStore({
+        auditCountsByRun: new Map(),
         runs: [
           sampleRun,
           { ...sampleRun, mode: "dry-run", runId: "newer-dry-run" },
@@ -2153,6 +2187,12 @@ describe("reconciliation migration replay", () => {
     expect(migration).not.toContain(":= nextval");
     expect(migration).not.toMatch(
       /UPDATE model_reconciliation_(?:runs|audit)/u
+    );
+  });
+
+  it("gates replay refusal on a comparison against the installed manifest", () => {
+    expect(migration).toMatch(
+      /IF manifest IS DISTINCT FROM expected THEN[^;]+;\s+RAISE EXCEPTION 'Incompatible reconciliation schema: definitions differ for %'/u
     );
   });
 });
@@ -2371,6 +2411,7 @@ it.effect(
       const state = yield* Ref.get(ref);
       const reader = yield* makeInMemoryAggregateReadStore({
         audit: state.audit,
+        auditCountsByRun: state.auditCountsByRun,
         runs: [...state.runs.values()],
       });
       const snapshot = yield* reader.service.readSnapshot();
@@ -2439,6 +2480,7 @@ it.effect(
       const state = yield* Ref.get(ref);
       const reader = yield* makeInMemoryAggregateReadStore({
         audit: state.audit,
+        auditCountsByRun: state.auditCountsByRun,
         runs: [...state.runs.values()],
       });
       const latest = yield* reader.service.readLatestRun(

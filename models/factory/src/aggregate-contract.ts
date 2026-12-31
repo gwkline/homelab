@@ -375,7 +375,7 @@ const DEFAULT_HORIZON_DAYS = 7;
 
 const runJson = Schema.fromJsonString(EmailAggregateRunRecordSchema);
 const decodeRunRows = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ data: runJson }))
+  Schema.Array(Schema.Struct({ blocks_run: Schema.Boolean, data: runJson }))
 );
 const decodeAuditRows = Schema.decodeUnknownEffect(
   Schema.Array(
@@ -394,9 +394,21 @@ const decodeAuditRows = Schema.decodeUnknownEffect(
   )
 );
 
+export const reconciliationAuditBlocksRun = (
+  sql: Postgres["Service"]["sql"],
+  sourceId?: SourceId
+) => sql`EXISTS (
+    SELECT 1 FROM model_reconciliation_audit b
+    WHERE b.task_id = r.task_id AND b.source_scope = r.source_scope AND b.mode = 'live'
+      AND b.source_id = COALESCE(${sourceId ?? null}::text, b.source_id)
+      AND b.status <> 'succeeded'
+      AND (b.published_seq > r.published_seq OR b.at >= r.completed_at)
+  )`;
+
 const computeFreshness = (
   lastRun: EmailAggregateRunRecord | null,
   audit: readonly AggregateAuditEntry[],
+  auditBlocksRun: boolean,
   now: number,
   staleAfterMs: number
 ): AggregateFreshness => {
@@ -406,7 +418,9 @@ const computeFreshness = (
   let status: AggregateFreshness["status"] = "empty";
   if (lastCompletedRunAt !== null) {
     status =
-      lastCompletedRunAt > now || now - lastCompletedRunAt > staleAfterMs
+      auditBlocksRun ||
+      lastCompletedRunAt > now ||
+      now - lastCompletedRunAt > staleAfterMs
         ? "stale"
         : "fresh";
   }
@@ -438,25 +452,22 @@ export const makePostgresAggregateReadStore = Effect.gen(
 
     const readRuns = (limit: number, sourceId?: SourceId) =>
       (sourceId === undefined
-        ? sql`SELECT data::text AS data
-      FROM model_reconciliation_runs
+        ? sql`SELECT data::text AS data, ${reconciliationAuditBlocksRun(sql)} AS blocks_run
+      FROM model_reconciliation_runs r
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND mode = 'live'
       ORDER BY published_seq DESC, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
-        : sql`SELECT data::text AS data
-      FROM model_reconciliation_runs
+        : sql`SELECT data::text AS data, ${reconciliationAuditBlocksRun(sql, sourceId)} AS blocks_run
+      FROM model_reconciliation_runs r
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
         AND mode = 'live'
       ORDER BY published_seq DESC, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
-      ).pipe(
-        Effect.flatMap(decodeRunRows),
-        Effect.map((rows) => rows.map(({ data }) => data))
-      );
+      ).pipe(Effect.flatMap(decodeRunRows));
 
     const listAudit = (limit?: number, sourceId?: SourceId) => {
       const effectiveLimit = limit ?? DEFAULT_AUDIT_LIMIT;
@@ -501,14 +512,15 @@ export const makePostgresAggregateReadStore = Effect.gen(
     return AggregateReadStore.of({
       listAudit,
       readLatestRun: (sourceId) =>
-        readRuns(1, sourceId).pipe(Effect.map((runs) => runs[0] ?? null)),
+        readRuns(1, sourceId).pipe(Effect.map((runs) => runs[0]?.data ?? null)),
       readSnapshot: (options = {}) =>
         Effect.gen(function* readSnapshot() {
           const now = options.now ?? (yield* Clock.currentTimeMillis);
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
           const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
           const sourceId = yield* decodeSourceId(options.sourceId);
-          const runs = yield* readRuns(limit, sourceId);
+          const runRows = yield* readRuns(limit, sourceId);
+          const runs = runRows.map(({ data }) => data);
           const audit = yield* listAudit(DEFAULT_AUDIT_LIMIT, sourceId);
           const lastCompletedRun = runs[0] ?? null;
           return {
@@ -516,6 +528,7 @@ export const makePostgresAggregateReadStore = Effect.gen(
             freshness: computeFreshness(
               lastCompletedRun,
               audit,
+              runRows[0]?.blocks_run ?? false,
               now,
               staleAfterMs
             ),
@@ -538,6 +551,8 @@ export const PostgresAggregateReadStore = Layer.effect(
 export interface InMemoryAggregateData {
   /** Audit publications in commit order, newest first. */
   readonly audit: readonly AggregateAuditEntry[];
+  /** Number of audit publications already committed when each run was published. */
+  readonly auditCountsByRun: ReadonlyMap<EmailAggregateRunRecord, number>;
   /** Publications in commit order, oldest first. */
   readonly runs: readonly EmailAggregateRunRecord[];
 }
@@ -547,7 +562,7 @@ export const makeInMemoryAggregateReadStore = (
 ) =>
   Effect.gen(function* buildInMemoryAggregateReadStore() {
     const ref = yield* Ref.make<InMemoryAggregateData>(
-      initial ?? { audit: [], runs: [] }
+      initial ?? { audit: [], auditCountsByRun: new Map(), runs: [] }
     );
     const service = AggregateReadStore.of({
       listAudit: (limit?: number, sourceId?: SourceId) => {
@@ -584,7 +599,7 @@ export const makeInMemoryAggregateReadStore = (
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
           const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
           const sourceId = yield* decodeSourceId(options.sourceId);
-          const { audit, runs } = yield* Ref.get(ref);
+          const { audit, auditCountsByRun, runs } = yield* Ref.get(ref);
           const sortedRuns = runs
             .filter(
               (run) =>
@@ -594,23 +609,31 @@ export const makeInMemoryAggregateReadStore = (
             )
             .toReversed()
             .slice(0, limit);
+          const inScope = (entry: AggregateAuditEntry) =>
+            entry.sourceScope === "dedicated-personal" &&
+            entry.mode === "live" &&
+            (sourceId === undefined || entry.sourceId === sourceId);
           const sortedAudit = yield* Effect.forEach(
-            audit
-              .filter(
-                (entry) =>
-                  entry.sourceScope === "dedicated-personal" &&
-                  entry.mode === "live" &&
-                  (sourceId === undefined || entry.sourceId === sourceId)
-              )
-              .slice(0, DEFAULT_AUDIT_LIMIT),
+            audit.filter(inScope).slice(0, DEFAULT_AUDIT_LIMIT),
             sanitizeAggregateAuditEntry
           );
           const lastCompletedRun = sortedRuns[0] ?? null;
+          const auditBlocksRun =
+            lastCompletedRun !== null &&
+            audit.some(
+              (entry, index) =>
+                inScope(entry) &&
+                entry.status !== "succeeded" &&
+                (audit.length - index >
+                  (auditCountsByRun.get(lastCompletedRun) ?? 0) ||
+                  entry.at >= lastCompletedRun.completedAt)
+            );
           return {
             audit: sortedAudit,
             freshness: computeFreshness(
               lastCompletedRun,
               sortedAudit,
+              auditBlocksRun,
               now,
               staleAfterMs
             ),

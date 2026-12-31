@@ -64,11 +64,35 @@ it("reads the newest publication using the shared identifier shapes", async () =
 
 it.each([
   {
-    name: "older overlap despite later wall time",
+    name: "older overlap with later wall time, hidden behind success",
     auditSeq: 1,
     offset: 1000,
+    blocked: true,
+    status: "succeeded",
+    hiddenBlocker: true,
+    freshness: "stale",
+    live: "pending",
+    result: "stale-evidence",
+    health: 0,
+  },
+  {
+    name: "older failed audit tied with the run cutoff",
+    auditSeq: 1,
+    offset: 0,
+    blocked: true,
+    status: "failed",
+    freshness: "stale",
+    live: "failed",
+    result: "stale-evidence",
+    health: 0,
+  },
+  {
+    name: "new run strictly later than the blocking audit",
+    auditSeq: 1,
+    offset: -1,
     blocked: false,
-    status: "skipped-overlap",
+    status: "succeeded",
+    hiddenBlocker: true,
     freshness: "fresh",
     live: "available",
     result: "serving-unavailable",
@@ -80,7 +104,7 @@ it.each([
     offset: -500,
     blocked: true,
     status: "skipped-overlap",
-    freshness: "fresh",
+    freshness: "stale",
     live: "pending",
     result: "stale-evidence",
     health: 0,
@@ -109,6 +133,7 @@ it.each([
   },
   {
     name: "future cutoff",
+    future: true,
     auditSeq: 0,
     offset: 0,
     blocked: false,
@@ -129,10 +154,12 @@ it.each([
     live,
     result,
     health,
+    future,
+    hiddenBlocker,
   }) => {
     // slop: fixture cutoff is relative to the release handler's clock.
     const now = Date.now();
-    const runAt = freshness === "stale" ? now + 60_000 : now - 1000;
+    const runAt = future ? now + 60_000 : now - 1000;
     let fixture: string | null = null;
     const fake = fakePostgres(({ text, parameters }) => {
       if (text.includes("INSERT INTO model_reconciliation_runs")) {
@@ -147,11 +174,17 @@ it.each([
       }
       if (text.includes("FROM model_reconciliation_runs")) {
         expect(text).toContain("ORDER BY published_seq DESC, at DESC, id DESC");
-        expect(text).toContain("a.published_seq > r.published_seq");
+        expect(text).toContain(
+          "b.published_seq > r.published_seq OR b.at >= r.completed_at"
+        );
+        expect(text).toContain("b.status <> 'succeeded'");
         expect(text).not.toMatch(
           /published_seq IS NULL|legacy_audit|NULLS LAST/u
         );
-        const auditBlocks = status === "skipped-overlap" && auditSeq > 2;
+        const hasBlocker =
+          hiddenBlocker || status === "failed" || status === "skipped-overlap";
+        const auditBlocks =
+          Boolean(hasBlocker) && (auditSeq > 2 || offset >= 0);
         return {
           _tag: "rows",
           columns: aggregateColumns,

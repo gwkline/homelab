@@ -467,6 +467,10 @@ it.effect(
           taskId: "email-classifier",
         },
       ],
+      auditCountsByRun: new Map([
+        [runA, 1],
+        [runB, 2],
+      ]),
       runs: [runA, runB],
     });
 

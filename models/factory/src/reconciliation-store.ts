@@ -561,6 +561,7 @@ interface LockEntry {
 
 export interface InMemoryReconciliationState {
   readonly audit: readonly AggregateAuditEntry[];
+  readonly auditCountsByRun: ReadonlyMap<EmailAggregateRunRecord, number>;
   readonly corrections: ReadonlyMap<string, OutcomeCorrection>;
   readonly cursors: ReadonlyMap<string, ReconciliationCursor>;
   readonly locks: ReadonlyMap<string, LockEntry>;
@@ -569,6 +570,7 @@ export interface InMemoryReconciliationState {
 
 const initialMemoryState = (): InMemoryReconciliationState => ({
   audit: [],
+  auditCountsByRun: new Map(),
   corrections: new Map(),
   cursors: new Map(),
   locks: new Map(),
@@ -621,6 +623,11 @@ const undoChange =
             (entry) =>
               !after.audit.includes(entry) || before.audit.includes(entry)
           ),
+    auditCountsByRun: undoMap(
+      current.auditCountsByRun,
+      before.auditCountsByRun,
+      after.auditCountsByRun
+    ),
     corrections: undoMap(
       current.corrections,
       before.corrections,
@@ -778,7 +785,11 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
                 return [false, state];
               }
               const nextRuns = new Map(state.runs).set(compositeKey, sanitized);
-              return [true, { ...state, runs: nextRuns }];
+              const auditCountsByRun = new Map(state.auditCountsByRun).set(
+                sanitized,
+                state.audit.length
+              );
+              return [true, { ...state, auditCountsByRun, runs: nextRuns }];
             })
           );
         }),

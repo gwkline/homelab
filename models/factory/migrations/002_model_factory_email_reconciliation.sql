@@ -35,7 +35,12 @@ BEGIN
                 FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
                 WHERE c.relkind = 'S' AND d.classid = 'pg_class'::regclass AND d.objid = c.oid
                   AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i'))
-        )), '{}'::jsonb),
+        ) || COALESCE((
+            SELECT jsonb_build_object('triggers', jsonb_object_agg(t.tgname,
+                jsonb_build_array(pg_get_triggerdef(t.oid), t.tgenabled)))
+            FROM pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
+            HAVING count(*) > 0
+        ), '{}'::jsonb)), '{}'::jsonb),
         max(obj_description(c.oid, 'pg_class')) FILTER (WHERE c.relname = sequence_name)
         INTO manifest, marker
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
