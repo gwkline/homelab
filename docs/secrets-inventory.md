@@ -64,9 +64,20 @@ The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credenti
 | `hermes-backup-offsite` | `hermes-desktop` | `repository` | `hermes-backup-offsite/repository` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
 | `hermes-backup-offsite` | `hermes-desktop` | `password` | `hermes-backup-offsite/password` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
 
-Omit ExternalSecrets for disabled or unprovisioned integrations from the applied selection. The optional `hermes-console-api/token` ExternalSecret is omitted from the manifest until provisioned; the private API bearer is not the Webapp token. Neither `discord-bot-homelabby/token` nor `discord-bot-jarvis/token` is selected until the owner confirms bot-to-profile assignments. Keep credentials profile-scoped and never inject the complete bundle as gateway-wide environment variables. The staged gateway uses subscription-only Codex OAuth; no paid provider ExternalSecrets are staged for it. Before activation, complete the [operator inventory and verification](hermes-desktop-secrets.md).
+Omit ExternalSecrets for disabled or unprovisioned integrations from the applied selection. The private API bearer is [a separate opt-in selection](#opt-in-hermes-desktop-protected-api), not the Webapp token. Neither `discord-bot-homelabby/token` nor `discord-bot-jarvis/token` is selected until the owner confirms bot-to-profile assignments. Keep credentials profile-scoped and never inject the complete bundle as gateway-wide environment variables. The staged gateway uses subscription-only Codex OAuth; no paid provider ExternalSecrets are staged for it. Before activation, complete the [operator inventory and verification](hermes-desktop-secrets.md).
 
 **Intentionally excluded:** Do not migrate raw macOS Keychain items or Keychain-bound refresh tokens, macOS app/Apple account credentials, iMessage or BlueBubbles tokens and pairing state, or credentials used only by AppleScript, Shortcuts, or other macOS-only skills. Leave their dependent skills disabled server-side and record them individually during the operator inventory. Do not copy Claude/Codex CLI keychains, browser sessions, or whole auth stores as Secrets. Reauthorize an approved portable integration headlessly, or leave it disabled.
+
+## Opt-in Hermes desktop protected API
+
+The [protected API selection](../deploy/hermes/trial/protected-api) is outside both the desktop trial and the home deployment. These references are not evidence of provisioning or activation.
+
+| Secret (key) | Namespace | Store / vault | 1Password item/field | Consumer after approval |
+| --- | --- | --- | --- | --- |
+| `hermes-console-api` (`token`) | `hermes-desktop` | `onepassword-hermes-desktop` / `hermes-desktop` | `hermes-console-api/token` | Desktop `prepare-state` via `DEFAULT_API_SERVER_KEY`, for the default profile's private API only |
+| `hermes-desktop-console-api` (`token`) | `agents` | `onepassword` / `homelab` | `hermes-desktop-console-api/token` | `console-actions` only via `CONSOLE_HERMES_API_KEY`, after the separately approved client switch |
+
+The two items must hold the same desktop-only bearer, distinct from the legacy `agents/hermes-console-api` and the Webapp session token. Neither store reads the other vault. Follow the [approval and verification steps](hermes-desktop-secrets.md#opt-in-protected-console-api).
 
 ## Synced from 1Password (ExternalSecret)
 
