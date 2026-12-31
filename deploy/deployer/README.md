@@ -93,7 +93,7 @@ Console action operators can pause new runs from **Apps**, wait for any running 
 
 "Unverified" means the outcome says the write was sent but its result could not be verified, so the workload, and for a StatefulSet its pods, may already have changed; check it before retrying. A rollback is recorded as applied only when every answer matched. Outcomes and logs for these stops name no object fields or annotation values.
 
-The regular worker applies only manifests rendered from git, but it holds the answers it reads to the same rule: the queue ConfigMap that carries the pass record and the Work approval, the claim answer, and each workload read used for the kept revision or the rollout history must be the object asked for, or the pass stops before the next reconcile or patch.
+The regular worker applies only manifests rendered from git, but it holds the answers it reads to the same rule: the queue ConfigMap that carries the pass record and the Work approval, the claim answer, the Work T3 read and dry-run answer that decide whether Work needs approval, and each workload read used for the kept revision or the rollout history must be the object asked for, or the pass stops before the next reconcile or patch.
 
 It does not restore related objects or replica counts. Apps detail shows the latest request's pending, applied or failed outcome, and **Activity** records the audited request and revision. The Console and its executor are protected from Console actions. Resuming reapplies the latest green revision from `main`.
 
