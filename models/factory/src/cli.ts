@@ -311,9 +311,10 @@ export const runCli = (argv: readonly string[]) =>
     const inputJsonl =
       inputPath === undefined ? undefined : yield* fs.readFileString(inputPath);
     const explicitHistoryFlag = flagValue(argv, "--gmail-history-id");
-    const configuredHistoryId = yield* Config.option(
-      Config.String("GMAIL_START_HISTORY_ID")
-    );
+    const configuredHistoryId =
+      explicitHistoryFlag === undefined
+        ? yield* Config.option(Config.String("GMAIL_START_HISTORY_ID"))
+        : Option.none();
     if (
       Option.isSome(configuredHistoryId) &&
       !GMAIL_HISTORY_ID_PATTERN.test(configuredHistoryId.value)

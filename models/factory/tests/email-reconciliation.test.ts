@@ -1826,3 +1826,39 @@ it.effect(
       expect(/^[\w][\w.-]{0,127}$/u.test(second.runId)).toBe(true);
     }).pipe(Effect.provide(reconciliationLayers))
 );
+
+it.effect(
+  "allows explicit --gmail-history-id to override an invalid GMAIL_START_HISTORY_ID env var",
+  () =>
+    Effect.gen(function* testCliGmailOverride() {
+      const code = yield* runCli([
+        "--dry-run",
+        "--gmail-history-id",
+        "105",
+        "--run-id",
+        "cli-override-1",
+        "--source-id",
+        "personal-mail-v1",
+        "--source-scope",
+        "dedicated-personal",
+        "--source-corpus",
+        "dedicated-personal-log",
+        "--source-isolation",
+        "verified-isolated",
+        "--source-established-by",
+        "operator",
+        "--source-established-at",
+        String(now),
+      ]).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            ConfigProvider.layer(
+              ConfigProvider.fromUnknown({ GMAIL_START_HISTORY_ID: "bad-env" })
+            )
+          )
+        )
+      );
+      expect(code).toBe(0);
+    })
+);
