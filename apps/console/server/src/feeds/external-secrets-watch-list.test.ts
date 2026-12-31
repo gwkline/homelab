@@ -153,17 +153,19 @@ it.effect(
     })
 );
 
-it.live("a change during the initial events follows the snapshot", () =>
+it.live("the first live reading holds every change sent before the end", () =>
   Effect.gen(function* () {
     const api = yield* fakeApi({ lines: [healthy, failed, endOfInitial] });
     const changes = yield* feedFor(api.port);
-    const settled = yield* changes.pipe(
-      Stream.filter(({ rows }) => rows[0]?.condition === "failed"),
+    const live = yield* changes.pipe(
+      Stream.filter(({ status }) => status === "live"),
       Stream.runHead,
       Effect.flatMap(Effect.fromOption)
     );
-    assert.equal(settled.rows.length, 1);
-    assert.equal(settled.status, "live");
+    assert.deepEqual(
+      live.rows.map((row) => row.condition),
+      ["failed"]
+    );
   })
 );
 
@@ -194,6 +196,41 @@ const unsupported: readonly (readonly [string, Answer, string])[] = [
   ["answers 422", { lines: [], status: 422 }, "reconnecting"],
   ["sends an error line", { lines: [expired] }, "reconnecting"],
   ["closes early", { ends: true, lines: [healthy] }, "reconnecting"],
+  [
+    "ends the initial events without a resourceVersion",
+    {
+      lines: [
+        healthy,
+        {
+          object: {
+            metadata: {
+              annotations: { "k8s.io/initial-events-end": "true" },
+            },
+          },
+          type: "BOOKMARK",
+        },
+        failed,
+      ],
+    },
+    "reconnecting",
+  ],
+  [
+    "ends the initial events with an empty resourceVersion",
+    {
+      lines: [
+        {
+          object: {
+            metadata: {
+              annotations: { "k8s.io/initial-events-end": "true" },
+              resourceVersion: "",
+            },
+          },
+          type: "BOOKMARK",
+        },
+      ],
+    },
+    "reconnecting",
+  ],
   [
     "ignores it, then closes",
     { ends: true, lines: [healthy, bookmark({}), failed] },

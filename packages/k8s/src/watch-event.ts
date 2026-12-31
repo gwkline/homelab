@@ -1,15 +1,22 @@
 import { Effect } from "effect";
 
-import { decodeWatchLine } from "./decode.ts";
+import { decodeWatchLine, objectRef } from "./decode.ts";
+import type { ObjectRef } from "./decode.ts";
 import { kubernetesError } from "./errors.ts";
-import type { KubernetesError, ResourceEvent } from "./errors.ts";
+import type { KubernetesError } from "./errors.ts";
 
 // The bookmark that says every object held at connect time has been sent.
 interface InitialEnd {
   readonly type: "INITIAL_END";
 }
 
-export type WatchItem<A> = ResourceEvent<A> | InitialEnd;
+export interface Change<A> {
+  readonly ref: ObjectRef;
+  readonly type: "ADDED" | "MODIFIED" | "DELETED";
+  readonly value: A;
+}
+
+export type WatchItem<A> = Change<A> | InitialEnd;
 
 // A watch line becomes an event, an ERROR envelope becomes a typed
 // failure, and a single undecodable object is skipped with a warning: one
@@ -36,7 +43,18 @@ export const eventFor = <A>(
       if (watch.type === "BOOKMARK") {
         const ends =
           watch.object.metadata.annotations?.["k8s.io/initial-events-end"];
-        return Effect.succeed(ends === "true" ? { type: "INITIAL_END" } : null);
+        if (ends !== "true") {
+          return Effect.succeed(null);
+        }
+        // Without one the marker does not say what the snapshot is current to.
+        return watch.object.metadata.resourceVersion
+          ? Effect.succeed({ type: "INITIAL_END" })
+          : Effect.fail(
+              kubernetesError(
+                "watch",
+                "the initial events ended without a resourceVersion"
+              )
+            );
       }
       return Effect.matchEffect(decode(watch.object), {
         onFailure: (error) =>
@@ -47,7 +65,11 @@ export const eventFor = <A>(
             null
           ),
         onSuccess: (value) =>
-          Effect.succeed<ResourceEvent<A>>({ type: watch.type, value }),
+          Effect.succeed<Change<A>>({
+            ref: objectRef(watch.object),
+            type: watch.type,
+            value,
+          }),
       });
     }
   );

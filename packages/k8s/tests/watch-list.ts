@@ -9,7 +9,10 @@ const lineJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const END_LINE = lineJson({
   object: {
-    metadata: { annotations: { "k8s.io/initial-events-end": "true" } },
+    metadata: {
+      annotations: { "k8s.io/initial-events-end": "true" },
+      resourceVersion: "1",
+    },
   },
   type: "BOOKMARK",
 });

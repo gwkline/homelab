@@ -8,7 +8,7 @@ import {
 // file is the one place in the package allowed to touch JSON.parse and
 // sync schema decodes; everything downstream receives typed values or
 // typed failures.
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 import type { KubernetesError } from "./errors.ts";
 import { kubernetesError } from "./errors.ts";
@@ -108,6 +108,7 @@ export const WatchLineJson = Schema.Union([
         annotations: Schema.optional(
           Schema.Record(Schema.String, Schema.String)
         ),
+        resourceVersion: Schema.optional(Schema.String),
       }),
     }),
     type: Schema.Literals(["BOOKMARK"]),
@@ -121,6 +122,24 @@ export const WatchLineJson = Schema.Union([
   }),
 ]);
 export type WatchLine = typeof WatchLineJson.Type;
+
+// What identifies a watched object, whatever its kind.
+const RefJson = Schema.Struct({
+  metadata: Schema.Struct({
+    name: Schema.optional(Schema.String),
+    namespace: Schema.optional(Schema.String),
+    uid: Schema.optional(Schema.String),
+  }),
+});
+export type ObjectRef = (typeof RefJson.Type)["metadata"];
+
+const refOption = Schema.decodeUnknownOption(RefJson);
+
+export const objectRef = (object: unknown): ObjectRef =>
+  Option.match(refOption(object), {
+    onNone: () => ({}),
+    onSome: ({ metadata }) => metadata,
+  });
 
 const NODE_ROLE = /^node-role\.kubernetes\.io\/(?<role>\S+)$/u;
 

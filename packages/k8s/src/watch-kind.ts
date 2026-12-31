@@ -5,7 +5,7 @@
 // (SP-11) so a new kind is one KindSpec — path plus decoder — and
 // nothing else: every kind shares this one story.
 import type { FileSystem } from "effect";
-import { Cause, Effect, Queue, Schedule, Stream } from "effect";
+import { Cause, Effect, Schedule, Stream } from "effect";
 import type { HttpClient } from "effect/http";
 import { HttpClientResponse } from "effect/http";
 
@@ -14,11 +14,11 @@ import { apiRequest, connect } from "./endpoint.ts";
 import type { Connected, Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
+import { initialSnapshot } from "./initial-events.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
 import type { ReconnectHooks, ReconnectPolicy } from "./reconnect.ts";
 import type { KindSpec } from "./registry.ts";
 import { eventFor } from "./watch-event.ts";
-import type { WatchItem } from "./watch-event.ts";
 
 const REQUEST_TIMEOUT = "10 seconds";
 
@@ -125,45 +125,6 @@ const openWatch = (
   );
 };
 
-// Everything up to the end marker. The leading additions are the snapshot;
-// whatever changed while it was being sent follows it. A server that never
-// sends the marker, such as one that ignores WatchList, publishes nothing.
-const initialEvents = <A>(
-  items: Queue.Dequeue<WatchItem<A>, KubernetesError | Cause.Done>,
-  path: string
-) => {
-  const unfinished = (how: string) =>
-    Effect.fail(
-      kubernetesError(
-        "watch",
-        `the watch stream for ${path} ${how} before its initial events ended`
-      )
-    );
-  return Effect.gen(function* () {
-    const values: A[] = [];
-    const changes: ResourceEvent<A>[] = [];
-    let item = yield* Queue.take(items);
-    while (item.type !== "INITIAL_END") {
-      if (item.type === "ADDED" && changes.length === 0) {
-        values.push(item.value);
-      } else {
-        changes.push(item);
-      }
-      item = yield* Queue.take(items);
-    }
-    const sync: ResourceEvent<A> = { type: "SYNC", values };
-    return [sync, ...changes];
-  }).pipe(
-    Effect.catchIf(Cause.isDone, () => unfinished("closed")),
-    Effect.timeoutOption(REQUEST_TIMEOUT),
-    Effect.flatMap((result) =>
-      result._tag === "None"
-        ? unfinished("stalled")
-        : Effect.succeed(result.value)
-    )
-  );
-};
-
 // One watch attempt, scoped to its connection: the fresh snapshot first,
 // then the live lines. The stream ENDS (typed failure) when the server
 // closes the watch, so the reconnect loop sees a drop.
@@ -197,12 +158,12 @@ const openAttempt = <A>(
         Stream.filter((item) => item !== null)
       );
       const items = yield* Stream.toQueue(lines, { capacity: 16 });
-      const initial = yield* initialEvents(items, spec.path);
-      return Stream.fromIterable(initial).pipe(
+      const initial = yield* initialSnapshot(items, spec.path, REQUEST_TIMEOUT);
+      return Stream.succeed(initial).pipe(
         Stream.concat(
-          Stream.filter(
-            Stream.fromQueue(items),
-            (item) => item.type !== "INITIAL_END"
+          Stream.fromQueue(items).pipe(
+            Stream.filter((item) => item.type !== "INITIAL_END"),
+            Stream.map(({ type, value }): ResourceEvent<A> => ({ type, value }))
           )
         ),
         Stream.concat(

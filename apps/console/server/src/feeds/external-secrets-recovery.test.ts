@@ -54,6 +54,7 @@ const fakeApi = (script: Script) =>
             object: {
               metadata: {
                 annotations: { "k8s.io/initial-events-end": "true" },
+                resourceVersion: "1",
               },
             },
             type: "BOOKMARK",
