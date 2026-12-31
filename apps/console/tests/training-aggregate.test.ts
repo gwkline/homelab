@@ -84,8 +84,13 @@ it.each([
         };
       }
       if (text.includes("FROM model_reconciliation_runs")) {
-        expect(text).toContain("ORDER BY published_seq DESC NULLS LAST");
+        expect(text).toContain(
+          "ORDER BY published_seq DESC NULLS LAST, at DESC, id DESC"
+        );
         expect(text).toContain("a.published_seq > r.published_seq");
+        expect(text).toContain(
+          "a.published_seq IS NULL AND r.published_seq IS NULL AND a.at >= r.completed_at"
+        );
         return {
           _tag: "rows",
           columns: aggregateColumns,

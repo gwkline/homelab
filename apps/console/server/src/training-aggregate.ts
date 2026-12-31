@@ -85,12 +85,14 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
   const [latest] =
     yield* sql`SELECT r.data::text AS data, a.at::text AS at, a.status,
     COALESCE(a.status <> 'succeeded' AND (
-      r.data IS NULL OR (a.published_seq IS NOT NULL AND
+      r.data IS NULL
+      OR (a.published_seq IS NOT NULL AND
         (r.published_seq IS NULL OR a.published_seq > r.published_seq))
+      OR (a.published_seq IS NULL AND r.published_seq IS NULL AND a.at >= r.completed_at)
     ), false) AS blocks_run
     FROM (VALUES (1)) AS anchor(n)
     LEFT JOIN LATERAL (
-      SELECT r.data, r.published_seq
+      SELECT r.data, r.completed_at, r.published_seq
       FROM model_reconciliation_runs r
       WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
       ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1
@@ -99,7 +101,7 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
       SELECT at, status, published_seq
       FROM model_reconciliation_audit
       WHERE task_id = 'email-classifier' AND mode = 'live'
-      ORDER BY published_seq DESC NULLS LAST, id DESC LIMIT 1
+      ORDER BY published_seq DESC NULLS LAST, at DESC, id DESC LIMIT 1
     ) a ON true`.pipe(Effect.flatMap(rows));
   const run = latest?.data ?? null;
   const audit =
