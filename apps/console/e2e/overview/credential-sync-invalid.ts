@@ -123,7 +123,9 @@ export const invalidFrameJourneys = () => {
     await expect(allClear).toHaveCount(0);
     await jumpTo(31);
     await expect(allClear).toBeVisible();
-    await page.clock.runFor("02:00");
+    // Past the minute the first reading had left. Fast-forwarding fires the
+    // socket's heartbeat once, so it cannot time out unanswered.
+    await page.clock.fastForward("02:00");
     await expect(allClear).toBeVisible();
   });
 
