@@ -444,17 +444,23 @@ for (const [scenario, skipped, reason] of [
           assert.match(trace, /"get","pods","-l","app=app","-o","json"/u);
           if (skipped) {
             assert.equal(status, 0, stderr);
+            const workload = scenario.startsWith("stalled-stateful-")
+              ? "statefulset"
+              : "deployment";
             assert.ok(
               stdout.includes(
-                `skip agents/deployment/app: ${reason}; continuing without the rollout wait\n`
+                `skip agents/${workload}/app: ${reason}; continuing without the rollout wait\n`
               ),
               stdout
             );
             assert.doesNotMatch(trace, /"rollout"/u);
-            assert.doesNotMatch(trace, /"patch","deployment\/app"/u);
+            assert.doesNotMatch(trace, workloadPatch);
           } else {
             assert.equal(status, 1, stderr);
-            assert.match(trace, /"rollout","status","deployment\/app"/u);
+            assert.match(
+              trace,
+              /"rollout","status","(?:deployment|statefulset)\/app"/u
+            );
             assert.ok(stderr.includes("fixture: rollout failed"), stderr);
           }
         }
@@ -1093,6 +1099,11 @@ for (const [stage, fields, forbidden] of [
       ).then(({ status, stderr, trace }) => {
         assert.doesNotMatch(trace, forbidden);
         assert.doesNotMatch(trace, workloadPatch);
+        if (stage === "confirm") {
+          // The last read comes after recovery, so pods may already be gone.
+          assert.match(trace, /"delete","--raw"/u);
+          assert.match(trace, /"rollout","status"/u);
+        }
         assert.equal(status, 1, stderr);
         const outcome = rollbackOutcome(trace);
         assert.equal(outcome.state, "failed");
@@ -1100,6 +1111,137 @@ for (const [stage, fields, forbidden] of [
         assert.doesNotMatch(
           outcome.message + stderr,
           /fixture-other|apps\/v9|app-uid/u
+        );
+      });
+    });
+  }
+}
+
+test("rollback treats a write answered with another UID as unverified", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "stateful-unverified-write-uid",
+    "rollback",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
+    assert.doesNotMatch(trace, workloadPatch);
+    assert.equal(status, 1, stderr);
+    const outcome = rollbackOutcome(trace);
+    assert.equal(outcome.state, "failed");
+    assert.equal(outcome.message, writeUnverified);
+    assert.doesNotMatch(outcome.message + stderr, /replacement|app-uid/u);
+  });
+});
+
+test("rollback does not write when the dry run answers with another UID", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "stateful-unverified-dry-run-uid",
+    "rollback",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    const applied = trace
+      .split("\n")
+      .filter((line) => line.includes('"apply"'));
+    assert.equal(applied.length, 1, "unexpected rollback write");
+    assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
+    assert.doesNotMatch(trace, workloadPatch);
+    assert.equal(status, 1, stderr);
+    const outcome = rollbackOutcome(trace);
+    assert.equal(outcome.state, "failed");
+    assert.equal(
+      outcome.message,
+      "Kubernetes returned a different workload than the one requested. The workload was not changed."
+    );
+  });
+});
+
+// The regular worker applies manifests from git, but live reads still steer the
+// revision it keeps, the history patch and the Work approval.
+for (const field of identityFields) {
+  test(`deploy stops before recording a rollout read from another workload: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-sync-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(trace, /"rollout"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned a different workload than agents\/deployment\/app; not recording its rollout/u
+      );
+      assert.doesNotMatch(stderr, /fixture-other|apps\/v9|app-uid/u);
+    });
+  });
+
+  test(`deploy applies nothing when the live read is another workload: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-live-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(trace, /"diff"|"reconcile"|"apply"|"rollout"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned a different workload than agents\/deployment\/app; applying nothing/u
+      );
+      assert.doesNotMatch(stderr, /fixture-other|apps\/v9|app-uid/u);
+    });
+  });
+
+  test(`deploy applies nothing when the pass record comes from another object: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-queue-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(
+        trace,
+        /"clone"|"diff"|"reconcile"|"apply"|"rollout"|"patch"/u
+      );
+      assert.match(
+        stderr,
+        /Kubernetes returned something other than the rollback queue/u
+      );
+    });
+  });
+
+  for (const stage of ["queue", "claim"] as const) {
+    test(`Work T3 deploy stops when the approval ${stage} is another object: ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `work-deploy-unverified-${stage}-${field}-approved`,
+        "deploy",
+        t.signal,
+        workFixtureTime
+      ).then(({ status, stderr, trace }) => {
+        assert.equal(status, 1, stderr);
+        assert.doesNotMatch(trace, /"reconcile","workT3code"/u);
+        assert.doesNotMatch(trace, /"patch","statefulset\/work-t3code"/u);
+        assert.match(
+          stderr,
+          /Kubernetes returned something other than the rollback queue/u
         );
       });
     });

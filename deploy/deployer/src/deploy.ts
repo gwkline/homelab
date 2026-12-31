@@ -29,6 +29,7 @@ import {
   ExitCode,
   fail,
   goodRolloutPatch,
+  isRequestedObject,
   keepRevision,
   out,
   report,
@@ -48,6 +49,8 @@ import {
 import type { PassState } from "./state.ts";
 import {
   claimWorkWindow,
+  isWorkQueue,
+  notWorkQueue,
   readWorkQueue,
   unchangedWork,
   workNamespace,
@@ -210,6 +213,21 @@ const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
           `${object.kind.toLowerCase()}/${object.metadata.name}`,
           cwd
         );
+  const namespace = object.metadata.namespace ?? "default";
+  if (
+    live !== "" &&
+    !isRequestedObject(
+      live,
+      "apps/v1",
+      object.kind,
+      namespace,
+      object.metadata.name
+    )
+  ) {
+    return yield* fail(
+      `Kubernetes returned a different workload than ${namespace}/${object.kind.toLowerCase()}/${object.metadata.name}; applying nothing`
+    );
+  }
   return keepRevision(object, live);
 });
 
@@ -485,6 +503,12 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   const args = ["-n", ns];
   const get = ["-n", ns, "get", name, "-o", "json"];
   const identity = Effect.fnUntraced(function* identity(input: string) {
+    const [kind = "", workload = ""] = name.split("/");
+    if (!isRequestedObject(input, "apps/v1", kind, ns, workload)) {
+      return yield* fail(
+        `Kubernetes returned a different workload than ${ns}/${name}; not recording its rollout`
+      );
+    }
     const decoded = yield* Effect.result(workloadIdentity(input));
     if (decoded._tag === "Failure") {
       return yield* fail(`cannot read workload identity for ${ns}/${name}`);
@@ -684,10 +708,16 @@ const applyWork = Effect.fnUntraced(function* applyWork(
   }
   const options = yield* stateKubeOptions(process.env);
   const queue = yield* readWorkQueue(options);
+  if (queue.exitCode === 0 && !isWorkQueue(queue.stdout)) {
+    return yield* fail(notWorkQueue);
+  }
   const approval =
     queue.exitCode === 0
       ? yield* claimWorkWindow(queue.stdout, options)
       : undefined;
+  if (approval && !isWorkQueue(approval.queue)) {
+    return yield* fail(notWorkQueue);
+  }
   if (
     !approval ||
     DateTime.toEpochMillis(yield* DateTime.now) >= approval.end

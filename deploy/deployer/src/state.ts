@@ -1,8 +1,14 @@
 import { resolveDeployerKubeconfig } from "@homelab/apps-iac/deployer";
 import { DateTime, Effect, Schema } from "effect";
 
-import { command, err } from "./shared.ts";
-import { openWindow, readWorkQueue, windowAnnotation } from "./work-gate.ts";
+import { command, err, fail } from "./shared.ts";
+import {
+  isWorkQueue,
+  notWorkQueue,
+  openWindow,
+  readWorkQueue,
+  windowAnnotation,
+} from "./work-gate.ts";
 
 // An annotation, not a data key: admission only lets the Console write the
 // queue while its data holds nothing but `request` and `outcome`.
@@ -77,6 +83,11 @@ export const passState = Effect.gen(function* readPassState() {
   const options = yield* stateKubeOptions(process.env);
   const { exitCode, stdout } = yield* readWorkQueue(options);
   const queue = exitCode === 0 ? decodeQueue(stdout) : undefined;
+  // The last pass and the desktop window come from this object, so another
+  // object's answer must not decide whether or what this pass applies.
+  if (queue?._tag === "Some" && !isWorkQueue(stdout)) {
+    return yield* fail(notWorkQueue);
+  }
   const value = queue?._tag === "Some" ? queue.value : undefined;
   const previous = Schema.decodeUnknownOption(StateJson)(
     value?.metadata.annotations?.[annotation]

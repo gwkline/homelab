@@ -201,6 +201,41 @@ const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
   };
 });
 
+const objectIdentity = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      apiVersion: Schema.String,
+      kind: Schema.String,
+      metadata: Schema.Struct({
+        name: Schema.String,
+        namespace: Schema.String,
+      }),
+    })
+  )
+);
+
+/**
+ * True when a kubectl response is the object that was asked for. A response
+ * for another object must not steer a later change to the requested one.
+ */
+export const isRequestedObject = (
+  input: string,
+  apiVersion: string,
+  kind: string,
+  namespace: string,
+  name: string
+) => {
+  const returned = objectIdentity(input);
+  return (
+    returned._tag === "Some" &&
+    returned.value.apiVersion === apiVersion &&
+    returned.value.kind.toLowerCase() === kind.toLowerCase() &&
+    returned.value.kind !== "" &&
+    returned.value.metadata.namespace === namespace &&
+    returned.value.metadata.name === name
+  );
+};
+
 const liveWorkload = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({

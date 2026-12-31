@@ -113,7 +113,8 @@ const writeUnverified =
 // them and steer the next step.
 const isRequestedWorkload = Effect.fnUntraced(function* isRequestedWorkload(
   request: string,
-  returned: string
+  returned: string,
+  sameUid = false
 ) {
   const same = yield* jq(
     [
@@ -123,7 +124,8 @@ const isRequestedWorkload = Effect.fnUntraced(function* isRequestedWorkload(
       request,
       `.apiVersion == "apps/v1" and .kind == $request.app.kind and
       .metadata.name == $request.app.name and
-      .metadata.namespace == $request.app.namespace`,
+      .metadata.namespace == $request.app.namespace and
+      (${sameUid ? ".metadata.uid == $request.app.uid" : "true"})`,
     ],
     returned
   );
@@ -136,9 +138,10 @@ const checkRequestedWorkload = Effect.fnUntraced(
     id: string,
     request: string,
     returned: string,
-    message = differentWorkload
+    message = differentWorkload,
+    sameUid = false
   ) {
-    if (!(yield* isRequestedWorkload(request, returned))) {
+    if (!(yield* isRequestedWorkload(request, returned, sameUid))) {
       return yield* finish(queue, id, "failed", message);
     }
   }
@@ -637,7 +640,14 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
         "Kubernetes rejected the rollback dry run."
       );
     }
-    yield* checkRequestedWorkload(queue, id, request, projected.stdout);
+    yield* checkRequestedWorkload(
+      queue,
+      id,
+      request,
+      projected.stdout,
+      differentWorkload,
+      true
+    );
     const projectedGeneration = yield* jqValue(
       ["-er", ".metadata.generation"],
       projected.stdout
@@ -674,7 +684,8 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
       id,
       request,
       applied.stdout,
-      writeUnverified
+      writeUnverified,
+      true
     );
     current = applied.stdout;
   }

@@ -279,11 +279,14 @@ export const fakeCommand = (
   ) => ({
     ...value,
     ...(field === "apiVersion" ? { apiVersion: "apps/v9" } : {}),
-    ...(field === "kind" ? { kind: "Deployment" } : {}),
+    ...(field === "kind"
+      ? { kind: value.kind === "Deployment" ? "StatefulSet" : "Deployment" }
+      : {}),
     metadata: {
       ...value.metadata,
       ...(field === "name" ? { name: "fixture-other" } : {}),
       ...(field === "namespace" ? { namespace: "work" } : {}),
+      ...(field === "uid" ? { uid: "replacement" } : {}),
     },
   });
   const workContainer = {
@@ -396,12 +399,19 @@ export const fakeCommand = (
             stdout(
               `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: factory-profile-fixture\n  namespace: agents\ndata:\n  profile.json: |\n    {"image":"${image}factory/worker:latest","fixture":true}\n  nested: |\n    kind: Role\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: skipped\n  namespace: agents\n  annotations:\n    image: ${image}skip:latest\n`
             );
-          } else if (resource === "deploy/knowledge/base") {
+          } else if (
+            scenario.startsWith("stalled-stateful-")
+              ? resource === "deploy/t3code/base"
+              : resource === "deploy/knowledge/base"
+          ) {
             if (scenario === "render-failed") {
               stop(5, "fixture: render refused\n");
             }
+            const rendered = scenario.startsWith("stalled-stateful-")
+              ? "StatefulSet"
+              : "Deployment";
             stdout(
-              `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
+              `apiVersion: apps/v1\nkind: ${rendered}\nmetadata:\n  name: app\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n\n`
             );
           } else if (resource === "deploy/hermes/base" && hermesDeploy) {
             stdout(
@@ -475,7 +485,7 @@ export const fakeCommand = (
               metadata: { ...restored.metadata, name: "fixture-other" },
             });
           } else if (args.includes("--dry-run=server")) {
-            json(restored);
+            json(misnamed(restored, unverified("dry-run")));
           } else {
             json(misnamed(restored, unverified("write")));
           }
@@ -520,20 +530,30 @@ export const fakeCommand = (
                   mutateHermesLive ? mutateHermesLive(hermesLive) : hermesLive
                 );
               }
+            } else if (unverified("live")) {
+              json(misnamed(live, unverified("live")));
             }
             break;
           }
           if (resource === "configmap" && previousPass !== undefined) {
             json({
+              apiVersion: "v1",
+              kind: "ConfigMap",
               data: { outcome: "{}" },
               metadata: {
+                name: "deployer-rollback",
+                namespace: "agents",
                 annotations: { "deployer.homelab/pass": previousPass },
               },
             });
           } else if (resource === "configmap" && scenario.startsWith("pass-")) {
             json({
+              apiVersion: "v1",
+              kind: "ConfigMap",
               data: { outcome: "{}" },
               metadata: {
+                name: "deployer-rollback",
+                namespace: "agents",
                 annotations: {
                   "deployer.homelab/pass": JSON.stringify({
                     checked: "2026-01-01T12:00:00Z",
@@ -546,7 +566,7 @@ export const fakeCommand = (
               },
             });
           } else if (resource === "configmap" && (workDeploy || workRollback)) {
-            json(queueFixture);
+            json(misnamed(queueFixture, unverified("queue")));
           } else if (resource === "configmap" && unverified("queue")) {
             json(misnamed(queueFixture, unverified("queue")));
           } else if (resource === "configmap") {
@@ -737,13 +757,22 @@ export const fakeCommand = (
             json(misnamed(restored, unverified("read")));
           } else if (unverified("confirm") && count('"rollout"') > 0) {
             json(misnamed(restored, unverified("confirm")));
+          } else if (hermesDeploy && resource === "statefulset/hermes") {
+            json({
+              ...live,
+              kind: "StatefulSet",
+              metadata: { ...live.metadata, name: "hermes" },
+            });
           } else {
             json(
-              foundApply > 1 ||
-                scenario === "already-applied" ||
-                scenario === "work-rollback-resumed"
-                ? restored
-                : live
+              misnamed(
+                foundApply > 1 ||
+                  scenario === "already-applied" ||
+                  scenario === "work-rollback-resumed"
+                  ? restored
+                  : live,
+                unverified("sync")
+              )
             );
           }
           break;
@@ -784,12 +813,10 @@ export const fakeCommand = (
               if (scenario.endsWith("-conflict")) {
                 stop(1, "fixture: conflicting claim\n");
               }
+              const claimed = misnamed(queueFixture, unverified("claim"));
               json({
-                ...queueFixture,
-                metadata: {
-                  ...misnamed(queueFixture, unverified("claim")).metadata,
-                  resourceVersion: "13",
-                },
+                ...claimed,
+                metadata: { ...claimed.metadata, resourceVersion: "13" },
               });
             } else {
               stdout("fixture: patched configmap\n");
