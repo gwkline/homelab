@@ -1693,7 +1693,7 @@ it.effect(
         queries.find((query) =>
           query.includes("FROM model_reconciliation_runs")
         )
-      ).toContain("ORDER BY published_seq DESC NULLS LAST");
+      ).toContain("ORDER BY completed_at DESC, published_seq DESC NULLS LAST");
 
       // Sanitization rejects email addresses / credentials in aggregate fields.
       const dirty = yield* Effect.result(
@@ -2020,4 +2020,41 @@ it.effect(
       );
       expect(code).toBe(0);
     })
+);
+
+it.effect(
+  "keeps fresher live evaluation selected after a later historical --as-of backfill",
+  () =>
+    Effect.gen(function* testBackfillDoesNotHideFreshRun() {
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+      const fresh = yield* runEmailReconciliation({
+        ...liveConfig,
+        asOf: now,
+        runId: "fresh-live-run",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
+      expect(fresh.status).toBe("succeeded");
+
+      const backfill = yield* runEmailReconciliation({
+        ...liveConfig,
+        asOf: now - 72 * 3_600_000,
+        runId: "historical-backfill-run",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
+      expect(backfill.status).toBe("succeeded");
+
+      const state = yield* Ref.get(ref);
+      const reader = yield* makeInMemoryAggregateReadStore({
+        audit: state.audit,
+        runs: [...state.runs.values()],
+      });
+      const latest = yield* reader.service.readLatestRun(
+        validProvenance.sourceId
+      );
+      expect(latest?.runId).toBe("fresh-live-run");
+      const snapshot = yield* reader.service.readSnapshot({
+        now,
+        sourceId: validProvenance.sourceId,
+      });
+      expect(snapshot.lastCompletedRun?.runId).toBe("fresh-live-run");
+      expect(snapshot.freshness.status).toBe("fresh");
+    }).pipe(Effect.provide(reconciliationLayers))
 );

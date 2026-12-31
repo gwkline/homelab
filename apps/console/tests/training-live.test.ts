@@ -64,7 +64,7 @@ it("reads the newest publication using the shared identifier shapes", async () =
     fake
       .queries()
       .find(({ text }) => text.includes("FROM model_reconciliation_runs"))?.text
-  ).toContain("ORDER BY r.published_seq DESC NULLS LAST");
+  ).toContain("ORDER BY r.completed_at DESC, r.published_seq DESC NULLS LAST");
 });
 
 it("defaults to no training source", async () => {

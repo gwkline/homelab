@@ -93,7 +93,7 @@ ALTER TABLE model_reconciliation_runs ALTER COLUMN published_seq
 ALTER SEQUENCE model_reconciliation_runs_published_seq OWNED BY model_reconciliation_runs.published_seq;
 
 CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_source_publish_idx
-    ON model_reconciliation_runs (task_id, source_id, published_seq DESC NULLS LAST);
+    ON model_reconciliation_runs (task_id, source_id, completed_at DESC, published_seq DESC NULLS LAST);
 
 -- Sanitized operational audit log for reconciliation and shadow evaluation runs.
 CREATE TABLE IF NOT EXISTS model_reconciliation_audit (

@@ -429,14 +429,14 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
+      ORDER BY completed_at DESC, published_seq DESC NULLS LAST, run_id COLLATE "C" DESC
       LIMIT ${limit}`
         : sql`SELECT data::text AS data
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
+      ORDER BY completed_at DESC, published_seq DESC NULLS LAST, run_id COLLATE "C" DESC
       LIMIT ${limit}`
       ).pipe(
         Effect.flatMap(decodeRunRows),
@@ -548,14 +548,21 @@ export const makeInMemoryAggregateReadStore = (
       },
       readLatestRun: (sourceId) =>
         Ref.get(ref).pipe(
-          Effect.map(
-            ({ runs }) =>
-              runs.findLast(
-                (run) =>
+          Effect.map(({ runs }) => {
+            const ordered = runs
+              .map((run, publishedSeq) => ({ publishedSeq, run }))
+              .filter(
+                ({ run }) =>
                   run.sourceScope === "dedicated-personal" &&
                   (sourceId === undefined || run.sourceId === sourceId)
-              ) ?? null
-          )
+              )
+              .toSorted(
+                (a, b) =>
+                  b.run.completedAt - a.run.completedAt ||
+                  b.publishedSeq - a.publishedSeq
+              );
+            return ordered[0]?.run ?? null;
+          })
         ),
       readSnapshot: (options = {}) =>
         Effect.gen(function* readSnapshot() {
@@ -564,14 +571,20 @@ export const makeInMemoryAggregateReadStore = (
           const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
           const { audit, runs } = yield* Ref.get(ref);
           const sortedRuns = runs
+            .map((run, publishedSeq) => ({ publishedSeq, run }))
             .filter(
-              (run) =>
+              ({ run }) =>
                 run.sourceScope === "dedicated-personal" &&
                 (options.sourceId === undefined ||
                   run.sourceId === options.sourceId)
             )
-            .toReversed()
-            .slice(0, limit);
+            .toSorted(
+              (a, b) =>
+                b.run.completedAt - a.run.completedAt ||
+                b.publishedSeq - a.publishedSeq
+            )
+            .slice(0, limit)
+            .map(({ run }) => run);
           const sortedAudit = audit
             .filter(
               (entry) =>
