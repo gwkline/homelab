@@ -15,6 +15,7 @@ const aggregateColumns = [
   { name: "at" },
   { name: "status" },
   { name: "blocks_run", typeOid: 16 },
+  { name: "legacy_cutoff_in_future", typeOid: 16 },
 ];
 it("reads the newest publication using the shared identifier shapes", async () => {
   const at = 1_770_000_000_000;
@@ -34,7 +35,7 @@ it("reads the newest publication using the shared identifier shapes", async () =
       return {
         _tag: "rows",
         columns: aggregateColumns,
-        rows: [[selected ?? null, null, null, "\u0000"]],
+        rows: [[selected ?? null, null, null, "\u0000", "\u0000"]],
       };
     }
     return {
@@ -68,7 +69,8 @@ const auditResponse = (
   runSeq: number | null,
   auditSeq: number | null,
   later: boolean,
-  succeeded: boolean | undefined
+  succeeded: boolean | undefined,
+  hiddenLegacy: boolean | undefined
 ) => {
   const usesEitherNull =
     /a\.published_seq IS NULL OR r\.published_seq IS NULL\s+THEN a\.at >= r\.completed_at/u.test(
@@ -99,16 +101,29 @@ const auditResponse = (
     : runSeq === null && (auditSeq !== null || latest.at >= runAt);
   const blocks =
     runSeq === null || auditSeq === null ? legacyBlocks : auditSeq > runSeq;
+  const legacyWouldBlock =
+    hiddenLegacy && text.includes("legacy_audit.at >= legacy_run.completed_at");
   return [
     String(latest.at),
     latest.status,
-    latest.status !== "succeeded" && blocks ? "\u0001" : "\u0000",
+    legacyWouldBlock || (latest.status !== "succeeded" && blocks)
+      ? "\u0001"
+      : "\u0000",
   ];
 };
 
 it.each([
   { runSeq: 2, auditSeq: 1, later: true, blocked: false },
   { runSeq: 2, auditSeq: 1, later: true, blocked: false, succeeded: true },
+  {
+    runSeq: 2,
+    auditSeq: 1,
+    later: false,
+    blocked: true,
+    succeeded: true,
+    hiddenLegacy: true,
+  },
+  { runSeq: 2, auditSeq: 1, later: false, blocked: false, legacyFuture: true },
   { runSeq: 2, auditSeq: 3, later: false, blocked: true },
   { runSeq: 2, auditSeq: null, later: true, blocked: true },
   { runSeq: 2, auditSeq: null, later: false, blocked: false },
@@ -118,7 +133,15 @@ it.each([
   { runSeq: null, auditSeq: null, later: false, blocked: false },
 ])(
   "gates release for run $runSeq and audit $auditSeq (later clock: $later)",
-  async ({ runSeq, auditSeq, later, blocked, succeeded }) => {
+  async ({
+    runSeq,
+    auditSeq,
+    later,
+    blocked,
+    succeeded,
+    hiddenLegacy,
+    legacyFuture,
+  }) => {
     // slop: fixture cutoff is fresh relative to the release handler's clock.
     const at = Date.now() - 1000;
     const runAt = at - 500;
@@ -145,7 +168,18 @@ it.each([
           rows: [
             [
               fixture,
-              ...auditResponse(text, runAt, runSeq, auditSeq, later, succeeded),
+              ...auditResponse(
+                text,
+                runAt,
+                runSeq,
+                auditSeq,
+                later,
+                succeeded,
+                hiddenLegacy
+              ),
+              legacyFuture && text.includes("AS legacy_cutoff_in_future")
+                ? "\u0001"
+                : "\u0000",
             ],
           ],
         };
@@ -182,11 +216,15 @@ it.each([
       succeeded ? "succeeded" : "skipped-overlap"
     );
     expect(outcome.view.auditBlocksRun).toBe(blocked);
-    expect(outcome.view.freshness.status).toBe("fresh");
+    expect(outcome.view.freshness.status).toBe(
+      legacyFuture ? "stale" : "fresh"
+    );
     expect(outcome.live._tag).toBe(blocked ? "pending" : "available");
     expect(outcome.releaseResult).toBe(
-      blocked ? "stale-evidence" : "serving-unavailable"
+      blocked || legacyFuture ? "stale-evidence" : "serving-unavailable"
     );
-    expect(healthChecks).toBe(blocked ? 0 : 2);
+    expect(healthChecks).toBe(
+      Number(!blocked) + Number(!blocked && !legacyFuture)
+    );
   }
 );

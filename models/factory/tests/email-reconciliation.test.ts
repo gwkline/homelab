@@ -15,7 +15,7 @@ import {
   Schema,
 } from "effect";
 import { TestClock } from "effect/testing";
-import { expect } from "vitest";
+import { describe, expect } from "vitest";
 
 import {
   AggregateReadStore,
@@ -2096,9 +2096,6 @@ it.effect(
         );
       }
       expect(migrationSql).toContain(
-        'ORDER BY event_at, published_seq NULLS FIRST, kind, id COLLATE "C", source_id COLLATE "C"'
-      );
-      expect(migrationSql).toContain(
         "legacy timestamps conflict with known publication order"
       );
       expect(migrationSql).toContain("model_artifacts_public");
@@ -2118,6 +2115,43 @@ it.effect(
       expect(rolesSql).not.toContain("PASSWORD '");
     })
 );
+
+describe("legacy publication backfill", () => {
+  const migration = readFileSync(
+    new URL(
+      "../migrations/002_model_factory_email_reconciliation.sql",
+      import.meta.url
+    ),
+    "utf-8"
+  );
+
+  it("ranks runs before audits at an equal cutoff", () => {
+    expect(migration).toContain("SELECT completed_at AS event_at, 0 AS kind");
+    expect(migration).toContain("SELECT at, 1,");
+    expect(migration).toContain("ORDER BY event_at, kind,");
+  });
+
+  it("refuses a legacy run that could displace a sequenced publication", () => {
+    expect(migration).toContain(
+      "SELECT max(completed_at) FROM model_reconciliation_runs WHERE published_seq IS NULL"
+    );
+    expect(migration).toContain(
+      "SELECT min(completed_at) FROM model_reconciliation_runs WHERE published_seq IS NOT NULL"
+    );
+    expect(migration).toContain(
+      "legacy run cutoffs overlap sequenced run cutoffs"
+    );
+  });
+
+  it("validates the complete history before consuming a publication sequence", () => {
+    const validation = migration.indexOf("bool_or(conflict) OVER ()");
+    const guard = migration.indexOf("IF event.has_conflict THEN");
+    const allocation = migration.indexOf("next_publication := nextval");
+    expect(validation).toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(validation);
+    expect(allocation).toBeGreaterThan(guard);
+  });
+});
 
 it.effect(
   "resets inputLineOffset cleanly when a shorter rotated log replaces the input",

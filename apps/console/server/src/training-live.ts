@@ -54,9 +54,9 @@ export const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         const now = yield* Clock.currentTimeMillis;
         const { audit, auditBlocksRun, freshness, run } =
           yield* readTrainingAggregate(sql, now);
-        if (auditBlocksRun && audit) {
+        if (auditBlocksRun) {
           return {
-            _tag: audit.status === "failed" ? "failed" : "pending",
+            _tag: audit?.status === "failed" ? "failed" : "pending",
             freshness,
           };
         }

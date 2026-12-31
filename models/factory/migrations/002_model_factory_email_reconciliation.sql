@@ -118,7 +118,6 @@ ALTER TABLE model_reconciliation_audit ALTER COLUMN published_seq
 DO $$
 DECLARE
     event record;
-    last_known bigint;
     next_publication bigint;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM model_reconciliation_runs WHERE published_seq IS NULL)
@@ -127,28 +126,48 @@ BEGIN
         RETURN;
     END IF;
 
+    IF (SELECT max(completed_at) FROM model_reconciliation_runs WHERE published_seq IS NULL)
+        >= (SELECT min(completed_at) FROM model_reconciliation_runs WHERE published_seq IS NOT NULL)
+    THEN
+        RAISE EXCEPTION 'Incompatible reconciliation history: legacy run cutoffs overlap sequenced run cutoffs'
+            USING ERRCODE = '55000',
+                  HINT = 'Preserve existing rows and reconcile their publication order before upgrading.';
+    END IF;
+
+    -- A non-success audit at the run cutoff blocks under the timestamp gate.
+    -- Within each kind use the same tie-breaks as the timestamp readers.
     FOR event IN
-        SELECT *
-        FROM (
-            SELECT completed_at AS event_at, 1 AS kind, source_id, run_id AS id, published_seq
+        WITH history AS (
+            SELECT completed_at AS event_at, 0 AS kind, source_id, run_id AS id, published_seq
                 FROM model_reconciliation_runs
             UNION ALL
-            SELECT at, CASE WHEN status = 'succeeded' THEN 0 ELSE 2 END, '', id, published_seq
+            SELECT at, 1, '', id, published_seq
                 FROM model_reconciliation_audit
-        ) history
-        ORDER BY event_at, published_seq NULLS FIRST, kind, id COLLATE "C", source_id COLLATE "C"
+        ), validated AS (
+            SELECT *,
+                published_seq <= max(published_seq) OVER prior_history
+                OR (published_seq IS NULL AND max(published_seq) OVER prior_kind IS NOT NULL) AS conflict
+            FROM history
+            WINDOW prior_history AS (
+                ORDER BY event_at, kind, id COLLATE "C", source_id COLLATE "C"
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+            ), prior_kind AS (
+                PARTITION BY kind ORDER BY event_at, id COLLATE "C", source_id COLLATE "C"
+                ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+            )
+        )
+        SELECT *, bool_or(conflict) OVER () AS has_conflict
+        FROM validated
+        ORDER BY event_at, kind, id COLLATE "C", source_id COLLATE "C"
     LOOP
-        IF event.published_seq IS NOT NULL THEN
-            IF event.published_seq <= last_known THEN
-                RAISE EXCEPTION 'Incompatible reconciliation history: legacy timestamps conflict with known publication order'
-                    USING ERRCODE = '55000',
-                          HINT = 'Preserve existing rows and reconcile their publication order before upgrading.';
-            END IF;
-            last_known := event.published_seq;
+        IF event.has_conflict THEN
+            RAISE EXCEPTION 'Incompatible reconciliation history: legacy timestamps conflict with known publication order'
+                USING ERRCODE = '55000',
+                      HINT = 'Preserve existing rows and reconcile their publication order before upgrading.';
         END IF;
 
         next_publication := nextval('model_reconciliation_runs_published_seq');
-        IF event.kind = 1 THEN
+        IF event.kind = 0 THEN
             UPDATE model_reconciliation_runs SET published_seq = next_publication
             WHERE source_id = event.source_id AND run_id = event.id;
         ELSE
