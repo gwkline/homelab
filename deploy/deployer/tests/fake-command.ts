@@ -361,6 +361,12 @@ const stalledPods: Record<string, readonly FixturePod[]> = {
   ],
 };
 
+export type HermesLiveMutation = (live: {
+  apiVersion: string;
+  kind: string;
+  metadata: Record<string, unknown>;
+}) => unknown;
+
 // oxlint-disable-next-line complexity -- The fixture dispatches tool calls for all parity scenarios.
 export const fakeCommand = (
   tool: string,
@@ -368,7 +374,8 @@ export const fakeCommand = (
   scenario: string,
   trace: string,
   stdin: () => string,
-  previousPass?: string
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) => {
   let output = "";
   let stderr = "";
@@ -615,7 +622,7 @@ export const fakeCommand = (
                 count('"diff"') > 0
                   ? '{"id":"late-hold","reason":"fixture cutover"}'
                   : hold;
-              json({
+              const hermesLive = {
                 ...live,
                 kind: "StatefulSet",
                 metadata: {
@@ -629,7 +636,16 @@ export const fakeCommand = (
                   },
                 },
                 spec: { ...live.spec, replicas: preApply ? 0 : 1 },
-              });
+              };
+              json(
+                preApply && mutateHermesLive
+                  ? mutateHermesLive(hermesLive)
+                  : hermesLive
+              );
+              break;
+            }
+            if (hermesRollback && mutateHermesLive) {
+              json(mutateHermesLive(live));
               break;
             }
           }

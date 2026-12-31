@@ -17,7 +17,13 @@ test("the live annotation, not the live replica count, opts Hermes in", () => {
   assert.equal(
     Effect.runSync(
       readHermesHoldAnnotation(
-        JSON.stringify({ kind, metadata, spec: { replicas: 0 } })
+        JSON.stringify({
+          apiVersion: "apps/v1",
+          kind,
+          metadata,
+          spec: { replicas: 0 },
+          status: { readyReplicas: 0 },
+        })
       )
     ),
     undefined
@@ -26,6 +32,7 @@ test("the live annotation, not the live replica count, opts Hermes in", () => {
     Effect.runSync(
       readHermesHoldAnnotation(
         JSON.stringify({
+          apiVersion: "apps/v1",
           kind,
           metadata: {
             ...metadata,
@@ -50,7 +57,11 @@ for (const [label, workload] of [
 ] as const) {
   test(`live Hermes hold rejects ${label}`, () => {
     assert.throws(() =>
-      Effect.runSync(readHermesHoldAnnotation(JSON.stringify(workload)))
+      Effect.runSync(
+        readHermesHoldAnnotation(
+          JSON.stringify({ apiVersion: "apps/v1", ...workload })
+        )
+      )
     );
   });
 }

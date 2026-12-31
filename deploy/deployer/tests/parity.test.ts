@@ -24,6 +24,7 @@ import { TestClock } from "effect/testing";
 import { deployProgram, DeployerReconciler } from "../src/deploy.ts";
 import { rollbackProgram } from "../src/rollback.ts";
 import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
+import type { HermesLiveMutation } from "./fake-command.ts";
 import {
   fakeCommand,
   fixtureHttp,
@@ -156,7 +157,8 @@ const fixtureSpawner = (
   scenario: string,
   trace: string,
   kind: "deploy" | "rollback",
-  previousPass?: string
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) =>
   Layer.effect(
     ChildProcessSpawner,
@@ -188,7 +190,8 @@ const fixtureSpawner = (
                   scenario,
                   trace,
                   () => stdin,
-                  previousPass
+                  previousPass,
+                  mutateHermesLive
                 )
               )
             );
@@ -230,12 +233,15 @@ const runInProcess = (
   kind: "deploy" | "rollback",
   signal: AbortSignal,
   now?: number,
-  previousPass?: string
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) => {
   const trace = path.join(tmp, "trace");
   writeFileSync(trace, "");
   const runtime = ProcessLive.pipe(
-    Layer.provideMerge(fixtureSpawner(scenario, trace, kind, previousPass)),
+    Layer.provideMerge(
+      fixtureSpawner(scenario, trace, kind, previousPass, mutateHermesLive)
+    ),
     Layer.merge(NodeFileSystem.layer),
     Layer.merge(fixtureHttp(scenario, trace))
   );
@@ -642,6 +648,89 @@ for (const [scenario, failure] of [
       }
     });
   });
+}
+
+const invalidHermesResponses: [string, HermesLiveMutation][] = [
+  ...(["apiVersion", "kind"] as const).flatMap((key) =>
+    [
+      ["missing", undefined],
+      ["wrong type", 1],
+      ["wrong value", key === "apiVersion" ? "apps/v9" : "Deployment"],
+    ].map(([label, value]): [string, HermesLiveMutation] => [
+      `${key}: ${label}`,
+      (live) => ({ ...live, [key]: value }),
+    ])
+  ),
+  ...(
+    [
+      ["namespace", "default"],
+      ["name", "other"],
+      ["uid", " \t"],
+    ] as const
+  ).flatMap(([key, wrong]) =>
+    [
+      ["missing", undefined],
+      ["wrong type", 1],
+      ["wrong value", wrong],
+    ].map(([label, value]): [string, HermesLiveMutation] => [
+      `metadata.${key}: ${label}`,
+      (live) => ({ ...live, metadata: { ...live.metadata, [key]: value } }),
+    ])
+  ),
+  ...(
+    [
+      ["deletionTimestamp", ["2026-01-01T12:00:00Z", "", 1, null]],
+      ["annotations", [[], "text", 1, null, { other: false }]],
+    ] as const
+  ).flatMap(([key, values]) =>
+    values.map((value): [string, HermesLiveMutation] => [
+      `metadata.${key}: ${JSON.stringify(value)}`,
+      (live) => ({ ...live, metadata: { ...live.metadata, [key]: value } }),
+    ])
+  ),
+  [
+    "List wrapper",
+    (live) => ({ apiVersion: "v1", kind: "List", items: [live] }),
+  ],
+];
+
+for (const [label, mutate] of invalidHermesResponses) {
+  for (const worker of ["deploy", "rollback"] as const) {
+    test(`legacy Hermes ${worker} rejects live response: ${label}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-identity-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `hermes-${worker}-absent`,
+        worker,
+        t.signal,
+        undefined,
+        undefined,
+        mutate
+      ).then(({ status, stderr, trace }) => {
+        const workloadMutation =
+          /"apply"|"reconcile"|"rollout"|"delete"|"patch","statefulset\/hermes"/u.test(
+            trace
+          );
+        assert.equal(workloadMutation, false, "unexpected workload mutation");
+        assert.equal(status, 1, stderr);
+        if (worker === "deploy") {
+          assert.match(
+            stderr,
+            /cannot verify legacy Hermes hold; applying nothing/u
+          );
+          assert.doesNotMatch(trace, /"diff"/u);
+        } else {
+          assert.ok(
+            /"patch","configmap"[^\n]+Could not verify the legacy Hermes hold\./u.test(
+              trace
+            ),
+            "expected a failed rollback outcome explaining the hold read error"
+          );
+        }
+      });
+    });
+  }
 }
 
 for (const [scenario, time, expected] of [
