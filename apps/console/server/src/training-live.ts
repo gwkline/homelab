@@ -91,7 +91,9 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
           (yield* verifiedServing(sql, current, actual).pipe(
             // oxlint-disable-next-line promise/prefer-await-to-then -- Effect error recovery.
             Effect.catch((error) =>
-              isSqlError(error) ? Effect.fail(error) : Effect.succeed(null)
+              isSqlError(error) && fromSqlError(error).sqlState !== "42P01"
+                ? Effect.fail(error)
+                : Effect.succeed(null)
             )
           )) ??
           recoverableServing(pending, actual);

@@ -27,6 +27,7 @@ import {
   restoreRollbackJournal,
   rollback,
   rollbackRelease,
+  setReleaseJournalVisible,
 } from "./support/training-outcomes.ts";
 import {
   publishTrainingRun,
@@ -271,6 +272,19 @@ it.skipIf(!database)(
       expect(await production(read)).toMatchObject({
         releases: [{ previousRunId: null, servingRunId: "current" }],
       });
+      serving.version = "out-of-band-version";
+      await db(setReleaseJournalVisible(false));
+      // slop: restore the disposable journal even if the assertion fails.
+      try {
+        expect(await production(read, database, true)).toMatchObject({
+          _tag: "available",
+          releaseBlockedReason: "Release controller is not configured.",
+          releases: [],
+          snapshot: { manualCorrectionsConsumed: 2 },
+        });
+      } finally {
+        await db(setReleaseJournalVisible(true));
+      }
     } finally {
       server.close();
       await once(server, "close");

@@ -60,6 +60,13 @@ export const grantReconciliationRead = Effect.gen(function* () {
   yield* sql`REVOKE SELECT ON model_artifacts_public FROM training_test_denied`;
 });
 
+export const setReleaseJournalVisible = (visible: boolean) =>
+  Effect.flatMap(Postgres, ({ sql }) =>
+    visible
+      ? sql`ALTER TABLE hidden_training_releases RENAME TO console_training_releases`
+      : sql`ALTER TABLE console_training_releases RENAME TO hidden_training_releases`
+  );
+
 export const failAppliedCommit = Effect.flatMap(Postgres, ({ sql }) =>
   Effect.all([
     sql`CREATE FUNCTION fail_applied_commit() RETURNS trigger LANGUAGE plpgsql AS $$
