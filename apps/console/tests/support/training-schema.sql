@@ -19,7 +19,7 @@ CREATE TABLE model_reconciliation_runs (
 );
 
 CREATE INDEX model_reconciliation_runs_task_source_time_idx
-    ON model_reconciliation_runs (task_id, source_id, completed_at DESC, published_seq DESC NULLS LAST);
+    ON model_reconciliation_runs (task_id, source_id, published_seq DESC NULLS LAST, completed_at DESC);
 
 CREATE TABLE model_reconciliation_audit (
     id text PRIMARY KEY,

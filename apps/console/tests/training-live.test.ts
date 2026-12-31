@@ -33,17 +33,24 @@ import { syntheticServing } from "./support/training-serving.ts";
 const database = process.env.CONSOLE_TRAINING_TEST_DATABASE_URL;
 it("reads the newest publication using the shared identifier shapes", async () => {
   const at = 1_770_000_000_000;
-  let fixture: unknown;
+  const fixtures: string[] = [];
   const fake = fakePostgres(({ text, parameters }) => {
     if (text.includes("INSERT INTO model_reconciliation_runs")) {
-      fixture = parameters.at(-1);
+      const data = parameters.at(-1);
+      if (typeof data === "string") {
+        fixtures.push(data);
+      }
       return { _tag: "rows", columns: [], rows: [] };
     }
-    if (
-      text.includes("FROM model_reconciliation_runs") &&
-      typeof fixture === "string"
-    ) {
-      return { _tag: "rows", columns: [{ name: "data" }], rows: [[fixture]] };
+    if (text.includes("FROM model_reconciliation_runs")) {
+      const selected = text.includes("ORDER BY r.published_seq DESC")
+        ? fixtures.at(-1)
+        : fixtures[0];
+      return {
+        _tag: "rows",
+        columns: [{ name: "data" }],
+        rows: selected === undefined ? [] : [[selected]],
+      };
     }
     return {
       _tag: "rows",
@@ -54,17 +61,20 @@ it("reads the newest publication using the shared identifier shapes", async () =
   // slop: Vitest is the program entry point.
   const view = await Effect.runPromise(
     Effect.gen(function* () {
-      yield* publishTrainingRun(at, at, 65);
+      yield* publishTrainingRun(at, at, 65, "earlier-publication");
+      yield* publishTrainingRun(at, at - 500, 64);
       const { sql } = yield* Postgres;
-      return yield* readTrainingAggregate(sql, at);
+      return yield* readTrainingAggregate(sql, at - 500);
     }).pipe(Effect.provide(fakeLayer(fake)))
   );
   expect(view.run?.runId).toBe("test-run");
+  expect(view.run?.completedAt).toBe(at - 500);
+  expect(view.freshness.status).toBe("fresh");
   expect(
     fake
       .queries()
       .find(({ text }) => text.includes("FROM model_reconciliation_runs"))?.text
-  ).toContain("ORDER BY r.completed_at DESC, r.published_seq DESC NULLS LAST");
+  ).toContain("ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC");
 });
 
 it("defaults to no training source", async () => {

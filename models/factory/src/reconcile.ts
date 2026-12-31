@@ -317,26 +317,32 @@ const collapseSourceCopies = (
 ) => {
   const key = (prediction: Prediction) =>
     JSON.stringify([prediction.artifactId, prediction.messageId]);
-  const preferred = (prediction: Prediction, previous: Prediction): boolean =>
-    (prediction.sourceId === undefined) === (previous.sourceId === undefined)
-      ? prediction.id > previous.id
-      : prediction.sourceId === undefined;
+  const legacyGroups = new Set(
+    [...resolved.map(({ prediction }) => prediction), ...pending]
+      .filter(({ sourceId }) => sourceId === undefined)
+      .map(key)
+  );
+  const eligible = (prediction: Prediction, group: string) =>
+    prediction.sourceId === undefined || !legacyGroups.has(group);
   const winners = new Map<string, ResolvedPrediction>();
   for (const row of resolved) {
     const group = key(row.prediction);
     const prior = winners.get(group);
-    if (prior === undefined || preferred(row.prediction, prior.prediction)) {
+    if (
+      eligible(row.prediction, group) &&
+      (prior === undefined || row.prediction.id > prior.prediction.id)
+    ) {
       winners.set(group, row);
     }
   }
   const unresolved = new Map<string, Prediction>();
   for (const prediction of pending) {
     const group = key(prediction);
-    if (winners.has(group)) {
+    if (!eligible(prediction, group) || winners.has(group)) {
       continue;
     }
     const prior = unresolved.get(group);
-    if (prior === undefined || preferred(prediction, prior)) {
+    if (prior === undefined || prediction.id > prior.id) {
       unresolved.set(group, prediction);
     }
   }

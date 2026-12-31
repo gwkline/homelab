@@ -88,7 +88,7 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
   const latest = yield* sql`SELECT r.data::text AS data
     FROM model_reconciliation_runs r
     WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
-    ORDER BY r.completed_at DESC, r.published_seq DESC NULLS LAST, r.run_id COLLATE "C" DESC LIMIT 1`.pipe(
+    ORDER BY r.published_seq DESC NULLS LAST, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1`.pipe(
     Effect.flatMap(rows)
   );
   const auditRows = yield* sql`SELECT at::text AS at, status

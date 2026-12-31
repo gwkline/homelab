@@ -92,8 +92,9 @@ ALTER TABLE model_reconciliation_runs ALTER COLUMN published_seq
     SET DEFAULT nextval('model_reconciliation_runs_published_seq');
 ALTER SEQUENCE model_reconciliation_runs_published_seq OWNED BY model_reconciliation_runs.published_seq;
 
-CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_source_publish_idx
-    ON model_reconciliation_runs (task_id, source_id, completed_at DESC, published_seq DESC NULLS LAST);
+DROP INDEX IF EXISTS model_reconciliation_runs_task_source_publish_idx;
+CREATE INDEX IF NOT EXISTS model_reconciliation_runs_task_source_publish_order_idx
+    ON model_reconciliation_runs (task_id, source_id, published_seq DESC NULLS LAST, completed_at DESC);
 
 -- Sanitized operational audit log for reconciliation and shadow evaluation runs.
 CREATE TABLE IF NOT EXISTS model_reconciliation_audit (
@@ -124,8 +125,8 @@ SELECT
     data->>'gitSha' AS git_sha,
     data->>'registryNamespace' AS registry_namespace,
     data->>'stage' AS stage,
-    (data->>'createdAt')::bigint AS created_at,
-    (data->>'stageStartedAt')::bigint AS stage_started_at,
+    typed.created_at,
+    typed.stage_started_at,
     COALESCE((
         SELECT jsonb_object_agg(key, value)
         FROM jsonb_each(CASE WHEN jsonb_typeof(data->'metrics') = 'object'
@@ -134,6 +135,26 @@ SELECT
           AND jsonb_typeof(value) = 'number'
           AND value BETWEEN '0'::jsonb AND '1'::jsonb
     ), '{}'::jsonb) AS metrics
-FROM model_artifacts;
+FROM model_artifacts
+CROSS JOIN LATERAL (
+    SELECT
+        CASE WHEN jsonb_typeof(data->'createdAt') = 'number'
+             AND data->>'createdAt' ~ '^[0-9]{1,16}$'
+            THEN (data->>'createdAt')::bigint END AS created_at,
+        CASE WHEN jsonb_typeof(data->'stageStartedAt') = 'number'
+             AND data->>'stageStartedAt' ~ '^[0-9]{1,16}$'
+            THEN (data->>'stageStartedAt')::bigint END AS stage_started_at
+) typed
+WHERE id COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+  AND model_version COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$'
+  AND (parent_id IS NULL OR parent_id COLLATE "C" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
+  AND task_id IN ('email-classifier', 'gavin-review', 'gavin-voice')
+  AND data->>'registryNamespace' = 'personal-models/' || task_id
+  AND data->>'stage' IN ('shadow', 'canary', 'promote', 'rollback')
+  AND data->>'datasetDigest' ~ '^sha256:[a-f0-9]{64}$'
+  AND data->>'specDigest' ~ '^sha256:[a-f0-9]{64}$'
+  AND data->>'gitSha' ~ '^([a-f0-9]{40}|[a-f0-9]{64})$'
+  AND typed.created_at BETWEEN 0 AND 8640000000000000
+  AND typed.stage_started_at BETWEEN typed.created_at AND 8640000000000000;
 
 COMMIT;

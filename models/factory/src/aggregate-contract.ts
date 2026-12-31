@@ -35,7 +35,7 @@ const ModelVersion = Identifier.check(
   Schema.isPattern(/^[a-z0-9][a-z0-9._+-]{0,127}$/iu)
 );
 const AggregateSourceId = SourceIdSchema;
-const AuditId = AggregateRunIdSchema;
+const AuditId = Schema.String.check(Schema.isPattern(/^audit-[0-9a-f]{64}$/u));
 const fixedVocabulary = (values: readonly string[]) =>
   Schema.String.check(Schema.makeFilter((value) => values.includes(value)));
 const AuditSummary = fixedVocabulary([
@@ -382,7 +382,7 @@ const decodeAuditRows = Schema.decodeUnknownEffect(
     Schema.Struct({
       actor: NonEmpty,
       at: Schema.FiniteFromString.pipe(Schema.decodeTo(EpochMs)),
-      id: NonEmpty,
+      id: AuditId,
       mode: Schema.Literals(["dry-run", "live"]),
       run_id: NonEmpty,
       source_id: AggregateSourceId,
@@ -418,6 +418,17 @@ const computeFreshness = (
   };
 };
 
+const decodeSourceId = Schema.decodeUnknownEffect(
+  Schema.UndefinedOr(AggregateSourceId)
+);
+
+const snapshotSourceId = (
+  filter: SourceId | undefined,
+  run: EmailAggregateRunRecord | null,
+  audit: readonly AggregateAuditEntry[]
+) =>
+  filter === undefined ? null : (run?.sourceId ?? audit[0]?.sourceId ?? null);
+
 export const makePostgresAggregateReadStore = Effect.gen(
   function* makePostgresAggregateReadStore() {
     const { sql } = yield* Postgres;
@@ -428,14 +439,14 @@ export const makePostgresAggregateReadStore = Effect.gen(
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
-      ORDER BY completed_at DESC, published_seq DESC NULLS LAST, run_id COLLATE "C" DESC
+      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
         : sql`SELECT data::text AS data
       FROM model_reconciliation_runs
       WHERE task_id = ${"email-classifier"}
         AND source_scope = ${"dedicated-personal"}
         AND source_id = ${sourceId}
-      ORDER BY completed_at DESC, published_seq DESC NULLS LAST, run_id COLLATE "C" DESC
+      ORDER BY published_seq DESC NULLS LAST, completed_at DESC, run_id COLLATE "C" DESC
       LIMIT ${limit}`
       ).pipe(
         Effect.flatMap(decodeRunRows),
@@ -489,8 +500,9 @@ export const makePostgresAggregateReadStore = Effect.gen(
           const now = options.now ?? (yield* Clock.currentTimeMillis);
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
           const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
-          const runs = yield* readRuns(limit, options.sourceId);
-          const audit = yield* listAudit(DEFAULT_AUDIT_LIMIT, options.sourceId);
+          const sourceId = yield* decodeSourceId(options.sourceId);
+          const runs = yield* readRuns(limit, sourceId);
+          const audit = yield* listAudit(DEFAULT_AUDIT_LIMIT, sourceId);
           const lastCompletedRun = runs[0] ?? null;
           return {
             audit,
@@ -503,7 +515,7 @@ export const makePostgresAggregateReadStore = Effect.gen(
             lastCompletedRun,
             runs,
             schemaVersion: 1 as const,
-            sourceId: options.sourceId ?? null,
+            sourceId: snapshotSourceId(sourceId, lastCompletedRun, audit),
             taskId: "email-classifier" as const,
           };
         }),
@@ -542,57 +554,47 @@ export const makeInMemoryAggregateReadStore = (
               )
               .toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id))
               .slice(0, effectiveLimit)
-          )
+          ),
+          Effect.flatMap(Effect.forEach(sanitizeAggregateAuditEntry))
         );
       },
       readLatestRun: (sourceId) =>
         Ref.get(ref).pipe(
-          Effect.map(({ runs }) => {
-            const ordered = runs
-              .map((run, publishedSeq) => ({ publishedSeq, run }))
-              .filter(
-                ({ run }) =>
+          Effect.map(
+            ({ runs }) =>
+              runs.findLast(
+                (run) =>
                   run.sourceScope === "dedicated-personal" &&
                   (sourceId === undefined || run.sourceId === sourceId)
-              )
-              .toSorted(
-                (a, b) =>
-                  b.run.completedAt - a.run.completedAt ||
-                  b.publishedSeq - a.publishedSeq
-              );
-            return ordered[0]?.run ?? null;
-          })
+              ) ?? null
+          )
         ),
       readSnapshot: (options = {}) =>
         Effect.gen(function* readSnapshot() {
           const now = options.now ?? (yield* Clock.currentTimeMillis);
           const limit = options.limit ?? DEFAULT_RUN_LIMIT;
           const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+          const sourceId = yield* decodeSourceId(options.sourceId);
           const { audit, runs } = yield* Ref.get(ref);
           const sortedRuns = runs
-            .map((run, publishedSeq) => ({ publishedSeq, run }))
             .filter(
-              ({ run }) =>
+              (run) =>
                 run.sourceScope === "dedicated-personal" &&
-                (options.sourceId === undefined ||
-                  run.sourceId === options.sourceId)
+                (sourceId === undefined || run.sourceId === sourceId)
             )
-            .toSorted(
-              (a, b) =>
-                b.run.completedAt - a.run.completedAt ||
-                b.publishedSeq - a.publishedSeq
-            )
-            .slice(0, limit)
-            .map(({ run }) => run);
-          const sortedAudit = audit
-            .filter(
-              (entry) =>
-                entry.sourceScope === "dedicated-personal" &&
-                (options.sourceId === undefined ||
-                  entry.sourceId === options.sourceId)
-            )
-            .toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id))
-            .slice(0, DEFAULT_AUDIT_LIMIT);
+            .toReversed()
+            .slice(0, limit);
+          const sortedAudit = yield* Effect.forEach(
+            audit
+              .filter(
+                (entry) =>
+                  entry.sourceScope === "dedicated-personal" &&
+                  (sourceId === undefined || entry.sourceId === sourceId)
+              )
+              .toSorted((a, b) => b.at - a.at || b.id.localeCompare(a.id))
+              .slice(0, DEFAULT_AUDIT_LIMIT),
+            sanitizeAggregateAuditEntry
+          );
           const lastCompletedRun = sortedRuns[0] ?? null;
           return {
             audit: sortedAudit,
@@ -605,7 +607,7 @@ export const makeInMemoryAggregateReadStore = (
             lastCompletedRun,
             runs: sortedRuns,
             schemaVersion: 1 as const,
-            sourceId: options.sourceId ?? null,
+            sourceId: snapshotSourceId(sourceId, lastCompletedRun, sortedAudit),
             taskId: "email-classifier" as const,
           };
         }),

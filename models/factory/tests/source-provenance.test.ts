@@ -445,7 +445,7 @@ it.effect(
         {
           actor: "email-reconciler",
           at: now - 1000,
-          id: "audit-a",
+          id: `audit-${"a".repeat(64)}`,
           mode: "live",
           runId: "run-a",
           sourceId: "personal-mail-a",
@@ -457,7 +457,7 @@ it.effect(
         {
           actor: "email-reconciler",
           at: now,
-          id: "audit-b",
+          id: `audit-${"b".repeat(64)}`,
           mode: "live",
           runId: "run-b",
           sourceId: "personal-mail-b",
@@ -479,7 +479,7 @@ it.effect(
       });
       expect(snapA.sourceId).toBe("personal-mail-a");
       expect(snapA.runs.map((r) => r.runId)).toEqual(["run-a"]);
-      expect(snapA.audit.map((a) => a.id)).toEqual(["audit-a"]);
+      expect(snapA.audit.map((a) => a.id)).toEqual([`audit-${"a".repeat(64)}`]);
       expect(snapA.lastCompletedRun?.sourceId).toBe("personal-mail-a");
 
       const snapB = yield* readStore.readSnapshot({
@@ -488,13 +488,14 @@ it.effect(
       });
       expect(snapB.sourceId).toBe("personal-mail-b");
       expect(snapB.runs.map((r) => r.runId)).toEqual(["run-b"]);
-      expect(snapB.audit.map((a) => a.id)).toEqual(["audit-b"]);
+      expect(snapB.audit.map((a) => a.id)).toEqual([`audit-${"b".repeat(64)}`]);
 
       const snapUnknown = yield* readStore.readSnapshot({
         now: now + 500,
         sourceId: "personal-mail-c",
       });
       expect(snapUnknown.runs).toEqual([]);
+      expect(snapUnknown.sourceId).toBeNull();
       expect(snapUnknown.audit).toEqual([]);
       expect(snapUnknown.freshness.status).toBe("empty");
       expect(snapUnknown.lastCompletedRun).toBeNull();

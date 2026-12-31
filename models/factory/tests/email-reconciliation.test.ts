@@ -34,6 +34,7 @@ import {
   makeGmailInboxHistory,
   ReadOnlyMailTransport,
 } from "../src/gmail-history.ts";
+import type { ArtifactRecord } from "../src/promote.ts";
 import {
   InboxHistory,
   ingestTriageLog,
@@ -587,6 +588,216 @@ it("checks for incompatible reconciliation schema before applying migration DDL"
   expect(preflight).toContain("source_id");
 });
 
+it("restricts public artifact lineage to typed registry metadata", () => {
+  const migration = readFileSync(
+    new URL(
+      "../migrations/002_model_factory_email_reconciliation.sql",
+      import.meta.url
+    ),
+    "utf-8"
+  );
+  const [, view] = migration.split(
+    "CREATE OR REPLACE VIEW model_artifacts_public AS"
+  );
+  expect(view).toContain(
+    "WHERE id COLLATE \"C\" ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'"
+  );
+  expect(view).toContain(
+    "AND model_version COLLATE \"C\" ~ '^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$'"
+  );
+  expect(view).toContain("parent_id IS NULL OR parent_id COLLATE");
+  expect(view).toContain("data->>'datasetDigest' ~ '^sha256:");
+  expect(view).toContain(
+    "data->>'registryNamespace' = 'personal-models/' || task_id"
+  );
+});
+
+it.effect("rejects audit IDs outside the generated digest namespace", () =>
+  Effect.gen(function* rejectsAuditId() {
+    const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+    yield* runEmailReconciliation(liveConfig).pipe(
+      Effect.provideService(ReconciliationStateStore, service)
+    );
+    const [audit] = (yield* Ref.get(ref)).audit;
+    if (audit === undefined) {
+      throw new Error("Missing audit");
+    }
+    expect(
+      (yield* Effect.result(
+        sanitizeAggregateAuditEntry({
+          ...audit,
+          id: "synthetic-office-appointment",
+        })
+      ))._tag
+    ).toBe("Failure");
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect("rejects an invalid snapshot source even when no rows match", () =>
+  Effect.gen(function* rejectsSnapshotSource() {
+    const { service } = yield* makeInMemoryAggregateReadStore();
+    expect(
+      (yield* Effect.result(
+        service.readSnapshot({ sourceId: "subject= synthetic fixture" })
+      ))._tag
+    ).toBe("Failure");
+    expect(
+      (yield* service.readSnapshot({
+        sourceId: "synthetic-office-appointment",
+      })).sourceId
+    ).toBeNull();
+  })
+);
+
+it.effect(
+  "publishes identifier metadata from options and registry, not mail or scores",
+  () =>
+    Effect.gen(function* identifierProvenance() {
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+      const store = yield* OutcomeStore;
+      const messageId = "synthetic-office-appointment";
+      const privateVersion = "synthetic-budget-review-thursday";
+      const threadId = "synthetic-private-thread";
+      const predictedAt = now - 10 * day;
+      const current: ArtifactRecord = {
+        artifactId: "factory-current",
+        createdAt: predictedAt - day,
+        datasetDigest: `sha256:${"a".repeat(64)}`,
+        gitSha: "a".repeat(40),
+        metrics: {},
+        modelVersion: "v1.2.3+build.7",
+        parentArtifactId: null,
+        registryNamespace: "personal-models/email-classifier",
+        specDigest: `sha256:${"b".repeat(64)}`,
+        stage: "promote",
+        stageStartedAt: predictedAt,
+        taskId: "email-classifier",
+      };
+      const candidate = {
+        ...current,
+        artifactId: "sha-0123456789abcdef",
+        modelVersion: "v1.2.4",
+        parentArtifactId: current.artifactId,
+        stage: "shadow" as const,
+      };
+      yield* store.registerArtifact(current);
+      yield* store.registerArtifact(candidate);
+      const prediction = {
+        artifactId: current.artifactId,
+        id: "stored-current-prediction",
+        messageId,
+        modelVersion: privateVersion,
+        predicted: "archive",
+        predictedAt,
+        respondScore: 0.2,
+        senderDomain: null,
+        sourceId: validProvenance.sourceId,
+        taskId: "email-classifier",
+      } as const;
+      yield* store.recordPrediction(prediction);
+      const message = {
+        id: messageId,
+        internalDateMs: predictedAt,
+        labelIds: ["INBOX"],
+        threadId,
+      };
+      const adapter = yield* makeGmailInboxHistory({
+        coverage: { coveredFrom: predictedAt, coveredThrough: now },
+        sourceProvenance: validProvenance,
+        startHistoryId: "100",
+      }).pipe(
+        Effect.provideService(ReadOnlyMailTransport, {
+          getMessageMetadata: () => Effect.succeed(message),
+          getProfile: () => Effect.succeed({ historyId: "102" }),
+          getThread: () =>
+            Effect.succeed({
+              id: threadId,
+              messages: [
+                message,
+                {
+                  ...message,
+                  id: "synthetic-reply",
+                  internalDateMs: predictedAt + day,
+                  labelIds: ["SENT"],
+                },
+              ],
+            }),
+          listHistory: () =>
+            Effect.succeed({
+              history: [],
+              historyId: "102",
+              nextPageToken: null,
+            }),
+        })
+      );
+      const result = yield* runEmailReconciliation(
+        {
+          ...liveConfig,
+          candidateArtifactId: candidate.artifactId,
+          currentArtifactId: current.artifactId,
+          inputJsonl: yield* Schema.encodeEffect(
+            Schema.fromJsonString(Schema.Unknown)
+          )({
+            confidence: 0.8,
+            from: "synthetic-private-sender@example.test",
+            message_id: messageId,
+            model_version: privateVersion,
+            p_respond: 0.2,
+            predicted: "archive",
+            subject: "synthetic-private-subject",
+            ts: new Date(predictedAt).toISOString(),
+          }),
+          runId: "operator-run",
+        },
+        {
+          candidatePredictions: [
+            {
+              ...prediction,
+              artifactId: candidate.artifactId,
+              id: "synthetic-shadow-payload",
+            },
+          ],
+          getLatestGmailHistoryId: adapter.latestHistoryId,
+        }
+      ).pipe(
+        Effect.provideService(InboxHistory, adapter.service),
+        Effect.provideService(ReconciliationStateStore, service)
+      );
+      expect(result.aggregate?.outcomes.confirmedFromHistory).toBeGreaterThan(
+        0
+      );
+      expect(result.aggregate?.shadowComparison?.matchedEligibleCount).toBe(1);
+      const { audit, runs } = yield* Ref.get(ref);
+      expect([...runs.values()]).toMatchObject([
+        {
+          candidateVersion: candidate.modelVersion,
+          currentVersion: current.modelVersion,
+          lineage: {
+            candidate: { artifactId: candidate.artifactId },
+            current: { artifactId: current.artifactId },
+          },
+          runId: "operator-run",
+          shadowComparison: {
+            candidate: {
+              artifactId: candidate.artifactId,
+              modelVersion: candidate.modelVersion,
+            },
+            current: {
+              artifactId: current.artifactId,
+              modelVersion: current.modelVersion,
+            },
+          },
+        },
+      ]);
+      const published = yield* Schema.encodeEffect(
+        Schema.fromJsonString(Schema.Unknown)
+      )({ audit, runs: [...runs.values()] });
+      expect(published).not.toMatch(
+        /synthetic-(?:office|budget|private|reply|shadow)/u
+      );
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
 it.effect("does not store actor PII in the reconciliation audit", () =>
   Effect.gen(function* testAuditPrivacy() {
     const { ref, service } = yield* makeInMemoryReconciliationStateStore;
@@ -771,7 +982,7 @@ it.effect(
             sanitizeAggregateAuditEntry({
               actor: "operator",
               at: now,
-              id: "fixture-audit",
+              id: `audit-${"a".repeat(64)}`,
               mode: "live",
               runId: "fixture-a",
               sourceId: validProvenance.sourceId,
@@ -889,6 +1100,37 @@ it.effect("preserves legacy outcomes after source-scoped reimport", () =>
 );
 
 it.effect(
+  "keeps a pending legacy prediction pending even when a scoped copy resolves",
+  () =>
+    Effect.gen(function* legacyPending() {
+      yield* ingestTriageLog(fixtureRow);
+      yield* ingestTriageLog(fixtureRow, "fixture-a");
+      const store = yield* OutcomeStore;
+      const scoped = (yield* store.listPredictions("email-classifier", {
+        from: 0,
+        through: now,
+      })).find(({ sourceId }) => sourceId === "fixture-a");
+      if (scoped === undefined) {
+        throw new Error("Missing scoped prediction");
+      }
+      yield* store.recordOutcome({
+        label: "respond",
+        observedAt: now - day,
+        predictionId: scoped.id,
+      });
+      const report = yield* reconcileTriage({
+        asOf: now,
+        from: 0,
+        thresholds: [],
+        windowDays: 7,
+      });
+      expect(report.resolved).toEqual([]);
+      expect(report.pending).toHaveLength(1);
+      expect(report.pending[0]?.sourceId).toBeUndefined();
+    }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
   "reimports equal-size and longer replacements, but reads only an appended suffix",
   () =>
     Effect.gen(function* replacedLog() {
@@ -954,14 +1196,19 @@ it.effect(
   () =>
     Effect.gen(function* crossCursorOrder() {
       const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+      const implicitCutoff = {
+        mode: liveConfig.mode,
+        optIn: liveConfig.optIn,
+        sourceProvenance: liveConfig.sourceProvenance,
+      };
       yield* TestClock.setTime(now);
       const first = yield* runEmailReconciliation({
-        ...liveConfig,
+        ...implicitCutoff,
         cursorKey: "first",
       }).pipe(Effect.provideService(ReconciliationStateStore, service));
       yield* TestClock.setTime(now - 500);
       const second = yield* runEmailReconciliation({
-        ...liveConfig,
+        ...implicitCutoff,
         cursorKey: "second",
       }).pipe(Effect.provideService(ReconciliationStateStore, service));
       yield* runEmailReconciliation({
@@ -983,6 +1230,8 @@ it.effect(
         audit: state.audit,
         runs: [...state.runs.values()],
       });
+      expect(first.aggregate?.completedAt).toBe(now);
+      expect(second.aggregate?.completedAt).toBe(now - 500);
       const snapshot = yield* reader.service.readSnapshot();
       expect(snapshot.runs.map(({ runId }) => runId)).toEqual([
         next.runId,
@@ -1640,7 +1889,7 @@ it.effect(
           ],
           rows: [
             [
-              "audit-1",
+              `audit-${"a".repeat(64)}`,
               "pg-run-1",
               "email-classifier",
               "personal-mail-v1",
@@ -1693,7 +1942,13 @@ it.effect(
         queries.find((query) =>
           query.includes("FROM model_reconciliation_runs")
         )
-      ).toContain("ORDER BY completed_at DESC, published_seq DESC NULLS LAST");
+      ).toContain("ORDER BY published_seq DESC NULLS LAST, completed_at DESC");
+
+      expect(
+        (yield* Effect.result(
+          readStore.readSnapshot({ sourceId: "subject= synthetic fixture" })
+        ))._tag
+      ).toBe("Failure");
 
       // Sanitization rejects email addresses / credentials in aggregate fields.
       const dirty = yield* Effect.result(
@@ -1951,6 +2206,7 @@ it.effect(
       const pausedRun = yield* runEmailReconciliation(
         {
           ...liveConfig,
+          asOf: now - 1,
           cursorKey: "paused-cursor",
           lockKey: "paused-lock",
         },
@@ -2023,7 +2279,7 @@ it.effect(
 );
 
 it.effect(
-  "keeps fresher live evaluation selected after a later historical --as-of backfill",
+  "returns the later historical publication without treating its cutoff as fresh",
   () =>
     Effect.gen(function* testBackfillDoesNotHideFreshRun() {
       const { ref, service } = yield* makeInMemoryReconciliationStateStore;
@@ -2049,12 +2305,12 @@ it.effect(
       const latest = yield* reader.service.readLatestRun(
         validProvenance.sourceId
       );
-      expect(latest?.runId).toBe("fresh-live-run");
+      expect(latest?.runId).toBe("historical-backfill-run");
       const snapshot = yield* reader.service.readSnapshot({
         now,
         sourceId: validProvenance.sourceId,
       });
-      expect(snapshot.lastCompletedRun?.runId).toBe("fresh-live-run");
-      expect(snapshot.freshness.status).toBe("fresh");
+      expect(snapshot.lastCompletedRun?.runId).toBe("historical-backfill-run");
+      expect(snapshot.freshness.status).toBe("stale");
     }).pipe(Effect.provide(reconciliationLayers))
 );
