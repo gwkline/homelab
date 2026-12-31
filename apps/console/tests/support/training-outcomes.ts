@@ -30,6 +30,36 @@ export const rollbackRelease = {
   releases: [{ previousRunId: "current", servingRunId: "candidate" }],
 };
 
+export const browserPromotionId = "00000000-0000-4000-8000-000000000001";
+
+export const requestBrowserPromotion = Effect.flatMap(
+  Postgres,
+  ({ sql }) =>
+    sql`INSERT INTO console_training_releases
+      (operation_id, actor, at, action, from_id, to_id, result)
+      VALUES (${browserPromotionId}, 'synthetic', 0, 'promote', 'current', 'candidate', 'requested')`
+);
+
+export const browserPromotionResult = Effect.flatMap(Postgres, ({ sql }) =>
+  sql<{ result: string }>`SELECT result FROM console_training_releases
+      WHERE operation_id = ${browserPromotionId}`.pipe(
+    Effect.map((rows) => rows[0]?.result)
+  )
+);
+
+export const clearBrowserPromotion = Effect.flatMap(
+  Postgres,
+  ({ sql }) =>
+    sql`DELETE FROM console_training_releases WHERE operation_id = ${browserPromotionId}`
+);
+
+export const grantReconciliationRead = Effect.gen(function* () {
+  const { sql } = yield* Postgres;
+  yield* sql`GRANT SELECT ON model_reconciliation_runs, model_reconciliation_audit,
+    console_training_releases TO training_test_denied`;
+  yield* sql`REVOKE SELECT ON model_artifacts_public FROM training_test_denied`;
+});
+
 export const failAppliedCommit = Effect.flatMap(Postgres, ({ sql }) =>
   Effect.all([
     sql`CREATE FUNCTION fail_applied_commit() RETURNS trigger LANGUAGE plpgsql AS $$

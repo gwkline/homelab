@@ -17,6 +17,7 @@ import {
   encode,
   failAppliedCommit,
   failRollbackJournal,
+  grantReconciliationRead,
   otherSourceSnapshot,
   pendingPromotion,
   pendingReleaseNotice,
@@ -63,7 +64,8 @@ it.skipIf(!database)(
       }
       const production = <A, E>(
         operation: Effect.Effect<A, E, TrainingSource>,
-        url = database
+        url = database,
+        readOnly = false
       ) =>
         // slop: Vitest is the program entry point.
         Effect.runPromise(
@@ -75,8 +77,12 @@ it.skipIf(!database)(
                 CONSOLE_TRAINING_DATABASE_URL: url,
                 CONSOLE_TRAINING_ENABLED: "true",
                 CONSOLE_MODELS_EMAIL_URL: `http://127.0.0.1:${address.port}`,
-                CONSOLE_TRAINING_RELEASE_TOKEN: "synthetic",
-                CONSOLE_TRAINING_RELEASE_URL: `http://127.0.0.1:${address.port}/switch`,
+                ...(readOnly
+                  ? {}
+                  : {
+                      CONSOLE_TRAINING_RELEASE_TOKEN: "synthetic",
+                      CONSOLE_TRAINING_RELEASE_URL: `http://127.0.0.1:${address.port}/switch`,
+                    }),
               })
             )
           )
@@ -149,6 +155,28 @@ it.skipIf(!database)(
       });
       expect(await production(read)).not.toHaveProperty("releaseBlockedReason");
       expect(await production(change())).toBe("conflict");
+      await db(grantReconciliationRead);
+      expect(await production(read, denied.toString(), true)).toMatchObject({
+        _tag: "available",
+        releaseBlockedReason: "Release controller is not configured.",
+      });
+      await db(setTrainingSchemaVersion(2));
+      const malformedPending = await production(read);
+      expect.soft(malformedPending).toMatchObject({
+        _tag: "available",
+        promotionBlockedReason: "Resolve the pending release before promoting.",
+        releases: [
+          {
+            previousRunId: "current",
+            servingRunId: "current",
+            servingVerified: true,
+          },
+        ],
+      });
+      expect(malformedPending).not.toHaveProperty("releaseBlockedReason");
+      expect.soft(await production(read, denied.toString(), true)).toEqual({
+        _tag: "permission-denied",
+      });
       expect(
         await production(
           change({
@@ -158,6 +186,7 @@ it.skipIf(!database)(
         )
       ).toBe("rolled-back");
       expect(await db(requestedReleases)).toEqual([]);
+      await db(setTrainingSchemaVersion(1));
       expect(serving.version).toBe("mock-v1");
       expect(serving.mutations).toEqual(["mock-v2", "mock-v1"]);
       serving.failReadback = false;

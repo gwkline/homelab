@@ -5,6 +5,7 @@ import type { AggregateLineage } from "./training-aggregate.ts";
 import type { TrainingServingAdapter } from "./training-serving.ts";
 
 const Pending = Schema.Struct({
+  from_created_at: Schema.NullOr(Schema.FiniteFromString),
   from_id: Schema.String,
   from_version: Schema.NullOr(Schema.String),
   operation_id: Schema.String,
@@ -13,6 +14,7 @@ const Pending = Schema.Struct({
 
 export const pendingRelease = (sql: Postgres["Service"]["sql"]) =>
   sql`SELECT r.operation_id, r.from_id, previous.model_version AS from_version,
+      previous.created_at::text AS from_created_at,
       target.model_version AS to_version
     FROM console_training_releases r
     LEFT JOIN model_artifacts_public previous
@@ -31,6 +33,25 @@ export const canRecoverRelease = (
   actual !== null &&
   actual === pending.from_version &&
   pending.to_version !== null;
+
+export const recoverableServing = (
+  pending: typeof Pending.Type | null,
+  actual: string | null
+) => {
+  if (
+    pending === null ||
+    pending.from_created_at === null ||
+    pending.from_version === null ||
+    !canRecoverRelease(pending, actual)
+  ) {
+    return null;
+  }
+  return {
+    artifactId: pending.from_id,
+    createdAt: pending.from_created_at,
+    modelVersion: pending.from_version,
+  };
+};
 
 export const recoverRelease = Effect.fnUntraced(function* (
   sql: Postgres["Service"]["sql"],

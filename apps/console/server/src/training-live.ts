@@ -15,6 +15,7 @@ import {
   canRecoverRelease,
   journaledRollback,
   pendingRelease,
+  recoverableServing,
   verifiedServing,
 } from "./training-release-journal.ts";
 import { makeTrainingRelease, promotionBlock } from "./training-release.ts";
@@ -88,8 +89,12 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         const active =
           rollback ??
           (yield* verifiedServing(sql, current, actual).pipe(
-            Effect.orElseSucceed(() => null)
-          ));
+            // oxlint-disable-next-line promise/prefer-await-to-then -- Effect error recovery.
+            Effect.catch((error) =>
+              isSqlError(error) ? Effect.fail(error) : Effect.succeed(null)
+            )
+          )) ??
+          recoverableServing(pending, actual);
         const servingId = active?.artifactId ?? null;
         const recoverable =
           pending !== null &&

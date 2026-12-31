@@ -8,6 +8,7 @@ import {
   withMalformedReconciliation,
   withTrainingRelease,
 } from "./training-harness.ts";
+import { trainingRecoveryJourneys } from "./training-recovery.ts";
 
 const operator = { "tailscale-user-login": "fixture@example.test" };
 const viewer = { "tailscale-user-login": "viewer@example.test" };
@@ -110,6 +111,8 @@ const aggregateMode = process.env.CONSOLE_TRAINING_ENABLED === "true";
 
 const phone = { height: 844, width: 390 };
 const desktop = { height: 900, width: 1440 };
+
+trainingRecoveryJourneys(aggregateMode, operator, [phone, desktop]);
 
 for (const viewport of [phone, desktop]) {
   test(`a warm Training disconnect marks release data stale at ${viewport.width}px`, async ({

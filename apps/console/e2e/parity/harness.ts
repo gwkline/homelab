@@ -37,7 +37,12 @@ export const startConsole = (
   knowledgeState: "available" | "denied" | "unconfigured" = "available",
   modelsOffline = false,
   fleetSnapshotPath?: string,
-  trainingServingUrl?: string
+  training?: {
+    CONSOLE_TRAINING_DATABASE_URL?: string | undefined;
+    CONSOLE_TRAINING_HEALTH_URL: string;
+    CONSOLE_TRAINING_RELEASE_TOKEN: string | undefined;
+    CONSOLE_TRAINING_RELEASE_URL: string | undefined;
+  }
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -71,13 +76,7 @@ export const startConsole = (
           CONSOLE_PORT: "0",
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
-          ...(trainingServingUrl === undefined
-            ? {}
-            : {
-                CONSOLE_TRAINING_HEALTH_URL: `${trainingServingUrl}/readyz`,
-                CONSOLE_TRAINING_RELEASE_TOKEN: "synthetic",
-                CONSOLE_TRAINING_RELEASE_URL: `${trainingServingUrl}/switch`,
-              }),
+          ...training,
           ...(fleetSnapshotPath === undefined
             ? {}
             : { CONSOLE_FLEET_SNAPSHOT_PATH: fleetSnapshotPath }),

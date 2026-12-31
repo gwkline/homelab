@@ -73,5 +73,9 @@ export const syntheticServing = (pausePromotion = true) => {
   const server = createServer((request, response) => {
     void handleRequest(request, response);
   });
-  return Object.assign(state, { server });
+  return Object.assign(state, {
+    rememberCompensation: (operationId: string) =>
+      compensated.add(`${operationId}-rollback`),
+    server,
+  });
 };
