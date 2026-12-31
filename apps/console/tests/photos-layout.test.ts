@@ -2,8 +2,10 @@ import type { BucketAsset } from "@homelab/api/photos";
 import { assert, it } from "vitest";
 
 import {
+  activeBlock,
   archiveLayout,
   initialArchive,
+  moveViewport,
   reposition,
 } from "../web/src/photos/photos-archive.ts";
 import {
@@ -141,6 +143,35 @@ it("decodes a synthetic ThumbHash and rejects malformed or truncated payloads", 
   assert.notDeepEqual(pixels?.slice(0, 3), pixels?.slice(-4, -1));
   assert.isNull(decodeThumbhash("%%%"));
   assert.isNull(decodeThumbhash(hash.slice(0, 8)));
+});
+
+it("zooms from a short overview into the newest visible period", () => {
+  const before = initialArchive("", "months");
+  const focus = { id: null, y: before.viewport.height / 2 };
+  const after = reposition(
+    buckets,
+    before,
+    { ...before, zoom: "days" },
+    focus,
+    null
+  );
+  assert.strictEqual(after.viewport.top, 0);
+});
+
+it("keeps a clamped jump selected until the viewport scrolls elsewhere", () => {
+  const before = initialArchive("", "months");
+  const key = buckets.at(-1)?.timeBucket ?? "";
+  const focus = { id: null, y: 0 };
+  const after = reposition(buckets, before, before, focus, key);
+  const { blocks } = archiveLayout(buckets, after);
+  assert.strictEqual(after.viewport.top, 0);
+  assert.strictEqual(activeBlock(blocks, after)?.key, key);
+  assert.strictEqual(
+    moveViewport(after, { ...after.viewport, width: 480 }).selected,
+    key
+  );
+  assert.isNull(moveViewport(after, { ...after.viewport, top: 2 }).selected);
+  assert.isUndefined(activeBlock([], after));
 });
 
 it("indexes 100,800 photos and lays out a cold destination below a 60 Hz frame", () => {

@@ -5,7 +5,7 @@ import { InlineAlert } from "@homelab/design/InlineAlert";
 import type { Html } from "effect/ui/html";
 
 import { hydrateMonth } from "./photo-archive-data.ts";
-import { archiveLayout, blockAt } from "./photos-archive.ts";
+import { activeBlock, archiveLayout } from "./photos-archive.ts";
 import type { ArchiveBlock, ArchiveState } from "./photos-archive.ts";
 import { dayLabel, takenLabel } from "./photos-format.ts";
 import { stepZoom, watchArchive } from "./photos-gestures.ts";
@@ -159,18 +159,21 @@ const PendingMonth = (h: H, block: ArchiveBlock, state: ArchiveState) => {
       })
     );
   }
-  return h.p
+  const status = h.p
     .key(String(entry?.retry ?? 0))
     .class("photos-bucket-status")
-    .attrs({ role: "status" })
-    .onMount(
-      hydrateMonth({
-        retry: entry?.retry ?? 0,
-        scope: state.scope,
-        timeBucket: block.key,
-      })
-    )
-    .children("Loading photos…");
+    .attrs({ role: "status" });
+  return (
+    state.viewerStep?.key === block.key
+      ? status
+      : status.onMount(
+          hydrateMonth({
+            retry: entry?.retry ?? 0,
+            scope: state.scope,
+            timeBucket: block.key,
+          })
+        )
+  ).children("Loading photos…");
 };
 
 const blockView = (
@@ -249,7 +252,7 @@ export const ArchiveTimeline = (
   const start = Math.max(0, top - overscan);
   const end = top + viewportHeight + overscan;
   const visible = inWindow(blocks, start, end);
-  const current = blockAt(blocks, top);
+  const current = activeBlock(blocks, state);
   return h.div
     .key(state.scope)
     .class("photos-archive")
@@ -279,7 +282,7 @@ export const ArchiveTimeline = (
                 visible.map((block) => blockView(h, block, state, start, end))
               )
           ),
-        Scrubber(h, blocks, height, top, state.zoom)
+        Scrubber(h, blocks, height, current, state.zoom)
       )
     );
 };

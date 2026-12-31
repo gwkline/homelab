@@ -34,6 +34,10 @@ export const ArchiveState = Schema.Struct({
   scroll: Schema.NullOr(
     Schema.Struct({ sequence: Schema.Finite, top: Schema.Finite })
   ),
+  selected: Schema.NullOr(Schema.String),
+  viewerStep: Schema.NullOr(
+    Schema.Struct({ delta: Schema.Literals([-1, 1]), key: Schema.String })
+  ),
   viewport: Viewport,
   zoom: ZoomLevel,
 });
@@ -52,6 +56,8 @@ export const initialArchive = (
   entries: {},
   scope,
   scroll: null,
+  selected: null,
+  viewerStep: null,
   viewport: { height: 720, top: 0, width: 320 },
   zoom,
 });
@@ -160,6 +166,23 @@ export const archiveLayout = (
 export const blockAt = (blocks: readonly ArchiveBlock[], top: number) =>
   inWindow(blocks, top, top + 1)[0] ?? blocks.at(-1);
 
+export const activeBlock = (
+  blocks: readonly ArchiveBlock[],
+  state: ArchiveState
+) =>
+  blocks.find(({ key }) => key === state.selected) ??
+  blockAt(blocks, state.viewport.top);
+
+export const moveViewport = (
+  state: ArchiveState,
+  viewport: Viewport
+): ArchiveState => ({
+  ...state,
+  selected:
+    Math.abs(state.viewport.top - viewport.top) > 1 ? null : state.selected,
+  viewport,
+});
+
 const photoAnchor = (block: ArchiveBlock, id: string | null, y: number) => {
   const row = id === null ? undefined : block.month?.photos.get(id);
   if (row === undefined || id === null) {
@@ -197,8 +220,13 @@ export const reposition = (
 ): ArchiveState => {
   const before = archiveLayout(buckets, previous);
   const after = archiveLayout(buckets, next);
-  const origin = blockAt(before.blocks, previous.viewport.top + focus.y);
-  const key = jump ?? origin?.key ?? "";
+  const overview = previous.zoom === "years" || previous.zoom === "months";
+  const focusY =
+    overview && previous.viewport.top + focus.y >= before.height ? 0 : focus.y;
+  const origin = blockAt(before.blocks, previous.viewport.top + focusY);
+  const requested =
+    jump ?? (previous.zoom === next.zoom ? next.selected : null);
+  const key = requested ?? origin?.key ?? "";
   const target = after.blocks.find(
     (block) => block.key.startsWith(key) || key.startsWith(block.key)
   );
@@ -206,24 +234,27 @@ export const reposition = (
     return next;
   }
   const offset =
-    jump || !origin
+    requested || !origin
       ? 0
       : anchorOffset(
           origin,
           target,
           focus,
-          previous.viewport.top + focus.y - origin.top
+          previous.viewport.top + focusY - origin.top
         );
+  const desired = target.top + offset - focusY;
   const top = Math.max(
     0,
-    Math.min(after.height - next.viewport.height, target.top + offset - focus.y)
+    Math.min(after.height - next.viewport.height, desired)
   );
+  const selected = requested && top < target.top ? target.key : null;
   if (top === next.viewport.top) {
-    return next;
+    return selected === next.selected ? next : { ...next, selected };
   }
   return {
     ...next,
     scroll: { sequence: (previous.scroll?.sequence ?? 0) + 1, top },
+    selected,
     viewport: { ...next.viewport, top },
   };
 };

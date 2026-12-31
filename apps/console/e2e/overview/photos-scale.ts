@@ -28,6 +28,91 @@ const generate = (month: string) =>
 const artwork = (hue: number) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 250"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="hsl(${hue},65%,68%)"/><stop offset="1" stop-color="hsl(${(hue + 44) % 360},60%,38%)"/></linearGradient></defs><path fill="url(#g)" d="M0 0h360v250H0z"/><circle cx="255" cy="62" r="34" fill="hsl(${(hue + 38) % 360},90%,86%)"/><path d="M0 221 98 102l66 71 64-34 132 92v19H0Z" fill="hsl(${(hue + 162) % 360},31%,28%)"/><path d="m0 243 156-59 70 66H0Z" fill="hsl(${(hue + 190) % 360},38%,18%)"/></svg>`;
 
+export const crossMonthViewer = async (page: Page, url: string) => {
+  const newest = "2026-12-01";
+  const empty = "2026-11-01";
+  const older = "2026-10-01";
+  const first = generate(newest)
+    .slice(0, 18)
+    .map((item) => ({ ...item, ratio: 3 }));
+  const last = generate(older).slice(0, 2);
+  const photosByMonth = new Map([
+    [newest, first],
+    [older, last],
+  ]);
+  const requests: string[] = [];
+  await page.setViewportSize({ height: 700, width: 390 });
+  await page.route("**/api/photos/immich/buckets?*", (route) =>
+    route.fulfill({
+      json: {
+        buckets: [newest, empty, older].map((timeBucket) => ({
+          count: first.length,
+          timeBucket,
+        })),
+        state: "ready",
+      },
+    })
+  );
+  await page.route("**/api/photos/immich/bucket?*", (route) => {
+    const timeBucket =
+      new URL(route.request().url()).searchParams.get("timeBucket") ?? "";
+    const previous = requests.includes(timeBucket);
+    requests.push(timeBucket);
+    if (timeBucket === older && !previous) {
+      return route.fulfill({ json: { state: "unreachable" }, status: 502 });
+    }
+    const items = photosByMonth.get(timeBucket) ?? [];
+    return route.fulfill({ json: { items, state: "ready", timeBucket } });
+  });
+  await page.goto(`${url}/photos`);
+  await page.locator(".photos-tile").first().click();
+  const dialog = page.getByRole("dialog");
+  const next = dialog.getByRole("button", { name: "Next" });
+  const previous = dialog.getByRole("button", { name: "Previous" });
+  const media = dialog.locator(".photos-media");
+  await expect(previous).toBeDisabled();
+  for (const asset of first.slice(1)) {
+    // oxlint-disable-next-line no-await-in-loop -- Each step depends on the preceding photo.
+    await next.click();
+    // oxlint-disable-next-line no-await-in-loop -- Wait for this photo before stepping again.
+    await expect(media).toHaveAttribute(
+      "src",
+      `/api/photos/immich/assets/${asset.id}/preview`
+    );
+  }
+  expect(requests).toEqual([newest]);
+  await next.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Could not load more photos"
+  );
+  expect(requests).toEqual([newest, empty, older]);
+  await next.click();
+  await expect(media).toHaveAttribute(
+    "src",
+    `/api/photos/immich/assets/${last[0]?.id}/preview`
+  );
+  expect(requests).toEqual([newest, empty, older, older]);
+  await previous.click();
+  await expect(media).toHaveAttribute(
+    "src",
+    `/api/photos/immich/assets/${first.at(-1)?.id}/preview`
+  );
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { exact: true, name: "Months" }).click();
+  const date = page.getByRole("slider", { name: "Jump to date" });
+  await date.scrollIntoViewIfNeeded();
+  const rail = await date.boundingBox();
+  await date.click({
+    position: { x: (rail?.width ?? 0) / 2, y: (rail?.height ?? 0) * 0.85 },
+  });
+  await expect(date).toHaveAttribute("aria-valuetext", "October 2026");
+  await date.press("ArrowUp");
+  await expect(date).toHaveAttribute("aria-valuetext", "November 2026");
+  await expect(date).toHaveValue("94");
+  await date.press("ArrowDown");
+  await expect(date).toHaveAttribute("aria-valuetext", "October 2026");
+};
+
 export const scaleArchive = async (page: Page) => {
   const requested: string[] = [];
   await page.route("**/api/photos/immich/buckets?*", (route) =>

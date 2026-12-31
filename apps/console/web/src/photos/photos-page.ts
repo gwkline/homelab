@@ -13,15 +13,22 @@ import {
   fromBucket,
   loadedAssets,
   neighbors,
+  receiveArchiveMonth,
+  stepArchive,
   withFavorite,
 } from "./photos-archive-viewer.ts";
-import { initialArchive, reposition, updateMonth } from "./photos-archive.ts";
+import {
+  initialArchive,
+  moveViewport,
+  reposition,
+  updateMonth,
+} from "./photos-archive.ts";
 import { Body } from "./photos-body.ts";
 import { PhotosPage } from "./photos-component.ts";
 import { PhotosServices } from "./photos-data.ts";
 import { defaultZoom } from "./photos-layout.ts";
 import { Message } from "./photos-message.ts";
-import { Viewer } from "./photos-viewer.ts";
+import { Viewer, ViewerMonthRequest } from "./photos-viewer.ts";
 import { SetFavorite } from "./set-favorite.ts";
 
 import "./photos.css";
@@ -88,7 +95,7 @@ export const PhotosPageLive = PhotosPage.make({
       ) {
         return $.model;
       }
-      const next = { ...archive, viewport };
+      const next = moveViewport(archive, viewport);
       return $.evolve({
         archive:
           last.width !== viewport.width && viewport.top > 0
@@ -102,7 +109,12 @@ export const PhotosPageLive = PhotosPage.make({
             : next,
       });
     },
-    ClosedViewer: ($) => $.evolve({ failed: false, viewer: null }),
+    ClosedViewer: ($) =>
+      $.evolve({
+        archive: { ...$.model.archive, viewerStep: null },
+        failed: false,
+        viewer: null,
+      }),
     FailedFavorite: ($) => $.evolve({ failed: true }),
     LoadedMore: ($) => $.loadMore("assets"),
     MonthLoaded: ($, { items, retry, scope, timeBucket }) => {
@@ -113,20 +125,18 @@ export const PhotosPageLive = PhotosPage.make({
       ) {
         return $.model;
       }
-      const entries = updateMonth(archive.entries, timeBucket, {
-        items,
-        retry,
-        unavailable: items === null,
-      });
-      return $.evolve({
-        archive: reposition(
-          indexOf($.queries.buckets),
+      return $.evolve(
+        receiveArchiveMonth(
           archive,
-          { ...archive, entries },
-          topFocus,
-          null
-        ),
-      });
+          indexOf($.queries.buckets),
+          $.model.viewer,
+          {
+            items,
+            retry,
+            timeBucket,
+          }
+        )
+      );
     },
     MonthRetried: ($, { timeBucket }) => {
       const { archive } = $.model;
@@ -168,20 +178,16 @@ export const PhotosPageLive = PhotosPage.make({
       });
     },
     Stepped: ($, { delta }) => {
-      const { viewer } = $.model;
+      const { archive, viewer } = $.model;
       if (viewer === null) {
         return $.model;
       }
       if (viewer.bucket !== null) {
-        const { next, previous } = adjacentPhotos(
-          $.model.archive.entries,
-          indexOf($.queries.buckets),
-          viewer
-        );
-        const adjacent = delta === 1 ? next : previous;
-        return adjacent === null
-          ? $.model
-          : $.evolve({ failed: false, viewer: adjacent });
+        const buckets = indexOf($.queries.buckets);
+        return $.evolve({
+          ...stepArchive(archive, buckets, viewer, delta),
+          failed: false,
+        });
       }
       const items = loadedAssets($.queries.assets);
       const { next, previous } = neighbors(items, viewer);
@@ -267,7 +273,9 @@ export const PhotosPageLive = PhotosPage.make({
         : undefined,
       body: h.div.class("photos").children(
         Body(h, denied, archive, viewer !== null),
+        ViewerMonthRequest(h, archive),
         Viewer(h, {
+          archive,
           asset: denied ? null : asset,
           failed,
           hasNext: adjacent

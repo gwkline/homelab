@@ -2,7 +2,11 @@ import { expect } from "playwright/test";
 
 import type { ConsoleServer } from "../parity/fixture-types.ts";
 import { startConsole, test as base } from "../parity/harness.ts";
-import { scaleArchive, scrollMetrics } from "./photos-scale.ts";
+import {
+  crossMonthViewer,
+  scaleArchive,
+  scrollMetrics,
+} from "./photos-scale.ts";
 
 const fixturePhoto = (id: number) =>
   `[data-photo-id="b0000000-0000-4000-8000-${String(id).padStart(12, "0")}"]`;
@@ -140,6 +144,11 @@ test("an owner gets a next step when Immich is unreachable", async ({
   await expect(page.locator(".photos-tile")).toHaveCount(0);
 });
 
+test("steps across unloaded months in the viewer, including retry", ({
+  library,
+  page,
+}) => crossMonthViewer(page, library.url));
+
 for (const width of [390, 1440]) {
   test(`zooms and scrubs a 100,800-photo archive at ${width}px`, async ({
     library,
@@ -167,6 +176,11 @@ for (const width of [390, 1440]) {
     await timeline.getByRole("button", { name: /2026.*10,080 items/u }).click();
     await expect(timeline).toHaveAttribute("data-zoom", "months");
     await page.screenshot({ path: info.outputPath("archive-months.png") });
+    const date = page.getByRole("slider", { name: "Jump to date" });
+    await date.press("ArrowRight");
+    await expect(date).toHaveAttribute("aria-valuetext", "November 2026");
+    await date.press("ArrowLeft");
+    await expect(date).toHaveAttribute("aria-valuetext", "December 2026");
     await timeline.getByRole("button", { name: /December 2026/u }).click();
     await expect(timeline).toHaveAttribute("data-zoom", "days");
     await page.keyboard.press("+");
@@ -198,6 +212,8 @@ for (const width of [390, 1440]) {
     await scrubber.hover();
     await page.screenshot({ path: info.outputPath("archive-timeline.png") });
     await scrollMetrics(page, timeline, width);
+    await scrubber.press("Home");
+    await expect(scrubber).toHaveAttribute("aria-valuetext", "December 2026");
   });
 
   test(`recovers a slow failed month at ${width}px`, async ({
