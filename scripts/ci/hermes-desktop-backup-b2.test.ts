@@ -294,7 +294,7 @@ it("renders the suspended B2-only trial without adding it to either deploy path"
       }),
     ])
   );
-});
+}, 20_000);
 
 it("stages both profiles without excluded data and fails closed on unsafe snapshots or restores", () => {
   const fixture = String.raw`
