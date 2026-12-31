@@ -72,6 +72,9 @@ const Assets = PhotosPage.fragment((h) =>
         value.more._tag === "Available"
           ? h.div.attr("aria-hidden", "true").onMount(loadNearEnd({}))
           : null,
+        value.more._tag === "End"
+          ? h.p.class("photos-end").children("End of photos")
+          : null,
         h.p
           .class("photos-page-status")
           .attr("role", "status")

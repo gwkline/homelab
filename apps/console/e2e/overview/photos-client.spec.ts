@@ -115,8 +115,10 @@ for (const width of [390, 1440]) {
     const tiles = page.locator(".photos-tile");
     const moreButton = page.getByRole("button", { name: "Load more" });
     const retry = page.getByRole("button", { name: "Retry" });
+    const end = page.getByText("End of photos", { exact: true });
     await expect(tiles).toHaveCount(100);
     await expect(moreButton).toHaveCount(0);
+    await expect(end).toHaveCount(0);
     expect(nextPages).toBe(0);
 
     await test
@@ -125,17 +127,20 @@ for (const width of [390, 1440]) {
         await expect(page.getByText("Loading more photos…")).toBeVisible();
         await expect(tiles).toHaveCount(100);
         await expect(retry).toHaveCount(0);
+        await expect(end).toHaveCount(0);
       })
       .finally(() => fail.resolve(null));
 
     const error = page.getByText("More photos could not be loaded.");
     await expect(error).toBeVisible();
+    await expect(end).toHaveCount(0);
     await retry.scrollIntoViewIfNeeded();
     await expect(retry).toBeInViewport();
     expect(nextPages).toBe(1);
     await page.screenshot({ path: info.outputPath("pagination-retry.png") });
     await retry.click();
     await expect(tiles).toHaveCount(130);
+    await expect(end).toBeVisible();
     await expect(error).toHaveCount(0);
     await expect(retry).toHaveCount(0);
     await expect(moreButton).toHaveCount(0);

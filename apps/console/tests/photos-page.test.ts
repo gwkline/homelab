@@ -69,6 +69,7 @@ it.effect("groups the timeline by capture day", () =>
     assert.include(text, "Sunday, 20 December 2026");
     assert.include(text, "Saturday, 12 December 2026");
     assert.notInclude(text, "Load more");
+    assert.notInclude(text, "End of photos");
     assert.include(text, "Favorites only");
   })
 );
@@ -85,6 +86,7 @@ it.effect("shows albums, then one album's photos under its name", () =>
     assert.include(one, "Family");
     assert.include(one, "Sunday, 20 December 2026");
     assert.notInclude(one, "Load more");
+    assert.include(one, "End of photos");
   })
 );
 
