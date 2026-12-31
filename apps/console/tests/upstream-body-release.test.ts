@@ -3,7 +3,7 @@
 // start of a body, then withholds the end, so only the caller can close.
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { setTimeout as delay } from "node:timers/promises";
+import type { ServerResponse } from "node:http";
 
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, it } from "@effect/vitest";
@@ -90,21 +90,15 @@ for (const [status, outcome] of [
 for (const status of [200, 202]) {
   it.live(`lets a ${status} serving switch answer finish`, () =>
     Effect.gen(function* () {
-      let cutShort = false;
-      let finished = false;
+      let closed = false;
+      const answers: ServerResponse[] = [];
       const server = createServer((_, response) => {
         response.socket?.once("close", () => {
-          cutShort = !finished;
+          closed = true;
         });
         response.writeHead(status, { "content-type": "application/json" });
         response.write('{"switching":');
-        delay(300).then(
-          () => {
-            finished = !response.destroyed;
-            response.end("true}");
-          },
-          () => undefined
-        );
+        answers.push(response);
       });
       server.listen(0, "127.0.0.1");
       yield* Effect.promise(() => once(server, "listening"));
@@ -125,9 +119,14 @@ for (const status of [200, 202]) {
         yield* adapter.switchModel("mock-v1", "mock-v2", "op-1"),
         "switched"
       );
-      yield* Effect.sleep("600 millis");
-      assert.isFalse(cutShort, "the accepted answer was cut short");
-      assert.isTrue(finished, "the accepted answer never finished");
+      yield* Effect.sleep("300 millis");
+      assert.isFalse(closed, "the accepted answer was cut short");
+      for (const answer of answers) {
+        answer.end("true}");
+      }
+      yield* Effect.sleep("100 millis");
+      assert.isFalse(closed, "the finished answer was not read to its end");
+      assert.lengthOf(answers, 1);
     })
   );
 }
