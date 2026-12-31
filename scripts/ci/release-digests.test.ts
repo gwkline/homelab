@@ -18,12 +18,15 @@ const revision = "c".repeat(40);
 const base = "a".repeat(40);
 const inherited = `sha256:${"1".repeat(64)}`;
 const fresh = `sha256:${"2".repeat(64)}`;
+const freshOps = `sha256:${"3".repeat(64)}`;
 const script = fileURLToPath(new URL("release-digests.ts", import.meta.url));
 
 it.each([
   { scenario: "published", status: 0, writes: true },
   { scenario: "no-images", status: 0, writes: true },
   { scenario: "already-bound", status: 0, writes: false },
+  { scenario: "full-rebuild", status: 0, writes: true },
+  { scenario: "incomplete-full-rebuild", status: 1, writes: false },
   { scenario: "legacy-base", status: 0, writes: true },
   { scenario: "missing-base-map", status: 1, writes: false },
   { scenario: "missing-staged-digest", status: 1, writes: false },
@@ -31,6 +34,7 @@ it.each([
   const temp = mkdtempSync(path.join(tmpdir(), "release-digests-"));
   try {
     const trace = path.join(temp, "trace");
+    writeFileSync(trace, "");
     const bindPath = path.join(temp, "staged", "digest-worker");
     const shim = `#!${process.execPath}
 import { appendFileSync } from "node:fs";
@@ -51,7 +55,7 @@ if (tool === "git") {
   const ref = args.at(-1);
   if (ref.endsWith(":sha-aaaaaaa") && scenario === "legacy-base") {
     console.log("${inherited}");
-  } else if ((ref.endsWith(":release-${base}") && ["published", "no-images", "missing-staged-digest"].includes(scenario)) || (ref.endsWith(":release-${revision}") && scenario === "already-bound")) {
+  } else if ((ref.endsWith(":release-${base}") && ["published", "no-images", "missing-staged-digest"].includes(scenario)) || (ref.endsWith(":release-${revision}") && (scenario === "already-bound" || scenario.endsWith("full-rebuild")))) {
     console.log(JSON.stringify({annotations: {
       "io.homelab.release.revision": ref.split("release-")[1],
       "io.homelab.release.digests": JSON.stringify({"${ops}": "${inherited}", "${worker}": "${inherited}"})
@@ -71,14 +75,23 @@ if (tool === "git") {
       mkdirSync(bindPath, { recursive: true });
       writeFileSync(path.join(bindPath, "digest"), fresh);
     }
+    if (scenario === "full-rebuild") {
+      const opsPath = path.join(temp, "staged", "digest-ops");
+      mkdirSync(opsPath, { recursive: true });
+      writeFileSync(path.join(opsPath, "digest"), freshOps);
+    }
+    const fullRebuild = scenario.endsWith("full-rebuild");
+    const allImages = '[{"name":"ops"},{"name":"worker"}]';
+    const scopedImages =
+      scenario === "no-images" ? "[]" : '[{"name":"worker"}]';
     const result = spawnSync(process.execPath, [script], {
       encoding: "utf-8",
       env: {
-        ALL_IMAGES_JSON: '[{"name":"ops"},{"name":"worker"}]',
+        ALL_IMAGES_JSON: allImages,
         GITHUB_REPOSITORY: "example/repo",
-        IMAGES_JSON: scenario === "no-images" ? "[]" : '[{"name":"worker"}]',
+        IMAGES_JSON: fullRebuild ? allImages : scopedImages,
         PATH: `${temp}:${process.env.PATH}`,
-        RELEASE_BASE: base,
+        RELEASE_BASE: fullRebuild ? "" : base,
         RELEASE_SHA: revision,
         RUNNER_TEMP: temp,
         SCENARIO: scenario,
@@ -89,13 +102,18 @@ if (tool === "git") {
     const invocations = readFileSync(trace, "utf-8")
       .trim()
       .split("\n")
+      .filter(Boolean)
       .map((value) => JSON.parse(value));
     const create = invocations.find((args) => args.includes("create"));
     if (writes) {
-      expect(create).toContain(`${ops}:release-${revision}`);
-      expect(create).toContain(`${ops}@${inherited}`);
+      const opsDigest = fullRebuild ? freshOps : inherited;
+      expect(create?.slice(-3)).toEqual([
+        "--tag",
+        `${ops}:release-${revision}`,
+        `${ops}@${opsDigest}`,
+      ]);
       expect(create).toContain(
-        `index:io.homelab.release.digests=${JSON.stringify({ [ops]: inherited, [worker]: scenario === "no-images" ? inherited : fresh })}`
+        `index:io.homelab.release.digests=${JSON.stringify({ [ops]: opsDigest, [worker]: scenario === "no-images" ? inherited : fresh })}`
       );
     } else {
       expect(create).toBeUndefined();

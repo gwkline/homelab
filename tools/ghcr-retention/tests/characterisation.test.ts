@@ -169,6 +169,38 @@ it.effect(
     })
 );
 
+it.effect(
+  "a release map and its platform child survive the one-day grace period",
+  () =>
+    Effect.gen(function* () {
+      const release = digest(11);
+      const date = "2026-12-01T00:00:00Z";
+      const outcome = yield* planPackage(
+        "homelab/ops",
+        {
+          keep: 1,
+          nowMillis: NOW,
+          pinned: [],
+          versions: [
+            version(1, latest, date, ["latest"]),
+            version(2, shaNewest, date, ["sha-aaaaaaa"]),
+            version(9, child, date, []),
+            version(10, stale, date, ["release-candidate"]),
+            version(11, release, date, [`release-${"a".repeat(40)}`]),
+          ],
+        },
+        (input) => Effect.succeed(input === release ? [child] : [])
+      );
+      assert.equal(outcome._tag, "Planned");
+      if (outcome._tag === "Planned") {
+        assert.deepEqual(
+          outcome.remove.map((entry) => entry.id),
+          [10]
+        );
+      }
+    })
+);
+
 it.effect("a package without a latest tag is left alone", () =>
   Effect.gen(function* () {
     const outcome = yield* planPackage(

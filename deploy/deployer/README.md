@@ -32,7 +32,7 @@ The Console's Apps detail shows the Git revision that last changed each workload
 
 A failed pass fails its Job. The Job log says which step failed.
 
-Release runs after successful main CI and uses that CI run's commit, not the current default-branch HEAD. It stages by digest and tags each image `sha-<short>` only after signing it. Image scope compares against the latest successful release ancestor. After publication (or a no-image release), it writes the digest map once under `ops:release-<full-sha>`. The first map can inherit from green pre-cutover ancestor tags; subsequent maps inherit only from the base map. The weekly and manual CI runs still request a full release.
+Release runs after successful main CI and uses that CI run's commit, not the current default-branch HEAD. It stages by digest and tags each image `sha-<short>` only after signing it. Image scope compares against the latest successful release ancestor. A scoped release writes the digest map under `ops:release-<full-sha>` if it does not already exist. The first map can inherit from green pre-cutover ancestor tags; subsequent maps inherit only from the base map. Full releases without a base, including weekly and manual rebuilds, replace only their own commit's map after all images publish successfully.
 
 ## Applied by hand
 

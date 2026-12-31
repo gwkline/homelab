@@ -129,7 +129,7 @@ const bind = () => {
   ) {
     throw new Error("Invalid managed image set");
   }
-  const existing = readMap(ops, sha);
+  const existing = base && readMap(ops, sha);
   if (existing) {
     if (!images.every((name) => Object.hasOwn(existing, `${root}/${name}`))) {
       throw new Error("Existing release map is incomplete");
