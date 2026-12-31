@@ -121,6 +121,48 @@ const renderConsole = async (profile: keyof typeof annotations) => {
   };
 };
 
+const removeIngress = (from: keyof typeof annotations) => {
+  const retirement = section(
+    "### Retire the old Ingress before changing profiles\n",
+    "### Preview and apply the target profile\n"
+  );
+  const rollback = section(
+    "#### Roll back to standalone ingress\n",
+    "## How exposure works\n"
+  );
+  const [remove] = snippets(from === "ha" ? rollback : retirement);
+  expect(remove).toBeDefined();
+  if (from === "ha") {
+    expect(remove).toMatch(/^KUBECONFIG=~\/kubeconfig-homelab kubectl /mu);
+  }
+  return remove;
+};
+
+it.each(["ha", "standalone"] as const)(
+  "refuses to delete the %s Ingress without a nonempty saved manifest",
+  async (from) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "tailscale-saved-route-"));
+    try {
+      const empty = path.join(dir, "empty.yaml");
+      writeFileSync(empty, "");
+      const script = `kubectl() { echo "unexpected kubectl invocation"; return 42; }
+k() { kubectl "$@"; }
+ns=agents ingress=console
+${removeIngress(from)}`;
+      for (const saved of [undefined, path.join(dir, "missing.yaml"), empty]) {
+        await expect(
+          run("bash", ["-c", script], {
+            env: { ...process.env, saved_route_file: saved },
+            timeout: 5000,
+          })
+        ).rejects.toMatchObject({ code: 1, stdout: "" });
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  }
+);
+
 it.each([
   ["ha", "standalone", false],
   ["standalone", "ha", false],
@@ -129,15 +171,7 @@ it.each([
 ] as const)(
   "switches %s to %s (reject Ingress creation: %s)",
   async (from, to, rejectCreate) => {
-    const retirement = section(
-      "### Retire the old Ingress before changing profiles\n",
-      "### Preview and apply the target profile\n"
-    );
-    const rollback = section(
-      "#### Roll back to standalone ingress\n",
-      "## How exposure works\n"
-    );
-    const [remove] = snippets(from === "ha" ? rollback : retirement);
+    const remove = removeIngress(from);
     const [preview, , apply] = snippets(
       section(
         "### Preview and apply the target profile\n",
@@ -146,16 +180,12 @@ it.each([
     );
     expect(
       readme.slice(
-        readme.indexOf("Save the route's prior desired Ingress"),
+        readme.indexOf("Before deleting any Ingress, save the route"),
         readme.indexOf("### Retire the old Ingress before changing profiles\n")
       )
     ).not.toMatch(/\bk (?:apply|diff)\b/u);
-    expect(remove).toBeDefined();
     expect(preview).toBeDefined();
     expect(apply).toBeDefined();
-    if (from === "ha") {
-      expect(remove).toMatch(/^KUBECONFIG=~\/kubeconfig-homelab kubectl /u);
-    }
     const [prior, next] = rejectCreate
       ? await Promise.all([renderConsole(from), renderConsole(to)])
       : [undefined, undefined];
@@ -278,9 +308,18 @@ it.each([
       );
       const manifest = path.join(dir, "target.yaml");
       writeFileSync(manifest, next?.yaml ?? JSON.stringify(ingress(to)));
-      const execute = (script: string, kubeconfig = config) =>
+      const execute = (
+        script: string,
+        kubeconfig = config,
+        savedRouteFile?: string
+      ) =>
         run("bash", ["-c", script], {
-          env: { ...process.env, HOME: dir, KUBECONFIG: kubeconfig },
+          env: {
+            ...process.env,
+            HOME: dir,
+            KUBECONFIG: kubeconfig,
+            saved_route_file: savedRouteFile,
+          },
           timeout: 5000,
         });
       const vars = `ns=agents ingress=${name}\n`;
@@ -288,10 +327,12 @@ it.each([
       const kubectl =
         'kubectl() { if [[ " $* " == *" apply "* ]]; then command kubectl "$@" --validate=false --cache-dir "$HOME/cache"; else command kubectl "$@" --cache-dir "$HOME/cache"; fi; }\n';
       const k = 'k() { kubectl "$@"; }\n';
-      await execute(
-        `${kubectl}${from === "ha" ? "" : k}${vars}${remove}`,
-        from === "ha" ? path.join(dir, "unused-kubeconfig") : config
-      );
+      const deleteKubeconfig =
+        from === "ha" ? path.join(dir, "unused-kubeconfig") : config;
+      const removeScript = `${from === "ha" ? "" : k}${vars}${remove}`;
+      const saved = path.join(dir, "prior.yaml");
+      writeFileSync(saved, prior?.yaml ?? JSON.stringify(ingress(from)));
+      await execute(`${kubectl}${removeScript}`, deleteKubeconfig, saved);
       const applyScript = (block: string | undefined) =>
         `${kubectl}${k}route_file="${manifest}"\n${block}`;
       if (prior && next) {
@@ -319,12 +360,11 @@ it.each([
         expect(restorePreview).toBeDefined();
         expect(restoreDiff).toMatch(/kubectl .*diff -f "\$saved_route_file"/u);
         expect(restore).toBeDefined();
-        const saved = path.join(dir, "prior.yaml");
-        writeFileSync(saved, prior.yaml);
         const recover = (block: string | undefined) =>
           execute(
-            `${kubectl}saved_route_file="${saved}"\n${block}`,
-            path.join(dir, "unused-kubeconfig")
+            `${kubectl}${block}`,
+            path.join(dir, "unused-kubeconfig"),
+            saved
           );
         await recover(restorePreview);
         expect(current).toBeUndefined();
