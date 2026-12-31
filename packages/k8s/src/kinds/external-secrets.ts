@@ -155,7 +155,6 @@ export const externalSecretSpec: KindSpec<ExternalSecretHealth> = {
     ),
   name: "externalsecrets",
   path: `${externalSecretsApi}/externalsecrets`,
-  readable: (json) => Option.isSome(Schema.decodeUnknownOption(Sync)(json)),
 };
 
 export const clusterSecretStoreSpec: KindSpec<SecretStoreHealth> = {

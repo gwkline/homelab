@@ -15,8 +15,6 @@ export interface Change<A> {
   readonly type: "ADDED" | "MODIFIED" | "DELETED";
   // None for an object the kind's decoder rejects.
   readonly value: Option.Option<A>;
-  // False also for one the decoder only keeps a placeholder for.
-  readonly readable: boolean;
 }
 
 export type WatchItem<A> = Change<A> | InitialEnd;
@@ -26,8 +24,7 @@ export type WatchItem<A> = Change<A> | InitialEnd;
 // identity: one malformed object must not end or loop the watch.
 export const eventFor = <A>(
   line: string,
-  decode: (json: unknown) => Effect.Effect<A, KubernetesError>,
-  readable: (json: unknown) => boolean = () => true
+  decode: (json: unknown) => Effect.Effect<A, KubernetesError>
 ): Effect.Effect<WatchItem<A> | null, KubernetesError> =>
   Effect.flatMap(
     decodeWatchLine(line),
@@ -61,7 +58,6 @@ export const eventFor = <A>(
             );
       }
       const change = (value: Option.Option<A>): Change<A> => ({
-        readable: Option.isSome(value) && readable(watch.object),
         ref: objectRef(watch.object),
         type: watch.type,
         value,

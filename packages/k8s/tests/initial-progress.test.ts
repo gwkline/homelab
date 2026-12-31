@@ -1,4 +1,5 @@
-// Only progress keeps an unfinished snapshot waiting, however long it takes.
+// A large snapshot takes as long as it takes, and one that never ends is
+// retried whatever it is made of.
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
@@ -7,7 +8,7 @@ import { assert } from "vitest";
 import { externalSecretSpec } from "../src/kinds/external-secrets.ts";
 import { namespaceSpec } from "../src/kinds/namespace.ts";
 import type { KindSpec } from "../src/registry.ts";
-import { delivered, end, heldWatch } from "./held-watch.ts";
+import { delivered, end, heldWatch, neverEnding } from "./held-watch.ts";
 import type { Watched } from "./held-watch.ts";
 
 const kind =
@@ -22,23 +23,15 @@ const identity = (name: string, uid: string) => ({
   uid,
 });
 
-it.effect("updates alone do not keep a snapshot waiting", () =>
+it.effect("updates alone cannot keep a snapshot waiting for ever", () =>
   Effect.gen(function* () {
-    const { published, send, statuses } = yield* heldWatch(kind(namespaceSpec));
-    for (let step = 0; step < 4; step += 1) {
-      assert.deepEqual(statuses, []);
-      yield* send({
-        object: {
-          metadata: identity("a", "uid-a"),
-          status: { phase: step % 2 === 0 ? "Active" : "Terminating" },
-        },
-        type: "MODIFIED",
-      });
-      yield* TestClock.adjust("2600 millis");
-    }
-    yield* delivered;
-    assert.deepEqual(published, []);
-    assert.deepEqual(statuses, ["reconnecting"]);
+    yield* neverEnding(yield* heldWatch(kind(namespaceSpec)), (step) => ({
+      object: {
+        metadata: identity("a", "uid-a"),
+        status: { phase: step % 2 === 0 ? "Active" : "Terminating" },
+      },
+      type: "MODIFIED",
+    }));
   })
 );
 
@@ -70,19 +63,13 @@ it.effect("a snapshot still growing after a minute is finished", () =>
   })
 );
 
-it.effect("an ExternalSecret that repeats without decoding is dropped", () =>
+it.effect("an ExternalSecret that repeats without decoding is retried", () =>
   Effect.gen(function* () {
-    const { published, send, statuses } = yield* heldWatch(
-      kind(externalSecretSpec)
-    );
     const broken = { metadata: identity("a", "uid-a"), status: 7 };
-    for (let second = 0; second < 10; second += 1) {
-      yield* send({ object: broken, type: "ADDED" });
-      yield* TestClock.adjust("1 second");
-    }
-    yield* delivered;
-    assert.deepEqual(published, []);
-    assert.deepEqual(statuses, ["reconnecting"]);
+    yield* neverEnding(yield* heldWatch(kind(externalSecretSpec)), () => ({
+      object: broken,
+      type: "ADDED",
+    }));
   })
 );
 
@@ -91,25 +78,15 @@ for (const [label, spec, status] of [
   ["ExternalSecret", externalSecretSpec, 7],
 ] as const) {
   for (const type of ["ADDED", "MODIFIED"]) {
-    it.effect(`distinct unreadable ${label} ${type} events time out`, () =>
+    it.effect(`distinct unreadable ${label} ${type} events are retried`, () =>
       Effect.gen(function* () {
-        const { published, send, statuses } = yield* heldWatch(
-          kind<unknown>(spec)
-        );
-        for (let second = 0; second < 10; second += 1) {
-          assert.deepEqual(statuses, []);
-          yield* send({
-            object: {
-              metadata: identity(`n-${second}`, `uid-${second}`),
-              status,
-            },
-            type,
-          });
-          yield* TestClock.adjust("1 second");
-        }
-        yield* delivered;
-        assert.deepEqual(published, []);
-        assert.deepEqual(statuses, ["reconnecting"]);
+        yield* neverEnding(yield* heldWatch(kind<unknown>(spec)), (index) => ({
+          object: {
+            metadata: identity(`n-${index}`, `uid-${index}`),
+            status,
+          },
+          type,
+        }));
       })
     );
   }

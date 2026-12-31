@@ -1,12 +1,16 @@
 // One watch over a response a test writes line by line, under its clock.
 import { NodeFileSystem } from "@effect/platform-node";
-import { ConfigProvider, Effect, Layer, Schema, Stream } from "effect";
+import { ConfigProvider, Data, Effect, Layer, Schema, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
+import { TestClock } from "effect/testing";
+import { assert } from "vitest";
 
 import type { KubernetesError, ResourceEvent } from "../src/errors.ts";
 import { Kubernetes } from "../src/kubernetes.ts";
 import { KubernetesLive } from "../src/live.ts";
 import type { ReconnectHooks } from "../src/reconnect.ts";
+
+class Cancelled extends Data.TaggedError("Cancelled")<object> {}
 
 const lineJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -72,10 +76,31 @@ export const heldWatch = (watched: Watched) =>
     );
     const send = (line: unknown) =>
       Effect.andThen(
-        Effect.sync(() => {
-          void writer.write(new TextEncoder().encode(`${lineJson(line)}\n`));
-        }),
+        // A dropped attempt cancels the body, and later lines go nowhere.
+        Effect.tryPromise({
+          catch: () => new Cancelled(),
+          try: () =>
+            writer.write(new TextEncoder().encode(`${lineJson(line)}\n`)),
+        }).pipe(Effect.ignore, Effect.forkScoped({ startImmediately: true })),
         delivered
       );
     return { published, send, statuses };
+  });
+
+// A server that keeps talking without ever ending its snapshot: never silent
+// long enough to time out, so only the attempt's age ends it.
+export const neverEnding = (
+  watch: Effect.Success<ReturnType<typeof heldWatch>>,
+  sent: (index: number) => unknown
+) =>
+  Effect.gen(function* () {
+    for (let index = 0; index < 67; index += 1) {
+      assert.deepEqual(watch.statuses, []);
+      yield* watch.send(sent(index));
+      yield* TestClock.adjust("9 seconds");
+    }
+    yield* delivered;
+    assert.deepEqual(watch.published, []);
+    // Later attempts find the one response spent, and report that too.
+    assert.strictEqual(watch.statuses[0], "reconnecting");
   });

@@ -86,7 +86,6 @@ it.effect("a change that names no object publishes no snapshot", () =>
       {
         ref: { uid: "a" },
         type: "MODIFIED",
-        readable: true,
         value: Option.some("unreadable"),
       },
       { type: "INITIAL_END" },

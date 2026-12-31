@@ -206,3 +206,21 @@ it.live("a delete without a uid proves nothing about its name", () =>
     );
   })
 );
+
+it.live("a nameless delete from another namespace keeps the unknown row", () =>
+  Effect.gen(function* () {
+    const at = (namespace: string, type: string) => ({
+      object: { metadata: { namespace, uid: "u" } },
+      type,
+    });
+    const seen = yield* readings([
+      at("one", "ADDED"),
+      end,
+      at("two", "DELETED"),
+    ]);
+    assert.deepEqual(
+      seen.filter((counts) => counts.unknown < 1),
+      []
+    );
+  })
+);

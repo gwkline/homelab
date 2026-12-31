@@ -99,21 +99,16 @@ it.live("a late delete of an old uid keeps the replacement", () =>
   })
 );
 
-it.live("a uid-only update and delete follow their one named row", () =>
+it.live("a uid without its name cannot change or remove a named row", () =>
   Effect.gen(function* () {
     const items = [row("secret", "one", "False")];
     const nameless = resource({ uid: "one" }, null);
-    assert.deepEqual(
-      yield* countsAfter(items, [["MODIFIED", nameless]]),
-      [1, 0, 1]
-    );
-    assert.deepEqual(
-      yield* countsAfter(items, [
-        ["MODIFIED", nameless],
-        ["DELETED", nameless],
-      ]),
-      [0, 0, 0]
-    );
+    for (const type of ["MODIFIED", "DELETED"] as const) {
+      assert.deepEqual(
+        yield* countsAfter(items, [[type, nameless]]),
+        [1, 1, 0]
+      );
+    }
   })
 );
 

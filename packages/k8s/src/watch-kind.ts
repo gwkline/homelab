@@ -14,7 +14,7 @@ import { apiRequest, connect } from "./endpoint.ts";
 import type { Connected, Endpoint } from "./endpoint.ts";
 import { kubernetesError } from "./errors.ts";
 import type { KubernetesError, ResourceEvent } from "./errors.ts";
-import { identify, noIdentities, releaseUnnamed } from "./identities.ts";
+import { identify, noIdentities } from "./identities.ts";
 import type { Identities } from "./identities.ts";
 import { initialSnapshot } from "./initial-events.ts";
 import { defaultPolicy, withReconnect } from "./reconnect.ts";
@@ -132,10 +132,10 @@ const openWatch = (
 // contradicts them ends the attempt, and the next one reads the truth afresh.
 const liveEvent = <A>(
   identities: Identities,
-  item: WatchItem<A>,
+  item: WatchItem<A> | null,
   path: string
 ): Effect.Effect<ResourceEvent<A> | null, KubernetesError> => {
-  if (item.type === "INITIAL_END") {
+  if (item === null || item.type === "INITIAL_END") {
     return Effect.succeed(null);
   }
   const identified = identify(identities, item);
@@ -146,9 +146,6 @@ const liveEvent = <A>(
         `the watch stream for ${path} ${identified.reason}`
       )
     );
-  }
-  if (identified._tag === "unnamed") {
-    releaseUnnamed(identities, item);
   }
   const { type, value } = item;
   return Effect.succeed(
@@ -185,8 +182,7 @@ const openAttempt = <A>(
         Stream.decodeText(),
         Stream.splitLines,
         Stream.filter((line) => line.trim() !== ""),
-        Stream.mapEffect((line) => eventFor(line, spec.decode, spec.readable)),
-        Stream.filter((item) => item !== null)
+        Stream.mapEffect((line) => eventFor(line, spec.decode))
       );
       const items = yield* Stream.toQueue(lines, { capacity: 16 });
       const identities = noIdentities();

@@ -107,7 +107,7 @@ const resource = (metadata: Record<string, unknown>) => ({
   status: { conditions: "broken" },
 });
 
-it.live("a row known only by uid is updated in place and deleted", () =>
+it.live("a uid alone deletes its placeholder, never a named row", () =>
   Effect.gen(function* () {
     const nameless = resource({ uid: "only-uid" });
     const renamed = resource({ name: "named", uid: "named-uid" });
@@ -116,7 +116,6 @@ it.live("a row known only by uid is updated in place and deleted", () =>
       items: [nameless, renamed],
       lines: [
         { object: nameless, type: "MODIFIED" },
-        { object: resource({ uid: "named-uid" }), type: "MODIFIED" },
         { object: nameless, type: "DELETED" },
         { object: resource({ uid: "named-uid" }), type: "DELETED" },
       ],
@@ -138,7 +137,8 @@ it.live("a row known only by uid is updated in place and deleted", () =>
       Effect.timeoutOption("1500 millis")
     );
     assert.isAtMost(Math.max(...observed), 2);
-    assert.equal(observed.at(-1), 0);
+    assert.include(observed, 1);
+    assert.notInclude(observed, 0);
   })
 );
 

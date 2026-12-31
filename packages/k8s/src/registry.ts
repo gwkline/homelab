@@ -10,8 +10,6 @@ export interface KindSpec<A> {
   readonly decode: (json: unknown) => Effect.Effect<A, KubernetesError>;
   readonly name: string;
   readonly path: string;
-  // For a decoder that never fails: whether it read the object itself.
-  readonly readable?: (json: unknown) => boolean;
   readonly pollInterval?: Duration.Input;
 }
 
