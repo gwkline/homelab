@@ -350,7 +350,7 @@ it.effect(
         inputJsonl: sampleJsonl,
         maxBatchSize: 2,
       });
-      expect(first.runId).not.toBe(second.runId);
+      expect(second.runId > first.runId).toBe(true);
       expect(first.cursor?.inputLineOffset).toBe(2);
       expect(second.cursor?.inputLineOffset).toBe(4);
     }).pipe(Effect.provide(reconciliationLayers))

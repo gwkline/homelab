@@ -542,10 +542,27 @@ const scopeOutcomeStoreForSource = (
       ),
 });
 
+let lastDefaultRunStamp = 0;
+let defaultRunSeq = 0;
+
+const nextDefaultRunId = (cutoff: number, wallClockMs: number): string => {
+  const stamp = Math.max(wallClockMs, lastDefaultRunStamp);
+  if (stamp === lastDefaultRunStamp) {
+    defaultRunSeq += 1;
+  } else {
+    lastDefaultRunStamp = stamp;
+    defaultRunSeq = 0;
+  }
+  const paddedStamp = String(stamp).padStart(15, "0");
+  const paddedSeq = String(defaultRunSeq).padStart(6, "0");
+  return `email-reconcile-${cutoff}-t${paddedStamp}-s${paddedSeq}`;
+};
+
 const resolveParams = (
   config: EmailReconciliationConfig,
   sourceId: string,
-  now: number
+  now: number,
+  wallClockMs: number
 ): ResolvedReconciliationParams => ({
   actor: config.actor ?? "email-reconciler",
   cursorKey: scopeKeyForSource(
@@ -560,8 +577,7 @@ const resolveParams = (
   maxRetries: config.maxRetries ?? DEFAULT_MAX_RETRIES,
   now,
   retryBackoffMs: config.retryBackoffMs ?? DEFAULT_RETRY_BACKOFF_MS,
-  runId:
-    config.runId ?? `email-reconcile-${now}-${randomBytes(6).toString("hex")}`,
+  runId: config.runId ?? nextDefaultRunId(now, wallClockMs),
   thresholds: [
     ...new Set([
       STRICT_RESPOND_THRESHOLD,
@@ -784,8 +800,14 @@ export const runEmailReconciliation = Effect.fn(
     config.sourceProvenance
   );
 
-  const now = config.asOf ?? (yield* Clock.currentTimeMillis);
-  const params = resolveParams(config, admittedSource.sourceId, now);
+  const wallClockMs = yield* Clock.currentTimeMillis;
+  const now = config.asOf ?? wallClockMs;
+  const params = resolveParams(
+    config,
+    admittedSource.sourceId,
+    now,
+    wallClockMs
+  );
   if (params.from > params.now) {
     return yield* new ReconciliationConfigError({
       code: "invalid-config",
