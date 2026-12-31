@@ -2,6 +2,8 @@ import { Context, Effect, Schema } from "effect";
 import type { Redacted } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { discardBody } from "./upstream-body.ts";
+
 const Ready = Schema.Struct({
   model_version: Schema.String.check(Schema.isPattern(/^[\w][\w.-]{0,127}$/u)),
   ok: Schema.Literal(true),
@@ -29,6 +31,7 @@ const makeTrainingServingAdapter = (
     Effect.flatMap(
       Effect.fnUntraced(function* (response) {
         if (response.status !== 200) {
+          yield* discardBody(response);
           return yield* Effect.fail("unhealthy" as const);
         }
         return yield* response.json;
@@ -55,6 +58,8 @@ const makeTrainingServingAdapter = (
             HttpClientRequest.bodyJsonUnsafe({ expectedVersion, targetVersion })
           )
         ).pipe(
+          // The answer's body is never read, whatever the status.
+          Effect.tap(discardBody),
           Effect.map((response) => {
             if (response.status === 409) {
               return "conflict" as const;
