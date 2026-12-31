@@ -12,6 +12,7 @@ import {
   AggregateShadowComparisonSchema,
   AggregateShadowModelSummarySchema,
   EmailAggregateRunRecordSchema,
+  mainAuditBlocksReconciliation,
   mainReconciliationFields,
   mainReconciliationJoins,
   publicationReconciliationBlocker,
@@ -105,6 +106,7 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
   const run = latest?.data ?? null;
   const publicationBlocker = latest?.publication_blocker ?? null;
   const completed = run?.completedAt ?? null;
+  const mainCompleted = latest?.main_completed_at ?? null;
   const freshness = {
     horizonDays: run?.horizonDays ?? 7,
     lastCompletedRunAt: completed,
@@ -116,5 +118,16 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
       now
     ),
   };
-  return { freshness, publicationBlocker, run };
+  const futureOnly =
+    completed !== null &&
+    mainCompleted !== null &&
+    Math.max(completed, mainCompleted) > now &&
+    now - Math.min(completed, mainCompleted) <= RECONCILIATION_STALE_AFTER_MS &&
+    publicationBlocker === null &&
+    !mainAuditBlocksReconciliation(
+      mainCompleted,
+      latest?.main_audit_at ?? null,
+      latest?.main_audit_status
+    );
+  return { freshness, futureOnly, publicationBlocker, run };
 });

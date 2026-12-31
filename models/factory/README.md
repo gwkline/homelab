@@ -73,7 +73,27 @@ Release evidence must pass both the timestamp-ordered and publication-ordered ch
 
 Clear these blocks by publishing a new successful live reconciliation with a fresh, non-future cutoff strictly later than the blocking evidence.
 
-### 4. Reset an earlier PR schema or retire reconciliation
+The live writer refuses run cutoffs and audit timestamps more than **5 minutes** ahead of the database clock. A refusal publishes neither a run nor an audit and does not advance the publication sequence. The tolerance is not a release grace period: the readers still reject future cutoffs.
+
+An existing far-future record written before this bound can still block release. A timestamp-ranked live run can keep blocking even after a normal run supersedes it in publication order. A live failed or skipped-overlap audit can keep blocking as long as its timestamp is at or after the successful cutoff. To find those records, inspect the future live runs and blocking audits (timestamps are epoch milliseconds):
+
+```sql
+SELECT run_id, source_id, completed_at, published_seq
+FROM model_reconciliation_runs
+WHERE task_id = 'email-classifier' AND mode = 'live'
+  AND completed_at > floor(extract(epoch FROM clock_timestamp()) * 1000)
+ORDER BY completed_at DESC, run_id DESC;
+
+SELECT run_id, source_id, at, status, published_seq
+FROM model_reconciliation_audit
+WHERE task_id = 'email-classifier' AND mode = 'live' AND status <> 'succeeded'
+  AND at > floor(extract(epoch FROM clock_timestamp()) * 1000)
+ORDER BY at DESC, id DESC;
+```
+
+If the clock cannot reasonably pass the blocking timestamp (or no later cutoff is representable), the recovery is the [destructive reset below](#4-reset-reconciliation-or-retire-it), followed by a fresh live reconciliation. The writer bound does not repair previously published evidence.
+
+### 4. Reset reconciliation or retire it
 
 1. Disable/stop invoking `reconcile:email` (set `MODEL_FACTORY_OPT_IN=false` or remove the scheduled trigger).
 2. Revoke role grants if retiring access:

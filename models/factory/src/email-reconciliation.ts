@@ -881,6 +881,9 @@ export const runEmailReconciliation = Effect.fn(
   const runId = yield* assertAggregateRunId(config.runId ?? defaultRunId());
 
   const isDryRun = config.mode === "dry-run";
+  if (!isDryRun) {
+    yield* stateStore.checkLivePublicationTime(now);
+  }
   const checkReplay = () =>
     isDryRun
       ? Effect.void
@@ -1159,7 +1162,7 @@ export const runEmailReconciliation = Effect.fn(
                   now
                 )
               : 0;
-          yield* stateStore.appendAudit({
+          const audit: AggregateAuditEntry = {
             actor,
             at: now,
             id: auditId(admittedSource.sourceId, runId, "succeeded"),
@@ -1170,8 +1173,8 @@ export const runEmailReconciliation = Effect.fn(
             status: "succeeded",
             summary: "reconciled",
             taskId: "email-classifier",
-          });
-          if (!(yield* stateStore.publishAggregateRun(aggregate))) {
+          };
+          if (!(yield* stateStore.publishAggregateRun(aggregate, audit))) {
             return yield* duplicateRun();
           }
           const { stagedOutcomes } = reconcileReport;

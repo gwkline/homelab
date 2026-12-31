@@ -1,4 +1,4 @@
-// oxlint-disable max-classes-per-file -- ReconciliationStateStore and its typed error belong to one store module.
+// oxlint-disable max-classes-per-file -- ReconciliationStateStore and its typed errors belong to one store module.
 import { Buffer } from "node:buffer";
 
 import type { PostgresError } from "@homelab/pg/errors";
@@ -103,6 +103,29 @@ export class ReconciliationCheckpointError extends Schema.TaggedError<Reconcilia
   { message: Schema.String }
 ) {}
 
+// oxlint-disable-next-line unicorn/throw-new-error -- TaggedError is a class factory, not a constructor.
+export class ReconciliationPublicationError extends Schema.TaggedError<ReconciliationPublicationError>()(
+  "ReconciliationPublicationError",
+  { message: Schema.String }
+) {}
+
+const FUTURE_PUBLICATION_TOLERANCE_MS = 300_000;
+const futurePublication = () =>
+  new ReconciliationPublicationError({
+    message:
+      "Live reconciliation timestamp exceeds the 5-minute future-timestamp bound",
+  });
+
+const latestLivePublication = (
+  run: EmailAggregateRunRecord,
+  audit: AggregateAuditEntry | undefined
+) => {
+  const cutoff = run.mode === "live" ? run.completedAt : null;
+  return audit?.mode === "live" ? Math.max(audit.at, cutoff ?? 0) : cutoff;
+};
+
+const duplicatePublication = Symbol("duplicate reconciliation publication");
+
 interface CheckpointGuard {
   readonly allowInputOffsetReset?: boolean;
   readonly expectedCursor: ReconciliationCursor | null;
@@ -177,6 +200,7 @@ export type ReconciliationStoreError =
   | PostgresError
   | Schema.SchemaError
   | AggregateSanitizationError
+  | ReconciliationPublicationError
   | ReconciliationCheckpointError;
 
 export interface ReconciliationStateStoreShape {
@@ -189,6 +213,9 @@ export interface ReconciliationStateStoreShape {
   readonly appendAudit: (
     entry: AggregateAuditEntry
   ) => Effect.Effect<boolean, ReconciliationStoreError>;
+  readonly checkLivePublicationTime: (
+    timestamp: number
+  ) => Effect.Effect<void, ReconciliationStoreError>;
   readonly deleteByMessageId: (
     taskId: TaskId,
     messageId: string
@@ -215,7 +242,8 @@ export interface ReconciliationStateStoreShape {
     beforeEpochMs: number
   ) => Effect.Effect<RetentionResult, ReconciliationStoreError>;
   readonly publishAggregateRun: (
-    run: EmailAggregateRunRecord
+    run: EmailAggregateRunRecord,
+    audit?: AggregateAuditEntry
   ) => Effect.Effect<boolean, ReconciliationStoreError>;
   readonly recordCorrection: (
     correction: OutcomeCorrection
@@ -287,6 +315,19 @@ export const makePostgresReconciliationStateStore = Effect.gen(
     const { sql, transaction } = yield* Postgres;
     // Serialize sequence assignment for both kinds of publication through commit.
     const lockPublication = sql`SELECT pg_advisory_xact_lock(1824786491, 1)`;
+    const checkLivePublicationTime = Effect.fnUntraced(
+      function* checkPostgresPublicationTime(timestamp: number) {
+        const [row] = yield* sql<{ allowed: boolean }>`SELECT
+        ${timestamp}::bigint <= floor(extract(epoch FROM clock_timestamp()) * 1000) + ${FUTURE_PUBLICATION_TOLERANCE_MS}::integer AS allowed`;
+        if (row?.allowed !== true) {
+          return yield* futurePublication();
+        }
+      }
+    );
+    const insertAudit = (entry: AggregateAuditEntry) =>
+      sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
+        VALUES (${entry.id}, ${entry.runId}, ${entry.taskId}, ${entry.sourceId}, ${entry.sourceScope}, ${entry.at}, ${entry.mode}, ${entry.status}, ${entry.summary}, ${entry.actor})
+        ON CONFLICT (id) DO NOTHING RETURNING id`;
 
     return ReconciliationStateStore.of({
       acquireLock: (lockKey, ownerRunId, now, ttlMs) =>
@@ -308,13 +349,14 @@ export const makePostgresReconciliationStateStore = Effect.gen(
           Effect.gen(function* appendAudit() {
             const entry = yield* sanitizeAggregateAuditEntry(input);
             yield* lockPublication;
-            const rows =
-              yield* sql`INSERT INTO model_reconciliation_audit (id, run_id, task_id, source_id, source_scope, at, mode, status, summary, actor)
-        VALUES (${entry.id}, ${entry.runId}, ${entry.taskId}, ${entry.sourceId}, ${entry.sourceScope}, ${entry.at}, ${entry.mode}, ${entry.status}, ${entry.summary}, ${entry.actor})
-        ON CONFLICT (id) DO NOTHING RETURNING id`;
+            if (entry.mode === "live") {
+              yield* checkLivePublicationTime(entry.at);
+            }
+            const rows = yield* insertAudit(entry);
             return rows.length === 1;
           })
         ),
+      checkLivePublicationTime,
       deleteByMessageId: (taskId, messageId) =>
         transaction(
           Effect.gen(function* deleteMessage() {
@@ -445,18 +487,37 @@ export const makePostgresReconciliationStateStore = Effect.gen(
             };
           })
         ),
-      publishAggregateRun: (run) =>
+      publishAggregateRun: (run, audit) =>
         transaction(
           Effect.gen(function* publishRun() {
             const sanitized = yield* assertSanitizedAggregate(run);
             const data = yield* encodeRun(sanitized);
+            const entry =
+              audit === undefined
+                ? undefined
+                : yield* sanitizeAggregateAuditEntry(audit);
             yield* lockPublication;
+            const timestamp = latestLivePublication(sanitized, entry);
+            if (timestamp !== null) {
+              yield* checkLivePublicationTime(timestamp);
+            }
+            if (entry !== undefined) {
+              yield* insertAudit(entry);
+            }
             const rows = yield* sql`
             INSERT INTO model_reconciliation_runs (run_id, task_id, source_id, source_scope, completed_at, mode, data)
             VALUES (${sanitized.runId}, ${sanitized.taskId}, ${sanitized.sourceId}, ${sanitized.sourceScope}, ${sanitized.completedAt}, ${sanitized.mode}, ${data}::jsonb)
             ON CONFLICT (source_id, run_id) DO NOTHING RETURNING run_id`;
+            if (entry !== undefined && rows.length === 0) {
+              return yield* Effect.fail(duplicatePublication);
+            }
             return rows.length === 1;
           })
+        ).pipe(
+          Effect.catchIf(
+            (error) => error === duplicatePublication,
+            () => Effect.succeed(false)
+          )
         ),
       recordCorrection: (correction) =>
         Effect.gen(function* insertCorrection() {
@@ -642,7 +703,15 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
   function* makeInMemoryReconciliationStateStore() {
     const ref = yield* Ref.make(initialMemoryState());
     const commitGate = yield* Semaphore.make(1);
-    const serializePublication = <A>(effect: Effect.Effect<A>) =>
+    const checkLivePublicationTime = Effect.fnUntraced(
+      function* checkInMemoryPublicationTime(timestamp: number) {
+        const now = yield* Clock.currentTimeMillis;
+        if (timestamp > now + FUTURE_PUBLICATION_TOLERANCE_MS) {
+          return yield* futurePublication();
+        }
+      }
+    );
+    const serializePublication = <A, E>(effect: Effect.Effect<A, E>) =>
       Effect.gen(function* serialize() {
         const journals = yield* CommitUndo;
         return yield* journals.has(ref)
@@ -687,14 +756,20 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
         Effect.gen(function* appendAudit() {
           const entry = yield* sanitizeAggregateAuditEntry(input);
           return yield* serializePublication(
-            modify((state) => {
-              if (state.audit.some(({ id }) => id === entry.id)) {
-                return [false, state];
+            Effect.gen(function* appendCheckedAudit() {
+              if (entry.mode === "live") {
+                yield* checkLivePublicationTime(entry.at);
               }
-              return [true, { ...state, audit: [entry, ...state.audit] }];
+              return yield* modify((state) => {
+                if (state.audit.some(({ id }) => id === entry.id)) {
+                  return [false, state];
+                }
+                return [true, { ...state, audit: [entry, ...state.audit] }];
+              });
             })
           );
         }),
+      checkLivePublicationTime,
       deleteByMessageId: (taskId, messageId) =>
         modify((state) => {
           const next = new Map(state.corrections);
@@ -775,21 +850,47 @@ export const makeInMemoryReconciliationStateStore = Effect.gen(
             { ...state, corrections: next },
           ];
         }),
-      publishAggregateRun: (run) =>
+      publishAggregateRun: (run, audit) =>
         Effect.gen(function* publishInMemory() {
           const sanitized = yield* assertSanitizedAggregate(run);
+          const entry =
+            audit === undefined
+              ? undefined
+              : yield* sanitizeAggregateAuditEntry(audit);
           const compositeKey = runMapKey(sanitized.sourceId, sanitized.runId);
           return yield* serializePublication(
-            modify((state) => {
-              if (state.runs.has(compositeKey)) {
-                return [false, state];
+            Effect.gen(function* publishCheckedRun() {
+              const timestamp = latestLivePublication(sanitized, entry);
+              if (timestamp !== null) {
+                yield* checkLivePublicationTime(timestamp);
               }
-              const nextRuns = new Map(state.runs).set(compositeKey, sanitized);
-              const auditCountsByRun = new Map(state.auditCountsByRun).set(
-                sanitized,
-                state.audit.length
-              );
-              return [true, { ...state, auditCountsByRun, runs: nextRuns }];
+              return yield* modify((state) => {
+                if (state.runs.has(compositeKey)) {
+                  return [false, state];
+                }
+                const nextRuns = new Map(state.runs).set(
+                  compositeKey,
+                  sanitized
+                );
+                const nextAudit =
+                  entry !== undefined &&
+                  !state.audit.some(({ id }) => id === entry.id)
+                    ? [entry, ...state.audit]
+                    : state.audit;
+                const auditCountsByRun = new Map(state.auditCountsByRun).set(
+                  sanitized,
+                  nextAudit.length
+                );
+                return [
+                  true,
+                  {
+                    ...state,
+                    audit: nextAudit,
+                    auditCountsByRun,
+                    runs: nextRuns,
+                  },
+                ];
+              });
             })
           );
         }),

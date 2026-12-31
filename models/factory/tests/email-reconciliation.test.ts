@@ -111,6 +111,7 @@ const liveConfig = {
 } as const;
 
 const reconciliationLayers = Layer.mergeAll(
+  Layer.effectDiscard(TestClock.setTime(now)),
   InMemoryOutcomeStore,
   InMemoryReconciliationStateStore,
   Layer.succeed(InboxHistory, { observe: () => Effect.succeed(null) })
@@ -118,6 +119,81 @@ const reconciliationLayers = Layer.mergeAll(
 
 const defaultCursorKey = () =>
   scopeKeyForSource("email-classifier:default", validProvenance.sourceId);
+
+it.effect("refuses a maximum cutoff without publishing during overlap", () =>
+  Effect.gen(function* refuseOverlap() {
+    const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+    const lock = scopeKeyForSource(
+      "email-classifier:reconcile",
+      validProvenance.sourceId
+    );
+    expect(yield* service.acquireLock(lock, "holder", now, 60_000)).toBe(true);
+    const before = yield* Ref.get(ref);
+    const result = yield* Effect.result(
+      runEmailReconciliation({
+        ...liveConfig,
+        asOf: 8_640_000_000_000_000,
+        runId: "max-overlap",
+      }).pipe(Effect.provideService(ReconciliationStateStore, service))
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        message: expect.stringContaining("5-minute future-timestamp bound"),
+      },
+    });
+    expect(yield* Ref.get(ref)).toEqual(before);
+  }).pipe(Effect.provide(reconciliationLayers))
+);
+
+it.effect(
+  "applies the live future bound to direct run and audit publication",
+  () =>
+    Effect.gen(function* refuseDirectPublication() {
+      const { ref, service } = yield* makeInMemoryReconciliationStateStore;
+      yield* runEmailReconciliation({
+        ...liveConfig,
+        asOf: now + 300_000,
+      }).pipe(Effect.provideService(ReconciliationStateStore, service));
+      const before = yield* Ref.get(ref);
+      const [run] = before.runs.values();
+      const [audit] = before.audit;
+      if (!run || !audit) {
+        throw new Error("Missing boundary publication");
+      }
+      const refused = {
+        _tag: "Failure",
+        failure: { _tag: "ReconciliationPublicationError" },
+      };
+      expect(
+        yield* Effect.result(
+          service.publishAggregateRun({
+            ...run,
+            completedAt: now + 300_001,
+            runId: "future-cutoff",
+          })
+        )
+      ).toMatchObject(refused);
+      for (const status of [
+        "succeeded",
+        "failed",
+        "skipped-overlap",
+      ] as const) {
+        expect(
+          yield* Effect.result(
+            service.appendAudit({
+              ...audit,
+              at: now + 300_001,
+              id: `audit-${"f".repeat(64)}`,
+              status,
+              summary: status === "succeeded" ? "reconciled" : status,
+            })
+          )
+        ).toMatchObject(refused);
+      }
+      expect(yield* Ref.get(ref)).toEqual(before);
+    }).pipe(Effect.provide(reconciliationLayers))
+);
 
 const cliSource = [
   "--as-of",
@@ -543,9 +619,9 @@ it.effect(
         }).pipe(
           Effect.provideService(ReconciliationStateStore, {
             ...service,
-            appendAudit: (entry) =>
+            publishAggregateRun: (run, entry) =>
               service
-                .appendAudit(entry)
+                .publishAggregateRun(run, entry)
                 .pipe(Effect.andThen(Effect.die("commit defect"))),
           })
         )
@@ -1620,6 +1696,7 @@ it.effect(
     );
 
     return Effect.gen(function* testLiveAndReplay() {
+      yield* TestClock.setTime(now);
       const stateStore = yield* ReconciliationStateStore;
       // Record an explicit manual correction overriding m-archive to "respond".
       expect(
@@ -1937,6 +2014,13 @@ it.effect(
     };
 
     const fake = fakePostgres(({ text: query }) => {
+      if (query.includes("clock_timestamp()")) {
+        return {
+          _tag: "rows",
+          columns: [{ name: "allowed", typeOid: 16 }],
+          rows: [["t"]],
+        };
+      }
       if (query.includes("FROM model_reconciliation_runs")) {
         const selected = query.includes("mode = 'live'")
           ? sampleRun

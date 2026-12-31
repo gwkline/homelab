@@ -1,6 +1,7 @@
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect, Layer, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { expect } from "vitest";
 
 import {
@@ -65,6 +66,7 @@ it.effect(
   "publishes aggregates cleanly for dotted admitted source IDs like personal-mail.v1",
   () =>
     Effect.gen(function* testDottedSourceId() {
+      yield* TestClock.setTime(now);
       const provenance: SourceProvenance = {
         corpusKind: "dedicated-personal-log",
         establishedAt: now,
@@ -568,6 +570,7 @@ it.effect(
     );
 
     return Effect.gen(function* testMultiSourceIsolation() {
+      yield* TestClock.setTime(now);
       const outcomeStore = yield* OutcomeStore;
 
       // Seed an untagged legacy mixed-corpus prediction in the same window.

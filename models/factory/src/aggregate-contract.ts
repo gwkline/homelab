@@ -445,6 +445,12 @@ export const publicationReconciliationBlocker = (
 const cutoffIsFresh = (cutoff: number, now: number, staleAfterMs: number) =>
   cutoff <= now && now - cutoff <= staleAfterMs;
 
+export const mainAuditBlocksReconciliation = (
+  cutoff: number,
+  auditAt: number | null,
+  status: AggregateAuditEntry["status"] | null | undefined
+) => auditAt !== null && auditAt >= cutoff && status !== "succeeded";
+
 export const reconciliationFreshness = (
   publicationCutoff: number | null,
   publicationBlocker: boolean,
@@ -466,10 +472,10 @@ export const reconciliationFreshness = (
   const mainFresh =
     mainCutoff !== null &&
     cutoffIsFresh(mainCutoff, now, RECONCILIATION_STALE_AFTER_MS) &&
-    !(
-      mainAuditAt !== null &&
-      mainAuditAt >= mainCutoff &&
-      main?.main_audit_status !== "succeeded"
+    !mainAuditBlocksReconciliation(
+      mainCutoff,
+      mainAuditAt,
+      main?.main_audit_status
     );
   const publicationFresh =
     cutoffIsFresh(publicationCutoff, now, staleAfterMs) && !publicationBlocker;

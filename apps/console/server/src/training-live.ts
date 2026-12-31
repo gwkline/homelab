@@ -52,7 +52,7 @@ export const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         unknown
       > {
         const now = yield* Clock.currentTimeMillis;
-        const { publicationBlocker, freshness, run } =
+        const { publicationBlocker, freshness, futureOnly, run } =
           yield* readTrainingAggregate(sql, now);
         if (publicationBlocker !== null) {
           return {
@@ -93,7 +93,9 @@ export const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         }
         let releaseBlockedReason: string | undefined;
         if (freshness.status === "stale" && !recoverable) {
-          releaseBlockedReason = "Reconciliation evidence is stale.";
+          releaseBlockedReason = futureOnly
+            ? "Reconciliation evidence is dated in the future."
+            : "Reconciliation evidence is stale.";
         } else if (!serving?.releaseConfigured) {
           releaseBlockedReason = "Release controller is not configured.";
         } else if (pending && !recoverable) {

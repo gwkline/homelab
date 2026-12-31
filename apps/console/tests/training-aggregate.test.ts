@@ -135,7 +135,8 @@ it.each([
   },
   {
     name: "future cutoff",
-    future: true,
+    cutoffOffset: 60_000,
+    blockedReason: "Reconciliation evidence is dated in the future.",
     auditSeq: 0,
     offset: 0,
     blocked: false,
@@ -148,6 +149,20 @@ it.each([
   {
     name: "future timestamp-ranked run before a normal publication",
     futureMain: true,
+    blockedReason: "Reconciliation evidence is dated in the future.",
+    auditSeq: 0,
+    offset: 0,
+    blocked: false,
+    status: null,
+    freshness: "stale",
+    live: "available",
+    result: "stale-evidence",
+    health: 1,
+  },
+  {
+    name: "future timestamp-ranked run with an independently stale cutoff",
+    futureMain: true,
+    cutoffOffset: -37 * 3_600_000,
     auditSeq: 0,
     offset: 0,
     blocked: false,
@@ -168,13 +183,14 @@ it.each([
     live,
     result,
     health,
-    future,
+    cutoffOffset = -1000,
     futureMain,
     hiddenBlocker,
+    blockedReason = "Reconciliation evidence is stale.",
   }) => {
     // slop: fixture cutoff is relative to the release handler's clock.
     const now = Date.now();
-    const runAt = future ? now + 60_000 : now - 1000;
+    const runAt = now + cutoffOffset;
     let fixture: string | null = null;
     const fake = fakePostgres(({ text, parameters }) => {
       if (text.includes("INSERT INTO model_reconciliation_runs")) {
@@ -252,9 +268,7 @@ it.each([
     expect(outcome.view.freshness.status).toBe(freshness);
     expect(outcome.live._tag).toBe(live);
     if (outcome.live._tag === "available" && freshness === "stale") {
-      expect(outcome.live.releaseBlockedReason).toBe(
-        "Reconciliation evidence is stale."
-      );
+      expect(outcome.live.releaseBlockedReason).toBe(blockedReason);
     }
     expect(outcome.releaseResult).toBe(result);
     expect(healthChecks).toBe(health);
