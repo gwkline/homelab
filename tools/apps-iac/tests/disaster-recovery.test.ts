@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Providers } from "@alchemy.run/kubernetes";
-import { assert, expect, layer } from "@effect/vitest";
+import { assert, expect, it, layer } from "@effect/vitest";
 import { collection } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
@@ -146,6 +146,23 @@ restic() {
   esac
 }
 `;
+
+it.each([
+  ["deploy/nas-backup/README.md", "First-time NAS repository seed"],
+  [
+    "docs/runbook-nas-backup-recovery.md",
+    "Initialize only a known-empty NAS repository",
+  ],
+])("documents the first NAS seed prerequisite in %s", (file, heading) => {
+  const markdown = readFileSync(
+    new URL(`../../../${file}`, import.meta.url),
+    "utf-8"
+  );
+  const section = markdown.split(`## ${heading}\n`)[1]?.split("\n## ")[0];
+  expect(section).toContain("known-empty");
+  expect(section).toMatch(/approval[\s\S]*one-time[\s\S]*`restic init`/u);
+  expect(section).toContain("NAS backup failed (restic exit 10)");
+});
 
 layer(RenderFixtures, renderFixtureOptions)(
   "cold-start disaster recovery",
@@ -497,6 +514,7 @@ layer(RenderFixtures, renderFixtureOptions)(
           const job = resource(objects, nas);
           const { args, command } = containerFor(job, "restic");
           expect(command).toEqual(["/bin/sh", "-c"]);
+          expect(args[0]).not.toMatch(/\brestic\s+init\b/u);
           expect(job.spec).toMatchObject({
             jobTemplate: {
               spec: {

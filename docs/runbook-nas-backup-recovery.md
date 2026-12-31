@@ -4,6 +4,14 @@ Gavin or Homelabby owns the live checks and any approved changes below. Run from
 
 **Do not run `kubectl apply -k deploy/nas-backup/base`. It renders 21 CronJobs, 19 of whose enabled schedules were absent from live at the audit, including unrelated PVC schedules. Do not enable those schedules as part of NAS recovery.**
 
+## Initialize only a known-empty NAS repository
+
+The NAS backup Job intentionally does not run `restic init`. A first backup attempt against an uninitialized NAS repository exits 1 and logs `NAS backup failed (restic exit 10)`. That error alone does not establish that the target is empty.
+
+Before starting the first backup Job, independently verify the intended NAS repository location and confirm that it is **known-empty**. With separate approval for this one-time initialization, run `restic init` from a trusted operator session configured for the same repository and credentials as the NAS backup Job. Verify that the repository is readable with `restic snapshots` before starting the separately approved first backup Job.
+
+Skip initialization for an existing, readable repository. If a repository expected to be initialized returns an unexpected error, or if you cannot confirm that a new target is empty, stop and investigate. Do not run `restic init` as a recovery action.
+
 ## Check the running seed and the saved snapshot separately
 
 ```sh
