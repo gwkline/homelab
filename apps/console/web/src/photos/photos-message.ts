@@ -9,6 +9,7 @@ export const Message = UiSchema.TaggedEnum({
   AccessDenied: {},
   ArchiveChanged: { scope: Schema.String },
   ArchiveMoved: { viewport: Viewport },
+  ClearedFocalShift: {},
   ClosedViewer: {},
   FailedFavorite: {},
   LoadedMore: {},

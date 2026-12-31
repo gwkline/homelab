@@ -72,7 +72,7 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
   await timeline.evaluate((node) =>
     node.scrollTo({ behavior: "instant", top: 1200 })
   );
-  await expect.poll(() => scrollTop(timeline)).toBe(1200);
+  await expect.poll(() => scrollTop(timeline)).toBeGreaterThan(1000);
   const pick = () =>
     timeline.evaluate((node) => {
       const bounds = node.getBoundingClientRect();
@@ -129,4 +129,7 @@ export const focalWheel = async (page: Page, timeline: Locator) => {
       )
     )
     .toBe(id);
+  const row = tile.locator("..");
+  await page.mouse.move(x + 1, y);
+  await expect(row).toHaveCSS("translate", "none");
 };

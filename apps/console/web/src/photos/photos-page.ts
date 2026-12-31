@@ -104,6 +104,12 @@ export const PhotosPageLive = PhotosPage.make({
             : next,
       });
     },
+    ClearedFocalShift: ($) => {
+      const { archive } = $.model;
+      return archive.focalShift === null
+        ? $.model
+        : $.evolve({ archive: { ...archive, focalShift: null } });
+    },
     ClosedViewer: ($) =>
       $.evolve({
         archive: { ...$.model.archive, viewerStep: null },

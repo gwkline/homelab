@@ -186,11 +186,20 @@ const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
   const stop = new AbortController();
   const preview = zoomMotion(node);
   let frame = 0;
+  let shifted = false;
+  const clearShift = () => {
+    if (shifted) {
+      shifted = false;
+      emit(Message.ClearedFocalShift());
+    }
+  };
   const change: Change = (level, x, y) => {
     if (level !== zoomOf(node)) {
+      const focus = focusAt(node, x, y);
+      shifted = focus.id !== null;
       emit(
         Message.Zoomed({
-          focus: focusAt(node, x, y),
+          focus,
           jump: periodAt(node, x, y),
           zoom: level,
         })
@@ -215,7 +224,15 @@ const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
     });
   };
   const touch = touchListener(node, change, preview);
+  const endTouch = (event: TouchEvent) => {
+    if (event.touches.length < 2) {
+      clearShift();
+    }
+    touch(event);
+  };
   const opts = { signal: stop.signal };
+  node.addEventListener("pointermove", clearShift, opts);
+  node.addEventListener("pointerleave", clearShift, opts);
   node.addEventListener("scroll", schedule, opts);
   node.addEventListener("wheel", wheelListener(node, change, preview), {
     ...opts,
@@ -223,8 +240,8 @@ const listen = (node: HTMLElement, emit: (message: Msg) => void) => {
   });
   node.addEventListener("touchstart", touch, { ...opts, passive: false });
   node.addEventListener("touchmove", touch, { ...opts, passive: false });
-  node.addEventListener("touchend", touch, opts);
-  node.addEventListener("touchcancel", touch, opts);
+  node.addEventListener("touchend", endTouch, opts);
+  node.addEventListener("touchcancel", endTouch, opts);
   document.addEventListener("keydown", keyListener(node, change), opts);
   const preserveFocus = watchTileFocus(node, opts);
   const observer = new ResizeObserver(schedule);
