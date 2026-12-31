@@ -103,16 +103,102 @@ const applyRollback = (namespace: string, stdin: string, dryRun = false) =>
     { stdin }
   );
 
+const differentWorkload =
+  "Kubernetes returned a different workload than the one requested. The workload was not changed.";
+const writeUnverified =
+  "The rollback write was sent, but Kubernetes then answered with something other than the requested workload, so the result could not be verified. Check the workload before retrying.";
+
+// The UID, history and intent checks only compare the returned object with
+// itself and the request's UID, so a response for another workload would pass
+// them and steer the next step.
+const isRequestedWorkload = Effect.fnUntraced(function* isRequestedWorkload(
+  request: string,
+  returned: string
+) {
+  const same = yield* jq(
+    [
+      "-e",
+      "--argjson",
+      "request",
+      request,
+      `.apiVersion == "apps/v1" and .kind == $request.app.kind and
+      .metadata.name == $request.app.name and
+      .metadata.namespace == $request.app.namespace`,
+    ],
+    returned
+  );
+  return same.exitCode === 0;
+});
+
+const checkRequestedWorkload = Effect.fnUntraced(
+  function* checkRequestedWorkload(
+    queue: string,
+    id: string,
+    request: string,
+    returned: string,
+    message = differentWorkload
+  ) {
+    if (!(yield* isRequestedWorkload(request, returned))) {
+      return yield* finish(queue, id, "failed", message);
+    }
+  }
+);
+
+// Pod names from the list go into a raw delete path under the requested
+// namespace, so the list must hold only pods of that namespace.
+const isRequestedPodList = Effect.fnUntraced(function* isRequestedPodList(
+  namespace: string,
+  returned: string
+) {
+  const same = yield* jq(
+    [
+      "-e",
+      "--arg",
+      "namespace",
+      namespace,
+      `(.items | type) == "array" and all(.items[];
+      .apiVersion == "v1" and .kind == "Pod" and .metadata.namespace == $namespace and
+      (.metadata.name | type == "string" and test("^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")))`,
+    ],
+    returned
+  );
+  return same.exitCode === 0;
+});
+
+const notQueue =
+  "Kubernetes returned something other than the rollback queue; changing nothing more";
+
+const isRollbackQueue = Effect.fnUntraced(function* isRollbackQueue(
+  returned: string
+) {
+  const same = yield* jq(
+    [
+      "-e",
+      "--arg",
+      "name",
+      configMap,
+      `.apiVersion == "v1" and .kind == "ConfigMap" and
+      .metadata.name == $name and .metadata.namespace == "agents"`,
+    ],
+    returned
+  );
+  return same.exitCode === 0;
+});
+
 const recoverStateful = Effect.fnUntraced(function* recoverStateful(
   namespace: string,
   workload: string,
   generation: string,
   id: string,
   expectedUid: string,
+  request: string,
   beforeDelete: Effect.Effect<
     boolean,
-    Effect.Error<ReturnType<typeof claimWorkWindow>>,
-    Effect.Services<ReturnType<typeof claimWorkWindow>>
+    | Effect.Error<ReturnType<typeof claimWorkWindow>>
+    | Effect.Error<ReturnType<typeof isRollbackQueue>>
+    | Effect.Error<ReturnType<typeof fail>>,
+    | Effect.Services<ReturnType<typeof claimWorkWindow>>
+    | Effect.Services<ReturnType<typeof isRollbackQueue>>
   >
 ) {
   const waited = yield* report(
@@ -132,6 +218,9 @@ const recoverStateful = Effect.fnUntraced(function* recoverStateful(
   const observed = yield* report(yield* getJson(namespace, workload));
   if (observed.exitCode !== 0) {
     return 1;
+  }
+  if (!(yield* isRequestedWorkload(request, observed.stdout))) {
+    return 4;
   }
   const revision = yield* report(
     yield* jq(
@@ -173,6 +262,9 @@ const recoverStateful = Effect.fnUntraced(function* recoverStateful(
   );
   if (pods.exitCode !== 0) {
     return 1;
+  }
+  if (!(yield* isRequestedPodList(namespace, pods.stdout))) {
+    return 4;
   }
   const victims = yield* report(
     yield* statefulRollbackPods(
@@ -241,7 +333,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
   workload: string,
   expectedUid: string,
   current: string,
-  beforeDelete: Parameters<typeof recoverStateful>[5]
+  beforeDelete: Parameters<typeof recoverStateful>[6]
 ) {
   const generation = yield* jqValue(["-er", ".metadata.generation"], current);
   if (workload.startsWith("statefulset/")) {
@@ -253,6 +345,7 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
         generation,
         id,
         expectedUid,
+        request,
         beforeDelete
       );
     }
@@ -260,6 +353,9 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
       return yield* fail(
         "Pod changed during rollback recovery; the next run will retry the pending request."
       );
+    }
+    if (status === 4) {
+      return yield* finish(queue(), id, "failed", writeUnverified);
     }
     if (status !== 0) {
       return yield* finish(
@@ -300,6 +396,13 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
       "The workload changed before the deployer could confirm the restored revision."
     );
   }
+  yield* checkRequestedWorkload(
+    queue(),
+    id,
+    request,
+    restored.stdout,
+    writeUnverified
+  );
   const patch = yield* report(
     yield* confirmedRollbackPatch(request, generation, restored.stdout)
   );
@@ -331,37 +434,6 @@ const confirmRestored = Effect.fnUntraced(function* confirmRestored(
     "The restored revision finished rolling out."
   );
 });
-
-const differentWorkload =
-  "Kubernetes returned a different workload than the one requested. The workload was not changed.";
-
-// The UID, history and intent checks only compare the returned object with
-// itself and the request's UID, so a response for another workload would pass
-// them and be applied under its own name.
-const checkRequestedWorkload = Effect.fnUntraced(
-  function* checkRequestedWorkload(
-    queue: string,
-    id: string,
-    request: string,
-    returned: string
-  ) {
-    const same = yield* jq(
-      [
-        "-e",
-        "--argjson",
-        "request",
-        request,
-        `.apiVersion == "apps/v1" and .kind == $request.app.kind and
-      .metadata.name == $request.app.name and
-      .metadata.namespace == $request.app.namespace`,
-      ],
-      returned
-    );
-    if (same.exitCode !== 0) {
-      return yield* finish(queue, id, "failed", differentWorkload);
-    }
-  }
-);
 
 const checkRollbackHold = Effect.fnUntraced(function* checkRollbackHold(
   legacyHermes: boolean,
@@ -402,6 +474,9 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
       "json",
     ])
   );
+  if (!(yield* isRollbackQueue(queue))) {
+    return yield* fail(notQueue);
+  }
   const request = yield* jqValue(
     ["-c", '.data.request // "null" | fromjson'],
     queue
@@ -456,6 +531,9 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
     if (!approval) {
       approval = yield* claimWorkWindow(queue);
       if (approval) {
+        if (!(yield* isRollbackQueue(approval.queue))) {
+          return yield* fail(notQueue);
+        }
         ({ queue } = approval);
       }
     }
@@ -487,7 +565,9 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
     yield* jq(
       [
         "-e",
-        ".spec.suspend == true and ((.status.active // []) | length == 0)",
+        `.apiVersion == "batch/v1" and .kind == "CronJob" and
+      .metadata.name == "deployer" and .metadata.namespace == "agents" and
+      .spec.suspend == true and ((.status.active // []) | length == 0)`,
       ],
       schedule.stdout
     )
@@ -589,6 +669,13 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
         "Kubernetes did not confirm the rollback apply."
       );
     }
+    yield* checkRequestedWorkload(
+      queue,
+      id,
+      request,
+      applied.stdout,
+      writeUnverified
+    );
     current = applied.stdout;
   }
 

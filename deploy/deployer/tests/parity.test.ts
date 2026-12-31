@@ -1059,6 +1059,111 @@ for (const [scenario, expected] of [
   });
 }
 
+const rollbackOutcome = (trace: string) => {
+  const patch = trace
+    .split("\n")
+    .findLast((line) => line.includes('"patch","configmap"'));
+  assert.ok(patch, "expected a recorded rollback outcome");
+  const { argv } = JSON.parse(patch);
+  const { data } = JSON.parse(argv[argv.indexOf("-p") + 1]);
+  return JSON.parse(data.outcome);
+};
+const writeUnverified =
+  "The rollback write was sent, but Kubernetes then answered with something other than the requested workload, so the result could not be verified. Check the workload before retrying.";
+const workloadPatch = /"patch","(?:statefulset|deployment)\//u;
+const identityFields = ["apiVersion", "kind", "namespace", "name"] as const;
+
+// Once the write is sent, every later response still has to name the requested
+// workload before it may steer a wait, a pod delete or the history patch.
+for (const [stage, fields, forbidden] of [
+  ["write", identityFields, /"wait"|"delete"|"rollout"/u],
+  ["read", identityFields, /"delete"|"rollout"/u],
+  ["pods", ["kind", "namespace", "name"], /"delete"|"rollout"/u],
+  ["confirm", identityFields, /"never"/u],
+] as const) {
+  for (const field of fields) {
+    test(`rollback stops when a response after the write is not the requested workload: ${stage} ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `stateful-unverified-${stage}-${field}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        assert.doesNotMatch(trace, forbidden);
+        assert.doesNotMatch(trace, workloadPatch);
+        assert.equal(status, 1, stderr);
+        const outcome = rollbackOutcome(trace);
+        assert.equal(outcome.state, "failed");
+        assert.equal(outcome.message, writeUnverified);
+        assert.doesNotMatch(
+          outcome.message + stderr,
+          /fixture-other|apps\/v9|app-uid/u
+        );
+      });
+    });
+  }
+}
+
+for (const [stage, fields] of [
+  ["queue", ["apiVersion", "kind", "namespace", "name"]],
+  ["schedule", ["kind", "namespace", "name"]],
+] as const) {
+  for (const field of fields) {
+    test(`rollback stops before any change when a control response is not the requested object: ${stage} ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `stateful-unverified-${stage}-${field}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        assert.doesNotMatch(trace, /"apply"|"wait"|"delete"|"rollout"/u);
+        assert.doesNotMatch(trace, workloadPatch);
+        assert.equal(status, 1, stderr);
+        if (stage === "queue") {
+          assert.doesNotMatch(trace, /"patch"/u);
+          assert.match(
+            stderr,
+            /Kubernetes returned something other than the rollback queue/u
+          );
+        } else {
+          assert.equal(rollbackOutcome(trace).state, "failed");
+        }
+      });
+    });
+  }
+}
+
+test("Work T3 rollback stops when the approval claim answers with another object", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "rollback-work-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "work-rollback-unverified-claim-name-approved",
+    "rollback",
+    t.signal,
+    workFixtureTime
+  ).then(({ status, stderr, trace }) => {
+    assert.equal(status, 1, stderr);
+    assert.ok(
+      trace
+        .split("\n")
+        .filter((line) => line.includes('"apply"'))
+        .every((line) => line.includes("--dry-run=server")),
+      "unexpected rollback write"
+    );
+    assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
+    assert.doesNotMatch(trace, workloadPatch);
+    assert.match(
+      stderr,
+      /Kubernetes returned something other than the rollback queue/u
+    );
+  });
+});
+
 for (const [scenario, allowed] of [
   ["missing", false],
   ["consumed", false],

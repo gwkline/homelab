@@ -266,6 +266,26 @@ export const fakeCommand = (
     spec: { ...live.spec, template: previous.template },
     status: { observedGeneration: 12, updateRevision: "restored" },
   };
+  // A response that names another object than the one the worker asked for.
+  const unverified = (stage: string) => {
+    const [, field] = scenario.split(`unverified-${stage}-`);
+    return field?.replace(/-approved$/u, "");
+  };
+  const misnamed = <
+    T extends { apiVersion: string; kind: string; metadata: object },
+  >(
+    value: T,
+    field: string | undefined
+  ) => ({
+    ...value,
+    ...(field === "apiVersion" ? { apiVersion: "apps/v9" } : {}),
+    ...(field === "kind" ? { kind: "Deployment" } : {}),
+    metadata: {
+      ...value.metadata,
+      ...(field === "name" ? { name: "fixture-other" } : {}),
+      ...(field === "namespace" ? { namespace: "work" } : {}),
+    },
+  });
   const workContainer = {
     name: "app",
     image: `${image}worker@sha256:${"3".repeat(64)}`,
@@ -309,6 +329,8 @@ export const fakeCommand = (
     },
   };
   const queueFixture = {
+    apiVersion: "v1",
+    kind: "ConfigMap",
     data: {
       outcome: "{}",
       request: JSON.stringify({
@@ -317,7 +339,12 @@ export const fakeCommand = (
         previous,
       }),
     },
-    metadata: { annotations: workApproval(scenario), resourceVersion: "12" },
+    metadata: {
+      annotations: workApproval(scenario),
+      name: "deployer-rollback",
+      namespace: "agents",
+      resourceVersion: "12",
+    },
   };
   const count = (fragment: string) =>
     existsSync(trace)
@@ -447,8 +474,10 @@ export const fakeCommand = (
               ...restored,
               metadata: { ...restored.metadata, name: "fixture-other" },
             });
-          } else {
+          } else if (args.includes("--dry-run=server")) {
             json(restored);
+          } else {
+            json(misnamed(restored, unverified("write")));
           }
           break;
         }
@@ -518,6 +547,8 @@ export const fakeCommand = (
             });
           } else if (resource === "configmap" && (workDeploy || workRollback)) {
             json(queueFixture);
+          } else if (resource === "configmap" && unverified("queue")) {
+            json(misnamed(queueFixture, unverified("queue")));
           } else if (resource === "configmap") {
             if (scenario === "hermes-deploy-queue-denied-held") {
               stop(
@@ -565,7 +596,13 @@ export const fakeCommand = (
               },
             };
             json({
-              metadata: { resourceVersion: "12" },
+              apiVersion: "v1",
+              kind: "ConfigMap",
+              metadata: {
+                name: "deployer-rollback",
+                namespace: "agents",
+                resourceVersion: "12",
+              },
               data: {
                 request:
                   scenario === "no-request" ? "null" : JSON.stringify(request),
@@ -580,6 +617,16 @@ export const fakeCommand = (
               stop(1, "fixture: cannot read schedule\n");
             }
             json({
+              apiVersion: "batch/v1",
+              kind: unverified("schedule") === "kind" ? "Job" : "CronJob",
+              metadata: {
+                name:
+                  unverified("schedule") === "name"
+                    ? "fixture-other"
+                    : "deployer",
+                namespace:
+                  unverified("schedule") === "namespace" ? "work" : "agents",
+              },
               spec: { suspend: scenario !== "unpaused" },
               status: { active: [] },
             });
@@ -589,8 +636,17 @@ export const fakeCommand = (
                 ? (stalledPods[scenario] ?? [])
                 : [
                     {
+                      apiVersion: "v1",
+                      kind: unverified("pods") === "kind" ? "Node" : "Pod",
                       metadata: {
-                        name: "app-0",
+                        name:
+                          unverified("pods") === "name"
+                            ? "../../work/pods/app-0"
+                            : "app-0",
+                        namespace:
+                          unverified("pods") === "namespace"
+                            ? "work"
+                            : shape.metadata.namespace,
                         uid: "pod-uid",
                         resourceVersion: "9",
                         labels: { "controller-revision-hash": "bad" },
@@ -677,6 +733,10 @@ export const fakeCommand = (
             stdout("{");
           } else if (hermesRollback && mutateHermesLive && foundApply === 0) {
             json(mutateHermesLive(live));
+          } else if (unverified("read") && foundApply > 1) {
+            json(misnamed(restored, unverified("read")));
+          } else if (unverified("confirm") && count('"rollout"') > 0) {
+            json(misnamed(restored, unverified("confirm")));
           } else {
             json(
               foundApply > 1 ||
@@ -726,7 +786,10 @@ export const fakeCommand = (
               }
               json({
                 ...queueFixture,
-                metadata: { ...queueFixture.metadata, resourceVersion: "13" },
+                metadata: {
+                  ...misnamed(queueFixture, unverified("claim")).metadata,
+                  resourceVersion: "13",
+                },
               });
             } else {
               stdout("fixture: patched configmap\n");
