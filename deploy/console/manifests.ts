@@ -1284,6 +1284,18 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   },
                 },
               },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "hermes-desktop",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    app: "hermes-desktop",
+                  },
+                },
+              },
             ],
           },
           {
