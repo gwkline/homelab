@@ -29,6 +29,7 @@ import {
   ExitCode,
   fail,
   goodRolloutPatch,
+  isAnotherObject,
   isRequestedObject,
   keepRevision,
   out,
@@ -636,6 +637,29 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   return workloads(manifests);
 });
 
+// An answer for another object must not decide whether Work needs approval.
+const checkWorkAnswers = Effect.fnUntraced(function* checkWorkAnswers(
+  answers: readonly { exitCode: number; stdout: string }[],
+  name: string
+) {
+  for (const answer of answers) {
+    if (
+      answer.exitCode === 0 &&
+      isAnotherObject(
+        answer.stdout,
+        "apps/v1",
+        "StatefulSet",
+        workNamespace,
+        name
+      )
+    ) {
+      return yield* fail(
+        `Kubernetes returned a different workload than ${workNamespace}/${workStatefulSet}; applying nothing to it`
+      );
+    }
+  }
+});
+
 const applyWork = Effect.fnUntraced(function* applyWork(
   objects: readonly KubeObject[],
   candidates: readonly string[],
@@ -680,6 +704,7 @@ const applyWork = Effect.fnUntraced(function* applyWork(
     ],
     { cwd, stdin: yield* encodePinned(manifest) }
   );
+  yield* checkWorkAnswers([live, projected], manifest.metadata.name);
   const unchanged =
     live.exitCode === 0 && projected.exitCode === 0
       ? yield* unchangedWork(live.stdout, projected.stdout)

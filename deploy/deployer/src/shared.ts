@@ -236,6 +236,17 @@ export const isRequestedObject = (
   );
 };
 
+/** True when a response names a complete identity that is not the one asked for. */
+export const isAnotherObject = (
+  input: string,
+  apiVersion: string,
+  kind: string,
+  namespace: string,
+  name: string
+) =>
+  objectIdentity(input)._tag === "Some" &&
+  !isRequestedObject(input, apiVersion, kind, namespace, name);
+
 const liveWorkload = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({

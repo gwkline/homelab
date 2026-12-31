@@ -1228,6 +1228,31 @@ for (const field of identityFields) {
     });
   });
 
+  for (const stage of ["work", "projected"] as const) {
+    test(`Work T3 deploy spends no approval when the ${stage} answer is another workload: ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `work-deploy-unverified-${stage}-${field}-approved`,
+        "deploy",
+        t.signal,
+        workFixtureTime
+      ).then(({ status, stderr, trace }) => {
+        assert.equal(status, 1, stderr);
+        assert.doesNotMatch(trace, /"reconcile","workT3code"/u);
+        assert.doesNotMatch(
+          trace,
+          /"patch","configmap".*maintenance-consumed/u
+        );
+        assert.match(
+          stderr,
+          /Kubernetes returned a different workload than work\/statefulset\/work-t3code; applying nothing to it/u
+        );
+      });
+    });
+  }
+
   for (const stage of ["queue", "claim"] as const) {
     test(`Work T3 deploy stops when the approval ${stage} is another object: ${field}`, (t) => {
       const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));

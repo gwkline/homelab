@@ -285,7 +285,15 @@ export const fakeCommand = (
     metadata: {
       ...value.metadata,
       ...(field === "name" ? { name: "fixture-other" } : {}),
-      ...(field === "namespace" ? { namespace: "work" } : {}),
+      ...(field === "namespace"
+        ? {
+            namespace:
+              "namespace" in value.metadata &&
+              value.metadata.namespace === "work"
+                ? "agents"
+                : "work",
+          }
+        : {}),
       ...(field === "uid" ? { uid: "replacement" } : {}),
     },
   });
@@ -454,7 +462,7 @@ export const fakeCommand = (
             ns === "work" &&
             args.includes("--dry-run=server")
           ) {
-            json(work);
+            json(misnamed(work, unverified("projected")));
           } else if (!ns) {
             stop(99, "unexpected kubectl apply in deployer\n");
           } else if (
@@ -737,7 +745,12 @@ export const fakeCommand = (
             if (scenario.endsWith("-unreadable")) {
               stdout("{");
             } else {
-              json(count('"reconcile","workT3code"') > 0 ? work : workBefore);
+              json(
+                misnamed(
+                  count('"reconcile","workT3code"') > 0 ? work : workBefore,
+                  unverified("work")
+                )
+              );
             }
           } else if (scenario.startsWith("desktop-") || workDeploy) {
             json(
