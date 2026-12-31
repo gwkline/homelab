@@ -420,7 +420,7 @@ export const rollbackProgram = Effect.gen(function* rollbackProgram() {
         queue,
         id,
         "failed",
-        "Could not verify the legacy Hermes hold."
+        `Could not verify the legacy Hermes hold. ${annotation.failure}`
       );
     }
     if (parseHermesHold(annotation.success)) {

@@ -119,6 +119,8 @@ test("live Hermes accepts ordinary annotations and full StatefulSet metadata", (
       metadata: { ...metadata, annotations: { note: "é".repeat(4096) } },
     }),
     "example.com/Release_v1.0": "stable",
+    "Example.COM/note": "healthy",
+    UpperCase123: "bar",
     [`a.${"b".repeat(251)}/${"Z".repeat(63)}`]: "boundary",
     Note: "value",
   };

@@ -1,5 +1,5 @@
 import type { KubeObject } from "@homelab/apps-iac/deployer";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, SchemaIssue } from "effect";
 
 export const hermesNamespace = "agents";
 const hermesName = "hermes";
@@ -14,7 +14,11 @@ const dnsSubdomain =
   /^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*$/u;
 const annotationName = /^[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/u;
 
-const isAnnotationKey = (key: string) => {
+// Go's simple lowercase maps U+0130 to i without a combining dot.
+const lowerAnnotationKey = (key: string) =>
+  key.replaceAll("\u0130", "i").toLowerCase();
+
+const isQualifiedName = (key: string) => {
   const slash = key.indexOf("/");
   if (slash === -1) {
     return annotationName.test(key);
@@ -26,59 +30,94 @@ const isAnnotationKey = (key: string) => {
   );
 };
 
-const hasReplacementCharacter = (metadata: Schema.Json): boolean => {
-  const pending = [metadata];
+const metadataCorruption = (metadata: Schema.JsonObject) => {
+  const pending: Schema.Json[] = [metadata];
   while (pending.length > 0) {
     const value = pending.pop();
-    if (typeof value === "string" && value.includes("\uFFFD")) {
-      return true;
-    }
     if (value !== null && typeof value === "object") {
       for (const [key, child] of Object.entries(value)) {
         if (key.includes("\uFFFD")) {
-          return true;
+          return `Unicode replacement character in metadata key: ${JSON.stringify(key)}`;
+        }
+        if (typeof child === "string" && child.includes("\uFFFD")) {
+          return `Unicode replacement character in metadata value at key: ${JSON.stringify(key)}`;
         }
         pending.push(child);
       }
     }
   }
-  return false;
 };
 
-const annotations = Schema.Record(Schema.String, Schema.String).check(
-  Schema.makeFilter((values) => Object.keys(values).every(isAnnotationKey), {
-    expected: "a map with valid Kubernetes annotation keys",
+const decodeLiveMetadata = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    annotations: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.String)
+    ),
+    deletionTimestamp: Schema.optionalKey(Schema.Never),
+    name: Schema.Literal(hermesName),
+    namespace: Schema.Literal(hermesNamespace),
+    uid: Schema.String.check(Schema.isPattern(/\S/u)),
   })
-);
-const liveMetadata = Schema.JsonObject.check(
-  Schema.makeFilter((metadata) => !hasReplacementCharacter(metadata), {
-    expected: "metadata without Unicode replacement characters",
-  })
-).pipe(
-  Schema.decodeTo(
-    Schema.Struct({
-      annotations: Schema.optionalKey(annotations),
-      deletionTimestamp: Schema.optionalKey(Schema.Never),
-      name: Schema.Literal(hermesName),
-      namespace: Schema.Literal(hermesNamespace),
-      uid: Schema.String.check(Schema.isPattern(/\S/u)),
-    })
-  )
 );
 const decodeLiveHold = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
       apiVersion: Schema.Literal("apps/v1"),
       kind: Schema.Literal("StatefulSet"),
-      metadata: liveMetadata,
+      metadata: Schema.JsonObject,
     })
   )
 );
+const formatSchemaFields = SchemaIssue.makeFormatterStandardSchemaV1({
+  checkHook: () => "invalid field",
+  leafHook: (issue) =>
+    issue._tag === "MissingKey" ? "missing field" : "invalid field",
+});
+const schemaFailure = (rule: string, error: Schema.SchemaError) =>
+  `${rule}: ${formatSchemaFields(error.issue)
+    .issues.map(({ message, path }) =>
+      path?.length ? `${message} at ${JSON.stringify(path)}` : message
+    )
+    .join("; ")}`;
 
-export const readHermesHoldAnnotation = (live: string) =>
-  decodeLiveHold(live).pipe(
-    Effect.map(({ metadata }) => metadata.annotations?.[hermesHoldAnnotation])
-  );
+const annotationKeyFailure = (key: string) => {
+  const lower = lowerAnnotationKey(key);
+  if (!isQualifiedName(lower)) {
+    return `invalid Kubernetes annotation key: ${JSON.stringify(key)}`;
+  }
+  if (lower === hermesHoldAnnotation && key !== hermesHoldAnnotation) {
+    return `case-only mismatch for Hermes hold annotation key: ${JSON.stringify(key)}`;
+  }
+};
+
+export const readHermesHoldAnnotation = Effect.fnUntraced(
+  function* readHermesHoldAnnotation(live: string) {
+    const { metadata } = yield* decodeLiveHold(live).pipe(
+      Effect.mapError((error) =>
+        schemaFailure("expected apps/v1 StatefulSet JSON with metadata", error)
+      )
+    );
+    const corruption = metadataCorruption(metadata);
+    if (corruption !== undefined) {
+      return yield* Effect.fail(corruption);
+    }
+    const { annotations } = yield* decodeLiveMetadata(metadata).pipe(
+      Effect.mapError((error) =>
+        schemaFailure(
+          "expected steady Hermes metadata and a string annotation map",
+          error
+        )
+      )
+    );
+    for (const key of Object.keys(annotations ?? {})) {
+      const error = annotationKeyFailure(key);
+      if (error !== undefined) {
+        return yield* Effect.fail(error);
+      }
+    }
+    return annotations?.[hermesHoldAnnotation];
+  }
+);
 
 export const parseHermesHold = (raw?: string) => {
   if (raw === undefined || raw === "") {

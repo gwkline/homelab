@@ -644,7 +644,7 @@ export const fakeCommand = (
               );
               break;
             }
-            if (hermesRollback && mutateHermesLive) {
+            if (hermesRollback && mutateHermesLive && foundApply === 0) {
               json(mutateHermesLive(live));
               break;
             }
