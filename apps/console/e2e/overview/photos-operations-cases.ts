@@ -49,6 +49,36 @@ const report = (now: number) => ({
 
 export const testOperations = () => {
   for (const width of [390, 1440]) {
+    for (const status of [401, 403]) {
+      test(`Photos operations at ${width}: empty ${status} clears data and stops polling`, async ({
+        library,
+        page,
+      }, info) => {
+        await page.setViewportSize({ height: 900, width });
+        await page.clock.install();
+        let requests = 0;
+        await page.route(endpoint, (route) => {
+          requests += 1;
+          return route.fulfill({ status });
+        });
+        await page.goto(`${library.url}/photos`);
+        const operations = page.getByRole("region", { name: "Operations" });
+        const tiles = page.locator(".photos-tile");
+        await expect(
+          page.getByText("This account is not the Photos owner.")
+        ).toBeVisible();
+        await page.clock.fastForward(61_000);
+        await page.clock.fastForward(61_000);
+        await page.clock.fastForward(61_000);
+        await expect(operations).toHaveCount(0);
+        await expect(tiles).toHaveCount(0);
+        expect(requests).toBe(1);
+        await page.screenshot({
+          path: info.outputPath("photos-owner-denied.png"),
+        });
+      });
+    }
+
     test(`Photos operations at ${width}: slow, failed, retried, stale and denied`, async ({
       library,
       page,
