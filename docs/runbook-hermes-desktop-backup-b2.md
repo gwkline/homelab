@@ -4,7 +4,17 @@ This opt-in trial backs up the desktop state SSD to the dedicated Backblaze B2 r
 
 ## Review the backup inventory first
 
-The only built-in paths are `config.yaml` and `state.db` (required), and `jobs.json` and `cron/jobs.json` (optional), under each profile. **With the empty inventory, a profile with any other non-excluded content will not back up at all.** Gavin must add reviewed paths for separate session, memory, skill and script files, and for additional SQLite databases. SQLite data held in the two built-in `state.db` files is included.
+The only built-in paths are `config.yaml` and `state.db` (required), and `jobs.json` and `cron/jobs.json` (optional), under each profile. **An unlisted non-excluded file blocks the entire backup.** Separate session, memory, skill and script files and extra SQLite databases are not included until explicitly reviewed. SQLite data held in the two built-in `state.db` files is included.
+
+1. On the operator's machine, against a quiescent local copy, run the metadata-only inventory tool. Point it at the directory containing the default profile's `config.yaml` and `profiles/homelab/`, not at its parent volume. Use a new output file in a private, non-synced directory outside the profile and Git checkout.
+
+```sh
+python3 -B deploy/hermes/trial/desktop-backup-b2/inventory-b2.py \
+  --state-dir "/path/to/local/state" --output "$HOME/hermes-b2-inventory.private"
+```
+
+2. Keep the report local. It lists paths and a count, never file contents, and puts every candidate in a comment so it cannot authorize an upload. A nonzero exit means the scan is incomplete or a path needs manual resolution; do not proceed. Empty directory trees and the Hermes 1.0.6 runtime files `cron/ticker_heartbeat`, `gateway_state.json` and `.skills_prompt_snapshot.json` are omitted automatically in both profiles.
+3. Privately review the purpose and actual contents of each file you intend to back up, including SQLite data, and what its writers can add after review. File names and this tool do not establish that a file is safe to upload. For example, `SOUL.md` is free-form; `cron/executions.db`, `kanban.db` and `projects.db` are durable stores whose contents are not cleared by discovery. If a path's purpose, contents or future writes are uncertain, leave it unlisted and keep the trial suspended. Do not paste the raw report, contents or private paths into GitHub. Only promote individually approved, non-sensitive path lines into the reviewed inventory.
 
 Edit [`extra-paths.txt`](../deploy/hermes/trial/desktop-backup-b2/extra-paths.txt) through a reviewed Git change. It ships empty. Put one exact regular file per line: `default path/to/file` is relative to the state root; `homelab path/to/file` is relative to `profiles/homelab`. Blank lines and comments are ignored. No wildcards, recursive directory grants, symlink targets, or paths outside the selected profile. Unlisted content stops the entire backup: the Job reports the relative names of unlisted files or directories without printing their contents, and uploads nothing. A reported directory is not permission to copy it wholesale; review and list its intended files individually.
 

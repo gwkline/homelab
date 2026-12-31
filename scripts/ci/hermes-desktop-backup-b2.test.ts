@@ -437,12 +437,14 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
 it("backs up cleanly closed WAL-mode databases from read-only profile directories", () => {
   const fixture = String.raw`
 import os
+import runpy
 import sqlite3
 import subprocess
 import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -485,6 +487,34 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert db.execute("SELECT turn_started_at FROM sessions").fetchone() == (index,)
         for directory in profiles:
             assert not list(directory.glob("state.db-*"))
+
+        backup_script = Path(sys.argv[1]).absolute()
+        sys.path.insert(0, str(backup_script.parent))
+        publish = runpy.run_path(str(backup_script))["publish_snapshot"]
+        seen = set()
+        original_open = Path.open
+        original_connect = sqlite3.connect
+        sources = {directory / "state.db" for directory in profiles}
+        live_uris = {path.as_uri() + "?mode=ro" for path in sources}
+
+        def open_once(path, *args, **kwargs):
+            if path in sources:
+                assert path not in seen, "idle-WAL fallback reopened the live pathname"
+                seen.add(path)
+            return original_open(path, *args, **kwargs)
+
+        def read_only(path, *args, **kwargs):
+            if path in live_uris:
+                err = sqlite3.OperationalError("attempt to write a readonly database")
+                err.sqlite_errorcode = sqlite3.SQLITE_READONLY
+                raise err
+            return original_connect(path, *args, **kwargs)
+
+        fallback = root / "fallback"
+        with patch.object(Path, "open", open_once), patch.object(sqlite3, "connect", read_only):
+            publish(volume, fallback, backup_script.with_name("extra-paths.txt"))
+        assert seen == sources
+        subprocess.run([sys.executable, "-B", sys.argv[2], "--restore-dir", fallback], check=True, capture_output=True)
     finally:
         for directory in profiles:
             directory.chmod(0o755)
@@ -492,6 +522,7 @@ with tempfile.TemporaryDirectory() as tmp:
   execFileSync(
     "python3",
     [
+      "-B",
       "-c",
       fixture,
       path.join(trial, "sqlite-backup-b2.py"),
@@ -764,14 +795,14 @@ with tempfile.TemporaryDirectory() as tmp:
         contents = [
             '[{"enabled":true,"name":"synthetic marker"}]',
             '{"jobs":[{"enabled":false,"paused":false}]}',
-            '[{"enabled":false}]',
+            '[{"enabled":false},{}]',
             '{"jobs":[]}',
         ]
         for path, value in zip(jobs, contents):
             path.parent.mkdir(exist_ok=True)
             path.write_text(value)
         run(backup)
-        assert run(verify).endswith("3 cron jobs (2 not paused or disabled)\n")
+        assert run(verify).endswith("4 cron jobs (3 not paused or disabled)\n")
         for path, value in zip(jobs, contents):
             assert (target / path.relative_to(state)).read_text() == value
         malformed = (
@@ -878,6 +909,136 @@ with tempfile.TemporaryDirectory() as tmp:
       path.join(trial, "sqlite-backup-b2.py"),
       path.join(trial, "verify-restore-b2.py"),
       scenario,
+    ],
+    { cwd: root, encoding: "utf-8" }
+  );
+});
+
+it("discovers a populated Hermes 1.0.6-shaped tree locally without approving anything", () => {
+  const fixture = String.raw`
+import os
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+backup_script, verify_script, inventory_script = map(Path, sys.argv[1:])
+marker = "synthetic-content-must-not-appear"
+config = '{"model":{"provider":"openai-codex"}}'
+ephemeral = ("cron/ticker_heartbeat", "gateway_state.json", ".skills_prompt_snapshot.json")
+excluded = ("auth.json", "logs/gateway.log", "disk-reserve", "mcp-tokens/tok.json")
+durable = ("SOUL.md", "cron/executions.db", "kanban.db", "projects.db")
+scaffolds = (
+    "audio", "checkpoints", "downloads/connectors", "images", "memories",
+    "plugins", "sessions", "skills/local/empty", "tasks", "tools", "workspaces",
+)
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    volume = root / "volume"
+    state = volume / "state"
+    profiles = (state, state / "profiles/homelab")
+    for profile in profiles:
+        (profile / "cron").mkdir(parents=True)
+        for relative in scaffolds:
+            (profile / relative).mkdir(parents=True)
+        (profile / "config.yaml").write_text(config)
+        (profile / "jobs.json").write_text("[]")
+        (profile / "cron/jobs.json").write_text("[]")
+        for relative in (*ephemeral, *excluded):
+            path = profile / relative
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(marker)
+        # Keep the two local fixture sessions in the built-in state database.
+        (profile / "SOUL.md").write_text(marker)
+        for relative in ("state.db", *durable[1:]):
+            with closing(sqlite3.connect(profile / relative)) as db:
+                assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+                db.execute("CREATE TABLE sessions (turn_started_at INTEGER)")
+                db.executemany("INSERT INTO sessions VALUES (?)", ((1,), (2,)))
+                db.commit()
+    (volume / ".hermes-state").write_text("hermes-desktop\n")
+    inventory = root / "inventory"
+    inventory.write_text("")
+    report = root / "private-report"
+    target = root / "snapshot"
+    backup = [backup_script, "--source", volume, "--output", target, "--inventory", inventory]
+    verify = [verify_script, "--restore-dir", target, "--inventory", inventory]
+    inspect = [inventory_script, "--state-dir", state]
+
+    def run(command, status=0):
+        result = subprocess.run([sys.executable, "-B", *command], text=True, capture_output=True)
+        assert result.returncode == status, result
+        assert marker not in result.stdout + result.stderr, result
+        return result
+
+    unlisted = 'Hermes snapshot failed: Unlisted state paths: "SOUL.md", "cron/executions.db", "kanban.db", "profiles/homelab/SOUL.md", "profiles/homelab/cron/executions.db", "profiles/homelab/kanban.db", "profiles/homelab/projects.db", "projects.db"\n'
+    assert run(backup, 1).stderr == unlisted
+    assert not target.exists()
+    candidates = [f"{profile} {relative}" for profile in ("default", "homelab") for relative in durable]
+    expected = ["# 8 unreviewed path candidates; nothing is approved", *["# " + line for line in candidates]]
+    soul = state / "SOUL.md"
+    soul.chmod(0)
+    try:
+        assert run(inspect).stdout.splitlines() == expected
+    finally:
+        soul.chmod(0o600)
+    assert run([*inspect, "--output", report]).stdout == ""
+    assert stat.S_IMODE(report.stat().st_mode) == 0o600
+    assert report.read_text().splitlines() == expected
+    assert "Cannot inspect state or write a new private report" in run([*inspect, "--output", report], 1).stderr
+    assert "Report must be outside the state directory" in run([*inspect, "--output", state / "report"], 1).stderr
+    inventory.write_text(report.read_text())
+    assert run(backup, 1).stderr == unlisted
+    assert not target.exists()
+
+    for relative in ephemeral:
+        inventory.write_text(f"default {relative}\n")
+        assert "Inventory lists an excluded path" in run(backup, 1).stderr
+    inventory.write_text("\n".join(candidates) + "\n")
+    run(backup)
+    assert "8 SQLite databases checked" in run(verify).stdout
+    for profile in (target, target / "profiles/homelab"):
+        for relative in (*scaffolds, *ephemeral, *excluded):
+            assert not (profile / relative).exists(), relative
+        for relative in ("state.db", *durable[1:]):
+            with closing(sqlite3.connect(profile / relative)) as db:
+                assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                assert db.execute("SELECT turn_started_at FROM sessions").fetchall() == [(1,), (2,)]
+    (target / "sessions").mkdir()
+    assert 'Unlisted state paths: "sessions"' in run(verify, 1).stderr
+    shutil.rmtree(target)
+
+    unknown = state / "sessions" / "unexpected.txt"
+    unknown.write_text(marker)
+    assert 'Unlisted state paths: "sessions/unexpected.txt"' in run(backup, 1).stderr
+    assert not target.exists()
+    unknown.unlink()
+    (state / "sessions" / "alias").symlink_to(state / "SOUL.md")
+    (state / "sessions" / "linked").hardlink_to(state / "SOUL.md")
+    os.mkfifo(state / "sessions" / "pipe")
+    blocked_report = root / "blocked"
+    blocked = run([*inspect, "--output", blocked_report], 1)
+    assert not blocked_report.exists()
+    assert blocked.stdout == ""
+    assert 'Expected a regular file at "sessions/alias"' in blocked.stderr
+    assert 'Expected a regular file at "sessions/pipe"' in blocked.stderr
+    assert 'Hard-linked state file: "sessions/linked"' in blocked.stderr
+    assert not target.exists()
+`;
+  execFileSync(
+    "python3",
+    [
+      "-B",
+      "-c",
+      fixture,
+      path.join(trial, "sqlite-backup-b2.py"),
+      path.join(trial, "verify-restore-b2.py"),
+      path.join(trial, "inventory-b2.py"),
     ],
     { cwd: root, encoding: "utf-8" }
   );

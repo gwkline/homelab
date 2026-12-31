@@ -30,6 +30,12 @@ JOBS = {
     for name in ("jobs.json", "cron/jobs.json")
 }
 REQUIRED = CONFIGS | STATE_DATABASES
+BUILT_INS = REQUIRED | JOBS
+EPHEMERAL = {
+    profile / name
+    for profile in PROFILES.values()
+    for name in ("cron/ticker_heartbeat", "gateway_state.json", ".skills_prompt_snapshot.json")
+}
 DEFAULT_INVENTORY = Path(__file__).with_name("extra-paths.txt")
 MANIFEST = Path(".snapshot-manifest.json")
 
@@ -39,6 +45,19 @@ def excluded(name):
     return (
         name in EXCLUDED or name.startswith(EXCLUDED_PREFIXES)
         or bool(EXCLUDED_TOKENS.intersection(re.split(r"[^a-z0-9]+", name)))
+    )
+
+
+def excluded_path(path):
+    return path in EPHEMERAL or excluded(path.name)
+
+
+def valid_inventory_path(profile, path):
+    parts = path.split("/")
+    return (
+        path == path.strip() and path.isprintable() and "\\" not in path
+        and not any(part in {"", ".", ".."} for part in parts)
+        and not (profile == "default" and parts[0] == "profiles")
     )
 
 
@@ -52,14 +71,12 @@ def allowed_files(inventory):
         if len(fields) != 2 or fields[0] not in PROFILES:
             raise ValueError(f"Invalid inventory entry on line {line_number}")
         profile, path = fields
-        parts = path.split("/")
-        if any(part in {"", ".", ".."} for part in parts) or any(
-            ord(char) < 32 or ord(char) == 127 or char == "\\" for char in path
-        ) or (profile == "default" and parts[0] == "profiles"):
+        if not valid_inventory_path(profile, path):
             raise ValueError(f"Invalid inventory path on line {line_number}")
-        if any(excluded(part) or part == MANIFEST.name for part in parts):
+        relative = PROFILES[profile] / path
+        if any(excluded_path(part) or part.name == MANIFEST.name for part in (relative, *relative.parents)):
             raise ValueError(f"Inventory lists an excluded path on line {line_number}")
-        required.add(PROFILES[profile] / path)
+        required.add(relative)
     allowed = required | JOBS
     directories = {parent for path in allowed for parent in path.parents}
     if directories & allowed:
@@ -78,6 +95,16 @@ def require_single_link(metadata, relative):
         raise ValueError("Hard-linked state file: " + json.dumps(relative.as_posix()))
 
 
+def state_entries(root, directory):
+    for entry in (root / directory).iterdir():
+        relative = directory / entry.name
+        if excluded(entry.name):
+            yield relative, None
+            continue
+        metadata = entry.lstat()
+        yield relative, None if relative in EPHEMERAL and stat.S_ISREG(metadata.st_mode) else metadata
+
+
 def scan_files(root, inventory, restoring=False):
     allowed, directories, required = allowed_files(inventory)
     if restoring:
@@ -91,21 +118,23 @@ def scan_files(root, inventory, restoring=False):
 
     def visit(directory):
         nonlocal found_excluded
-        for entry in (root / directory).iterdir():
-            relative = directory / entry.name
-            if excluded(entry.name):
+        for relative, metadata in state_entries(root, directory):
+            if metadata is None:
                 found_excluded = True
                 continue
+            is_directory = stat.S_ISDIR(metadata.st_mode)
             if relative not in allowed and relative not in directories:
-                unlisted.append(relative.as_posix())
+                if not restoring and is_directory and relative not in EPHEMERAL and relative.name != MANIFEST.name:
+                    visit(relative)
+                else:
+                    unlisted.append(relative.as_posix())
                 continue
-            metadata = entry.lstat()
             identity = file_identity(metadata)
             if stat.S_ISREG(metadata.st_mode):
                 if identity in observed:
                     aliased.add(identity)
                 observed.add(identity)
-            if relative in directories and stat.S_ISDIR(metadata.st_mode):
+            if relative in directories and is_directory:
                 found_directories.add(relative)
                 visit(relative)
             elif relative in allowed:
