@@ -14,6 +14,7 @@ import { Cause, Effect, Exit, Layer } from "effect";
 import {
   GitPlumbing,
   GitPlumbingError,
+  classifyGitRemoteFailure,
   gitEnvironment,
   gitTransport,
   normalizeRepositoryUrl,
@@ -427,6 +428,35 @@ it("a failing clone is a typed error and never leaks the token", async ({
   assert.equal(error.kind, "process");
   assert.equal(error.processKind, "exit");
   assert.equal(error.message.includes(token), false);
+});
+
+it("classifies remote git failures without echoing the token", () => {
+  const token = "ghp_clone-failure-token-12345";
+  assert.equal(
+    classifyGitRemoteFailure(
+      `remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/gwkline/homelab/'\n${token}`,
+      token
+    ),
+    "authentication failed"
+  );
+  assert.equal(
+    classifyGitRemoteFailure(
+      "fatal: repository 'https://github.com/gwkline/launchpad/' not found"
+    ),
+    "repository not found"
+  );
+  assert.equal(
+    classifyGitRemoteFailure(
+      "fatal: unable to access: Could not resolve host: github.com"
+    ),
+    "DNS lookup failed"
+  );
+  assert.equal(
+    classifyGitRemoteFailure(
+      "fatal: unable to access: Failed to connect to github.com port 443"
+    ),
+    "network failed"
+  );
 });
 
 it("ls-tree parsing skips non-blobs and rejects malformed records", async () => {
