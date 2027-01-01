@@ -41,6 +41,8 @@ export const coreModules = [
 
 export const knowledgeModule = base("knowledge");
 
+export const personalKnowledgeModule = base("personal-knowledge");
+
 export const extraModules = [
   base("photos"),
   base("executor"),
@@ -48,6 +50,7 @@ export const extraModules = [
   base("chat-model"),
   base("kured"),
   base("nas-backup"),
+  base("personal-knowledge"),
 ] as const;
 
 export type AppModule<E = never, R = never> =

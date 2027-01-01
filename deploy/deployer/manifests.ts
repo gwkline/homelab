@@ -118,6 +118,36 @@ export const manifests = {
     {
       apiVersion: "rbac.authorization.k8s.io/v1",
       kind: "Role",
+      metadata: { name: "deployer", namespace: "backup" },
+      rules: [
+        {
+          apiGroups: ["batch"],
+          resources: ["cronjobs"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: ["networking.k8s.io"],
+          resources: ["networkpolicies"],
+          verbs: ["get", "create", "patch"],
+        },
+      ],
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "RoleBinding",
+      metadata: { name: "deployer", namespace: "backup" },
+      roleRef: {
+        apiGroup: "rbac.authorization.k8s.io",
+        kind: "Role",
+        name: "deployer",
+      },
+      subjects: [
+        { kind: "ServiceAccount", name: "deployer", namespace: "agents" },
+      ],
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "Role",
       metadata: { name: "deployer", namespace: "work" },
       rules: [
         {

@@ -57,6 +57,7 @@ export const homelabSchedulingPolicy: SchedulingPolicy = {
     "agents/Deployment/knowledge-embedder": spread,
     "agents/Deployment/knowledge-ingest": spread,
     "agents/Deployment/knowledge-retrieval": spread,
+    "backup/CronJob/knowledge-personal-publish": nas,
     "backup/CronJob/nas-backup": nas,
     "backup/CronJob/nas-backup-verify": nas,
     "backup/CronJob/nas-restore-drill": nas,
