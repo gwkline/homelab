@@ -4,7 +4,7 @@ Hybrid retrieval library for the homelab knowledge base: ingest sources into Pos
 
 The two services compile to one Bun executable (`dist/knowledge`) in one image. Each Deployment selects its subcommand, `ingest` or `retrieval` (see `deploy/knowledge/README.md`):
 
-- **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git/`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs, from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have, or from the [personal backlog](#personal-backlog).
+- **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git/`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs, from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have, or from the [personal backlog](#personal-backlog). While the worker is enabled, ingest also enqueues a GitHub `source_sync` for every registered GitHub source every 30 minutes (`KNOWLEDGE_INGEST_SYNC_INTERVAL_MS`, `0` disables). File sources have no crawler: a publisher that replaces a tree posts `POST /v1/ingest/inventory` with the current `externalIds`, and paths missing from that list are tombstoned.
 - **`server/retrieval.ts`** (`server/retrieval/`) serves `POST /v1/search` using the channel queries here and RRF fusion. Without `DATABASE_URL` it falls back to an in-memory store.
 
 Shared HTTP, auth, logging and store errors are in `src/`. The executable embeds the JavaScript dependencies; ingest also uses the image's `git` CLI.
@@ -45,6 +45,7 @@ Notes, saved articles and loose documents enter the `personal` namespace through
 - `GET /v1/backlog` (optionally `?status=`) returns the newest 200 items with source, submission time, status, attempts and last error. It covers every `document-version` job in `personal`, so a git source in that namespace shows up too. Those jobs are never pruned; their text is dropped once they finish.
 - A `dead` item stays listed with its error. Resubmit the file to try again.
 - Deleting the source tombstones its documents and removes its job history.
+- `GET /v1/sources` includes `stale`: true when `lastSyncAt` is missing or older than one hour for a GitHub source, or two days for a file or URL source. Retrieval `/metrics` exposes `knowledge_sources_stale`.
 
 ## Modules
 

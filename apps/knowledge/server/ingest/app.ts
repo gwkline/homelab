@@ -25,15 +25,18 @@ import {
   BacklogRequestSchema,
   BacklogResponseSchema,
   DeleteSourceResponseSchema,
+  IngestInventoryRequestSchema,
+  IngestInventoryResponseSchema,
   IngestRequestSchema,
-  IngestVersionRequestSchema,
   IngestResponseSchema,
+  IngestVersionRequestSchema,
   Readiness,
   SourcesResponseSchema,
 } from "./contract.ts";
 import { DEFAULT_MAX_CONTENT_BYTES, sha256Hex } from "./pipeline-worker.ts";
 import { PERSONAL_NAMESPACE } from "./queue.ts";
 import { isAllowedSourceUrl } from "./source-url.ts";
+import { sourceIsStale } from "./staleness.ts";
 import type {
   IngestJobRecord,
   IngestRequestInput,
@@ -254,7 +257,10 @@ const listSourcesResponse = (
       try: () => store.listSources(namespace),
     });
     const body = yield* Schema.decodeUnknownEffect(SourcesResponseSchema)({
-      sources,
+      sources: sources.map((source) => ({
+        ...source,
+        stale: sourceIsStale(source),
+      })),
     }).pipe(
       Effect.mapError(() =>
         internalError("source list failed response schema validation")
@@ -311,6 +317,11 @@ const IngestGroup = HttpApiGroup.make("ingestion").add(
     error: apiErrors,
     payload: IngestVersionRequestSchema,
     success: [IngestAccepted, IngestDuplicate],
+  }),
+  HttpApiEndpoint.post("ingestInventory", "/v1/ingest/inventory", {
+    error: apiErrors,
+    payload: IngestInventoryRequestSchema,
+    success: IngestInventoryResponseSchema,
   }),
   HttpApiEndpoint.post("submitBacklog", "/v1/backlog", {
     error: apiErrors,
@@ -556,6 +567,59 @@ export const ingestRoutes = (deps: AppDeps) => {
             status: job.status,
           });
           return yield* jobResponse(job, duplicate ? 200 : 202, duplicate);
+        })
+      )
+      .handleRaw("ingestInventory", ({ request }) =>
+        Effect.gen(function* ingestInventoryRequest() {
+          yield* authorize(request, config.token);
+          const body = yield* decodeJsonBody(
+            request,
+            IngestInventoryRequestSchema
+          );
+          const source = yield* Effect.tryPromise({
+            catch: (cause) => storeFailure(cause, null),
+            try: () => store.getSource(body.sourceId),
+          });
+          if (source === null) {
+            return yield* Effect.fail(
+              apiError("not_found", `no source ${body.sourceId}`)
+            );
+          }
+          if (source.namespace !== body.namespace) {
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                `namespace ${body.namespace} does not match source ${body.sourceId} (namespace ${source.namespace})`
+              )
+            );
+          }
+          if (source.kind !== "file") {
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                `source ${body.sourceId} is not a file source; git sync tombstones deleted paths`
+              )
+            );
+          }
+          const result = yield* Effect.tryPromise({
+            catch: (cause) =>
+              cause instanceof SourceNotFoundError
+                ? apiError("not_found", `unknown source ${body.sourceId}`)
+                : storeFailure(cause, null),
+            try: () =>
+              store.applySourceInventory(
+                body.sourceId,
+                body.namespace,
+                body.externalIds
+              ),
+          });
+          logger.info("ingest inventory applied", {
+            kept: result.kept,
+            namespace: body.namespace,
+            sourceId: body.sourceId,
+            tombstoned: result.tombstoned,
+          });
+          return jsonResponse(200, result);
         })
       )
       .handleRaw("submitBacklog", ({ request }) =>

@@ -33,7 +33,9 @@ curl -sS -H "authorization: Bearer $TOKEN" \
 
 Vector search is on: a `knowledge-embedder` sidecar ([apps/knowledge-embedder](../../apps/knowledge-embedder/README.md)) serves `BAAI/bge-small-en-v1.5` (384-d) at `http://knowledge-embedder.agents.svc.cluster.local:8080`, and both Deployments set `KNOWLEDGE_EMBEDDING_PROVIDER=openai` against it. Ingest tags every chunk with `KNOWLEDGE_EMBEDDING_MODEL` (the model is baked into the sidecar image, pinned by revision); retrieval embeds queries with the same model and fuses BM25 + vector ranks (`mode: "hybrid"` on `/v1/search`). If the sidecar is down, chunks keep flowing: they persist with NULL embeddings, BM25 keeps serving, and `countChunksNeedingBackfill` reports the queue until a re-embed catches up. `knowledge_embedding_model_mismatch_chunks` on retrieval's `/metrics` counts vectors from another model, e.g. after a model switch.
 
-The `knowledge-reconcile` CronJob syncs registered GitHub sources every 30 minutes. It calls only the ingest service, waits up to eight minutes for each source's sync job, and reports a JSON summary. The default budgets allow zero failed jobs and require a successful sync in the last hour. Set `KNOWLEDGE_RECONCILE_NAMESPACE` to restrict the run to one corpus. The deployer does not manage this CronJob: after merge, apply it manually with the signed Knowledge image digest from the release, and ensure the NetworkPolicies have rolled out.
+The deployer applies `knowledge-reconcile` with the rest of the Knowledge base. That CronJob syncs registered GitHub sources every 30 minutes: it calls only the ingest service, waits up to eight minutes for each source's sync job, and reports a JSON summary. The default budgets allow zero failed jobs and require a successful sync in the last hour. Set `KNOWLEDGE_RECONCILE_NAMESPACE` to restrict the run to one corpus. knowledge-ingest also enqueues the same GitHub syncs on boot and every 30 minutes while its worker is enabled, so a Deployment rollout catches sources up even before the next CronJob tick. Schema migrations, including citation backfills, run on ingest boot under the advisory lock.
+
+File sources such as `personal` have no Git crawler. Their publisher must keep calling `/v1/ingest/version`, and after a tree replacement it must post `/v1/ingest/inventory` with the current paths so deleted files leave the index. `GET /v1/sources` marks a source `stale` when it falls behind, and retrieval `/metrics` exposes `knowledge_sources_stale`.
 
 Re-embed after a provider outage or model change by running `knowledge backfill` with the ingest database and embedding configuration. Use `--dry-run` to count work without calling the provider, `--namespace` to scope it, and `--max-chunks` to bound a run. Pass the summary's `lastChunkId` as `--cursor` to continue after it. A new run without a cursor skips current vectors and revisits any failures behind the previous cursor.
 
@@ -49,7 +51,7 @@ The Mac extracts the content; the cluster cannot read the Mac's filesystem or ca
 | --- | --- |
 | `github` | Use a private Git repository for a recurring collection, such as rendered mail digests or message history. The crawler reads the registered repository and ref. |
 | `url` / `web` | A `document` job sent to `/v1/ingest` fetches content from a URL reachable by ingest. |
-| `file` | There is no filesystem crawler. A `document` job sent to `/v1/ingest` with this kind fails because it needs a mounted filesystem. Submit the text inline through `/v1/backlog` instead; a local path alone is not enough. |
+| `file` | There is no filesystem crawler. A `document` job sent to `/v1/ingest` with this kind fails because it needs a mounted filesystem. Submit the text inline through `/v1/ingest/version` or `/v1/backlog`; a local path alone is not enough. After publishing a full tree, post `/v1/ingest/inventory` with the current `externalIds` so deleted paths are tombstoned. |
 
 ### Recurring collections via private Git
 

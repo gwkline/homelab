@@ -37,9 +37,15 @@ const labelValue = (value: string): string =>
     .replaceAll("\n", String.raw`\n`);
 
 /** Prometheus text exposition; the report is null for stores without one. */
+export interface SourceStalenessReport {
+  readonly sources: number;
+  readonly stale: number;
+}
+
 const render = (
   vectorSearch: boolean,
-  report: EmbeddingReport | null
+  report: EmbeddingReport | null,
+  staleness: SourceStalenessReport | null = null
 ): string => {
   const lines = [
     "# HELP knowledge_vector_search_enabled 1 when a real embedding model backs the vector channel; 0 serves every search BM25-only.",
@@ -53,6 +59,16 @@ const render = (
       `knowledge_embedding_model_mismatch_chunks{configured_model="${labelValue(report.configuredModel)}"} ${mismatchedChunks(report)}`
     );
   }
+  if (staleness !== null) {
+    lines.push(
+      "# HELP knowledge_sources_stale Registered sources whose last successful ingest is older than the freshness budget.",
+      "# TYPE knowledge_sources_stale gauge",
+      `knowledge_sources_stale ${staleness.stale}`,
+      "# HELP knowledge_sources_registered Registered ingest sources.",
+      "# TYPE knowledge_sources_registered gauge",
+      `knowledge_sources_registered ${staleness.sources}`
+    );
+  }
   return `${lines.join("\n")}\n`;
 };
 
@@ -62,11 +78,12 @@ const decodeReport = Schema.decodeUnknownResult(EmbeddingReportSchema);
 // reaches the exposition. A malformed report is an issue, not a zero.
 export const renderMetricsEffect = (
   vectorSearch: boolean,
-  report: unknown
+  report: unknown,
+  staleness: SourceStalenessReport | null = null
 ): Effect.Effect<string, MetricsError> =>
   Effect.gen(function* renderMetricsBoundary() {
     if (report === null) {
-      return render(vectorSearch, null);
+      return render(vectorSearch, null, staleness);
     }
     const decoded = yield* Effect.fromResult(
       Result.mapError(
@@ -75,11 +92,12 @@ export const renderMetricsEffect = (
           new MetricsError({ kind: "invalid-report", message: issue.message })
       )
     );
-    return render(vectorSearch, decoded);
+    return render(vectorSearch, decoded, staleness);
   });
 
 // Synchronous rendering for a report the store already validated.
 export const renderMetrics = (
   vectorSearch: boolean,
-  report: StoredEmbeddingReport | null
-): string => render(vectorSearch, report);
+  report: StoredEmbeddingReport | null,
+  staleness: SourceStalenessReport | null = null
+): string => render(vectorSearch, report, staleness);
