@@ -35,10 +35,10 @@ test("pod collection navigation, namespaced identity, filters, sort and reload",
   await expect(
     page.getByRole("row", { name: /panel.*sandbox/u })
   ).toContainText("Waiting for a machine");
-  await page.getByText("Filter", { exact: true }).click();
   await page.getByRole("button", { name: "Sort by restarts" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/sort=restarts/u);
+  await page.getByText("Filter", { exact: true }).click();
   await page
     .getByRole("combobox", { name: "Namespace" })
     .selectOption("sandbox");

@@ -193,7 +193,7 @@ jobs:
   e2e:
     needs: [changes]
     if: >-
-      needs.changes.outputs.console != 'false' || needs.changes.outputs.knowledge_postgres != 'false' || needs.changes.outputs.photos_runtime != 'false'
+      github.event_name == 'pull_request' || needs.changes.outputs.console != 'false' || needs.changes.outputs.knowledge_postgres != 'false' || needs.changes.outputs.photos_runtime != 'false'
     runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
@@ -245,12 +245,12 @@ jobs:
           node-version: 24
       - run: ./scripts/ci/install-bun.sh
       - run: >-
-          bun install --frozen-lockfile --ignore-scripts ${{ needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}
+          bun install --frozen-lockfile --ignore-scripts ${{ github.event_name != 'pull_request' && needs.changes.outputs.console == 'false' && needs.changes.outputs.knowledge_postgres == 'false' && '--filter photos' || '' }}
       - name: Install Chromium system dependencies on ARC
-        if: runner.environment == 'self-hosted' && needs.changes.outputs.console != 'false'
+        if: runner.environment == 'self-hosted' && (github.event_name == 'pull_request' || needs.changes.outputs.console != 'false')
         run: npx playwright install-deps chromium
       - name: Install Chromium and build Console web assets
-        if: needs.changes.outputs.console != 'false'
+        if: github.event_name == 'pull_request' || needs.changes.outputs.console != 'false'
         # The browser specs open /gallery; `npm run perf` rebuilds without it.
         env:
           VITE_CONSOLE_GALLERY: "true"
@@ -263,6 +263,12 @@ jobs:
           wait "$chromium_pid" || status=$?
           wait "$build_pid" || status=$?
           exit "$status"
+      - name: Console Overview browser regressions
+        if: github.event_name == 'pull_request' || needs.changes.outputs.console != 'false'
+        env:
+          CONSOLE_WEB_BUILT: "1"
+        run: >-
+          npx playwright test --config apps/console/e2e/overview/playwright.config.ts apps/console/e2e/overview/command-palette-resources.spec.ts apps/console/e2e/overview/command-palette.spec.ts apps/console/e2e/overview/deployer.spec.ts apps/console/e2e/overview/fnd-10-copy.spec.ts apps/console/e2e/overview/pods.spec.ts apps/console/e2e/overview/services.spec.ts apps/console/e2e/overview/vis-07.spec.ts
       - name: Console Gallery keyboard and axe
         if: needs.changes.outputs.console != 'false'
         env:

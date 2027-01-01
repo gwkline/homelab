@@ -2,6 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { readDynamicChunks } from "./dynamic-chunks.ts";
 
 for (const selection of ["mouse", "keyboard"] as const) {
   test(`a palette action selected by ${selection} opens confirmation before submitting`, async ({
@@ -150,6 +151,11 @@ test("route and palette modules load on first use instead of at shell startup", 
   console,
   page,
 }) => {
+  const chunk = await readDynamicChunks();
+  const palette = chunk("src/shell/command-palette.ts");
+  const machines = chunk("src/machines/machines-page.ts");
+  const machine = chunk("src/machines/machine-page.ts");
+
   const scripts: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
@@ -160,21 +166,15 @@ test("route and palette modules load on first use instead of at shell startup", 
 
   await page.goto(console.url);
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  expect(scripts.some((url) => /machines-page|machine-page/u.test(url))).toBe(
-    false
-  );
-  expect(
-    scripts.some((url) => /command-palette-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(false);
+  expect(scripts).not.toContain(machines);
+  expect(scripts).not.toContain(machine);
+  expect(scripts).not.toContain(palette);
 
   await page.getByRole("button", { name: /Search/u }).click();
   await expect(
     page.getByRole("dialog", { name: "Command palette" })
   ).toBeVisible();
-  expect(
-    scripts.some((url) => /command-palette-[A-Za-z0-9_-]+\.js$/u.test(url)),
-    scripts.join("\n")
-  ).toBe(true);
+  expect(scripts).toContain(palette);
   await page.keyboard.press("Escape");
 
   await page
@@ -182,18 +182,12 @@ test("route and palette modules load on first use instead of at shell startup", 
     .getByRole("link", { exact: true, name: "Machines" })
     .click();
   await expect(page.getByRole("heading", { name: "Machines" })).toBeVisible();
-  expect(
-    scripts.some((url) => /machines-page-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(true);
-  expect(
-    scripts.some((url) => /machine-page-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(false);
+  expect(scripts).toContain(machines);
+  expect(scripts).not.toContain(machine);
 
   await page.getByRole("link", { name: "agent-2" }).click();
   await expect(page.getByRole("heading", { name: "agent-2" })).toBeVisible();
-  expect(
-    scripts.some((url) => /machine-page-[A-Za-z0-9_-]+\.js$/u.test(url))
-  ).toBe(true);
+  expect(scripts).toContain(machine);
 });
 
 test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible", async ({
@@ -215,7 +209,8 @@ test("mobile shell navigation wraps cleanly and keeps its keyboard focus visible
 
   await page.getByRole("button", { name: "Open menu" }).click();
   const links = page.locator(".sidebar-link");
-  await expect(links).toHaveCount(13);
+  await expect(links).toHaveCount(14);
+  await expect(links.getByText("Training", { exact: true })).toBeVisible();
   await expect(
     page
       .locator("#console-navigation")
@@ -254,6 +249,7 @@ test("machine detail commands use loaded machines and restore the URL after relo
   const input = page.getByRole("combobox", { name: "Search commands" });
   await expect(input).toBeFocused();
   await input.fill("agent");
+  await expect(page.getByRole("option", { name: "agent-2" })).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/machines\/agent-2$/u);
