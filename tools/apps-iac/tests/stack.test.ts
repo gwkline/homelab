@@ -41,7 +41,7 @@ const expectedDeployerTargets = {
   "deploy/console/base": ["Deployment"],
   "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],
-  "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
+  "deploy/knowledge/base": ["Deployment", "NetworkPolicy", "CronJob"],
   "deploy/t3code-desktop/base": ["StatefulSet"],
   "deploy/t3code/base": ["StatefulSet"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],

@@ -160,6 +160,11 @@ export interface RetrievalStore {
   /** False when no real embedding model is configured: every search is BM25. */
   vectorSearch?: boolean;
   embeddingReport?: () => Promise<EmbeddingReport>;
+  /** Registered sources whose last successful job is older than the freshness budget. */
+  sourceStalenessReport?: () => Promise<{
+    readonly stale: number;
+    readonly sources: number;
+  }>;
   /** Readiness: throws when the backing database cannot serve searches. */
   ping?: () => Promise<void>;
 }

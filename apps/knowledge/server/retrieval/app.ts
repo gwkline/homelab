@@ -560,6 +560,33 @@ const passthrough = (
     return HttpServerResponse.fromWeb(result);
   });
 
+const handleInventory = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleInventoryEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const raw = yield* request.text.pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (value) => value,
+      })
+    );
+    if (raw === null) {
+      return errorResponse(
+        "invalid_request",
+        "request body could not be read",
+        requestId,
+        422
+      );
+    }
+    return yield* passthrough(deps, requestId, {
+      body: raw,
+      method: "POST",
+      path: "/v1/ingest/inventory",
+    });
+  });
+
 const handlePublish = (
   deps: AppDeps,
   request: HttpServerRequest.HttpServerRequest
@@ -764,7 +791,29 @@ const handleMetrics = (
       }
       report = fetched;
     }
-    const rendered = yield* renderMetricsEffect(vectorSearch, report).pipe(
+    const staleFn = deps.store.sourceStalenessReport;
+    let staleness: { sources: number; stale: number } | null = null;
+    if (staleFn !== undefined) {
+      const fetchedStale = yield* Effect.tryPromise({
+        catch: (error) => reasonOf(error),
+        try: () => staleFn(),
+      }).pipe(
+        Effect.match({
+          onFailure: (reason) => reason,
+          onSuccess: (value) => value,
+        })
+      );
+      if (typeof fetchedStale === "string") {
+        deps.logger.warn("metrics unavailable", { reason: fetchedStale });
+        return reportUnavailable();
+      }
+      staleness = fetchedStale;
+    }
+    const rendered = yield* renderMetricsEffect(
+      vectorSearch,
+      report,
+      staleness
+    ).pipe(
       Effect.match({
         onFailure: () => null,
         onSuccess: (text) => text,
@@ -816,6 +865,11 @@ const buildApi = (contract: ReturnType<typeof buildContract>) => {
     "/v1/ingest/version",
     { success: Schema.Unknown }
   );
+  const publishInventory = HttpApiEndpoint.post(
+    "publishInventory",
+    "/v1/ingest/inventory",
+    { success: Schema.Unknown }
+  );
   const submitBacklog = HttpApiEndpoint.post("submitBacklog", "/v1/backlog", {
     success: Schema.Unknown,
   });
@@ -837,6 +891,7 @@ const buildApi = (contract: ReturnType<typeof buildContract>) => {
       syncSource,
       syncJob,
       publishVersion,
+      publishInventory,
       submitBacklog,
       listBacklog
     )
@@ -899,6 +954,9 @@ export const retrievalRoutes = (deps: AppDeps) => {
         )
         .handleRaw("publishVersion", ({ request }) =>
           handlePublish(deps, request)
+        )
+        .handleRaw("publishInventory", ({ request }) =>
+          handleInventory(deps, request)
         )
         .handleRaw("submitBacklog", ({ request }) =>
           handleBacklogSubmit(deps, request)

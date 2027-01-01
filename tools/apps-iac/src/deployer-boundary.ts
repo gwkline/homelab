@@ -8,7 +8,7 @@ type TargetKinds = Partial<Record<Base, readonly string[]>>;
 // oxlint-disable-next-line sort-keys
 export const deployerTargets = {
   "deploy/hermes/base": ["StatefulSet"],
-  "deploy/knowledge/base": ["Deployment", "NetworkPolicy"],
+  "deploy/knowledge/base": ["Deployment", "NetworkPolicy", "CronJob"],
   "deploy/console/base": ["Deployment"],
   "deploy/t3code/base": ["StatefulSet"],
   "deploy/t3code-desktop/base": ["StatefulSet"],

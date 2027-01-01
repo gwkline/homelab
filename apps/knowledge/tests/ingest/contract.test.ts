@@ -384,4 +384,5 @@ it("openapi document lists /v1/ingest/version", async () => {
   const doc = await getJson(res);
   const paths = doc["paths"] as Record<string, unknown>;
   assert.ok(paths["/v1/ingest/version"] !== undefined);
+  assert.ok(paths["/v1/ingest/inventory"] !== undefined);
 });

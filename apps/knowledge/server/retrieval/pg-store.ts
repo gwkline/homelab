@@ -33,6 +33,7 @@ import {
   parsePgvectorRows,
 } from "../../src/search/pgvector.ts";
 import type { CitationAnchor, PgvectorHit } from "../../src/search/pgvector.ts";
+import { sourceIsStale } from "../ingest/staleness.ts";
 import type { SqlQuery } from "../postgres.ts";
 import type {
   ChannelResults,
@@ -325,6 +326,48 @@ export class PgRetrievalStore implements RetrievalStore {
           (candidate): candidate is RankedCandidate => candidate !== null
         );
       return { bm25: bm25Candidates, vector: vectorCandidates };
+    } catch (error) {
+      throw new StoreUnavailableError({
+        cause: error,
+        message: `retrieval store unavailable: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      });
+    }
+  }
+
+  async sourceStalenessReport(): Promise<{
+    readonly sources: number;
+    readonly stale: number;
+  }> {
+    try {
+      await this.assertSchemaReady();
+      const rows = await Effect.runPromise(
+        this.query(
+          `SELECT s.kind,
+  (
+    SELECT MAX(j.finished_at) FROM ingest_job j
+    WHERE j.source_id = s.source_id AND j.namespace = s.namespace AND j.status = 'succeeded'
+  ) AS last_sync_at
+FROM ingest_source s`,
+          []
+        )
+      );
+      let stale = 0;
+      for (const row of rows) {
+        const kind = typeof row["kind"] === "string" ? row["kind"] : "";
+        const last = row["last_sync_at"];
+        let lastSyncAt: string | null = null;
+        if (last instanceof Date) {
+          lastSyncAt = last.toISOString();
+        } else if (typeof last === "string") {
+          lastSyncAt = last;
+        }
+        if (sourceIsStale({ kind, lastSyncAt })) {
+          stale += 1;
+        }
+      }
+      return { sources: rows.length, stale };
     } catch (error) {
       throw new StoreUnavailableError({
         cause: error,
