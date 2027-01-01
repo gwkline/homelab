@@ -1,6 +1,6 @@
 # Personal knowledge publish
 
-The personal corpus is a directory on the NAS host, `/srv/personal-knowledge`, beside the archive at `/srv/nas`. `agents` enforces restricted Pod Security, which forbids `hostPath`, so the publisher CronJob runs in `backup`. That namespace already mounts NAS paths on `gkline-desktop`.
+The personal corpus is a directory on the NAS host, `/srv/personal-knowledge`, beside the archive at `/srv/nas`. `agents` enforces restricted Pod Security, which forbids `hostPath`, so the publisher CronJob runs in `backup`. `deploy/namespaces` declares that namespace with privileged enforcement, because hostPath is forbidden under baseline and restricted Pod Security.
 
 `knowledge-personal-publish` runs daily at 08:36 America/New_York. It extracts iMessage markdown from `raw/imessage/chat.db` when that snapshot exists, then posts each markdown or text file under `corpus/` to `/v1/ingest/version` and posts `/v1/ingest/inventory` so deleted paths leave the index.
 
