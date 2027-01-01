@@ -12,7 +12,7 @@
   <key>EnvironmentVariables</key>
   <dict>
     <key>PERSONAL_KNOWLEDGE_NAS</key>
-    <string>/Volumes/Files/personal-knowledge</string>
+    <string>/Volumes/srv/personal-knowledge</string>
   </dict>
   <key>StartCalendarInterval</key>
   <dict>

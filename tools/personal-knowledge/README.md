@@ -1,31 +1,31 @@
 # Personal knowledge on the NAS
 
-The personal corpus lives on `gkline-desktop` at `/srv/nas/files/personal-knowledge`. The Mac reaches that host only through the Samba share `[Files]` (`path = /srv/nas/files`, user `gkline`, UID/GID 1000), mounted at `/Volumes/Files`. The cluster publishes the tree. The Mac only copies iMessage.
+The personal corpus lives on `gkline-desktop` at `/srv/personal-knowledge`, owned by 1000:1000. The Mac mounts `/srv` at `/Volumes/srv` through the Samba share `[srv]`. The cluster publishes the tree. The Mac only copies iMessage.
 
 ## Layout
 
 ```
-/srv/nas/files/personal-knowledge/
+/srv/personal-knowledge/
   corpus/                 markdown and text the CronJob publishes
   raw/imessage/chat.db    snapshot copied from the Mac
 ```
 
-The publish CronJob creates that directory if it is missing and chowns it to UID/GID 1000. The publisher runs as 1000:1000 so it can read files the share creates with mode 0600. The Mac seed writes the current corpus into `/Volumes/Files/personal-knowledge/corpus`.
+The publish CronJob creates that directory if it is missing and chowns it to UID/GID 1000. The publisher runs as 1000:1000 so it can read files written over SMB with mode 0640. The Mac seed writes the current corpus into `/Volumes/srv/personal-knowledge/corpus`.
 
 ## Mac install
 
-The Mac needs Full Disk Access for `/bin/sh` or for the sqlite3 binary launchd runs, otherwise `chat.db` is unreadable. Mount the Files share and use `/Volumes/Files/personal-knowledge`.
+The Mac needs Full Disk Access for `/bin/sh` or for the sqlite3 binary launchd runs, otherwise `chat.db` is unreadable. Mount `/srv` and use `/Volumes/srv/personal-knowledge`.
 
 1. Copy this directory onto the Mac, or use a checkout of this repo.
 2. Seed the current corpus once:
 
    ```sh
    PERSONAL_KNOWLEDGE_ROOT=/path/to/current/corpus \
-   PERSONAL_KNOWLEDGE_NAS=/Volumes/Files/personal-knowledge \
+   PERSONAL_KNOWLEDGE_NAS=/Volumes/srv/personal-knowledge \
      sh tools/personal-knowledge/seed-corpus.sh
    ```
 
-3. Edit `com.gwkline.personal-imessage.plist`: replace `REPLACE_WITH_REPO`. `PERSONAL_KNOWLEDGE_NAS` is `/Volumes/Files/personal-knowledge`.
+3. Edit `com.gwkline.personal-imessage.plist`: replace `REPLACE_WITH_REPO`. `PERSONAL_KNOWLEDGE_NAS` is `/Volumes/srv/personal-knowledge`.
 4. Install the launchd job:
 
    ```sh

@@ -91,7 +91,7 @@ spec:
               type: RuntimeDefault
           volumes:
             - hostPath:
-                path: /srv/nas/files/personal-knowledge
+                path: /srv/personal-knowledge
                 type: DirectoryOrCreate
               name: corpus
             - name: knowledge-token

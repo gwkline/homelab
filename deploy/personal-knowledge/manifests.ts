@@ -106,7 +106,7 @@ export const manifests: ManifestBundle = {
                 volumes: [
                   {
                     hostPath: {
-                      path: "/srv/nas/files/personal-knowledge",
+                      path: "/srv/personal-knowledge",
                       type: "DirectoryOrCreate",
                     },
                     name: "corpus",
