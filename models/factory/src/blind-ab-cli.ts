@@ -1,4 +1,5 @@
 // @effect-diagnostics asyncFunction:off -- local eval CLI
+import { mkdir, writeFile } from "node:fs/promises";
 import nodePath from "node:path";
 
 import {
@@ -7,6 +8,7 @@ import {
   loadGenerations,
   loadHoldout,
   prepareDetectPairs,
+  prepareKeepItems,
   preparePreferPairs,
   scoreDetect,
   scoreKeep,
@@ -15,7 +17,7 @@ import {
 } from "./blind-ab.ts";
 import type { GenerationItem, HoldoutItem } from "./blind-ab.ts";
 import { runCli } from "./cli-run.ts";
-import { argValue, gitRoot, requireArg } from "./io.ts";
+import { argValue, gitRoot, refuseRepoPath, requireArg } from "./io.ts";
 
 const usage = `Usage:
   node --experimental-strip-types models/factory/src/blind-ab-cli.ts prepare \\
@@ -68,6 +70,27 @@ const main = async (): Promise<void> => {
     const outDir = requireArg(args, "--out-dir");
     const seedRaw = argValue(args, "--seed");
     const seed = seedRaw === undefined ? undefined : Number(seedRaw);
+    if (mode === "keep") {
+      const items = prepareKeepItems({
+        candidate: argValue(args, "--a-url")
+          ? await generateAll(holdout, requireArg(args, "--a-url"))
+          : await loadGenerations(
+              requireArg(args, "--a"),
+              argValue(args, "--a-arm")
+            ),
+        holdout,
+      });
+      refuseRepoPath(nodePath.resolve(outDir), gitRoot(process.cwd()));
+      await mkdir(outDir, { recursive: true });
+      await writeFile(
+        nodePath.join(outDir, "candidates.json"),
+        `${JSON.stringify(items, null, 2)}\n`
+      );
+      process.stdout.write(
+        `wrote unlabeled candidate texts under ${nodePath.resolve(outDir)}\n`
+      );
+      return;
+    }
     const prepared =
       mode === "detect"
         ? prepareDetectPairs({
@@ -111,6 +134,7 @@ const main = async (): Promise<void> => {
     await collectVotesCli({
       mode,
       pairsPath: requireArg(args, "--pairs"),
+      repoRoot: gitRoot(process.cwd()),
       votesPath: requireArg(args, "--votes"),
     });
     return;

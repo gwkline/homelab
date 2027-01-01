@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import { createInterface } from "node:readline/promises";
 
 import {
+  asRecord,
   gitRoot,
   parseJsonl,
   readUtf8,
@@ -12,7 +13,12 @@ import {
   writePrivate,
   writePrivateNew,
 } from "./io.ts";
-import { detectionReport, keepRateReport, winRateReport } from "./stats.ts";
+import {
+  detectionReport,
+  keepRateReport,
+  mulberry32,
+  winRateReport,
+} from "./stats.ts";
 
 export type VoteChoice = "A" | "B" | "tie";
 export type AbMode = "prefer" | "detect" | "keep";
@@ -48,13 +54,6 @@ export interface DetectKey {
   readonly id: string;
   readonly real: "A" | "B";
 }
-
-const asRecord = (value: unknown, context: string): Record<string, unknown> => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${context}: expected an object`);
-  }
-  return value as Record<string, unknown>;
-};
 
 const itemId = (
   row: Record<string, unknown>,
@@ -198,11 +197,34 @@ export const generateFromEndpoint = async (
   return text;
 };
 
-const chooseSide = (seed?: number, index = 0): 0 | 1 => {
+export const chooseSide = (seed?: number, index = 0): 0 | 1 => {
   if (seed === undefined) {
     return randomInt(2) as 0 | 1;
   }
-  return ((seed + index) % 2) as 0 | 1;
+  return mulberry32(seed + index)() < 0.5 ? 0 : 1;
+};
+
+export interface KeepItem {
+  readonly id: string;
+  readonly channel: string;
+  readonly prompt: string;
+  readonly text: string;
+}
+
+export const prepareKeepItems = (options: {
+  readonly holdout: readonly HoldoutItem[];
+  readonly candidate: readonly GenerationItem[];
+}): KeepItem[] => {
+  const used = new Set<number>();
+  return options.holdout.map((item) => {
+    const generated = matchGeneration(item, options.candidate, used);
+    return {
+      channel: item.channel,
+      id: item.id,
+      prompt: item.prompt,
+      text: generated.text,
+    };
+  });
 };
 
 export const preparePreferPairs = (options: {
@@ -285,16 +307,21 @@ export const collectVotesCli = async (options: {
   readonly pairsPath: string;
   readonly votesPath: string;
   readonly mode: AbMode;
+  readonly repoRoot?: string | null;
 }): Promise<void> => {
-  const pairs = JSON.parse(await readUtf8(options.pairsPath)) as BlindPair[];
+  const repoRoot =
+    options.repoRoot === undefined ? gitRoot(process.cwd()) : options.repoRoot;
+  refuseRepoPath(options.votesPath, repoRoot);
+  const rawItems = JSON.parse(await readUtf8(options.pairsPath)) as unknown[];
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const votes: unknown[] = [];
   try {
-    for (const pair of pairs) {
-      process.stdout.write(
-        `\n[${pair.channel}] ${pair.id}\n${pair.prompt}\n\nA:\n${pair.A}\n\nB:\n${pair.B}\n`
-      );
+    for (const item of rawItems) {
+      const pair = item as BlindPair & KeepItem;
       if (options.mode === "keep") {
+        process.stdout.write(
+          `\n[${pair.channel}] ${pair.id}\n${pair.prompt}\n\n${pair.text}\n`
+        );
         // oxlint-disable-next-line no-await-in-loop -- voting is sequential by design
         const raw = await rl.question("keep or discard? ");
         const answer = raw.trim().toLowerCase();
@@ -302,7 +329,12 @@ export const collectVotesCli = async (options: {
           throw new Error("keep votes must be keep or discard");
         }
         votes.push({ id: pair.id, keep: answer === "keep" });
-      } else if (options.mode === "detect") {
+        continue;
+      }
+      process.stdout.write(
+        `\n[${pair.channel}] ${pair.id}\n${pair.prompt}\n\nA:\n${pair.A}\n\nB:\n${pair.B}\n`
+      );
+      if (options.mode === "detect") {
         // oxlint-disable-next-line no-await-in-loop -- voting is sequential by design
         const raw = await rl.question("which is real (A/B)? ");
         const answer = raw.trim().toUpperCase();

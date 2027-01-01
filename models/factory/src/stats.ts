@@ -66,32 +66,15 @@ export interface PredictionRow {
   readonly d?: number;
   readonly era?: Era;
   readonly thread?: string;
-  readonly filter_archive?: boolean;
   readonly filter_handled?: boolean;
   readonly govdash?: boolean;
   readonly p_needs_gavin?: number;
 }
 
-const isLabel = (value: string): value is ClassifierLabel =>
-  (CLASSIFIER_LABELS as readonly string[]).includes(value) ||
-  value === "respond" ||
-  value === "mark-read";
-
-export const parseLabel = (value: string, context: string): ClassifierLabel => {
-  if (!isLabel(value)) {
-    throw new Error(`${context}: unknown label ${value}`);
-  }
-  return value;
-};
-
 const f1 = (precision: number, recall: number): number =>
   precision + recall === 0
     ? 0
     : (2 * precision * recall) / (precision + recall);
-
-export const activeLabels = (
-  labels: readonly ClassifierLabel[] = CLASSIFIER_LABELS
-): readonly ClassifierLabel[] => labels;
 
 export const classificationReport = (
   yTrue: readonly ClassifierLabel[],
@@ -136,13 +119,6 @@ export const classificationReport = (
   };
 };
 
-export const classificationReportOrNull = (
-  yTrue: readonly ClassifierLabel[],
-  yPred: readonly ClassifierLabel[],
-  labels: readonly ClassifierLabel[] = CLASSIFIER_LABELS
-): ClassificationReport | null =>
-  yTrue.length === 0 ? null : classificationReport(yTrue, yPred, labels);
-
 /* oxlint-disable no-bitwise -- mulberry32 is a bitwise PRNG by definition. */
 export const mulberry32 = (seed: number): (() => number) => {
   let state = seed >>> 0;
@@ -154,6 +130,22 @@ export const mulberry32 = (seed: number): (() => number) => {
   };
 };
 /* oxlint-enable no-bitwise */
+
+export const shuffleRows = <T>(items: readonly T[], seed: number): T[] => {
+  const rng = mulberry32(seed);
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const left = out[i];
+    const right = out[j];
+    if (left === undefined || right === undefined) {
+      throw new Error("shuffle index out of range");
+    }
+    out[i] = right;
+    out[j] = left;
+  }
+  return out;
+};
 
 const percentile = (sorted: readonly number[], p: number): number => {
   if (sorted.length === 0) {
@@ -197,8 +189,6 @@ export const pairedMetricsFor = (
   ]),
 ];
 
-export const PAIRED_METRICS = pairedMetricsFor(CLASSIFIER_LABELS);
-
 // oxlint-disable-next-line complexity -- One resample loop computes every paired metric.
 export const pairedBootstrap = (options: {
   readonly yTrue: readonly ClassifierLabel[];
@@ -208,6 +198,7 @@ export const pairedBootstrap = (options: {
   readonly seed?: number;
   readonly alpha?: number;
   readonly labels?: readonly ClassifierLabel[];
+  readonly threads?: readonly string[];
 }): {
   readonly a: ClassificationReport;
   readonly b: ClassificationReport;
@@ -237,21 +228,34 @@ export const pairedBootstrap = (options: {
     samples[metric] = [];
   }
   const n = yTrue.length;
+  const { threads } = options;
+  const clusters =
+    threads === undefined || threads.length !== n
+      ? null
+      : [...new Set(threads)].map((thread) =>
+          threads.flatMap((value, index) => (value === thread ? [index] : []))
+        );
   for (let boot = 0; boot < nBoot; boot += 1) {
     const truth: ClassifierLabel[] = [];
     const predA: ClassifierLabel[] = [];
     const predB: ClassifierLabel[] = [];
-    for (let i = 0; i < n; i += 1) {
-      const index = Math.floor(rng() * n);
-      const rowTrue = yTrue[index];
-      const rowA = yPredA[index];
-      const rowB = yPredB[index];
-      if (rowTrue === undefined || rowA === undefined || rowB === undefined) {
-        throw new Error("bootstrap index out of range");
+    const draws = clusters === null ? n : clusters.length;
+    for (let i = 0; i < draws; i += 1) {
+      const indexes =
+        clusters === null
+          ? [Math.floor(rng() * n)]
+          : (clusters[Math.floor(rng() * clusters.length)] ?? []);
+      for (const index of indexes) {
+        const rowTrue = yTrue[index];
+        const rowA = yPredA[index];
+        const rowB = yPredB[index];
+        if (rowTrue === undefined || rowA === undefined || rowB === undefined) {
+          throw new Error("bootstrap index out of range");
+        }
+        truth.push(rowTrue);
+        predA.push(rowA);
+        predB.push(rowB);
       }
-      truth.push(rowTrue);
-      predA.push(rowA);
-      predB.push(rowB);
     }
     const reportA = classificationReport(truth, predA, labels);
     const reportB = classificationReport(truth, predB, labels);
@@ -421,8 +425,8 @@ export const winRateReport = (options: {
     losses: options.losses,
     reachedMinDecided: decided >= options.minDecided,
     reachedTarget:
-      winRate !== null &&
-      winRate >= options.targetWinRate &&
+      interval !== null &&
+      interval.lower >= options.targetWinRate &&
       decided >= options.minDecided,
     ties: options.ties,
     votesNeededForPower65: Math.max(0, votesNeededForPower65 - decided),
@@ -448,7 +452,7 @@ export const detectionReport = (options: {
   const accuracy = options.n === 0 ? null : options.correct / options.n;
   return {
     accuracy,
-    atOrBelowMax: accuracy !== null && accuracy <= options.maxAccuracy,
+    atOrBelowMax: interval !== null && interval.upper <= options.maxAccuracy,
     interval,
     n: options.n,
   };
@@ -471,7 +475,7 @@ export const keepRateReport = (options: {
     interval,
     keepRate,
     n: options.n,
-    reachedTarget: keepRate !== null && keepRate >= options.minKeepRate,
+    reachedTarget: interval !== null && interval.lower >= options.minKeepRate,
   };
 };
 

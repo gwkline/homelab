@@ -151,14 +151,10 @@ describe("gate v2 builder", () => {
         .filter((entry) => entry.id.startsWith("g-r"))
         .every((entry) => entry.label === "reply")
     ).toBe(true);
-    expect(
-      frozen
-        .filter((entry) => entry.id === "g-a2" || entry.id === "g-f1")
-        .every(
-          (entry) =>
-            entry.filter_archive === true || entry.filter_handled === true
-        )
-    ).toBe(true);
+    expect(frozen.find((entry) => entry.id === "g-f1")?.filter_handled).toBe(
+      true
+    );
+    expect(manifest.ids).toContain("g-f1");
     expect(
       await readFile(nodePath.join(data, "gate_ids.json"), "utf-8")
     ).toContain("v1-a");
@@ -215,5 +211,61 @@ describe("gate v2 builder", () => {
     expect(next.slices).toHaveLength(1);
     expect(next.ids).toContain("w-r1");
     expect(next.ids).toContain("g-r1");
+  });
+
+  it("keeps filter-handled rows flagged and drops reply-slice threads that touch the stream gate", async () => {
+    const home = await mkdtemp(nodePath.join(tmpdir(), "gate-v2-"));
+    const data = nodePath.join(home, "data");
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(data);
+    await writeJsonl(nodePath.join(data, "labeled.jsonl"), [
+      row("g-r1", "thread-r1", "respond", Date.UTC(2026, 8, 16)),
+      row("g-r2", "thread-r2", "respond", Date.UTC(2026, 8, 17)),
+      row("old-r", "thread-old", "respond", Date.UTC(2025, 1, 1)),
+      row("old-sib", "thread-r1", "respond", Date.UTC(2025, 1, 2)),
+      row(
+        "g-f1",
+        "thread-handled",
+        "archive",
+        Date.UTC(2026, 8, 22),
+        "GitHub <gh@example.test>",
+        { filter_handled: true }
+      ),
+    ]);
+    await writeJson(nodePath.join(data, "gate_ids.json"), { ids: ["v1-only"] });
+    await writeJsonl(nodePath.join(data, "train.jsonl"), [
+      row("tr-a", "thread-train", "archive", Date.UTC(2024, 1, 1)),
+    ]);
+    await buildGateV2({
+      home,
+      labeledPath: nodePath.join(data, "labeled.jsonl"),
+      repoRoot: null,
+      sampleSize: 2,
+      seed: 1,
+      sourceCommit: "d".repeat(40),
+      trainPaths: [nodePath.join(data, "train.jsonl")],
+      v1GatePath: nodePath.join(data, "gate_ids.json"),
+    });
+    const pendingText = await readFile(
+      nodePath.join(data, "gate_v2_pending.jsonl"),
+      "utf-8"
+    );
+    const frozen = pendingText.includes('"label_source":"pending"')
+      ? await confirmPending(home)
+      : (JSON.parse(
+          await readFile(nodePath.join(data, "gate_ids_v2.json"), "utf-8")
+        ) as { ids: string[] });
+    const { buildReplySlice } = await import("../src/gate-v2.ts");
+    const slice = await buildReplySlice({
+      home,
+      labeledPath: nodePath.join(data, "labeled.jsonl"),
+      repoRoot: null,
+      trainPaths: [nodePath.join(data, "train.jsonl")],
+      v1GatePath: nodePath.join(data, "gate_ids.json"),
+    });
+    expect(frozen.ids).toContain("g-f1");
+    expect(slice.ids).toContain("old-r");
+    expect(slice.ids).not.toContain("old-sib");
+    expect(slice.ids).not.toContain("g-r1");
   });
 });

@@ -6,7 +6,10 @@ import nodePath from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  chooseSide,
+  collectVotesCli,
   prepareDetectPairs,
+  prepareKeepItems,
   preparePreferPairs,
   scoreDetect,
   scorePrefer,
@@ -126,5 +129,35 @@ describe("blind A/B harness", () => {
     expect((report.overall as { accuracy: number }).accuracy).toBe(1);
     const pairsText = await readFile(nodePath.join(dir, "pairs.json"), "utf-8");
     expect(pairsText).not.toContain('"real"');
+  });
+
+  it("rates only the candidate generations in keep mode", () => {
+    const items = prepareKeepItems({
+      holdout: [{ channel: "email", id: "e1", prompt: "Reply" }],
+      candidate: [
+        { channel: "email", id: "e1", prompt: "Reply", text: "candidate only" },
+      ],
+    });
+    expect(items).toEqual([
+      { channel: "email", id: "e1", prompt: "Reply", text: "candidate only" },
+    ]);
+    expect(JSON.stringify(items)).not.toContain("base");
+  });
+
+  it("does not alternate seeded sides on every row", () => {
+    const sides = [0, 1, 2, 3, 4, 5].map((index) => chooseSide(1, index));
+    const alternating = sides.every((side, index) => side === index % 2);
+    expect(alternating).toBe(false);
+  });
+
+  it("refuses a votes path inside the git checkout", async () => {
+    await expect(
+      collectVotesCli({
+        mode: "keep",
+        pairsPath: "/tmp/missing-pairs.json",
+        repoRoot: "/workspace",
+        votesPath: "/workspace/models/factory/votes.jsonl",
+      })
+    ).rejects.toThrow(/git checkout/u);
   });
 });

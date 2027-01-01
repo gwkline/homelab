@@ -4,7 +4,7 @@ import {
   looksLegacy,
   mapLabel,
 } from "./classifier-classes.ts";
-import { parseJsonl, readUtf8 } from "./io.ts";
+import { asRecord, parseJsonl, readUtf8 } from "./io.ts";
 import {
   alignPredictions,
   classificationReport,
@@ -14,13 +14,6 @@ import {
   pairedBootstrap,
 } from "./stats.ts";
 import type { ClassifierLabel, PredictionRow } from "./stats.ts";
-
-const asRecord = (value: unknown, context: string): Record<string, unknown> => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError(`${context}: expected an object`);
-  }
-  return value as Record<string, unknown>;
-};
 
 export const parsePredictionRows = (
   text: string,
@@ -49,8 +42,9 @@ export const parsePredictionRows = (
       y_true: map(row.y_true, `${path}[${index}].y_true`),
       ...(date === undefined ? {} : { d: date, era: eraOf(date) }),
       ...(typeof row.thread === "string" ? { thread: row.thread } : {}),
-      ...(row.filter_archive === true ? { filter_archive: true } : {}),
-      ...(row.filter_handled === true ? { filter_handled: true } : {}),
+      ...(row.filter_handled === true || row.filter_archive === true
+        ? { filter_handled: true }
+        : {}),
       ...(row.govdash === true ? { govdash: true } : {}),
       ...(typeof row.p_needs_gavin === "number"
         ? { p_needs_gavin: row.p_needs_gavin }
@@ -90,6 +84,9 @@ const sliceReport = (
       yPredA,
       yPredB: always,
       yTrue,
+      ...(rows.every((row) => typeof row.thread === "string")
+        ? { threads: rows.map((row) => row.thread ?? row.id) }
+        : {}),
     }).deltas,
     aMinusB: pairedBootstrap({
       labels,
@@ -98,12 +95,16 @@ const sliceReport = (
       yPredA,
       yPredB,
       yTrue,
+      ...(rows.every((row) => typeof row.thread === "string")
+        ? { threads: rows.map((row) => row.thread ?? row.id) }
+        : {}),
     }).deltas,
     alwaysArchive: classificationReport(yTrue, always, labels),
     b: classificationReport(yTrue, yPredB, labels),
     bInbox: inboxZeroReport({
       autoClear,
       needsGavin,
+      scores: rows.map((row) => row.p_needs_gavin),
       yPred: yPredB,
       yTrue,
     }),
@@ -176,10 +177,11 @@ export const comparePredictionFiles = async (options: {
     if (row === undefined || predA === undefined || predB === undefined) {
       throw new Error("aligned prediction row missing");
     }
-    if (options.excludeFilterArchive === true && row.filter_archive === true) {
-      continue;
-    }
-    if (options.excludeFilterHandled === true && row.filter_handled === true) {
+    if (
+      (options.excludeFilterArchive === true ||
+        options.excludeFilterHandled === true) &&
+      row.filter_handled === true
+    ) {
       continue;
     }
     kept.push({ predA, predB, row });
@@ -210,9 +212,6 @@ export const comparePredictionFiles = async (options: {
     byEra,
     excludeFilterArchive: options.excludeFilterArchive === true,
     excludeFilterHandled: options.excludeFilterHandled === true,
-    filterArchive: reportFor(
-      kept.filter((entry) => entry.row.filter_archive === true)
-    ),
     filterHandled: reportFor(
       kept.filter((entry) => entry.row.filter_handled === true)
     ),
@@ -234,8 +233,8 @@ export const comparePredictionFiles = async (options: {
             ...(options.nBoot === undefined ? {} : { nBoot: options.nBoot }),
             ...(options.seed === undefined ? {} : { seed: options.seed }),
           }),
-    withoutFilterArchive: reportFor(
-      inbox.filter((entry) => entry.row.filter_archive !== true)
+    withoutFilterHandled: reportFor(
+      inbox.filter((entry) => entry.row.filter_handled !== true)
     ),
     withoutGovdash: reportFor(
       inbox.filter((entry) => entry.row.govdash !== true)

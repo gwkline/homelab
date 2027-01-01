@@ -1,17 +1,36 @@
-import nodePath from "node:path";
 // @effect-diagnostics asyncFunction:off -- local hand-label CLI files
+import { readdir } from "node:fs/promises";
+import nodePath from "node:path";
 import { createInterface } from "node:readline/promises";
 
 import { loadClassConfig, mapLabel } from "./classifier-classes.ts";
-import { applyHandLabels, GATE_V2_PENDING } from "./gate-v2.ts";
-import { gitRoot, parseJsonl, readUtf8, refuseRepoPath } from "./io.ts";
-import { mulberry32 } from "./stats.ts";
+import type { ClassConfig } from "./classifier-classes.ts";
+import {
+  applyHandLabels,
+  GATE_V2_HAND,
+  GATE_V2_PENDING,
+  GATE_V2_SLICES,
+} from "./gate-v2.ts";
+import {
+  asRecord,
+  gitRoot,
+  parseJsonl,
+  readUtf8,
+  refuseRepoPath,
+} from "./io.ts";
+import { shuffleRows as shuffleWithSeed } from "./stats.ts";
 
-const asRecord = (value: unknown, context: string): Record<string, unknown> => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError(`${context}: expected an object`);
+export const shuffleRows = shuffleWithSeed;
+
+const readOptional = async (path: string): Promise<string | null> => {
+  try {
+    return await readUtf8(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
   }
-  return value as Record<string, unknown>;
 };
 
 const loadIdList = async (path: string): Promise<string[]> => {
@@ -36,20 +55,59 @@ const loadIdList = async (path: string): Promise<string[]> => {
   });
 };
 
-export const shuffleRows = <T>(items: readonly T[], seed: number): T[] => {
-  const rng = mulberry32(seed);
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(rng() * (i + 1));
-    const left = out[i];
-    const right = out[j];
-    if (left === undefined || right === undefined) {
-      throw new Error("shuffle index out of range");
-    }
-    out[i] = right;
-    out[j] = left;
+export const acceptLabel = (
+  key: string,
+  _suggested: string,
+  _suggestions: boolean,
+  config?: ClassConfig
+): string => {
+  if (key === "") {
+    throw new Error("an explicit key is required to accept a label");
   }
-  return out;
+  if (config === undefined) {
+    const fallback: Record<string, string> = {
+      a: "archive",
+      r: "reply",
+      u: "unsubscribe",
+      w: "wait_for_gavin",
+    };
+    const mapped = fallback[key];
+    if (mapped === undefined) {
+      throw new Error(`unknown label key ${key}`);
+    }
+    return mapped;
+  }
+  return config.keys[key] ?? mapLabel(key, config, key);
+};
+
+const loadPendingRows = async (
+  home: string
+): Promise<Record<string, unknown>[]> => {
+  const dataDir = nodePath.join(home, "data");
+  const rows = parseJsonl(
+    await readUtf8(nodePath.join(dataDir, GATE_V2_PENDING)),
+    GATE_V2_PENDING
+  ).map((entry, index) => asRecord(entry, `pending[${index}]`));
+  try {
+    for (const name of await readdir(nodePath.join(dataDir, GATE_V2_SLICES))) {
+      if (!name.endsWith(".jsonl")) {
+        continue;
+      }
+      const path = nodePath.join(dataDir, GATE_V2_SLICES, name);
+      // oxlint-disable-next-line no-await-in-loop -- slice files are few and stay ordered
+      const text = await readUtf8(path);
+      rows.push(
+        ...parseJsonl(text, path).map((entry, index) =>
+          asRecord(entry, `${name}[${index}]`)
+        )
+      );
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
+  return rows;
 };
 
 export const runHandLabelCli = async (options: {
@@ -59,16 +117,14 @@ export const runHandLabelCli = async (options: {
   readonly repoRoot?: string | null;
   readonly idsPath?: string;
   readonly seed?: number;
+  readonly suggestions?: boolean;
 }): Promise<void> => {
   const home = nodePath.resolve(options.home);
   const repoRoot =
     options.repoRoot === undefined ? gitRoot(process.cwd()) : options.repoRoot;
   refuseRepoPath(home, repoRoot);
   const config = await loadClassConfig(options.classConfigPath);
-  const pending = parseJsonl(
-    await readUtf8(nodePath.join(home, "data", GATE_V2_PENDING)),
-    GATE_V2_PENDING
-  ).map((entry, index) => asRecord(entry, `pending[${index}]`));
+  const pending = await loadPendingRows(home);
   const labeled = new Map(
     parseJsonl(await readUtf8(options.labeledPath), options.labeledPath).map(
       (entry, index) => {
@@ -77,6 +133,14 @@ export const runHandLabelCli = async (options: {
       }
     )
   );
+  const prior = await readOptional(nodePath.join(home, "data", GATE_V2_HAND));
+  const done = new Set(
+    prior === null
+      ? []
+      : parseJsonl(prior, GATE_V2_HAND).map((entry, index) =>
+          String(asRecord(entry, `hand[${index}]`).id)
+        )
+  );
   const wanted =
     options.idsPath === undefined
       ? null
@@ -84,27 +148,34 @@ export const runHandLabelCli = async (options: {
   const pendingTodo = pending.filter(
     (row) =>
       row.label_source === "pending" &&
+      !done.has(String(row.id)) &&
       (wanted === null || wanted.has(String(row.id)))
   );
   const todo = shuffleRows(pendingTodo, options.seed ?? 1);
+  const showSuggestions = options.suggestions !== false;
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const votes: { id: string; label: string }[] = [];
   try {
     for (const row of todo) {
       const id = String(row.id);
       const mail = labeled.get(id) ?? {};
-      const suggested = String(row.suggested_label ?? "archive");
+      const suggested = String(row.suggested_label ?? "");
       process.stdout.write(
-        `\n${id}\nFrom: ${String(mail.from ?? "")}\nSubject: ${String(mail.subject ?? "")}\n${String(mail.snippet ?? "")}\nsuggested: ${suggested}\n[r]eply [w]ait_for_gavin [a]rchive [u]nsubscribe [enter]=confirm\n`
+        `\n${id}\nFrom: ${String(mail.from ?? "")}\nSubject: ${String(mail.subject ?? "")}\n${String(mail.snippet ?? "")}\n${
+          showSuggestions && suggested !== "" ? `suggested: ${suggested}\n` : ""
+        }[r]eply [w]ait_for_gavin [a]rchive [u]nsubscribe\n`
       );
       // oxlint-disable-next-line no-await-in-loop -- labeling is sequential by design
       const raw = await rl.question("> ");
-      const key = raw.trim().toLowerCase();
-      const label =
-        key === ""
-          ? suggested
-          : (config.keys[key] ?? mapLabel(key, config, id));
-      votes.push({ id, label });
+      votes.push({
+        id,
+        label: acceptLabel(
+          raw.trim().toLowerCase(),
+          suggested,
+          showSuggestions,
+          config
+        ),
+      });
     }
   } finally {
     rl.close();

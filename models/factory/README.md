@@ -37,7 +37,7 @@ node --experimental-strip-types models/factory/src/hand-label-cli.ts \
   --seed 1
 ```
 
-`--ids` is a JSON array or JSONL of message ids. The tool walks that list in seeded random order. Each email shows sender, subject, and snippet. Keys: `r` reply, `w` wait_for_gavin, `a` archive, `u` unsubscribe, enter to accept the suggestion. Votes stay under `$EMAIL_CLASSIFIER_HOME`. Append a prospective weekly slice without changing frozen rows:
+`--ids` is a JSON array or JSONL of message ids. The tool walks that list in seeded random order. Each email shows sender, subject, and snippet. Keys: `r` reply, `w` wait_for_gavin, `a` archive, `u` unsubscribe. Enter does not accept a label. `--no-suggestions` hides the suggested class. Votes stay under `$EMAIL_CLASSIFIER_HOME`. Append a prospective weekly slice without changing frozen rows:
 
 ```sh
 node --experimental-strip-types models/factory/src/gate-v2-cli.ts append \
@@ -62,7 +62,7 @@ Emit those prediction files with `models/email-classifier/src/emit_predictions.p
 
 ### Blind A/B (gavin-voice and gavin-review)
 
-Randomized unlabeled pairs, votes on a local file, win rate with CI, and remaining votes to the goals. `--mode detect` scores real-vs-model detection. `--mode keep` records keep/discard for review comments. Endpoints must be loopback. Generation files may be the existing `generations.json` (`--a-arm ft`).
+Randomized unlabeled pairs, votes on a local file, win rate with CI, and remaining votes to the goals. `--mode detect` scores real-vs-model detection. `--mode keep` rates only the candidate adapter generations, one unlabeled text per prompt. Endpoints must be loopback. Generation files may be the existing `generations.json` (`--a-arm ft`).
 
 ```sh
 # voice: candidate vs v3, email and text scored separately

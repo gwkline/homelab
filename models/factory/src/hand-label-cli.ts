@@ -3,13 +3,13 @@ import nodePath from "node:path";
 
 import { runCli } from "./cli-run.ts";
 import { runHandLabelCli } from "./hand-label.ts";
-import { argValue, requireArg } from "./io.ts";
+import { argFlag, argValue, requireArg } from "./io.ts";
 
 const usage = `Usage:
   node --experimental-strip-types models/factory/src/hand-label-cli.ts \\
     --home $EMAIL_CLASSIFIER_HOME \\
     --labeled $EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl \\
-    [--ids $EMAIL_CLASSIFIER_HOME/data/label_ids.json] [--seed 1]
+    [--ids $EMAIL_CLASSIFIER_HOME/data/label_ids.json] [--seed 1] [--no-suggestions]
 `;
 
 const main = async (): Promise<void> => {
@@ -30,6 +30,7 @@ const main = async (): Promise<void> => {
     ...(classConfigPath === undefined ? {} : { classConfigPath }),
     ...(idsPath === undefined ? {} : { idsPath }),
     ...(seedRaw === undefined ? {} : { seed: Number(seedRaw) }),
+    suggestions: !argFlag(args, "--no-suggestions"),
   });
 };
 

@@ -9,6 +9,7 @@ import {
 } from "./classifier-classes.ts";
 import type { ClassConfig } from "./classifier-classes.ts";
 import {
+  asRecord,
   gitHead,
   gitRoot,
   parseJsonl,
@@ -18,7 +19,7 @@ import {
   writePrivate,
   writePrivateNew,
 } from "./io.ts";
-import { eraOf, mulberry32 } from "./stats.ts";
+import { eraOf, shuffleRows } from "./stats.ts";
 import type { ClassifierLabel, Era } from "./stats.ts";
 
 export const GATE_V2_IDS = "gate_ids_v2.json";
@@ -29,8 +30,8 @@ export const GATE_V2_SLICES = "gate_v2_slices";
 export const TRAIN_EXCLUDING_GATE_V2 = "train_excluding_gate_v2.jsonl";
 export const STREAM_SAMPLE = 300;
 export const MIN_REPLY = STREAM_SAMPLE;
-export const MIN_RESPOND = STREAM_SAMPLE;
 export const GATE_V2_REPLY_SLICE = "gate_v2_reply_slice.jsonl";
+export const GATE_V2_META = "gate_v2_meta.json";
 const RECENT_MS = 90 * 24 * 60 * 60 * 1000;
 
 export interface FilterList {
@@ -91,13 +92,6 @@ interface LabeledRow {
   readonly govdash: boolean;
   readonly filter_handled: boolean;
 }
-
-const asRecord = (value: unknown, context: string): Record<string, unknown> => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${context}: expected an object`);
-  }
-  return value as Record<string, unknown>;
-};
 
 const senderKey = (from: string): string => {
   const angled = from.includes("<") && from.includes(">");
@@ -207,22 +201,6 @@ const loadTrainIds = async (path: string): Promise<Set<string>> => {
     ids.add(row.id);
   }
   return ids;
-};
-
-const shuffle = <T>(items: readonly T[], seed: number): T[] => {
-  const rng = mulberry32(seed);
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(rng() * (i + 1));
-    const left = out[i];
-    const right = out[j];
-    if (left === undefined || right === undefined) {
-      throw new Error("shuffle index out of range");
-    }
-    out[i] = right;
-    out[j] = left;
-  }
-  return out;
 };
 
 const isReplySource = (label: string): boolean =>
@@ -463,15 +441,25 @@ const selectThreads = (options: {
         )
       )
     : recentUnused;
-  const chosen = shuffle(pool, options.seed);
+  const chosen = shuffleRows(pool, options.seed);
   const selected: LabeledRow[] = [];
+  const selectedThreads = new Set<string>();
   for (const entry of chosen) {
     if (
       selected.filter((row) => !row.filter_handled).length >= options.minRespond
     ) {
       break;
     }
-    selected.push(...entry.rows.filter((row) => !row.filter_handled));
+    selected.push(...entry.rows);
+    selectedThreads.add(entry.thread);
+  }
+  for (const entry of open) {
+    if (
+      !selectedThreads.has(entry.thread) &&
+      entry.rows.every((row) => row.filter_handled)
+    ) {
+      selected.push(...entry.rows);
+    }
   }
   const stream = selected.filter((row) => !row.filter_handled).length;
   if (stream < options.minRespond) {
@@ -510,13 +498,46 @@ export const buildReplySlice = async (options: {
     }
   }
   const newest = Math.max(0, ...labeled.map((row) => row.d));
+  const blockedThreads = new Set<string>();
+  for (const row of labeled) {
+    if (v1.has(row.id) || trainIds.has(row.id)) {
+      blockedThreads.add(row.thread);
+    }
+  }
+  const frozenPath = nodePath.join(home, "data", GATE_V2_FROZEN);
+  try {
+    // oxlint-disable-next-line no-use-before-define -- reply slice runs after module init
+    for (const row of await loadFrozenRows(frozenPath)) {
+      blockedThreads.add(row.thread);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
+  const sliceDir = nodePath.join(home, "data", GATE_V2_SLICES);
+  try {
+    const { readdir } = await import("node:fs/promises");
+    for (const name of await readdir(sliceDir)) {
+      if (!name.endsWith(".jsonl")) {
+        continue;
+      }
+      // oxlint-disable-next-line no-await-in-loop, no-use-before-define -- slice files are few and loadFrozenRows is declared below
+      for (const row of await loadFrozenRows(nodePath.join(sliceDir, name))) {
+        blockedThreads.add(row.thread);
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
   const rows = labeled
     .filter(
       (row) =>
         isReplySource(row.label) &&
         !row.filter_handled &&
-        !v1.has(row.id) &&
-        !trainIds.has(row.id) &&
+        !blockedThreads.has(row.thread) &&
         row.d < newest - RECENT_MS
     )
     .map((row) =>
@@ -598,10 +619,10 @@ export const buildGateV2 = async (options: {
         .map((row) => row.thread)
     );
     gateRows = gateRows.filter((row) => !blocked.has(row.thread));
-    const respond = gateRows.filter((row) => row.label === "reply").length;
-    if (respond < minRespond) {
+    const stream = gateRows.filter((row) => !row.filter_handled).length;
+    if (stream < minRespond) {
       throw new Error(
-        `excluding filter-archive threads dropped respond below ${minRespond}`
+        `excluding filter-handled threads dropped the post-filter sample below ${minRespond}`
       );
     }
   }
@@ -639,6 +660,19 @@ export const buildGateV2 = async (options: {
 
   const pending = gateRows.some((row) => row.label_source === "pending");
   const sourceCommit = options.sourceCommit ?? gitHead(process.cwd());
+  await writePrivate(
+    nodePath.join(dataDir, GATE_V2_META),
+    `${JSON.stringify(
+      {
+        minRespond,
+        seed,
+        sourceCommit,
+        trainOut,
+      },
+      null,
+      2
+    )}\n`
+  );
   await writePrivateNew(
     nodePath.join(dataDir, GATE_V2_PENDING),
     `${gateRows.map((row) => JSON.stringify(row)).join("\n")}\n`
@@ -727,6 +761,59 @@ const freezeGateV2 = async (options: {
   return manifest;
 };
 
+const readOptional = async (path: string): Promise<string | null> => {
+  try {
+    return await readUtf8(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+};
+
+const applyLabelsToRows = (
+  rows: readonly Record<string, unknown>[],
+  byId: ReadonlyMap<string, string>,
+  config: ClassConfig,
+  context: string
+): GateRow[] =>
+  rows.map((row, index) => {
+    if (
+      typeof row.id !== "string" ||
+      typeof row.thread !== "string" ||
+      typeof row.d !== "number"
+    ) {
+      throw new TypeError(`${context}[${index}]: malformed row`);
+    }
+    const confirmed = byId.get(row.id);
+    const behavioral = row.label_source === "behavior";
+    const already =
+      row.label_source === "hand" || row.label_source === "behavior";
+    let label = String(row.label ?? "archive");
+    if (!behavioral && confirmed !== undefined) {
+      label = mapLabel(confirmed, config, row.id);
+    } else if (!already && !behavioral) {
+      label = String(row.suggested_label ?? row.label ?? "archive");
+    }
+    return {
+      d: row.d,
+      era: eraOf(row.d),
+      filter_archive:
+        row.filter_archive === true || row.filter_handled === true,
+      filter_handled:
+        row.filter_handled === true || row.filter_archive === true,
+      govdash: row.govdash === true,
+      id: row.id,
+      label,
+      label_source: already
+        ? (row.label_source as GateRow["label_source"])
+        : sourceOf(confirmed, behavioral),
+      suggested_label: String(row.suggested_label ?? label),
+      thread: row.thread,
+    };
+  });
+
 export const applyHandLabels = async (options: {
   readonly home: string;
   readonly labels: readonly { id: string; label: string }[];
@@ -739,61 +826,127 @@ export const applyHandLabels = async (options: {
   refuseRepoPath(home, repoRoot);
   const dataDir = nodePath.join(home, "data");
   const config = await loadClassConfig(options.classConfigPath);
+  const previousText = await readOptional(nodePath.join(dataDir, GATE_V2_HAND));
+  const previous =
+    previousText === null
+      ? []
+      : parseJsonl(previousText, GATE_V2_HAND).map((entry, index) => {
+          const row = asRecord(entry, `hand[${index}]`);
+          return { id: String(row.id), label: String(row.label) };
+        });
+  const merged = new Map(previous.map((row) => [row.id, row.label]));
+  const appended: { id: string; label: string }[] = [];
+  for (const row of options.labels) {
+    if (!merged.has(row.id)) {
+      appended.push(row);
+    }
+    merged.set(row.id, row.label);
+  }
   const pending = parseJsonl(
     await readUtf8(nodePath.join(dataDir, GATE_V2_PENDING)),
     GATE_V2_PENDING
-  ).map((entry, index) => {
-    const row = asRecord(entry, `pending[${index}]`);
-    return row;
-  });
-  const byId = new Map(options.labels.map((row) => [row.id, row.label]));
-  const gateRows: GateRow[] = pending.map((row, index) => {
-    if (
-      typeof row.id !== "string" ||
-      typeof row.thread !== "string" ||
-      typeof row.d !== "number"
-    ) {
-      throw new TypeError(`pending[${index}]: malformed row`);
-    }
-    const confirmed = byId.get(row.id);
-    const behavioral = row.label_source === "behavior";
-    let label = "reply";
-    if (!behavioral) {
-      label =
-        confirmed === undefined
-          ? String(row.suggested_label ?? row.label)
-          : mapLabel(confirmed, config, row.id);
-    }
-    return {
-      d: row.d,
-      era: eraOf(row.d),
-      filter_archive: row.filter_archive === true,
-      filter_handled: row.filter_handled === true,
-      govdash: row.govdash === true,
-      id: row.id,
-      label,
-      label_source: sourceOf(confirmed, behavioral),
-      suggested_label: String(row.suggested_label ?? label),
-      thread: row.thread,
-    };
-  });
+  ).map((entry, index) => asRecord(entry, `pending[${index}]`));
+  const gateRows = applyLabelsToRows(pending, merged, config, "pending");
   await writePrivate(
     nodePath.join(dataDir, GATE_V2_HAND),
-    `${options.labels.map((row) => JSON.stringify(row)).join("\n")}\n`
+    `${previousText ?? ""}${appended.map((row) => `${JSON.stringify(row)}\n`).join("")}`
   );
   await writePrivate(
     nodePath.join(dataDir, GATE_V2_PENDING),
     `${gateRows.map((row) => JSON.stringify(row)).join("\n")}\n`
   );
+
+  const manifestText = await readOptional(nodePath.join(dataDir, GATE_V2_IDS));
+  if (manifestText !== null) {
+    const manifest = JSON.parse(manifestText) as GateV2Manifest;
+    const nextSlices: GateSlice[] = [];
+    for (const slice of manifest.slices) {
+      const slicePath = nodePath.join(
+        dataDir,
+        GATE_V2_SLICES,
+        `${slice.name}.jsonl`
+      );
+      // oxlint-disable-next-line no-await-in-loop -- slice files are few and must stay ordered
+      const sliceText = await readUtf8(slicePath);
+      const sliceRows = applyLabelsToRows(
+        parseJsonl(sliceText, slicePath).map((entry, index) =>
+          asRecord(entry, `${slice.name}[${index}]`)
+        ),
+        merged,
+        config,
+        slice.name
+      );
+      // oxlint-disable-next-line no-await-in-loop -- each slice is rewritten after its labels land
+      await writePrivate(
+        slicePath,
+        `${sliceRows.map((row) => JSON.stringify(row)).join("\n")}\n`
+      );
+      nextSlices.push({
+        ...slice,
+        counts: countLabels(sliceRows, [...config.labels]),
+        sha256: rowsDigest(sliceRows),
+      });
+    }
+    if (nextSlices.length > 0) {
+      await writePrivate(
+        nodePath.join(dataDir, GATE_V2_IDS),
+        `${JSON.stringify(
+          {
+            ...manifest,
+            sha256: combinedDigest(manifest.frozen.sha256, nextSlices),
+            slices: nextSlices,
+          },
+          null,
+          2
+        )}\n`
+      );
+    }
+  }
+
+  if (gateRows.some((row) => row.label_source === "pending")) {
+    const counts = countLabels(gateRows, [...config.labels]);
+    return {
+      class_config: "models/factory/classifier-classes.json",
+      counts,
+      frozen: { counts, era_reply: eraReply(gateRows), ids: [], sha256: "" },
+      ids: gateRows.map((row) => row.id),
+      min_reply: MIN_REPLY,
+      pending: true,
+      seed: 1,
+      sha256: "",
+      slices: [],
+      source_commit: gitHead(process.cwd()),
+      split: "thread",
+      train_excluding_gate_v2: null,
+      v1_gate: "data/gate_ids.json",
+      version: "v2",
+    };
+  }
+
+  const metaText = await readOptional(nodePath.join(dataDir, GATE_V2_META));
+  const meta =
+    metaText === null
+      ? {
+          minRespond: MIN_REPLY,
+          seed: 1,
+          sourceCommit: gitHead(process.cwd()),
+          trainOut: null as string | null,
+        }
+      : (JSON.parse(metaText) as {
+          minRespond: number;
+          seed: number;
+          sourceCommit: string;
+          trainOut: string | null;
+        });
   // oxlint-disable-next-line no-use-before-define -- freeze stays next to the pending-label writer.
   return freezeGateV2({
     config,
     dataDir,
     gateRows,
-    minRespond: MIN_REPLY,
-    seed: 1,
-    sourceCommit: gitHead(process.cwd()),
-    trainOut: null,
+    minRespond: meta.minRespond,
+    seed: meta.seed,
+    sourceCommit: meta.sourceCommit,
+    trainOut: meta.trainOut,
   });
 };
 
@@ -812,13 +965,17 @@ const loadFrozenRows = async (path: string): Promise<GateRow[]> => {
     return {
       d: row.d,
       era: eraOf(row.d),
-      filter_archive: row.filter_archive === true,
-      filter_handled: row.filter_handled === true,
+      filter_archive:
+        row.filter_archive === true || row.filter_handled === true,
+      filter_handled:
+        row.filter_handled === true || row.filter_archive === true,
       govdash: row.govdash === true,
       id: row.id,
       label: String(row.label),
       label_source:
-        row.label_source === "hand" || row.label_source === "behavior"
+        row.label_source === "hand" ||
+        row.label_source === "behavior" ||
+        row.label_source === "pending"
           ? row.label_source
           : "hand",
       suggested_label: String(row.suggested_label ?? row.label),

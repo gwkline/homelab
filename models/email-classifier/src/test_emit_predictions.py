@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from emit_predictions import emit, era_of, gate_rows, preds_from_eval_json
+from emit_predictions import emit, era_of, gate_rows, map_label, preds_from_eval_json
 
 
 class EmitPredictionsTest(unittest.TestCase):
@@ -41,7 +41,7 @@ class EmitPredictionsTest(unittest.TestCase):
         with patch("emit_predictions.data_dir", return_value=data), \
              patch("emit_predictions.labeled_path", return_value=data / "labeled.jsonl"):
             rows = gate_rows("v1")
-            preds = preds_from_eval_json(eval_json, rows)
+            preds, _scores = preds_from_eval_json(eval_json, rows)
             emit(rows, preds, {"senders": ["news@example.test"], "patterns": []}, out)
         written = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([row["id"] for row in written], ["row-a", "row-b"])
@@ -50,11 +50,61 @@ class EmitPredictionsTest(unittest.TestCase):
         self.assertEqual(written[1]["y_pred"], "not-needed")
         self.assertEqual(written[0]["era"], "from-2026-09-15")
         self.assertEqual(written[1]["era"], "from-2026-09-15")
-        self.assertTrue(written[1]["filter_archive"])
         self.assertTrue(written[1]["filter_handled"])
         blob = out.read_text(encoding="utf-8")
         self.assertNotIn("SECRET", blob)
         self.assertNotIn("example.test", blob)
+
+    def test_v2_archive_prediction_stays_archive(self):
+        self.assertEqual(map_label("archive", legacy=False), "archive")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        rows = [{
+            "id": "row-v2", "t": "th-v2", "d": 1789435200000, "label": "archive",
+            "from": "A <a@example.test>", "subject": "Hello", "snippet": "Body",
+        }]
+        out = root / "preds.jsonl"
+        emit(rows, ["archive"], {"senders": [], "patterns": []}, out, legacy=False)
+        written = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(written["y_pred"], "archive")
+        self.assertEqual(written["y_true"], "archive")
+
+    def test_v2_gate_rows_carry_subject_and_snippet(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        data = root / "data"
+        data.mkdir()
+        (data / "gate_v2_frozen.jsonl").write_text(json.dumps({
+            "id": "row-v2", "thread": "th-v2", "d": 1789435200000, "label": "archive",
+            "label_source": "hand",
+        }) + "\n", encoding="utf-8")
+        (data / "labeled.jsonl").write_text(json.dumps({
+            "id": "row-v2", "t": "th-v2", "d": 1789435200000, "label": "archive",
+            "from": "A <a@example.test>", "subject": "Need this", "snippet": "Please read",
+        }) + "\n", encoding="utf-8")
+        with patch("emit_predictions.data_dir", return_value=data), \
+             patch("emit_predictions.labeled_path", return_value=data / "labeled.jsonl"):
+            rows = gate_rows("v2")
+        self.assertEqual(rows[0]["subject"], "Need this")
+        self.assertEqual(rows[0]["snippet"], "Please read")
+
+    def test_v2_pending_rows_are_refused(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        data = root / "data"
+        data.mkdir()
+        (data / "gate_v2_frozen.jsonl").write_text(json.dumps({
+            "id": "row-p", "thread": "th-p", "d": 1789435200000, "label": "archive",
+            "label_source": "pending",
+        }) + "\n", encoding="utf-8")
+        (data / "labeled.jsonl").write_text("", encoding="utf-8")
+        with patch("emit_predictions.data_dir", return_value=data), \
+             patch("emit_predictions.labeled_path", return_value=data / "labeled.jsonl"):
+            with self.assertRaises(SystemExit):
+                gate_rows("v2")
 
 
 if __name__ == "__main__":

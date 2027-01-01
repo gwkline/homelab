@@ -61,19 +61,49 @@ describe("paired compare", () => {
       pathB: nodePath.join(dir, "b.jsonl"),
       seed: 1,
     });
-    expect(report.n).toBe(4);
+    expect(report.n).toBe(3);
     expect(report.operatingPopulation).toBe("post-filter-inbox");
     const overall = report.overall as {
       aInbox: { autoClearRate: number; needsGavinRecall: number };
     };
     expect(overall.aInbox.needsGavinRecall).toBe(1);
-    expect(overall.aInbox.autoClearRate).toBe(0.5);
+    expect(overall.aInbox.autoClearRate).toBeCloseTo(1 / 3);
     const byEra = report.byEra as Record<string, { n: number } | null>;
     expect(byEra["pre-2025"]?.n).toBe(1);
     expect(byEra["2025-to-2026-09-14"]?.n).toBe(1);
-    expect(byEra["from-2026-09-15"]?.n).toBe(2);
-    expect((report.filterArchive as { n: number }).n).toBe(1);
-    expect((report.filterHandled as { n: number }).n).toBe(1);
+    expect(byEra["from-2026-09-15"]?.n).toBe(1);
+    expect((report.filterHandled as { n: number }).n).toBe(2);
     expect((report.govdash as { n: number }).n).toBe(1);
+  });
+
+  it("keeps a v2 archive prediction as archive when the file has no legacy labels", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "paired-v2-"));
+    const rows = [
+      {
+        d: Date.UTC(2026, 8, 20),
+        id: "a1",
+        y_pred: "archive",
+        y_true: "archive",
+      },
+      {
+        d: Date.UTC(2026, 8, 21),
+        id: "a2",
+        y_pred: "archive",
+        y_true: "archive",
+      },
+    ];
+    await writeJsonl(nodePath.join(dir, "a.jsonl"), rows);
+    await writeJsonl(nodePath.join(dir, "b.jsonl"), rows);
+    const report = await comparePredictionFiles({
+      nBoot: 200,
+      pathA: nodePath.join(dir, "a.jsonl"),
+      pathB: nodePath.join(dir, "b.jsonl"),
+      seed: 1,
+    });
+    const overall = report.overall as {
+      a: { byClass: { archive?: { precision: number; recall: number } } };
+    };
+    expect(overall.a.byClass.archive?.precision).toBe(1);
+    expect(overall.a.byClass.archive?.recall).toBe(1);
   });
 });

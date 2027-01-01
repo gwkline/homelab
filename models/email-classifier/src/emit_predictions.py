@@ -92,14 +92,21 @@ def gate_rows(gate: str) -> list[dict]:
         out = []
         for row in rows:
             extra = labeled.get(row["id"], {})
+            if row.get("label_source") == "pending":
+                raise SystemExit(f"gate v2 row {row['id']} is still pending hand labels")
             out.append({
                 "id": row["id"],
                 "t": row.get("thread") or extra.get("t") or row["id"],
                 "d": int(row.get("d") or extra.get("d") or 0),
                 "label": map_label(row["label"]),
                 "from": extra.get("from", ""),
-                "filter_archive": bool(row.get("filter_archive")),
-                "filter_handled": bool(row.get("filter_handled") or extra.get("filter_handled")),
+                "subject": extra.get("subject", ""),
+                "snippet": extra.get("snippet", ""),
+                "filter_handled": bool(
+                    row.get("filter_handled")
+                    or row.get("filter_archive")
+                    or extra.get("filter_handled")
+                ),
                 "govdash": bool(row.get("govdash") or extra.get("govdash")),
             })
         return out
@@ -119,14 +126,19 @@ def gate_rows(gate: str) -> list[dict]:
     return out
 
 
-def preds_from_eval_json(path: Path, rows: list[dict]) -> list[str]:
+def preds_from_eval_json(path: Path, rows: list[dict]) -> tuple[list[str], list[float] | None]:
     with path.open(encoding="utf-8") as fh:
         pred = json.load(fh)
     by_id = dict(zip(pred.get("ids", []), pred["y_pred"]))
     missing = [r["id"] for r in rows if r["id"] not in by_id]
     if missing:
         raise SystemExit(f"{path} is missing {len(missing)} gate ids")
-    return [by_id[r["id"]] for r in rows]
+    scores = None
+    raw_scores = pred.get("p_needs_gavin", pred.get("p_respond"))
+    if isinstance(raw_scores, list) and len(raw_scores) == len(pred.get("ids", [])):
+        by_score = dict(zip(pred.get("ids", []), raw_scores))
+        scores = [float(by_score[r["id"]]) for r in rows]
+    return [by_id[r["id"]] for r in rows], scores
 
 
 def preds_from_bundle(bundle_dir: Path, rows: list[dict]) -> list[str]:
@@ -153,22 +165,38 @@ def preds_from_bundle(bundle_dir: Path, rows: list[dict]) -> list[str]:
             for r in rows
         ]
         X = np.hstack([X, np.asarray(feats, dtype=np.float32)])
-    return list(bundle["clf"].predict(X))
+    preds = list(bundle["clf"].predict(X))
+    scores = None
+    if hasattr(bundle["clf"], "predict_proba"):
+        proba = bundle["clf"].predict_proba(X)
+        classes = [map_label(str(label)) for label in bundle["clf"].classes_]
+        need = [i for i, label in enumerate(classes) if label in ("reply", "wait_for_gavin")]
+        scores = [float(sum(row[i] for i in need)) for row in proba]
+    return preds, scores
 
 
-def emit(rows: list[dict], y_pred: list[str], filters: dict, out: Path) -> None:
+def legacy_predictions(preds: list[str]) -> bool:
+    return any(pred in ("respond", "mark-read") for pred in preds)
+
+
+def emit(
+    rows: list[dict],
+    y_pred: list[str],
+    filters: dict,
+    out: Path,
+    legacy: bool | None = None,
+    scores: list[float] | None = None,
+) -> None:
     if len(rows) != len(y_pred):
         raise SystemExit("prediction count does not match gate rows")
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8") as fh:
-        for row, pred in zip(rows, y_pred):
-            pred = map_label(pred, legacy=True)
-            flagged = row.get("filter_archive")
-            if flagged is None:
-                flagged = filter_archive(row, filters)
+        use_legacy = legacy_predictions(y_pred) if legacy is None else legacy
+        for index, (row, pred) in enumerate(zip(rows, y_pred)):
+            pred = map_label(pred, legacy=use_legacy)
             handled = row.get("filter_handled")
             if handled is None:
-                handled = bool(flagged) or filter_archive(
+                handled = bool(row.get("filter_archive")) or filter_archive(
                     {**row, "label": "archive"}, filters
                 )
             fh.write(json.dumps({
@@ -178,9 +206,13 @@ def emit(rows: list[dict], y_pred: list[str], filters: dict, out: Path) -> None:
                 "era": era_of(int(row.get("d") or 0)),
                 "y_true": map_label(row["label"], legacy=row["label"] in ("respond", "mark-read") or row.get("legacy_truth") is True),
                 "y_pred": pred,
-                "filter_archive": bool(flagged),
                 "filter_handled": bool(handled),
                 "govdash": bool(row.get("govdash")),
+                **(
+                    {"p_needs_gavin": scores[index]}
+                    if scores is not None
+                    else {}
+                ),
             }) + "\n")
 
 
@@ -200,12 +232,20 @@ def main() -> int:
     if not rows:
         raise SystemExit("gate is empty")
     filters = load_filters(Path(args.filters) if args.filters else data_dir() / "filter_senders.json")
+    scores = None
     if args.from_eval_json:
-        y_pred = preds_from_eval_json(Path(args.from_eval_json), rows)
+        y_pred, scores = preds_from_eval_json(Path(args.from_eval_json), rows)
     else:
-        y_pred = preds_from_bundle(Path(args.bundle), rows)
+        y_pred, scores = preds_from_bundle(Path(args.bundle), rows)
     out = Path(args.out) if args.out else home() / "eval" / "predictions" / f"{args.name}-{args.gate}.jsonl"
-    emit(rows, y_pred, filters, out)
+    emit(
+        rows,
+        y_pred,
+        filters,
+        out,
+        legacy=args.gate == "v1" or legacy_predictions(y_pred),
+        scores=scores,
+    )
     print(f"wrote {out} ({len(rows)} rows)")
     return 0
 

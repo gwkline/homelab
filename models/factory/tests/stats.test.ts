@@ -139,9 +139,26 @@ describe("vote sample sizes", () => {
   it("scores detection and keep rates against the goal bars", () => {
     expect(
       detectionReport({ correct: 12, maxAccuracy: 0.6, n: 20 }).atOrBelowMax
-    ).toBe(true);
+    ).toBe(false);
     expect(
       keepRateReport({ keep: 8, minKeepRate: 0.4, n: 20 }).reachedTarget
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  it("does not promote a point estimate whose CI misses the bar", () => {
+    const wins = winRateReport({
+      losses: 26,
+      minDecided: 90,
+      targetWinRate: 0.7,
+      ties: 0,
+      wins: 64,
+    });
+    expect(wins.winRate).toBeGreaterThan(0.7);
+    expect(wins.interval?.lower).toBeLessThan(0.7);
+    expect(wins.reachedTarget).toBe(false);
+    const keep = keepRateReport({ keep: 9, minKeepRate: 0.4, n: 20 });
+    expect(keep.keepRate).toBeGreaterThan(0.4);
+    expect(keep.interval?.lower).toBeLessThan(0.4);
+    expect(keep.reachedTarget).toBe(false);
   });
 });

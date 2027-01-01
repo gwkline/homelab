@@ -1,7 +1,7 @@
 // @effect-diagnostics asyncFunction:off -- loads the class config from disk
 import nodePath from "node:path";
 
-import { readUtf8 } from "./io.ts";
+import { asRecord, readUtf8 } from "./io.ts";
 
 export interface ClassConfig {
   readonly labels: readonly string[];
@@ -18,13 +18,6 @@ export const DEFAULT_CLASS_CONFIG_PATH = nodePath.join(
   import.meta.dirname,
   "../classifier-classes.json"
 );
-
-const asRecord = (value: unknown, context: string): Record<string, unknown> => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError(`${context}: expected an object`);
-  }
-  return value as Record<string, unknown>;
-};
 
 export const parseClassConfig = (
   value: unknown,

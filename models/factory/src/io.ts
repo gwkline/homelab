@@ -28,6 +28,16 @@ export const writePrivateNew = async (
   });
 };
 
+export const asRecord = (
+  value: unknown,
+  context: string
+): Record<string, unknown> => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError(`${context}: expected an object`);
+  }
+  return value as Record<string, unknown>;
+};
+
 export const parseJsonl = (text: string, path: string): unknown[] => {
   const rows: unknown[] = [];
   const lines = text.split(/\r?\n/u);
