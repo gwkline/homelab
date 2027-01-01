@@ -7,9 +7,27 @@ type TargetKinds = Partial<Record<Base, readonly string[]>>;
 // Preserve the order used by the deployer's diff and rollout reporting.
 // oxlint-disable-next-line sort-keys
 export const deployerTargets = {
+  "deploy/namespaces/base": ["Namespace"],
+  "deploy/deployer/base": [
+    "ServiceAccount",
+    "Role",
+    "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "CronJob",
+  ],
   "deploy/hermes/base": ["StatefulSet"],
-  "deploy/knowledge/base": ["Deployment", "NetworkPolicy", "CronJob"],
-  "deploy/personal-knowledge/base": ["CronJob", "NetworkPolicy"],
+  "deploy/knowledge/base": [
+    "Deployment",
+    "NetworkPolicy",
+    "CronJob",
+    "ExternalSecret",
+  ],
+  "deploy/personal-knowledge/base": [
+    "CronJob",
+    "NetworkPolicy",
+    "ExternalSecret",
+  ],
   "deploy/console/base": ["Deployment"],
   "deploy/t3code/base": ["StatefulSet"],
   "deploy/t3code-desktop/base": ["StatefulSet"],

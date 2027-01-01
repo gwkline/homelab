@@ -1,8 +1,3 @@
-# Apply rights for exactly the kinds the deployer's targets keep, per namespace,
-# plus list/watch on the workloads for rollout status. No secrets, pods/exec,
-# or anything cluster-scoped, and no Roles or RoleBindings: writing those needs
-# escalate/bind, which would make the deployer admin of sandbox. They are
-# applied by hand (../README.md).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -58,6 +53,31 @@ rules:
       - get
       - create
       - patch
+  - apiGroups:
+      - external-secrets.io
+    resources:
+      - externalsecrets
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - serviceaccounts
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - rolebindings
+    verbs:
+      - get
+      - create
+      - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -91,6 +111,23 @@ rules:
       - networking.k8s.io
     resources:
       - networkpolicies
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - external-secrets.io
+    resources:
+      - externalsecrets
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - rolebindings
     verbs:
       - get
       - create
@@ -143,6 +180,15 @@ rules:
     verbs:
       - get
       - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - rolebindings
+    verbs:
+      - get
+      - create
+      - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -193,6 +239,15 @@ rules:
       - external-secrets.io
     resources:
       - externalsecrets
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - rolebindings
     verbs:
       - get
       - create
@@ -250,6 +305,15 @@ rules:
       - get
       - create
       - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - rolebindings
+    verbs:
+      - get
+      - create
+      - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -260,6 +324,42 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: deployer
+subjects:
+  - kind: ServiceAccount
+    name: deployer
+    namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: deployer-namespaces
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - clusterroles
+      - clusterrolebindings
+    verbs:
+      - get
+      - create
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: deployer-namespaces
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: deployer-namespaces
 subjects:
   - kind: ServiceAccount
     name: deployer

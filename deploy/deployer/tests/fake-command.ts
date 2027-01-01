@@ -458,6 +458,14 @@ export const fakeCommand = (
             stdout(
               `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: t3code-desktop\n  namespace: agents\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`
             );
+          } else if (
+            resource === "deploy/namespaces/base" ||
+            resource === "deploy/deployer/base" ||
+            resource === "deploy/personal-knowledge/base"
+          ) {
+            stdout(
+              "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: skipped\n  namespace: agents\n"
+            );
           } else if (resource === "deploy/work-t3code/base" && workDeploy) {
             stdout(
               `apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: work-t3code\n  namespace: work\nspec:\n  template:\n    spec:\n      containers:\n      - name: app\n        image: ${image}worker:latest\n`

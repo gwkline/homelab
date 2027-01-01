@@ -100,6 +100,21 @@ export const manifests = {
           resources: ["networkpolicies"],
           verbs: ["get", "create", "patch"],
         },
+        {
+          apiGroups: ["external-secrets.io"],
+          resources: ["externalsecrets"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: [""],
+          resources: ["serviceaccounts"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: ["rbac.authorization.k8s.io"],
+          resources: ["roles", "rolebindings"],
+          verbs: ["get", "create", "patch"],
+        },
       ],
     },
     {
@@ -128,6 +143,16 @@ export const manifests = {
         {
           apiGroups: ["networking.k8s.io"],
           resources: ["networkpolicies"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: ["external-secrets.io"],
+          resources: ["externalsecrets"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: ["rbac.authorization.k8s.io"],
+          resources: ["roles", "rolebindings"],
           verbs: ["get", "create", "patch"],
         },
       ],
@@ -164,6 +189,11 @@ export const manifests = {
           ],
           resources: ["configmaps"],
           verbs: ["get", "patch"],
+        },
+        {
+          apiGroups: ["rbac.authorization.k8s.io"],
+          resources: ["roles", "rolebindings"],
+          verbs: ["get", "create", "patch"],
         },
       ],
     },
@@ -205,6 +235,11 @@ export const manifests = {
           resources: ["externalsecrets"],
           verbs: ["get", "create", "patch"],
         },
+        {
+          apiGroups: ["rbac.authorization.k8s.io"],
+          resources: ["roles", "rolebindings"],
+          verbs: ["get", "create", "patch"],
+        },
       ],
     },
     {
@@ -241,6 +276,11 @@ export const manifests = {
           resources: ["networkpolicies"],
           verbs: ["get", "create", "patch"],
         },
+        {
+          apiGroups: ["rbac.authorization.k8s.io"],
+          resources: ["roles", "rolebindings"],
+          verbs: ["get", "create", "patch"],
+        },
       ],
     },
     {
@@ -251,6 +291,36 @@ export const manifests = {
         apiGroup: "rbac.authorization.k8s.io",
         kind: "Role",
         name: "deployer",
+      },
+      subjects: [
+        { kind: "ServiceAccount", name: "deployer", namespace: "agents" },
+      ],
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "ClusterRole",
+      metadata: { name: "deployer-namespaces" },
+      rules: [
+        {
+          apiGroups: [""],
+          resources: ["namespaces"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: ["rbac.authorization.k8s.io"],
+          resources: ["clusterroles", "clusterrolebindings"],
+          verbs: ["get", "create", "patch"],
+        },
+      ],
+    },
+    {
+      apiVersion: "rbac.authorization.k8s.io/v1",
+      kind: "ClusterRoleBinding",
+      metadata: { name: "deployer-namespaces" },
+      roleRef: {
+        apiGroup: "rbac.authorization.k8s.io",
+        kind: "ClusterRole",
+        name: "deployer-namespaces",
       },
       subjects: [
         { kind: "ServiceAccount", name: "deployer", namespace: "agents" },

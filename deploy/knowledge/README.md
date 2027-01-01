@@ -13,10 +13,7 @@ Two Deployments in `agents` over the `knowledge` database ([deploy/postgres](../
 
 ## Apply
 
-```sh
-kubectl apply -k deploy/knowledge/base
-kubectl -n agents rollout status deploy/knowledge-ingest deploy/knowledge-retrieval
-```
+The deployer applies the Knowledge Deployments, NetworkPolicies, CronJob, and ExternalSecrets after its image and RBAC include those kinds. A rebuild still uses the app stack in the [rebuild runbook](../../docs/rebuild-runbook.md).
 
 knowledge-ingest applies pending schema migrations on boot under a Postgres advisory lock. Retrieval never issues DDL; it answers 503 until the schema version it needs is in place, so the two can start in either order.
 
@@ -35,7 +32,7 @@ Vector search is on: a `knowledge-embedder` sidecar ([apps/knowledge-embedder](.
 
 The deployer applies `knowledge-reconcile` with the rest of the Knowledge base. That CronJob syncs registered GitHub sources every 30 minutes: it calls only the ingest service, waits up to eight minutes for each source's sync job, and reports a JSON summary. The default budgets allow zero failed jobs and require a successful sync in the last hour. Set `KNOWLEDGE_RECONCILE_NAMESPACE` to restrict the run to one corpus. knowledge-ingest also enqueues the same GitHub syncs on boot and every 30 minutes while its worker is enabled, so a Deployment rollout catches sources up even before the next CronJob tick. Schema migrations, including citation backfills, run on ingest boot under the advisory lock. GitHub rejects a clone that sends an expired or invalid `github-token`, including clones of the public `gwkline/homelab` repository. Ingest retries that failure without credentials so public sources still sync; `launchpad-docs` stays private and needs a valid token. `GET /v1/sources` `lastError` names the clone reason, such as `authentication failed`.
 
-File sources such as `personal` have no Git crawler. The corpus lives on the NAS at `/srv/personal-knowledge`. `knowledge-personal-publish` runs in `backup` daily at 08:36 America/New_York, extracts iMessage markdown from the copied `chat.db`, posts each file to `/v1/ingest/version`, and posts `/v1/ingest/inventory`. The Mac only copies that database; see [tools/personal-knowledge](../../tools/personal-knowledge/README.md). `GET /v1/sources` marks a source `stale` when it falls behind, and retrieval `/metrics` exposes `knowledge_sources_stale`.
+File sources such as `personal` have no Git crawler. The corpus lives on the NAS at `/srv/personal-knowledge`. The Mac mounts `/srv` at `/Volumes/srv`. `knowledge-personal-publish` runs in `backup` daily at 08:36 America/New_York, extracts iMessage markdown from the copied `chat.db`, posts each file to `/v1/ingest/version`, and posts `/v1/ingest/inventory`. The Mac only copies that database; see [tools/personal-knowledge](../../tools/personal-knowledge/README.md). `GET /v1/sources` marks a source `stale` when it falls behind, and retrieval `/metrics` exposes `knowledge_sources_stale`.
 
 Re-embed after a provider outage or model change by running `knowledge backfill` with the ingest database and embedding configuration. Use `--dry-run` to count work without calling the provider, `--namespace` to scope it, and `--max-chunks` to bound a run. Pass the summary's `lastChunkId` as `--cursor` to continue after it. A new run without a cursor skips current vectors and revisits any failures behind the previous cursor.
 

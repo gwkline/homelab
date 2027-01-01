@@ -1,6 +1,6 @@
 # Personal knowledge on the NAS
 
-The personal corpus lives on the NAS host `gkline-desktop` at `/srv/personal-knowledge`, beside the archive at `/srv/nas`. The cluster publishes that tree. The Mac only copies iMessage.
+The personal corpus lives on `gkline-desktop` at `/srv/personal-knowledge`, owned by 1000:1000. The Mac mounts `/srv` at `/Volumes/srv` through the Samba share `[srv]`. The cluster publishes the tree. The Mac only copies iMessage.
 
 ## Layout
 
@@ -10,22 +10,22 @@ The personal corpus lives on the NAS host `gkline-desktop` at `/srv/personal-kno
   raw/imessage/chat.db    snapshot copied from the Mac
 ```
 
-Create the directory on `gkline-desktop`, owned by UID 1000, before the first CronJob run. The job fails closed while the directory is missing.
+The publish CronJob creates that directory if it is missing and chowns it to UID/GID 1000. The publisher runs as 1000:1000 so it can read files written over SMB with mode 0640. The Mac seed writes the current corpus into `/Volumes/srv/personal-knowledge/corpus`.
 
 ## Mac install
 
-The Mac needs Full Disk Access for `/bin/sh` or for the sqlite3 binary launchd runs, otherwise `chat.db` is unreadable. Mount the NAS directory and set its path.
+The Mac needs Full Disk Access for `/bin/sh` or for the sqlite3 binary launchd runs, otherwise `chat.db` is unreadable. Mount `/srv` and use `/Volumes/srv/personal-knowledge`.
 
 1. Copy this directory onto the Mac, or use a checkout of this repo.
 2. Seed the current corpus once:
 
    ```sh
    PERSONAL_KNOWLEDGE_ROOT=/path/to/current/corpus \
-   PERSONAL_KNOWLEDGE_NAS=/path/to/mounted/personal-knowledge \
+   PERSONAL_KNOWLEDGE_NAS=/Volumes/srv/personal-knowledge \
      sh tools/personal-knowledge/seed-corpus.sh
    ```
 
-3. Edit `com.gwkline.personal-imessage.plist`: replace `REPLACE_WITH_REPO` and `REPLACE_WITH_NAS_MOUNT`.
+3. Edit `com.gwkline.personal-imessage.plist`: replace `REPLACE_WITH_REPO`. `PERSONAL_KNOWLEDGE_NAS` is `/Volumes/srv/personal-knowledge`.
 4. Install the launchd job:
 
    ```sh

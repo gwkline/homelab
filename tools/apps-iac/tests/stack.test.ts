@@ -42,8 +42,26 @@ const expectedDeployerTargets = {
   "deploy/console/base": ["Deployment"],
   "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],
-  "deploy/knowledge/base": ["Deployment", "NetworkPolicy", "CronJob"],
-  "deploy/personal-knowledge/base": ["CronJob", "NetworkPolicy"],
+  "deploy/deployer/base": [
+    "ServiceAccount",
+    "Role",
+    "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "CronJob",
+  ],
+  "deploy/knowledge/base": [
+    "Deployment",
+    "NetworkPolicy",
+    "CronJob",
+    "ExternalSecret",
+  ],
+  "deploy/namespaces/base": ["Namespace"],
+  "deploy/personal-knowledge/base": [
+    "CronJob",
+    "NetworkPolicy",
+    "ExternalSecret",
+  ],
   "deploy/t3code-desktop/base": ["StatefulSet"],
   "deploy/t3code/base": ["StatefulSet"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
@@ -356,7 +374,7 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
       Effect.gen(function* deployerGrants() {
         const rbac = yield* kustomize("deploy/deployer/base");
         const grants = yield* Effect.forEach(
-          rbac.filter(({ kind }) => kind === "Role"),
+          rbac.filter(({ kind }) => kind === "Role" || kind === "ClusterRole"),
           (role) =>
             Schema.decodeUnknownEffect(RoleRules)(role["rules"]).pipe(
               Effect.map((rules) => ({
@@ -377,11 +395,21 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
               continue;
             }
             const { name, namespace } = object.metadata;
+            const clusterScoped = namespace === undefined;
             const rules = grants
-              .filter((role) => role.namespace === namespace)
+              .filter((role) =>
+                clusterScoped
+                  ? role.namespace === undefined
+                  : role.namespace === namespace
+              )
               .flatMap((role) => role.rules);
+            const clusterBound = rbac.some(
+              (binding) =>
+                binding.kind === "ClusterRoleBinding" &&
+                binding.metadata.name === "deployer-namespaces"
+            );
             const allows = (group: string, resource: string, verb: string) =>
-              bound.has(namespace) &&
+              (clusterScoped ? clusterBound : bound.has(namespace)) &&
               rules.some(
                 (rule) =>
                   rule.apiGroups.includes(group) &&
