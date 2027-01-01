@@ -57,6 +57,7 @@ export const manifests: ManifestBundle = {
                       allowPrivilegeEscalation: false,
                       capabilities: { drop: ["ALL"] },
                       readOnlyRootFilesystem: true,
+                      runAsGroup: 1000,
                       runAsNonRoot: true,
                       runAsUser: 1000,
                     },
@@ -105,7 +106,7 @@ export const manifests: ManifestBundle = {
                 volumes: [
                   {
                     hostPath: {
-                      path: "/srv/personal-knowledge",
+                      path: "/srv/nas/files/personal-knowledge",
                       type: "DirectoryOrCreate",
                     },
                     name: "corpus",
