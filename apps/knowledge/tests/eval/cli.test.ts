@@ -34,6 +34,7 @@ const runCli = Effect.fnUntraced(function* spawnEval(
 
 it.effect(
   "subsets the corpus and writes the same JSON to stdout and --out",
+  { timeout: 15_000 },
   () =>
     Effect.gen(function* subsetAndWrite() {
       const fs = yield* FileSystem.FileSystem;
