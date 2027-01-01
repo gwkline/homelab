@@ -104,10 +104,11 @@ export const recoveryFrom = (raw: string | null, now: number) => {
     return unknown;
   }
   if (now - observed > 900) {
-    return { state: "stale" } as const;
+    return { observedAt: observed, state: "stale" } as const;
   }
   return {
     local: project(local, now),
+    observedAt: observed,
     offsite: project(offsite, now),
     state: "reported",
   } as const;

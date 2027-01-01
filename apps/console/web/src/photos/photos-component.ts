@@ -9,6 +9,7 @@ import { ImmichStatus } from "./immich-status.ts";
 import { OneAlbum } from "./one-album.ts";
 import { PhotoAlbums } from "./photo-albums.ts";
 import { PhotoAssets } from "./photo-assets.ts";
+import { Operations } from "./photos-data.ts";
 import { Message } from "./photos-message.ts";
 
 export const albumListShown = (search: {
@@ -82,6 +83,12 @@ export const PhotosPage = Html.component({
           ? Message.AccessDenied()
           : onDenied(result),
       query: PhotoAssets,
+      restore: false,
+    },
+    operations: {
+      args: ({ model }) => (model.denied ? undefined : {}),
+      onChange: onDenied,
+      query: Operations,
       restore: false,
     },
     status: {

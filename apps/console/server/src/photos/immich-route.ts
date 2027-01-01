@@ -11,6 +11,7 @@ import {
 
 import { callerAuth, isPhotosOwner } from "../auth/caller.ts";
 import { photosCapacityRoute, photosTailnet } from "../photos-capacity.ts";
+import { photosOperationsRoute } from "../photos-operations.ts";
 import {
   Album,
   Me,
@@ -279,4 +280,8 @@ const immichRoutes = Layer.unwrap(
 );
 
 export const photosRoutes = (immich: typeof ImmichLive) =>
-  Layer.mergeAll(photosCapacityRoute, immichRoutes.pipe(Layer.provide(immich)));
+  Layer.mergeAll(
+    photosCapacityRoute,
+    photosOperationsRoute,
+    immichRoutes.pipe(Layer.provide(immich))
+  );

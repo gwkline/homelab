@@ -59,6 +59,68 @@ export const PhotosStatus = Schema.Struct({
 });
 export type PhotosStatus = typeof PhotosStatus.Type;
 
+const UnknownObservation = Schema.Struct({ state: Schema.Literal("unknown") });
+const StaleObservation = Schema.Struct({
+  observedAt: Schema.Int,
+  state: Schema.Literal("stale"),
+});
+const count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const PhotosImportStatus = Schema.Literals([
+  "idle",
+  "running",
+  "completed",
+  "failed",
+]);
+const PreviewBacklog = Schema.Union([
+  UnknownObservation,
+  StaleObservation,
+  Schema.Struct({
+    active: count,
+    failed: count,
+    observedAt: Schema.Int,
+    state: Schema.Literal("reported"),
+    waiting: count,
+  }),
+]);
+const ImportProgress = Schema.Union([
+  UnknownObservation,
+  StaleObservation,
+  Schema.Struct({
+    completed: count,
+    failed: count,
+    observedAt: Schema.Int,
+    state: Schema.Literal("reported"),
+    status: PhotosImportStatus,
+    total: count,
+  }),
+]);
+const RecoveryCopy = Schema.Struct({
+  backupFailed: Schema.Boolean,
+  drillFailed: Schema.Boolean,
+  outcomes: Schema.Array(Schema.Boolean),
+  overdue: Schema.Boolean,
+  point: Schema.NullOr(Schema.Int),
+  retest: Schema.Boolean,
+  tested: Schema.NullOr(Schema.Int),
+});
+const Recovery = Schema.Union([
+  UnknownObservation,
+  StaleObservation,
+  Schema.Struct({
+    local: RecoveryCopy,
+    observedAt: Schema.Int,
+    offsite: RecoveryCopy,
+    state: Schema.Literal("reported"),
+  }),
+]);
+export const PhotosOperations = Schema.Struct({
+  importProgress: ImportProgress,
+  previewBacklog: PreviewBacklog,
+  recovery: Recovery,
+});
+export type PhotosOperations = typeof PhotosOperations.Type;
+export const photosOperationsPath = "/api/photos/operations";
+
 export const AssetPage = Schema.Struct({
   items: Schema.Array(PhotoAsset),
   nextCursor: Schema.NullOr(Schema.String),

@@ -122,6 +122,17 @@ The same owner check protects recovery data. The recovery publisher should refre
 
 Overview treats reports over 15 minutes old as stale. It flags recovery points older than 24 hours and recommends another drill after 90 days. A failed attempt remains visible alongside the previous successful point. A missing or inconsistent summary leaves recovery unknown even when the disk is healthy.
 
+### Operations in Console Photos
+
+`GET /api/photos/operations` uses the same owner check and recovery report. Queue and import observations are optional; until an operator supplies an aggregate report, the page shows Unknown. No publisher, permissions, or transfer is installed by Console.
+
+Provide an atomic, read-only export at `/run/photos-evidence/operations/operations.json` (at most 8 KiB). The versioned JSON object has `format: 1` and two independently optional or nullable sections:
+
+- `preview_backlog`: nonnegative integer `active`, `waiting`, and `failed` counts from the preview queue.
+- `import_progress`: nonnegative integer `completed`, `total`, and `failed`, plus `status` (`idle`, `running`, `completed`, or `failed`) from an authoritative import run. Do not derive it from library size or queue drain.
+
+Each section includes its own original observation time as Unix seconds in `observed_at`. Do not refresh timestamps without a new observation or include asset, account, path, or job identifiers. Reports older than 15 minutes are stale.
+
 ### Service status and Immich access
 
 Overview uses the live app inventory for the Photos server, database and cache. All three must have current observations and meet their readiness targets before Console reports the services ready. The staged probes check listening ports. They cannot verify sign-in, external access, uploads or whether a device has synced. A paused pilot has all three targets set to zero.

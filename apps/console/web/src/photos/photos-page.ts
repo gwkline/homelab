@@ -12,6 +12,7 @@ import { PhotosPage } from "./photos-component.ts";
 import type { Selected } from "./photos-component.ts";
 import { PhotosServices } from "./photos-data.ts";
 import { Message } from "./photos-message.ts";
+import { OperationsPanel } from "./photos-operations.ts";
 import { Viewer } from "./photos-viewer.ts";
 import { SetFavorite } from "./set-favorite.ts";
 
@@ -141,6 +142,7 @@ export const PhotosPageLive = PhotosPage.make({
             .children("Open Immich")
         : undefined,
       body: h.div.class("photos").children(
+        denied ? null : OperationsPanel(h),
         Body(h, denied),
         Viewer(h, {
           asset: denied ? null : (viewer?.asset ?? null),

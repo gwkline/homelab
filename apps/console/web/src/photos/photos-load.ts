@@ -15,7 +15,7 @@ export const load = <S extends Schema.Top>(
       if (response.status === 200) {
         return HttpClientResponse.schemaBodyJson(schema)(response);
       }
-      if (response.status === 403) {
+      if (response.status === 401 || response.status === 403) {
         return Effect.fail({ state: "denied" } satisfies PhotosProblem);
       }
       return HttpClientResponse.schemaBodyJson(PhotosProblem)(response).pipe(
