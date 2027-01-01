@@ -26,6 +26,7 @@ import {
   readSchemaVersionWith,
 } from "../../src/schema/index.ts";
 import { buildBm25SearchQuery, parseBm25Rows } from "../../src/search/bm25.ts";
+import { VECTOR_SIMILARITY_FLOOR } from "../../src/search/diversify.ts";
 import {
   EMBEDDING_MODEL_COUNT_SQL,
   buildPgvectorSearchQuery,
@@ -301,9 +302,13 @@ export class PgRetrievalStore implements RetrievalStore {
         candidates.set(hit.chunkId, { bm25: -hit.score });
       }
       for (const hit of vectorHits) {
+        const similarity = 1 - hit.distance;
+        if (similarity < VECTOR_SIMILARITY_FLOOR) {
+          continue;
+        }
         const existing = candidates.get(hit.chunkId) ?? {};
         // Cosine similarity: 1 - cosine distance.
-        candidates.set(hit.chunkId, { ...existing, vector: 1 - hit.distance });
+        candidates.set(hit.chunkId, { ...existing, vector: similarity });
       }
 
       const ids = [...candidates.keys()];
