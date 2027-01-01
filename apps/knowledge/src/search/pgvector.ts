@@ -69,6 +69,7 @@ const PgvectorSearchOptionsSchema = Schema.Struct({
   includeSuperseded: Schema.optional(Schema.Boolean),
   limit: Schema.optional(Schema.Number),
   namespace: Schema.optional(Schema.String),
+  namespaces: Schema.optional(Schema.Array(Schema.String)),
   pathPrefixes: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PgvectorSearchOptions = typeof PgvectorSearchOptionsSchema.Type;
@@ -275,16 +276,17 @@ export const buildPgvectorSearchQuery = (
     const literal = toPgvectorLiteral(embedding);
     const activeOnly = decodedOptions.includeSuperseded !== true;
     const pathPrefixes = decodedOptions.pathPrefixes ?? [];
+    const namespaces = decodedOptions.namespaces ?? [namespace];
     const params: readonly unknown[] = [
       literal,
-      namespace,
+      namespaces,
       model,
       limit,
       pathPrefixes,
     ];
     const text = `SELECT "chunk_id", "document_id", "version_id", "namespace", "text", "anchors", ("embedding" ${DISTANCE_OPERATOR} $1::vector) AS distance
 FROM "${PGVECTOR_TABLE}"
-WHERE "namespace" = $2
+WHERE (cardinality($2::text[]) = 0 OR "namespace" = ANY($2))
   AND "embedding_model" = $3
   AND "embedding" IS NOT NULL${
     activeOnly

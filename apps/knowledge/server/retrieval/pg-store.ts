@@ -252,6 +252,7 @@ export class PgRetrievalStore implements RetrievalStore {
         buildBm25SearchQuery(options.query, {
           limit: options.limitPerChannel,
           namespace: options.namespace,
+          namespaces: options.namespaces ?? [options.namespace],
           pathPrefixes: options.filters.pathPrefixes ?? [],
         })
       );
@@ -268,6 +269,7 @@ export class PgRetrievalStore implements RetrievalStore {
             includeSuperseded,
             limit: options.limitPerChannel,
             namespace: options.namespace,
+            namespaces: options.namespaces ?? [options.namespace],
             pathPrefixes: options.filters.pathPrefixes ?? [],
           })
         );

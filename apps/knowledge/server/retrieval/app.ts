@@ -211,6 +211,7 @@ const fetchChannels = (
   },
   limitPerChannel: number,
   namespace: string,
+  namespaces: readonly string[],
   query: string
 ): Effect.Effect<ChannelResults, StoreUnavailable> =>
   Effect.gen(function* fetchChannelsEffect() {
@@ -229,6 +230,7 @@ const fetchChannels = (
           filters,
           limitPerChannel,
           namespace,
+          namespaces,
           query,
           queryEmbedding,
         }),
@@ -366,8 +368,35 @@ const handleSearch = (
     const requestedMode = body.mode ?? deps.config.defaultMode;
     // Without a real embedding model the vector channel is noise.
     const mode = deps.store.vectorSearch === false ? "bm25" : requestedMode;
-    const namespace = body.namespace ?? deps.config.defaultNamespace;
-    if (role === "search" && namespace !== deps.config.searchNamespace) {
+    if (body.namespace !== undefined && body.namespaces !== undefined) {
+      return errorResponse(
+        "invalid_request",
+        "pass namespace or namespaces, not both",
+        requestId,
+        422
+      );
+    }
+    const requested = body.namespaces ?? [
+      body.namespace ?? deps.config.defaultNamespace,
+    ];
+    if (requested.includes("*") && requested.length > 1) {
+      return errorResponse(
+        "invalid_request",
+        "namespaces '*' must be the only entry",
+        requestId,
+        422
+      );
+    }
+    const searchAll = requested.length === 1 && requested[0] === "*";
+    const namespaces = searchAll ? [] : requested;
+    const namespace = searchAll
+      ? (requested[0] ?? deps.config.defaultNamespace)
+      : (namespaces[0] ?? deps.config.defaultNamespace);
+    if (
+      role === "search" &&
+      (searchAll ||
+        namespaces.some((name) => name !== deps.config.searchNamespace))
+    ) {
       return errorResponse(
         "forbidden",
         "the search token cannot access this namespace",
@@ -394,6 +423,7 @@ const handleSearch = (
             filters,
             limitPerChannel,
             namespace,
+            namespaces,
             query
           ),
           Duration.millis(deps.config.requestTimeoutMs)

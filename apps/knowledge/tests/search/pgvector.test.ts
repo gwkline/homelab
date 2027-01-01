@@ -107,7 +107,7 @@ it.effect(
 
       assert.deepEqual(built.params, [
         toPgvectorLiteral(embedding),
-        "homelab-docs",
+        ["homelab-docs"],
         EMBEDDING_MODEL,
         5,
         [],
@@ -125,7 +125,11 @@ it.effect(
         "cosine distance sorts ascending (lower = better)"
       );
       assert.ok(built.text.includes("LIMIT $4"), "candidate count must bind");
-      assert.ok(built.text.includes('"namespace" = $2'));
+      assert.ok(
+        built.text.includes(
+          '(cardinality($2::text[]) = 0 OR "namespace" = ANY($2))'
+        )
+      );
       assert.ok(built.text.includes('"embedding_model" = $3'));
       assert.ok(built.text.includes('"embedding" IS NOT NULL'));
       assert.ok(built.text.includes('"valid_to" IS NULL'));
@@ -139,7 +143,7 @@ it.effect(
       const built = yield* buildPgvectorSearchQuery(vectorAt(1));
       assert.deepEqual(built.params, [
         toPgvectorLiteral(vectorAt(1)),
-        "default",
+        ["default"],
         EMBEDDING_MODEL,
         DEFAULT_VECTOR_LIMIT,
         [],
@@ -282,11 +286,9 @@ it.effect(
       const select = fake.queries().at(2);
       // The driver encodes the numeric limit in binary, so only the text
       // parameters are readable through the fake's wire protocol.
-      assert.deepEqual(select?.parameters.slice(0, 3), [
-        toPgvectorLiteral(embedding),
-        "default",
-        EMBEDDING_MODEL,
-      ]);
+      assert.equal(select?.parameters[0], toPgvectorLiteral(embedding));
+      assert.equal(select?.parameters[1], '{"default"}');
+      assert.equal(select?.parameters[2], EMBEDDING_MODEL);
       assert.equal(select?.parameters.length, 5);
       assert.deepEqual(hits, [
         {
