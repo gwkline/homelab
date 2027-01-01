@@ -19,7 +19,7 @@ import {
   VictoriaMetricsFakeStorageState,
   VictoriaMetricsDown,
 } from "@homelab/victoriametrics/fake";
-import { Clock, Effect, Layer, Option } from "effect";
+import { Clock, Config, Effect, Layer, Option } from "effect";
 
 import { actionFixtureRoute } from "./action-fixture.ts";
 import { AskModelFixture } from "./ask/model.ts";
@@ -31,6 +31,7 @@ import { LocalDiskFixtureSource } from "./local-disk-fixture.ts";
 import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { modelsFixture } from "./models-fixture.ts";
 import { OverviewEvidenceFixture } from "./overview-evidence-fixture.ts";
+import { OverviewEvidenceLive } from "./overview-evidence-rpc.ts";
 import { fixtureImmich } from "./photos/immich-fixture.ts";
 import { consoleServer } from "./server.ts";
 import { TrainingSourceLive } from "./training-live.ts";
@@ -53,6 +54,9 @@ const storageFixture = (state: string): typeof VictoriaMetricsFake => {
 const server = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* devFixtureConfig;
+    const evidencePath = yield* Config.option(
+      Config.String("CONSOLE_OVERVIEW_EVIDENCE_PATH")
+    );
     const denied = [
       [config.cronJobsDenied, KubernetesCronJobsDenied],
       [config.jobsDenied, KubernetesJobsDenied],
@@ -69,7 +73,9 @@ const server = Layer.unwrap(
     const fixture = consoleServer(
       kubernetes,
       storageFixture(config.storageState),
-      OverviewEvidenceFixture,
+      Option.isSome(evidencePath)
+        ? OverviewEvidenceLive
+        : OverviewEvidenceFixture,
       config.localDisk ? LocalDiskFixtureSource : undefined,
       KnowledgeSearchFixture(config.knowledgeState),
       LogSearchFixture,

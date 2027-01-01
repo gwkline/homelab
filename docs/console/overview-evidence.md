@@ -17,11 +17,4 @@ The publisher cannot read Secrets, logs, or the node proxy. It can read the agen
 
 ## Operator rollout and readback
 
-After the signed Console image is published on main, apply the Console base's new ConfigMap, publisher ServiceAccount, namespace Roles and RoleBindings, agent-1 statistics ClusterRole and ClusterRoleBinding, CronJob, and NetworkPolicies. The deployer handles the Console Deployment; it does not apply these other kinds. In installations with NAS backups or the Photos pilot, apply the dedicated publisher Role and RoleBinding from `deploy/nas-backup/base/overview-evidence-rbac.yaml` or `deploy/photos/base/overview-evidence-rbac.yaml`, respectively. Apply the Photos grant separately: the dormant Photos kustomization does not include it. Do not activate Photos or change a backup schedule just to populate this report.
-
-- Check that the ConfigMap key is advancing and both Console replicas read the same snapshot after allowing for kubelet propagation. Check the timestamp, not only whether the publisher Job succeeded.
-- Compare SSD bytes and scrape time with the Work SSD alarm's VictoriaMetrics input. Confirm the 25/22 GiB thresholds, then compare the ephemeral limit and any retained eviction with Kubernetes. Do not start work to test it.
-- Compare the pass annotation and Work T3 synced revision against deployer and workload metadata, distinguishing eligibility, deferral and deployment.
-- Compare every backup and restore row with its schedule, current owner and Jobs in the [inventory](../backup-restore-inventory.md), including a pending NAS seed or verification and opt-in or suspended drills. A report does not prove an actual recovery.
-
-To roll back, suspend the publisher CronJob and roll Console back to the previous Deployment spec (or remove the evidence path and volume). Remove only the publisher resources and dedicated grants after the reader is disabled. The optional mount and evidence reader otherwise degrade without impacting Console startup.
+The publisher described here is held: it collects nothing without `CONSOLE_PUBLISH_SCOPE=personal`, and that scope reads only the [personal allowlist](../../deploy/console/README.md#personal-publishers-opt-in). Do not apply its base resources; use the opt-in path there. The table above describes the evidence contract and its collectors, not what the personal scope gathers. Console shows only snapshots marked and verified as personal unless `CONSOLE_PERSONAL_EVIDENCE_ONLY=false`.

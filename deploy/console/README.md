@@ -36,66 +36,34 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
-## Machines fleet publisher
+## Personal publishers (opt-in)
 
-After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.
+The Overview and Fleet publisher modes collect nothing unless `CONSOLE_PUBLISH_SCOPE` is exactly `personal`. The `console-overview-evidence` and `console-fleet-snapshot-publisher` CronJobs in `base/` do not set it, so they run without reading or writing anything. Their cluster-wide, work and kubelet grants serve no reader; do not apply them.
 
-From the repo root in Bash with Node 24 and repo dependencies installed:
+[`trial/personal`](trial/personal) is the only activation path and is not part of `clusters/home`. [`personal-scope.ts`](../../apps/console/server/src/personal-scope.ts) is the reviewed allowlist: it produces both the request paths and the RBAC `resourceNames`. It covers the `console`, `executor`, `hermes` and `t3code` workloads in `agents`, and the Executor, Postgres and NAS backup schedules. Changing it is a code review, not configuration.
 
-```sh
-set -o pipefail
-fleet_dir=$(mktemp -d)
-cp deploy/console/base/fleet-publisher.yaml "$fleet_dir/fleet-publisher.yaml"
-KUBECONFIG=~/kubeconfig-homelab kubectl kustomize clusters/home |
-  node --input-type=module -e '
-    import { readFileSync } from "node:fs";
-    import { parseAllDocuments } from "yaml";
-    const policies = parseAllDocuments(readFileSync(0, "utf8"))
-      .map((doc) => doc.toJS())
-      .filter((obj) => obj?.kind === "NetworkPolicy" &&
-        obj.metadata?.namespace === "agents" && obj.metadata?.name === "console-kube-api");
-    if (policies.length !== 1) process.exit(1);
-    console.log(JSON.stringify(policies[0]));
-  ' > "$fleet_dir/console-kube-api.json"
-```
+The publishers only `get` named objects and patch their own ConfigMap. They read no Jobs, so backup state comes from each CronJob's status: a scheduled run with no recorded success shows as unavailable. The Fleet snapshot lists no hosts, so Console assesses no machine and never reports maintenance as safe. Work, Photos, connectivity, deployment and capacity evidence stay unknown.
 
-Stop if the render or selection fails. Pin the CronJob image in the staged `fleet-publisher.yaml` to the approved signed Console digest. Read back the existing objects without printing ConfigMap data, then diff exactly the files you intend to apply:
+The two ConfigMaps are the ones the cluster-wide collectors wrote, so they can still hold such a payload. Console therefore rejects any snapshot without `coverage.scope: "personal"`, however fresh: Overview evidence reads as unavailable and the Fleet snapshot as malformed. The tag alone is not trusted. A tagged snapshot is rejected too if it names a workload outside the allowlist, or carries anything a personal publisher does not write. Only `CONSOLE_PERSONAL_EVIDENCE_ONLY=false` accepts untagged snapshots; the Deployment pins it to `true`. A Fleet file is never current for longer than 15 minutes, whatever age it declares.
 
-```sh
-KUBECONFIG=~/kubeconfig-homelab kubectl get --ignore-not-found -o name \
-  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
-KUBECONFIG=~/kubeconfig-homelab kubectl diff --server-side \
-  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
-```
+The scope limits what these two CronJobs collect and which published snapshots Console accepts. It does not limit the Console server's own live views, which Overview and Machines also read through the server's cluster-wide account.
 
-A diff exit status of 1 means changes were found. Stop on errors or unexpected drift; apply only after reviewing the diff:
+Manual steps, none of which the deployer performs:
 
-```sh
-KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side \
-  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
-```
+1. Apply `agents-egress-default` from the reviewed [policies](../policies) change first. Without its `console-personal-publisher` exclusion the pods inherit the general agent egress.
+2. Make sure the two target ConfigMaps, `console-overview-evidence` and `console-fleet-snapshot` in `agents`, exist, along with the Console Deployment mounts that read them. Create only those objects, not the base publishers' RBAC.
+3. In a reviewed copy of `trial/personal`, replace `sha256:REPLACE_WITH_SIGNED_IMAGE_DIGEST` with the signed Console digest, then render, diff and apply it with `KUBECONFIG=~/kubeconfig-homelab`. Apply `trial/personal/nas-rbac.yaml` separately only where NAS backup is installed.
+4. Check that neither `system:serviceaccount:agents:console-personal-overview` nor `console-personal-fleet` can `list` pods, nodes or secrets, then set `suspend: false` in a reviewed change.
+5. Check the payload's scope and timestamp in both ConfigMaps. Each command must print `personal` and a time that advances between runs:
 
-After applying, verify the publisher's access. The first three commands should return `yes`; the last three should return `no`:
+   ```sh
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap console-overview-evidence -o json \
+     | jq -r '.data["overview-evidence.json"] | fromjson | .coverage.scope, .provenance.generatedAt'
+   KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap console-fleet-snapshot -o json \
+     | jq -r '.data["fleet-snapshot.json"] | fromjson | .coverage.scope, .generatedAt'
+   ```
 
-```sh
-publisher=system:serviceaccount:agents:console-fleet-snapshot-publisher
-KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i list nodes --as="$publisher"
-KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-node-lease auth can-i list leases --as="$publisher"
-KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i patch configmap/console-fleet-snapshot --as="$publisher"
-KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i list secrets --all-namespaces --as="$publisher"
-KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i create configmaps --as="$publisher"
-KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i patch configmap/console-fleet-inventory --as="$publisher"
-```
-
-Optional declared inventory is a separate operator-owned ConfigMap; leave it absent if there are no declarations to publish. Wait for the scheduled Job to finish and check publication without printing the payload:
-
-```sh
-KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get cronjob console-fleet-snapshot-publisher
-KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap console-fleet-snapshot -o json \
-  | jq -e '.data["fleet-snapshot.json"] | fromjson | {schemaVersion, generatedAt, maxAgeSeconds, hostCount: (.hosts | length)}'
-```
-
-Verify that `generatedAt` advances after the next run and both Console replicas read the optional volume after the deployer rolls the Deployment. To roll back, use a reviewed Git change to suspend the publisher and remove `CONSOLE_FLEET_SNAPSHOT_PATH` and its volume from the Console Deployment. Use the same pinned kubeconfig, readback, diff and scoped apply procedure for the reviewed CronJob change only, and let the deployer roll the Deployment. Revoke the publisher bindings once running Jobs have finished; the last ConfigMap can remain for inspection. The registered Machines watch does not depend on the publisher.
+To roll back, suspend both CronJobs, wait for running Jobs to finish, and delete the `trial/personal` resources (and `nas-rbac.yaml` if applied). Published evidence ages to stale or unknown on its own, and Console keeps working without it.
 
 ## Corrected examples
 

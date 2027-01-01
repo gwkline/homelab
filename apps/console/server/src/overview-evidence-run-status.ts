@@ -56,9 +56,18 @@ export interface Run {
 }
 
 const hour = 3_600_000;
+export const runNotes = {
+  failed: "A run failed after the last success; check the next run.",
+  firstRun: "First run in progress; check completion before relying on it.",
+  inProgress: "The next run started on time and is still in progress.",
+  overdue: "No successful run within its expected window.",
+  suspended: "Schedule suspended; confirm before enabling.",
+  unavailable: "Schedule or run evidence is unavailable.",
+  waiting: "No completed run yet; still within the first expected window.",
+} as const;
 export const unavailable: Run = {
   at: null,
-  note: "Schedule or run evidence is unavailable.",
+  note: runNotes.unavailable,
   state: "unavailable",
 };
 export const disabled = (note: string): Run => ({
@@ -156,21 +165,21 @@ export const scheduledRun = (
   if (schedule.spec.suspend === true) {
     return {
       at: latest,
-      note: "Schedule suspended; confirm before enabling.",
+      note: runNotes.suspended,
       state: "suspended-template",
     };
   }
   if (failedAt !== undefined && (latest === null || failedAt > latest)) {
     return {
       at: latest,
-      note: "A run failed after the last success; check the next run.",
+      note: runNotes.failed,
       state: "failed",
     };
   }
   if (latest === null && activeStarts.length > 0) {
     return {
       at: null,
-      note: "First run in progress; check completion before relying on it.",
+      note: runNotes.firstRun,
       state: "never",
     };
   }
@@ -188,20 +197,20 @@ export const scheduledRun = (
     ) {
       return {
         at: latest,
-        note: "The next run started on time and is still in progress.",
+        note: runNotes.inProgress,
         state: "ok",
       };
     }
     return {
       at: latest,
-      note: "No successful run within its expected window.",
+      note: runNotes.overdue,
       state: "overdue",
     };
   }
   return latest === null
     ? {
         at: null,
-        note: "No completed run yet; still within the first expected window.",
+        note: runNotes.waiting,
         state: "never",
       }
     : { at: latest, note: null, state: "ok" };

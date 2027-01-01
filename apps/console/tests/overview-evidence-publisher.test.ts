@@ -74,7 +74,10 @@ it.effect(
         const path = `${dir}/overview.json`;
         const config = Layer.succeed(
           ConfigProvider.ConfigProvider,
-          ConfigProvider.fromEnvRecord({ CONSOLE_OVERVIEW_EVIDENCE_PATH: path })
+          ConfigProvider.fromEnvRecord({
+            CONSOLE_OVERVIEW_EVIDENCE_PATH: path,
+            CONSOLE_PERSONAL_EVIDENCE_ONLY: "false",
+          })
         );
         const reader = OverviewEvidenceLive.pipe(
           Layer.provide(Layer.mergeAll(NodeFileSystem.layer, config))

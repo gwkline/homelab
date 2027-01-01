@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Opt-in personal-only publishers. Not part of clusters/home. The CronJobs start
+# suspended; replace the sentinel with the approved signed image digest first.
+# nas-rbac.yaml is applied separately where NAS backup is installed.
+resources:
+  - publishers.yaml
+
+components:
+  - ../../../../clusters/home/node
+
+images:
+  - name: ghcr.io/gwkline/homelab/console
+    newName: ghcr.io/gwkline/homelab/console
+    digest: sha256:REPLACE_WITH_SIGNED_IMAGE_DIGEST

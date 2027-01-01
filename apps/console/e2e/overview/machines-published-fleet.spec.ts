@@ -34,7 +34,9 @@ for (const width of [390, 1280]) {
       false,
       "available",
       false,
-      path
+      path,
+      // The fixture is a full host snapshot, which is read only on request.
+      { CONSOLE_PERSONAL_EVIDENCE_ONLY: "false" }
     );
     // slop: the Playwright child-process adapter must close on assertion failure.
     try {

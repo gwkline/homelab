@@ -3,6 +3,7 @@ import {
   OverviewEvidenceRpcs,
 } from "@homelab/api/overview-evidence";
 import type { OverviewDataset } from "@homelab/api/overview-evidence";
+import { expiredCoverage } from "@homelab/domain/personal-coverage";
 import {
   Config,
   Context,
@@ -15,6 +16,9 @@ import {
   Schema,
 } from "effect";
 import { RpcServer } from "effect/rpc";
+
+import { isPersonalOverview } from "./personal-evidence.ts";
+import { personalEvidenceOnly } from "./personal-scope.ts";
 
 const GIB = 1024 ** 3;
 export const overviewFreshnessMs = 2 * 60 * 1000;
@@ -84,6 +88,12 @@ const decodeEvidence = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OverviewEvidence)
 );
 
+// A tagged payload is decoded again so that no unknown field rides along.
+const decodeExactEvidence = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OverviewEvidence),
+  { onExcessProperty: "error" }
+);
+
 const isFresh = (at: string | null, now: DateTime.Utc) =>
   at !== null &&
   Option.exists(DateTime.make(at), (observed) => {
@@ -91,11 +101,15 @@ const isFresh = (at: string | null, now: DateTime.Utc) =>
     return age >= 0 && age <= overviewFreshnessMs;
   });
 
-const refreshProvenance = (
+export const refreshProvenance = (
   snapshot: OverviewEvidence,
   now: DateTime.Utc
 ): OverviewEvidence => ({
   ...snapshot,
+  ...(snapshot.coverage &&
+    !isFresh(snapshot.coverage.observedAt, now) && {
+      coverage: expiredCoverage(snapshot.coverage),
+    }),
   provenance: {
     generatedAt: DateTime.formatIso(now),
     sources: snapshot.provenance.sources.map((source) =>
@@ -121,6 +135,7 @@ const failedRead = (
   state: "denied" | "unavailable"
 ): OverviewEvidence => ({
   ...snapshot,
+  ...(snapshot.coverage && { coverage: expiredCoverage(snapshot.coverage) }),
   deploy: { ...snapshot.deploy, state },
   provenance: {
     generatedAt,
@@ -143,6 +158,7 @@ export const OverviewEvidenceLive = Layer.effect(
     const path = yield* Config.option(
       Config.String("CONSOLE_OVERVIEW_EVIDENCE_PATH")
     ).pipe(Effect.orElseSucceed(() => Option.none()));
+    const personalOnly = yield* personalEvidenceOnly;
     const fs = yield* FileSystem.FileSystem;
     const lastGood = yield* Ref.make<OverviewEvidence | null>(null);
     return {
@@ -152,8 +168,27 @@ export const OverviewEvidenceLive = Layer.effect(
         if (Option.isNone(path)) {
           return emptyOverviewEvidence(generatedAt);
         }
+        const unscoped = { _tag: "UnscopedEvidence" } as const;
         return yield* fs.readFileString(path.value).pipe(
-          Effect.flatMap(decodeEvidence),
+          Effect.flatMap((contents) =>
+            Effect.flatMap(decodeEvidence(contents), (snapshot) => {
+              if (!snapshot.coverage) {
+                return personalOnly
+                  ? Effect.fail(unscoped)
+                  : Effect.succeed(snapshot);
+              }
+              return Effect.filterOrFail(
+                decodeExactEvidence(contents),
+                (exact) =>
+                  isPersonalOverview(
+                    exact,
+                    emptyOverviewEvidence(generatedAt),
+                    DateTime.toEpochMillis(now)
+                  ),
+                () => unscoped
+              );
+            })
+          ),
           Effect.tap((snapshot) => Ref.set(lastGood, snapshot)),
           Effect.map((snapshot) => refreshProvenance(snapshot, now)),
           Effect.catch((error) =>

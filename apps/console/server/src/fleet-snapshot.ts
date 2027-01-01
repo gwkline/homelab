@@ -1,8 +1,12 @@
 import type { FleetSnapshotResponse } from "@homelab/api/machines";
-import { evaluateFleetSnapshot } from "@homelab/domain/machine-fleet";
+import {
+  evaluateFleetSnapshot,
+  MachineFleetSnapshot,
+} from "@homelab/domain/machine-fleet";
 import {
   Clock,
   Config,
+  Context,
   DateTime,
   Effect,
   FileSystem,
@@ -11,10 +15,25 @@ import {
   Schema,
 } from "effect";
 
+import { isPersonalFleet } from "./personal-evidence.ts";
+import {
+  personalEvidenceOnly,
+  personalMaxAgeSeconds,
+} from "./personal-scope.ts";
+
+// Whatever age a file declares, it is not current for longer than this. Only the
+// development server raises it, for its long-lived checked-in fixture.
+export const FleetMaxAgeSeconds = Context.Reference<number>(
+  "console/FleetMaxAgeSeconds",
+  { defaultValue: () => personalMaxAgeSeconds }
+);
+
 const snapshotPath = Config.String("CONSOLE_FLEET_SNAPSHOT_PATH").pipe(
   Config.option
 );
 const decodeJson = Schema.decodeResult(Schema.fromJsonString(Schema.Unknown));
+
+const decodeSnapshot = Schema.decodeUnknownEffect(MachineFleetSnapshot);
 
 const localPath = (path: string) =>
   path.startsWith("/") &&
@@ -74,9 +93,26 @@ export const readFleetSnapshot = Effect.gen(function* () {
   if (Result.isFailure(parsed)) {
     return malformed;
   }
-  const evaluated = evaluateFleetSnapshot(parsed.success, now);
+  const evaluated = evaluateFleetSnapshot(
+    parsed.success,
+    now,
+    yield* FleetMaxAgeSeconds
+  );
   if (evaluated.status === "malformed") {
     return malformed;
+  }
+  // Checked as published: expiry rewrites the workload states.
+  const file = yield* Effect.orDie(decodeSnapshot(parsed.success));
+  const { coverage } = file;
+  if (
+    coverage
+      ? !isPersonalFleet({ ...file, coverage }, now)
+      : yield* personalEvidenceOnly
+  ) {
+    return {
+      ...malformed,
+      message: "The published fleet snapshot is not personal-scoped.",
+    };
   }
   return {
     ...evaluated,

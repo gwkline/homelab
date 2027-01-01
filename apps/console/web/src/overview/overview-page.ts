@@ -2,6 +2,7 @@ import type { JobsWatch } from "@homelab/api/jobs";
 import type { MachinesWatch } from "@homelab/api/machines";
 import type { WorkloadsWatch } from "@homelab/api/workloads";
 import { PageLayout } from "@homelab/design/PageLayout";
+import { expiredCoverage } from "@homelab/domain/personal-coverage";
 import { DateTime, Layer, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
@@ -117,7 +118,13 @@ const Overview = OverviewDef.make({
         view.actionableCount > 0 ? attention : null,
         summaryPanel(h, sources),
         view.actionableCount === 0 ? attention : null,
-        overviewEvidencePanels(h, view),
+        overviewEvidencePanels(
+          h,
+          view,
+          evidence.state === "down" && evidence.data?.coverage
+            ? expiredCoverage(evidence.data.coverage)
+            : evidence.data?.coverage
+        ),
         historyPanel(
           h,
           machines.data,

@@ -1,6 +1,8 @@
 import { DateTime, Option, Result, Schema } from "effect";
 
+import { expired, publicationExpired } from "./machine-fleet-expiry.ts";
 import type { Machine } from "./machine.ts";
+import { expire, hostless, PersonalCoverage } from "./personal-coverage.ts";
 
 const macAddress =
   /(?:\b[\da-f]{2}(?:[:-][\da-f]{2}){5}\b|\b[\da-f]{4}(?:\.[\da-f]{4}){2}\b)/iu;
@@ -141,6 +143,7 @@ const MachineFleetHost = Schema.Struct({
 export type MachineFleetHost = typeof MachineFleetHost.Type;
 
 export const MachineFleetSnapshot = Schema.Struct({
+  coverage: Schema.optionalKey(PersonalCoverage),
   generatedAt: Timestamp,
   hosts: Schema.Array(MachineFleetHost),
   maxAgeSeconds: Schema.Finite.check(Schema.isGreaterThan(0)),
@@ -148,17 +151,14 @@ export const MachineFleetSnapshot = Schema.Struct({
 }).check(
   Schema.makeFilter(
     ({ hosts }) => new Set(hosts.map(({ id }) => id)).size === hosts.length
-  )
+  ),
+  hostless
 );
 export type MachineFleetSnapshot = typeof MachineFleetSnapshot.Type;
 
 const decodeSnapshot = Schema.decodeUnknownResult(MachineFleetSnapshot, {
   onExcessProperty: "error",
 });
-
-const expired = (timestamp: string, maxAgeSeconds: number, nowMs: number) =>
-  nowMs - DateTime.toEpochMillis(DateTime.makeUnsafe(timestamp)) >
-  maxAgeSeconds * 1000;
 
 const withoutExpiredSurvivors = (
   host: MachineFleetHost,
@@ -189,7 +189,8 @@ const withoutExpiredSurvivors = (
 
 export const evaluateFleetSnapshot = (
   raw: unknown,
-  nowMs: number
+  nowMs: number,
+  maxAgeLimitSeconds = Number.POSITIVE_INFINITY
 ):
   | { status: "malformed"; snapshot: null }
   | { status: "ok" | "stale"; snapshot: MachineFleetSnapshot } => {
@@ -198,9 +199,10 @@ export const evaluateFleetSnapshot = (
     return { snapshot: null, status: "malformed" };
   }
   const snapshot = result.success;
-  const { generatedAt, hosts, maxAgeSeconds } = snapshot;
-  if (expired(generatedAt, maxAgeSeconds, nowMs)) {
-    return { snapshot, status: "stale" };
+  const { hosts } = snapshot;
+  const maxAgeSeconds = Math.min(snapshot.maxAgeSeconds, maxAgeLimitSeconds);
+  if (publicationExpired(snapshot, maxAgeSeconds, nowMs)) {
+    return { snapshot: expire(snapshot), status: "stale" };
   }
   return {
     snapshot: {

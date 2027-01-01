@@ -36,7 +36,8 @@ export const startConsole = (
   ingressesDenied = false,
   knowledgeState: "available" | "denied" | "unconfigured" = "available",
   modelsOffline = false,
-  fleetSnapshotPath?: string
+  fleetSnapshotPath?: string,
+  extraEnv: Record<string, string> = {}
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -76,6 +77,7 @@ export const startConsole = (
           ...(storageState === undefined
             ? {}
             : { CONSOLE_FIXTURE_STORAGE_STATE: storageState }),
+          ...extraEnv,
         },
         stdio: ["ignore", "pipe", "pipe"],
       }

@@ -1,0 +1,30 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: console-personal-overview
+  namespace: backup
+rules:
+  - apiGroups:
+      - batch
+    resourceNames:
+      - nas-backup
+      - nas-backup-verify
+      - nas-restore-drill
+    resources:
+      - cronjobs
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: console-personal-overview
+  namespace: backup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: console-personal-overview
+subjects:
+  - kind: ServiceAccount
+    name: console-personal-overview
+    namespace: agents

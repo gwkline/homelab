@@ -2,7 +2,6 @@ import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import nodePath from "node:path";
 
 import { FleetInventory } from "@homelab/domain/fleet";
-import { connect, resolveEndpoint } from "@homelab/k8s/endpoint";
 import { Clock, Config, Data, Effect, Option, Schema } from "effect";
 
 import { FleetObservations } from "./fleet-observations.ts";
@@ -199,29 +198,4 @@ export const publishFleetSnapshot = Effect.fnUntraced(function* (send: Send) {
   yield* Option.isSome(outputPath)
     ? writePublishedFleetSnapshot(outputPath.value, json)
     : publishConfigMap(send, json);
-});
-
-export const publishFromKubernetes = Effect.gen(function* () {
-  const endpoint = yield* resolveEndpoint.pipe(
-    Effect.mapError(() =>
-      failure("Fleet publisher could not resolve the Kubernetes API.")
-    )
-  );
-  const { base, token } = yield* connect(endpoint).pipe(
-    Effect.mapError(() =>
-      failure("Fleet publisher could not authenticate to the Kubernetes API.")
-    )
-  );
-  yield* publishFleetSnapshot((path, init) =>
-    // slop: this Kubernetes Fetch adapter implements the publisher's injectable request boundary.
-    fetch(`${base}${path}`, {
-      ...init,
-      headers: {
-        ...init.headers,
-        accept: "application/json",
-        ...(token === "" ? {} : { authorization: `Bearer ${token}` }),
-      },
-      redirect: "error",
-    })
-  );
 });

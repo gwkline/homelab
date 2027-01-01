@@ -1,52 +1,13 @@
-import type { FleetSnapshotResponse } from "@homelab/api/machines";
-import { StatusDot } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
-import { AsyncResult } from "effect/reactivity";
-import type { Html } from "effect/ui/html";
 
 import "./machine-fleet.css";
 
-type Snapshot = NonNullable<FleetSnapshotResponse["snapshot"]>;
+// Re-exported for the list, whose imports other fleet columns also edit.
+export { FleetNotice } from "./fleet-snapshot-evidence.ts";
+export type { FleetEvidence } from "./fleet-snapshot-evidence.ts";
+
 type PublishedNumber = MachineFleetHost["compute"]["requestedCpuCores"];
-
-export interface FleetEvidence {
-  readonly notice: string | null;
-  readonly snapshot: Snapshot | null;
-}
-
-const snapshotNotices = {
-  malformed: "Fleet snapshot has an invalid format",
-  stale: "Fleet snapshot is stale",
-  unconfigured: null,
-  unreadable: "Fleet snapshot could not be read",
-} as const;
-
-export const fleetEvidenceOf = <E>(
-  result: AsyncResult.AsyncResult<FleetSnapshotResponse, E>
-): FleetEvidence => {
-  if (AsyncResult.isFailure(result)) {
-    return { notice: "Fleet snapshot unavailable", snapshot: null };
-  }
-  if (!AsyncResult.isSuccess(result)) {
-    return { notice: null, snapshot: null };
-  }
-  const { snapshot, status } = result.value;
-  return status === "ok"
-    ? { notice: null, snapshot }
-    : { notice: snapshotNotices[status], snapshot: null };
-};
-
-export const FleetNotice = <M>(h: Html.H<M>, notice: string | null) =>
-  notice === null
-    ? null
-    : h.p
-        .attrs({ role: "status" })
-        .class("fleet-notice")
-        .children(
-          StatusDot(h, "warn", notice),
-          " · Published signals are unknown."
-        );
 
 const roles = {
   "control-plane-server": "Control-plane server",

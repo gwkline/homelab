@@ -1,7 +1,9 @@
 import { Icon } from "@homelab/design/Icon";
 import { StatusBadge } from "@homelab/design/Status";
+import type { PersonalCoverage } from "@homelab/domain/personal-coverage";
 import type { Html } from "effect/ui/html";
 
+import { personalCoveragePanel } from "../coverage/personal-coverage-panel.ts";
 import { formatBytes } from "../storage/storage-number-format.ts";
 import {
   checkedAt,
@@ -204,11 +206,13 @@ const provenancePanel = <M>(h: Html.H<M>, view: OverviewIncidents) =>
 
 export const overviewEvidencePanels = <M>(
   h: Html.H<M>,
-  view: OverviewIncidents
+  view: OverviewIncidents,
+  coverage: PersonalCoverage | undefined
 ) =>
   h.div
     .class("overview-evidence-grid")
     .children(
+      coverage && personalCoveragePanel(h, coverage),
       capacityPanel(h, view),
       deployPanel(h, view),
       protectionPanel(h, view),
