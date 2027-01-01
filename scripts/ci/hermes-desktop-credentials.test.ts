@@ -378,19 +378,19 @@ it("keeps Discord and Photon scoped while sharing the Go subscription", () => {
     readFileSync(path.join(output, name), "utf-8");
   try {
     const scoped = run({
+      DEFAULT_DISCORD_ALLOWED_USERS: "123",
+      DEFAULT_DISCORD_BOT_TOKEN: "fixture-first",
+      DEFAULT_DISCORD_HOME_CHANNEL: "456",
       DEFAULT_GITHUB_TOKEN: "fixture-default",
+      DEFAULT_OPENCODE_GO_API_KEY: "fixture-go",
       DEFAULT_PHOTON_ALLOWED_USERS: "fixture-allowed-user",
       DEFAULT_PHOTON_HOME_CHANNEL: "fixture-home",
       DEFAULT_PHOTON_PROJECT_ID: "fixture-photon",
       DEFAULT_PHOTON_PROJECT_SECRET: "fixture-photon-secret",
-      DEFAULT_DISCORD_BOT_TOKEN: "fixture-first",
-      DEFAULT_DISCORD_ALLOWED_USERS: "123",
-      DEFAULT_DISCORD_HOME_CHANNEL: "456",
-      HOMELAB_DISCORD_BOT_TOKEN: "fixture-second",
       HOMELAB_DISCORD_ALLOWED_USERS: "789",
-      DEFAULT_OPENCODE_GO_API_KEY: "fixture-go",
-      HOMELAB_OPENCODE_GO_API_KEY: "fixture-go",
+      HOMELAB_DISCORD_BOT_TOKEN: "fixture-second",
       HOMELAB_GITHUB_TOKEN: "fixture-homelab",
+      HOMELAB_OPENCODE_GO_API_KEY: "fixture-go",
     });
     expect(scoped.status).toBe(0);
     expect(profile("default")).toBe(

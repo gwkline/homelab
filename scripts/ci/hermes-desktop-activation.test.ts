@@ -92,13 +92,13 @@ it("binds activation in the single-replica Deployment without opting in the base
         : [
             {
               apiVersion: "v1",
+              data: { cutover_id: "desktop-7783afd" },
+              immutable: true,
               kind: "ConfigMap",
               metadata: {
                 name: "hermes-desktop-activation",
                 namespace: "hermes-desktop",
               },
-              immutable: true,
-              data: { cutover_id: "desktop-7783afd" },
             },
           ]
     );
@@ -134,8 +134,8 @@ it("binds activation in the single-replica Deployment without opting in the base
         name: `${profile.toUpperCase()}_${key}`,
         valueFrom: {
           secretKeyRef: {
-            name: `hermes-${profile}-${provider}`,
             key,
+            name: `hermes-${profile}-${provider}`,
             optional: true,
           },
         },

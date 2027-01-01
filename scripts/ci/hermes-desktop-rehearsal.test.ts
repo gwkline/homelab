@@ -335,8 +335,8 @@ it.each([JSON.stringify(defaultAuth), JSON.stringify(defaultAuth, null, 2)])(
   }
 );
 const goEntry = {
-  source: "env:OPENCODE_GO_API_KEY",
   base_url: "https://opencode.ai/zen/go/v1",
+  source: "env:OPENCODE_GO_API_KEY",
 };
 const goPool = { "opencode-go": [goEntry] };
 

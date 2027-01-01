@@ -413,11 +413,11 @@ it("does not publish the Photon sidecar port in the trial", () => {
 });
 
 const discord = {
-  DEFAULT_DISCORD_BOT_TOKEN: "fixture-first",
   DEFAULT_DISCORD_ALLOWED_USERS: "123",
+  DEFAULT_DISCORD_BOT_TOKEN: "fixture-first",
   DEFAULT_DISCORD_HOME_CHANNEL: "456",
-  HOMELAB_DISCORD_BOT_TOKEN: "fixture-second",
   HOMELAB_DISCORD_ALLOWED_USERS: "789",
+  HOMELAB_DISCORD_BOT_TOKEN: "fixture-second",
 };
 const photonCredentials = {
   DEFAULT_PHOTON_PROJECT_ID: "fixture-photon",
