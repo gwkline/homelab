@@ -113,6 +113,22 @@ const citationTitle = (row: typeof MetadataRowSchema.Type): string => {
   return firstMarkdownHeading(row.text) ?? row.external_id;
 };
 
+const citationMatchesSourceFilter = (
+  row: typeof MetadataRowSchema.Type,
+  source: SourceRef,
+  sourceIds: readonly string[]
+): boolean => {
+  if (sourceIds.length === 0) {
+    return true;
+  }
+  return (
+    sourceIds.includes(source.sourceId) ||
+    sourceIds.includes(row.document_id) ||
+    (row.registered_source_id !== null &&
+      sourceIds.includes(row.registered_source_id))
+  );
+};
+
 const citationSource = (row: typeof MetadataRowSchema.Type): SourceRef => {
   const encodedPath = row.external_id
     .split("/")
@@ -300,13 +316,7 @@ export class PgRetrievalStore implements RetrievalStore {
       const byChunkId = new Map<string, ChunkRecord>();
       for (const [index, row] of rows.entries()) {
         const source = citationSource(row);
-        if (
-          sourceIds.length > 0 &&
-          !sourceIds.includes(source.sourceId) &&
-          !sourceIds.includes(row.document_id) &&
-          (row.registered_source_id === null ||
-            !sourceIds.includes(row.registered_source_id))
-        ) {
+        if (!citationMatchesSourceFilter(row, source, sourceIds)) {
           continue;
         }
         const context = `pg-store: citation row ${index}`;

@@ -315,6 +315,55 @@ const buildResponse = (
     }).pipe(Effect.mapError((issue) => responseInvalid(issue.message)));
   });
 
+const resolveSearchNamespaces = (
+  body: SearchRequest,
+  config: RetrievalConfig,
+  role: string,
+  requestId: string | null
+):
+  | {
+      readonly namespace: string;
+      readonly namespaces: readonly string[];
+    }
+  | HttpServerResponse.HttpServerResponse => {
+  if (body.namespace !== undefined && body.namespaces !== undefined) {
+    return errorResponse(
+      "invalid_request",
+      "pass namespace or namespaces, not both",
+      requestId,
+      422
+    );
+  }
+  const requested = body.namespaces ?? [
+    body.namespace ?? config.defaultNamespace,
+  ];
+  if (requested.includes("*") && requested.length > 1) {
+    return errorResponse(
+      "invalid_request",
+      "namespaces '*' must be the only entry",
+      requestId,
+      422
+    );
+  }
+  const searchAll = requested.length === 1 && requested[0] === "*";
+  const namespaces = searchAll ? [] : requested;
+  const namespace = searchAll
+    ? (requested[0] ?? config.defaultNamespace)
+    : (namespaces[0] ?? config.defaultNamespace);
+  if (
+    role === "search" &&
+    (searchAll || namespaces.some((name) => name !== config.searchNamespace))
+  ) {
+    return errorResponse(
+      "forbidden",
+      "the search token cannot access this namespace",
+      requestId,
+      403
+    );
+  }
+  return { namespace, namespaces };
+};
+
 const handleSearch = (
   deps: AppDeps,
   contract: ReturnType<typeof buildContract>,
@@ -368,42 +417,16 @@ const handleSearch = (
     const requestedMode = body.mode ?? deps.config.defaultMode;
     // Without a real embedding model the vector channel is noise.
     const mode = deps.store.vectorSearch === false ? "bm25" : requestedMode;
-    if (body.namespace !== undefined && body.namespaces !== undefined) {
-      return errorResponse(
-        "invalid_request",
-        "pass namespace or namespaces, not both",
-        requestId,
-        422
-      );
+    const resolved = resolveSearchNamespaces(
+      body,
+      deps.config,
+      role,
+      requestId
+    );
+    if (!("namespaces" in resolved)) {
+      return resolved;
     }
-    const requested = body.namespaces ?? [
-      body.namespace ?? deps.config.defaultNamespace,
-    ];
-    if (requested.includes("*") && requested.length > 1) {
-      return errorResponse(
-        "invalid_request",
-        "namespaces '*' must be the only entry",
-        requestId,
-        422
-      );
-    }
-    const searchAll = requested.length === 1 && requested[0] === "*";
-    const namespaces = searchAll ? [] : requested;
-    const namespace = searchAll
-      ? (requested[0] ?? deps.config.defaultNamespace)
-      : (namespaces[0] ?? deps.config.defaultNamespace);
-    if (
-      role === "search" &&
-      (searchAll ||
-        namespaces.some((name) => name !== deps.config.searchNamespace))
-    ) {
-      return errorResponse(
-        "forbidden",
-        "the search token cannot access this namespace",
-        requestId,
-        403
-      );
-    }
+    const { namespace, namespaces } = resolved;
     const topK = body.topK ?? deps.config.defaultTopK;
     const runId = `run_${randomUUID()}`;
     const limitPerChannel = topK * deps.config.channelWindowFactor;

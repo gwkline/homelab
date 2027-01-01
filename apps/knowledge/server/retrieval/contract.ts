@@ -118,7 +118,9 @@ export const buildContract = (config: RetrievalConfig) => {
     ),
     namespaces: Schema.optionalKey(
       Schema.Array(
-        Schema.String.check(Schema.isPattern(/^(\*|[a-z0-9][a-z0-9-]{0,63})$/u))
+        Schema.String.check(
+          Schema.isPattern(/^(?:\*|(?<namespace>[a-z0-9][a-z0-9-]{0,63}))$/u)
+        )
       ).check(Schema.isMinLength(1), Schema.isMaxLength(20))
     ),
     query: Schema.NonEmptyString.check(
