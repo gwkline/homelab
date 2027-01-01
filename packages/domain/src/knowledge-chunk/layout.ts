@@ -3,13 +3,13 @@ import { Schema } from "effect";
 // The atomic pieces the chunker lays out before grouping them. A heading
 // opens a chunk, a fence stands alone, a code line never splits, and prose
 // is a run of non-blank lines under the current heading path.
-export const SegmentKindSchema = Schema.Literals([
+const SegmentKindSchema = Schema.Literals([
   "fence",
   "heading",
   "line",
   "prose",
 ]);
-export type SegmentKind = typeof SegmentKindSchema.Type;
+type SegmentKind = typeof SegmentKindSchema.Type;
 
 export interface Segment {
   end: number;

@@ -8,7 +8,7 @@ Arrows read "may import". Anything not listed is forbidden; the `scripts/ci/boun
 
 ```
 effect                      (imported by everything; nothing imports us from it)
-packages/domain        →    effect only
+packages/domain        →    effect and Node built-ins
 packages/api           →    packages/domain
 packages/fixtures      →    packages/domain
 packages/design        →    packages/domain, packages/api   (CSS + primitives only)
@@ -33,7 +33,7 @@ Hard rules the gate also checks:
 - `apps/console/web` never imports `apps/console/server` (or any `.server.` path); the two sides meet only in `packages/api`.
 - No client package (`k8s`, `victoriametrics`, `loki`, `github`, `pg`) imports another client package. Compositions happen in apps.
 - `packages/design` never imports app code. It renders data it is handed; it fetches nothing.
-- `packages/domain` imports `effect` only. No schemas in any other package may be imported by it.
+- `packages/domain` may use `effect` and Node built-ins. It may not import other workspaces.
 
 ## Where each kind of code lives
 
@@ -94,7 +94,15 @@ The public Console deployment does not opt in to the Photos owner or Immich conn
 
 ## Personal reminder inbox
 
+The Reminder inbox panel on `/personal` shows opaque references and delivery state. Refreshing lists fallback items; receipt and read are explicit separate actions. A provider's acceptance is not proof that a reminder was received.
+
 The inbox API is disabled by default. For an approved local rehearsal, set `CONSOLE_PERSONAL_OWNER` to the unique named Console user and `CONSOLE_PERSONAL_REMINDERS_ENABLED=true` in a trusted, same-origin Console setup. Unset the enable flag (or set it to `false`) to disable inbox reads and acknowledgments again. The assembled Console has an empty in-memory inbox and no event source, primary provider, or dispatcher; the delivery and restart rehearsals use synthetic events and an explicitly reloaded outbox snapshot in tests, not durable production records.
+
+## Personal knowledge preview
+
+The Personal knowledge panel on `/personal` uses owner-only, non-cacheable `GET /api/personal/knowledge/status` and `POST /api/personal/knowledge/search`. While open, it rechecks index freshness every 30 seconds without rerunning the search. It shows freshness, verification time and lag separately from search results, with citations to the source, record, version, revision and line range. Queries are in the POST body, not the URL or diagnostics.
+
+The preview is disabled by default. In an approved local rehearsal, set `CONSOLE_PERSONAL_KNOWLEDGE_ENABLED=true` with the same trusted, same-origin owner configuration as the inbox; unset the flag to turn it off. The assembled Console starts with no verified snapshot. Only tests seed and sync the isolated synthetic index. The preview cannot read the shared Knowledge index or trigger sync, import or migration. No deployed settings are changed.
 
 ## Manual travel page
 

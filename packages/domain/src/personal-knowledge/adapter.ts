@@ -1,4 +1,4 @@
-import type { ChannelRanking } from "../search/fusion.ts";
+import type { ChannelRanking } from "../knowledge-fusion.ts";
 
 type Terms = ReadonlyMap<string, number>;
 
@@ -61,6 +61,7 @@ export const createManualAdapter = (vector: boolean) => {
         new Set(revision.changes.map(({ recordId }) => recordId)).size !==
           revision.changes.length
       ) {
+        // slop: Fixture setup rejects invalid revisions synchronously.
         throw new Error("Invalid manual fixture revision");
       }
       revisions.push({
@@ -101,12 +102,14 @@ export const createManualAdapter = (vector: boolean) => {
       if (readFailure?.recordId === recordId) {
         const { error } = readFailure;
         readFailure = null;
+        // slop: The fixture injects an interruption before snapshot commit.
         throw error;
       }
       const change = revisions[cursor - 1]?.changes.find(
         (entry) => entry.recordId === recordId
       );
       if (change?.kind !== "upsert") {
+        // slop: An inconsistent fixture aborts before snapshot commit.
         throw new Error("Manual fixture record not found");
       }
       return change;

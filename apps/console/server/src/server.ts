@@ -47,6 +47,7 @@ import {
   overviewEvidenceRpc,
 } from "./overview-evidence-rpc.ts";
 import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
+import { personalKnowledgeRoutes } from "./personal/knowledge-route.ts";
 import { personalRecordRoutes } from "./personal/record-routes.ts";
 import { personalReminderInboxRoutes } from "./personal/reminder-inbox-route.ts";
 import { personalTravelRoutes } from "./personal/travel-route.ts";
@@ -214,6 +215,7 @@ const consoleLayer = (
     toolRoutes.pipe(Layer.provide(inference)),
     personalRoutes(),
     personalRecordRoutes,
+    personalKnowledgeRoutes,
     personalReminderInboxRoutes,
     modelsRpcLayer(inference)
   ).pipe(
@@ -287,10 +289,8 @@ export const consoleServer = (
           )
         ),
         NodeHttpServer.layerServer(createServer, {
-          // WebSockets get a close frame (1001) and stragglers are
-          // ended after the wait; the default 20 seconds is longer
-          // than a browser client needs to notice and reconnect
-          // elsewhere.
+          // Send WebSocket close frame 1001 and give clients time to reconnect
+          // elsewhere before ending lingering connections.
           gracefulShutdownTimeout: "10 seconds",
           port: listenPort,
         })

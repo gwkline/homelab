@@ -1,4 +1,4 @@
-import type { PreparedChunk } from "../chunk/index.ts";
+import type { PreparedChunk } from "../knowledge-chunk/index.ts";
 import type { ChunkBody } from "./adapter.ts";
 
 export type IndexedChunk = Omit<PreparedChunk, "text"> & {
