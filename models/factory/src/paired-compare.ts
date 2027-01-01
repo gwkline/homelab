@@ -57,6 +57,7 @@ const sliceReport = (
   rows: readonly PredictionRow[],
   yPredA: readonly ClassifierLabel[],
   yPredB: readonly ClassifierLabel[],
+  scoresB: readonly (number | undefined)[],
   labels: readonly ClassifierLabel[],
   needsGavin: readonly string[],
   autoClear: readonly string[],
@@ -104,7 +105,7 @@ const sliceReport = (
     bInbox: inboxZeroReport({
       autoClear,
       needsGavin,
-      scores: rows.map((row) => row.p_needs_gavin),
+      scores: scoresB,
       yPred: yPredB,
       yTrue,
     }),
@@ -169,12 +170,19 @@ export const comparePredictionFiles = async (options: {
     row: PredictionRow;
     predA: ClassifierLabel;
     predB: ClassifierLabel;
+    scoreB: number | undefined;
   }[] = [];
   for (let i = 0; i < aligned.rows.length; i += 1) {
     const row = aligned.rows[i];
+    const rowB = aligned.rowsB[i];
     const predA = aligned.yPredA[i];
     const predB = aligned.yPredB[i];
-    if (row === undefined || predA === undefined || predB === undefined) {
+    if (
+      row === undefined ||
+      rowB === undefined ||
+      predA === undefined ||
+      predB === undefined
+    ) {
       throw new Error("aligned prediction row missing");
     }
     if (
@@ -184,7 +192,7 @@ export const comparePredictionFiles = async (options: {
     ) {
       continue;
     }
-    kept.push({ predA, predB, row });
+    kept.push({ predA, predB, row, scoreB: rowB.p_needs_gavin });
   }
   if (kept.length === 0) {
     throw new Error("no rows left after dropping filter-handled rows");
@@ -196,6 +204,7 @@ export const comparePredictionFiles = async (options: {
       slice.map((entry) => entry.row),
       slice.map((entry) => entry.predA),
       slice.map((entry) => entry.predB),
+      slice.map((entry) => entry.scoreB),
       labels,
       config.needsGavin,
       config.autoClear,

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from emit_predictions import emit, era_of, gate_rows, map_label, preds_from_eval_json
+from emit_predictions import emit, era_of, gate_rows, main, map_label, preds_from_eval_json
 
 
 class EmitPredictionsTest(unittest.TestCase):
@@ -69,6 +69,50 @@ class EmitPredictionsTest(unittest.TestCase):
         written = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual(written["y_pred"], "archive")
         self.assertEqual(written["y_true"], "archive")
+
+    def test_main_keeps_v2_archive_and_maps_v1_archive(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        data = root / "data"
+        data.mkdir()
+        (data / "gate_v2_frozen.jsonl").write_text(json.dumps({
+            "id": "row-v2", "thread": "th-v2", "d": 1789435200000, "label": "archive",
+            "label_source": "hand",
+        }) + "\n", encoding="utf-8")
+        (data / "gate_ids.json").write_text(json.dumps({"ids": ["row-v1"]}), encoding="utf-8")
+        (data / "labeled.jsonl").write_text(
+            json.dumps({
+                "id": "row-v2", "t": "th-v2", "d": 1789435200000, "label": "archive",
+                "from": "A <a@example.test>", "subject": "Hello", "snippet": "Body",
+            }) + "\n" + json.dumps({
+                "id": "row-v1", "t": "th-v1", "d": 1789435200000, "label": "archive",
+                "from": "B <b@example.test>", "subject": "Hello", "snippet": "Body",
+                "split": "test",
+            }) + "\n",
+            encoding="utf-8",
+        )
+        v2_eval = root / "v2.json"
+        v2_eval.write_text(json.dumps({"ids": ["row-v2"], "y_pred": ["archive"]}), encoding="utf-8")
+        v1_eval = root / "v1.json"
+        v1_eval.write_text(json.dumps({"ids": ["row-v1"], "y_pred": ["archive"]}), encoding="utf-8")
+        v2_out = root / "v2-preds.jsonl"
+        v1_out = root / "v1-preds.jsonl"
+        with patch("emit_predictions.data_dir", return_value=data), \
+             patch("emit_predictions.labeled_path", return_value=data / "labeled.jsonl"), \
+             patch("emit_predictions.home", return_value=root), \
+             patch("sys.argv", ["emit_predictions.py", "--gate", "v2", "--from-eval-json", str(v2_eval), "--out", str(v2_out)]):
+            self.assertEqual(main(), 0)
+        with patch("emit_predictions.data_dir", return_value=data), \
+             patch("emit_predictions.labeled_path", return_value=data / "labeled.jsonl"), \
+             patch("emit_predictions.home", return_value=root), \
+             patch("emit_predictions.is_test", return_value=True), \
+             patch("sys.argv", ["emit_predictions.py", "--gate", "v1", "--from-eval-json", str(v1_eval), "--out", str(v1_out)]):
+            self.assertEqual(main(), 0)
+        v2_written = json.loads(v2_out.read_text(encoding="utf-8").splitlines()[0])
+        v1_written = json.loads(v1_out.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(v2_written["y_pred"], "archive")
+        self.assertEqual(v1_written["y_pred"], "not-needed")
 
     def test_v2_gate_rows_carry_subject_and_snippet(self):
         folder = tempfile.TemporaryDirectory()

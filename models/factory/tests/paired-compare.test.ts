@@ -106,4 +106,59 @@ describe("paired compare", () => {
     expect(overall.a.byClass.archive?.precision).toBe(1);
     expect(overall.a.byClass.archive?.recall).toBe(1);
   });
+
+  it("scores bInbox from B's p_needs_gavin, not A's", async () => {
+    const dir = await mkdtemp(nodePath.join(tmpdir(), "paired-scores-"));
+    const rowsA = [
+      {
+        d: Date.UTC(2026, 8, 20),
+        id: "n1",
+        p_needs_gavin: 0.9,
+        y_pred: "reply",
+        y_true: "reply",
+      },
+      {
+        d: Date.UTC(2026, 8, 21),
+        id: "n2",
+        p_needs_gavin: 0.1,
+        y_pred: "archive",
+        y_true: "archive",
+      },
+    ];
+    const rowsB = [
+      { ...rowsA[0], p_needs_gavin: 0.2, y_pred: "archive" },
+      { ...rowsA[1], p_needs_gavin: 0.8, y_pred: "reply" },
+    ];
+    const invertedB = rowsB.map((row) => ({
+      ...row,
+      p_needs_gavin: 1 - (row.p_needs_gavin ?? 0),
+    }));
+    await writeJsonl(nodePath.join(dir, "a.jsonl"), rowsA);
+    await writeJsonl(nodePath.join(dir, "b.jsonl"), rowsB);
+    await writeJsonl(nodePath.join(dir, "b-inverted.jsonl"), invertedB);
+    const first = await comparePredictionFiles({
+      nBoot: 200,
+      pathA: nodePath.join(dir, "a.jsonl"),
+      pathB: nodePath.join(dir, "b.jsonl"),
+      seed: 1,
+    });
+    const second = await comparePredictionFiles({
+      nBoot: 200,
+      pathA: nodePath.join(dir, "a.jsonl"),
+      pathB: nodePath.join(dir, "b-inverted.jsonl"),
+      seed: 1,
+    });
+    const curveOf = (report: Record<string, unknown>) =>
+      (
+        report.overall as {
+          bInbox: {
+            curve: readonly { threshold: number; needsGavinRecall: number }[];
+          };
+        }
+      ).bInbox.curve;
+    expect(curveOf(first)).not.toEqual(curveOf(second));
+    expect(
+      (first.overall as { aInbox: { curve: unknown } }).aInbox.curve
+    ).toEqual((second.overall as { aInbox: { curve: unknown } }).aInbox.curve);
+  });
 });

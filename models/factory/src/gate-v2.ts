@@ -903,6 +903,13 @@ export const applyHandLabels = async (options: {
     }
   }
 
+  const frozenManifest = await readOptional(
+    nodePath.join(dataDir, GATE_V2_IDS)
+  );
+  if (frozenManifest !== null) {
+    return JSON.parse(frozenManifest) as GateV2Manifest;
+  }
+
   if (gateRows.some((row) => row.label_source === "pending")) {
     const counts = countLabels(gateRows, [...config.labels]);
     return {

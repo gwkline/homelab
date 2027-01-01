@@ -291,6 +291,7 @@ export const alignPredictions = (
   readonly yPredA: readonly ClassifierLabel[];
   readonly yPredB: readonly ClassifierLabel[];
   readonly rows: readonly PredictionRow[];
+  readonly rowsB: readonly PredictionRow[];
 } => {
   if (left.length === 0 || right.length === 0) {
     throw new Error("prediction files are empty");
@@ -303,6 +304,7 @@ export const alignPredictions = (
   const yTrue: ClassifierLabel[] = [];
   const yPredA: ClassifierLabel[] = [];
   const yPredB: ClassifierLabel[] = [];
+  const rowsB: PredictionRow[] = [];
   const seen = new Set<string>();
   for (const row of left) {
     if (seen.has(row.id)) {
@@ -320,6 +322,7 @@ export const alignPredictions = (
     yTrue.push(row.y_true);
     yPredA.push(row.y_pred);
     yPredB.push(other.y_pred);
+    rowsB.push(other);
   }
   if (seen.size !== rightById.size) {
     throw new Error("prediction files do not cover the same ids");
@@ -327,6 +330,7 @@ export const alignPredictions = (
   return {
     ids,
     rows: left.filter((row) => seen.has(row.id)),
+    rowsB,
     yPredA,
     yPredB,
     yTrue,

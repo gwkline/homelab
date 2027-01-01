@@ -213,6 +213,73 @@ describe("gate v2 builder", () => {
     expect(next.ids).toContain("g-r1");
   });
 
+  it("labels a prospective slice after the gate is frozen", async () => {
+    const home = await mkdtemp(nodePath.join(tmpdir(), "gate-v2-"));
+    const data = nodePath.join(home, "data");
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(data);
+    await writeJsonl(nodePath.join(data, "labeled.jsonl"), [
+      row("g-r1", "thread-r1", "respond", Date.UTC(2026, 8, 16)),
+      row("g-r2", "thread-r2", "respond", Date.UTC(2026, 8, 17)),
+      row("g-a1", "thread-a1", "archive", Date.UTC(2026, 8, 18)),
+    ]);
+    await writeJson(nodePath.join(data, "gate_ids.json"), { ids: ["v1-only"] });
+    await writeJsonl(nodePath.join(data, "train.jsonl"), [
+      row("tr-a", "thread-train", "archive", Date.UTC(2024, 1, 1)),
+    ]);
+    await buildGateV2({
+      home,
+      labeledPath: nodePath.join(data, "labeled.jsonl"),
+      sampleSize: 2,
+      repoRoot: null,
+      seed: 1,
+      sourceCommit: "b".repeat(40),
+      trainPaths: [nodePath.join(data, "train.jsonl")],
+      v1GatePath: nodePath.join(data, "gate_ids.json"),
+    });
+    const first = await confirmPending(home);
+    await writeJsonl(nodePath.join(data, "weekly.jsonl"), [
+      row("w-r1", "thread-week", "respond", Date.UTC(2026, 10, 1)),
+      row("w-a1", "thread-week", "archive", Date.UTC(2026, 10, 1)),
+    ]);
+    await appendGateV2Slice({
+      home,
+      labeledPath: nodePath.join(data, "weekly.jsonl"),
+      repoRoot: null,
+      sliceName: "week-2026-11-03",
+      sourceCommit: "c".repeat(40),
+      trainPaths: [nodePath.join(data, "train.jsonl")],
+      v1GatePath: nodePath.join(data, "gate_ids.json"),
+    });
+    const labeled = await applyHandLabels({
+      home,
+      labels: [{ id: "w-a1", label: "wait_for_gavin" }],
+      repoRoot: null,
+    });
+    const slice = (
+      await readFile(
+        nodePath.join(data, "gate_v2_slices", "week-2026-11-03.jsonl"),
+        "utf-8"
+      )
+    )
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            id: string;
+            label: string;
+            label_source: string;
+          }
+      );
+    expect(labeled.pending).toBe(false);
+    expect(labeled.frozen.sha256).toBe(first.frozen.sha256);
+    expect(slice.find((entry) => entry.id === "w-a1")).toMatchObject({
+      label: "wait_for_gavin",
+      label_source: "hand",
+    });
+  });
+
   it("keeps filter-handled rows flagged and drops reply-slice threads that touch the stream gate", async () => {
     const home = await mkdtemp(nodePath.join(tmpdir(), "gate-v2-"));
     const data = nodePath.join(home, "data");
