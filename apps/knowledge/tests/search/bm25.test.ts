@@ -82,6 +82,7 @@ it.effect(
         "wireless headphones",
         "homelab-docs",
         5,
+        [],
       ]);
       assert.ok(
         built.text.includes(
@@ -118,7 +119,7 @@ it.effect(
   () =>
     Effect.gen(function* build() {
       const built = yield* buildBm25SearchQuery("retirement savings");
-      assert.deepEqual(built.params, ["retirement savings", "default", 10]);
+      assert.deepEqual(built.params, ["retirement savings", "default", 10, []]);
       assert.ok(built.text.includes(`'${BM25_INDEX_NAME}'`));
       assert.ok(built.text.includes('AND "valid_to" IS NULL'));
     })
@@ -305,7 +306,7 @@ it.effect(
         "network error",
         "default",
       ]);
-      assert.equal(select?.parameters.length, 3);
+      assert.equal(select?.parameters.length, 4);
       assert.ok(select?.text.includes("<@> to_bm25query("));
       assert.ok(select?.text.includes("ORDER BY"));
       assert.ok(select?.text.includes("LIMIT $3"));

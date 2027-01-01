@@ -217,6 +217,30 @@ FROM document AS d
 WHERE d.id = v.document_id AND d.source = 'git' AND v.commit_sha IS NULL
   AND d.url ~ '^https://github.com/.+/blob/[a-fA-F0-9]{7,64}/';`,
   },
+  {
+    // Personal tooling was published as knowledge. Tombstone it on boot so
+    // search stops returning ingest scripts without a manual re-index.
+    id: 6,
+    name: "tombstone-personal-tooling",
+    sql: `UPDATE document
+SET deleted_at = COALESCE(deleted_at, now()), updated_at = now()
+WHERE namespace = 'personal' AND deleted_at IS NULL
+  AND (
+    external_id = 'tools' OR external_id LIKE 'tools/%' OR external_id LIKE '%/tools/%'
+    OR external_id ~* '\\.(py|ts|tsx|js|mjs|cjs|sh|bash|rb|go|rs|java|kt)$'
+  );
+UPDATE chunks
+SET valid_to = now()
+WHERE valid_to IS NULL
+  AND document_id IN (
+    SELECT id FROM document
+    WHERE namespace = 'personal' AND deleted_at IS NOT NULL
+      AND (
+        external_id = 'tools' OR external_id LIKE 'tools/%' OR external_id LIKE '%/tools/%'
+        OR external_id ~* '\\.(py|ts|tsx|js|mjs|cjs|sh|bash|rb|go|rs|java|kt)$'
+      )
+  );`,
+  },
 ];
 
 /** The schema version this build needs; recorded in eval provenance. */

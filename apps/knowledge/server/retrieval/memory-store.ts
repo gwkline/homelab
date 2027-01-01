@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { Effect, Result, Schema } from "effect";
 
+import { pathMatchesPrefixes } from "../../src/search/path-prefix.ts";
 import { bm25TermScore, cosineSimilarity, tokenize } from "./rank.ts";
 import type {
   ChannelResults,
@@ -159,6 +160,12 @@ const chunkVisible = (chunk: ChunkRecord, filters: SearchFilters): boolean => {
   if (
     filters.sourceIds.length > 0 &&
     !filters.sourceIds.includes(chunk.source.sourceId)
+  ) {
+    return false;
+  }
+  if (
+    chunk.source.path !== null &&
+    !pathMatchesPrefixes(chunk.source.path, filters.pathPrefixes ?? [])
   ) {
     return false;
   }

@@ -93,7 +93,12 @@ const metadataRow = (
 const searchOptions = (
   overrides: Partial<SearchOptions> = {}
 ): SearchOptions => ({
-  filters: { includeSuperseded: false, sourceIds: [], tags: [] },
+  filters: {
+    includeSuperseded: false,
+    pathPrefixes: [],
+    sourceIds: [],
+    tags: [],
+  },
   limitPerChannel: 10,
   namespace: "default",
   query: "restart postgres",
@@ -162,6 +167,7 @@ it("cites a superseded GitHub chunk at its own commit", async () => {
     searchOptions({
       filters: {
         includeSuperseded: true,
+        pathPrefixes: [],
         sourceIds: ["gwkline/homelab"],
         tags: [],
       },
@@ -254,7 +260,12 @@ it("sourceId filters and superseded status map through the join", async () => {
   });
   const result = await pool.store.search(
     searchOptions({
-      filters: { includeSuperseded: true, sourceIds: ["doc-1"], tags: [] },
+      filters: {
+        includeSuperseded: true,
+        pathPrefixes: [],
+        sourceIds: ["doc-1"],
+        tags: [],
+      },
     })
   );
   assert.equal(result.bm25.length, 1);
@@ -274,7 +285,12 @@ it("tag filters return an honest empty (no tag column in #56)", async () => {
   const pool = rig({});
   const result = await pool.store.search(
     searchOptions({
-      filters: { includeSuperseded: false, sourceIds: [], tags: ["ops"] },
+      filters: {
+        includeSuperseded: false,
+        pathPrefixes: [],
+        sourceIds: [],
+        tags: ["ops"],
+      },
     })
   );
   assert.deepEqual(result, { bm25: [], vector: [] });

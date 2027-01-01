@@ -110,6 +110,7 @@ it.effect(
         "homelab-docs",
         EMBEDDING_MODEL,
         5,
+        [],
       ]);
       assert.ok(
         built.text.includes(
@@ -141,6 +142,7 @@ it.effect(
         "default",
         EMBEDDING_MODEL,
         DEFAULT_VECTOR_LIMIT,
+        [],
       ]);
       assert.ok(built.text.includes('"valid_to" IS NULL'));
     })
@@ -285,7 +287,7 @@ it.effect(
         "default",
         EMBEDDING_MODEL,
       ]);
-      assert.equal(select?.parameters.length, 4);
+      assert.equal(select?.parameters.length, 5);
       assert.deepEqual(hits, [
         {
           anchors: [
