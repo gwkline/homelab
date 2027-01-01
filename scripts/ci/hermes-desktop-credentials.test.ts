@@ -167,7 +167,7 @@ it("renders only the opt-in desktop bearer pair with separate vaults and targets
   );
 });
 
-it("keeps the default trial and home renders unbound to the new bearer pair", () => {
+it("keeps bearer provisioning opt-in and binds the new client secret only to Actions", () => {
   const trialResources = render(trial);
   const homeResources = render("clusters/home");
   const isBearer = ({ kind, metadata }: Resource) =>
@@ -186,10 +186,14 @@ it("keeps the default trial and home renders unbound to the new bearer pair", ()
     resources.find(
       (entry) => entry.kind === kind && entry.metadata.name === name
     );
-  const bindings = (name: string, optional: boolean) => ({
+  const bindings = (
+    name: string,
+    optional: boolean,
+    secret = "hermes-console-api"
+  ) => ({
     name,
     valueFrom: {
-      secretKeyRef: { key: "token", name: "hermes-console-api", optional },
+      secretKeyRef: { key: "token", name: secret, optional },
     },
   });
   expect(deployment(trialResources, namespace)).toMatchObject({
@@ -217,7 +221,16 @@ it("keeps the default trial and home renders unbound to the new bearer pair", ()
           containers: expect.arrayContaining([
             expect.objectContaining({
               env: expect.arrayContaining([
-                bindings("CONSOLE_HERMES_API_KEY", true),
+                bindings(
+                  "CONSOLE_HERMES_API_KEY",
+                  false,
+                  "hermes-desktop-console-api"
+                ),
+                {
+                  name: "CONSOLE_HERMES_URL",
+                  value:
+                    "http://hermes-desktop-api.hermes-desktop.svc.cluster.local:8642",
+                },
               ]),
               name: "console-actions",
             }),
@@ -226,7 +239,7 @@ it("keeps the default trial and home renders unbound to the new bearer pair", ()
       },
     },
   });
-  expect(JSON.stringify(actions)).not.toContain("CONSOLE_HERMES_URL");
+  expect(JSON.stringify(actions)).not.toContain('"hermes-console-api"');
   expect(deployment(homeResources, "hermes", "StatefulSet")).toMatchObject({
     spec: {
       template: {
@@ -241,9 +254,9 @@ it("keeps the default trial and home renders unbound to the new bearer pair", ()
       },
     },
   });
-  expect(JSON.stringify(homeResources)).not.toContain(
-    "hermes-desktop-console-api"
-  );
+  expect(
+    JSON.stringify(homeResources.filter((entry) => entry !== actions))
+  ).not.toContain("hermes-desktop-console-api");
 }, 30_000);
 
 it("runs the documented Bash probe against synthetic auth and session responses", () => {
