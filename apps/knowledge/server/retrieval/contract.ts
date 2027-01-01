@@ -101,6 +101,9 @@ export const buildContract = (config: RetrievalConfig) => {
     filters: Schema.optionalKey(
       Schema.Struct({
         includeSuperseded: Schema.optionalKey(Schema.Boolean),
+        pathPrefixes: Schema.optionalKey(
+          Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(20))
+        ),
         sourceIds: Schema.optionalKey(
           Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(50))
         ),

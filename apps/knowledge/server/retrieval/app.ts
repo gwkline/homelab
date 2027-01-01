@@ -205,6 +205,7 @@ const fetchChannels = (
   mode: RetrievalConfig["defaultMode"],
   filters: {
     readonly includeSuperseded: boolean;
+    readonly pathPrefixes: readonly string[];
     readonly sourceIds: readonly string[];
     readonly tags: readonly string[];
   },
@@ -379,6 +380,7 @@ const handleSearch = (
     const limitPerChannel = topK * deps.config.channelWindowFactor;
     const filters = {
       includeSuperseded: body.filters?.includeSuperseded ?? false,
+      pathPrefixes: body.filters?.pathPrefixes ?? [],
       sourceIds: body.filters?.sourceIds ?? [],
       tags: body.filters?.tags ?? [],
     };

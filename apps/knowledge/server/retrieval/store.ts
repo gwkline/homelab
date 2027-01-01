@@ -91,6 +91,7 @@ export type ChunkRecord = typeof ChunkRecordSchema.Type;
 
 export const SearchFiltersSchema = Schema.Struct({
   includeSuperseded: Schema.Boolean,
+  pathPrefixes: Schema.Array(Schema.NonEmptyString),
   sourceIds: Schema.Array(Schema.NonEmptyString),
   tags: Schema.Array(Schema.NonEmptyString),
 });

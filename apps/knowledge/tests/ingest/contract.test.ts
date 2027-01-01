@@ -377,6 +377,26 @@ it("ingest/version refuses unknown sources, namespace mismatches, and bad input"
   }
 });
 
+it("ingest/version refuses tooling paths", async () => {
+  const { app } = createHarness();
+  await app.request("/v1/ingest", {
+    body: JSON.stringify(makeIngestBody()),
+    headers: bearer(),
+    method: "POST",
+  });
+  const refused = await app.request("/v1/ingest/version", {
+    body: JSON.stringify({
+      content: "print('ingest')\n",
+      externalId: "tools/kb_ingest.py",
+      namespace: "homelab-docs",
+      sourceId: "homelab-docs",
+    }),
+    headers: bearer(),
+    method: "POST",
+  });
+  assert.equal(refused.status, 422);
+});
+
 it("openapi document lists /v1/ingest/version", async () => {
   const { app } = createHarness();
   const res = await app.request("/openapi.json");

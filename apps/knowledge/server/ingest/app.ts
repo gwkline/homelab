@@ -34,6 +34,7 @@ import {
   Readiness,
   SourcesResponseSchema,
 } from "./contract.ts";
+import { isKnowledgeExcludedPath } from "./exclude-path.ts";
 import { DEFAULT_MAX_CONTENT_BYTES, sha256Hex } from "./pipeline-worker.ts";
 import { PERSONAL_NAMESPACE } from "./queue.ts";
 import { isAllowedSourceUrl } from "./source-url.ts";
@@ -501,6 +502,18 @@ export const ingestRoutes = (deps: AppDeps) => {
           if (body.externalId.trim() === "") {
             return yield* Effect.fail(
               apiError("invalid_request", "externalId must not be blank")
+            );
+          }
+          if (isKnowledgeExcludedPath(body.externalId)) {
+            logger.warn("ingest version refused: path is not knowledge", {
+              path: body.externalId,
+              sourceId: body.sourceId,
+            });
+            return yield* Effect.fail(
+              apiError(
+                "invalid_request",
+                "tools and source files are not indexed as knowledge"
+              )
             );
           }
           const contentBytes = Buffer.byteLength(body.content, "utf-8");

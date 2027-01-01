@@ -252,6 +252,7 @@ export class PgRetrievalStore implements RetrievalStore {
         buildBm25SearchQuery(options.query, {
           limit: options.limitPerChannel,
           namespace: options.namespace,
+          pathPrefixes: options.filters.pathPrefixes ?? [],
         })
       );
       const bm25Rows = await Effect.runPromise(
@@ -267,6 +268,7 @@ export class PgRetrievalStore implements RetrievalStore {
             includeSuperseded,
             limit: options.limitPerChannel,
             namespace: options.namespace,
+            pathPrefixes: options.filters.pathPrefixes ?? [],
           })
         );
         const vectorRows = await Effect.runPromise(
