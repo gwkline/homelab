@@ -34,7 +34,6 @@ const runCli = Effect.fnUntraced(function* spawnEval(
 
 it.effect(
   "subsets the corpus and writes the same JSON to stdout and --out",
-  { timeout: 15_000 },
   () =>
     Effect.gen(function* subsetAndWrite() {
       const fs = yield* FileSystem.FileSystem;
@@ -53,7 +52,8 @@ it.effect(
       for (const strategy of run.corpus.strategies) {
         assert.deepEqual(Object.keys(strategy.perQuery), CI_SUBSET_QUERY_IDS);
       }
-    }).pipe(Effect.provide(NodeServices.layer))
+    }).pipe(Effect.provide(NodeServices.layer)),
+  15_000
 );
 
 it.effect("prints the full human-readable report by default", () =>
