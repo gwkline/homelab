@@ -945,6 +945,16 @@ export const manifests = {
                 },
               },
               { podSelector: { matchLabels: { app: "knowledge-reconcile" } } },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "backup",
+                  },
+                },
+                podSelector: {
+                  matchLabels: { app: "knowledge-personal-publish" },
+                },
+              },
             ],
             ports: [
               {

@@ -15,31 +15,100 @@ metadata:
   name: deployer
   namespace: agents
 rules:
-  - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
-    verbs: ["get", "list", "watch", "create", "patch"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["list", "delete"]
-  - apiGroups: ["batch"]
-    resources: ["cronjobs"]
-    verbs: ["get", "create", "patch"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["deployer-rollback"]
-    verbs: ["get", "patch"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["get", "create", "patch"]
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+      - statefulsets
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - list
+      - delete
+  - apiGroups:
+      - batch
+    resources:
+      - cronjobs
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resourceNames:
+      - deployer-rollback
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - patch
+  - apiGroups:
+      - networking.k8s.io
+    resources:
+      - networkpolicies
+    verbs:
+      - get
+      - create
+      - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: deployer
   namespace: agents
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: deployer }
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployer
 subjects:
-  - { kind: ServiceAccount, name: deployer, namespace: agents }
+  - kind: ServiceAccount
+    name: deployer
+    namespace: agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deployer
+  namespace: backup
+rules:
+  - apiGroups:
+      - batch
+    resources:
+      - cronjobs
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - networking.k8s.io
+    resources:
+      - networkpolicies
+    verbs:
+      - get
+      - create
+      - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployer
+  namespace: backup
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployer
+subjects:
+  - kind: ServiceAccount
+    name: deployer
+    namespace: agents
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -47,56 +116,101 @@ metadata:
   name: deployer
   namespace: work
 rules:
-  - apiGroups: ["apps"]
-    resources: ["statefulsets"]
-    verbs: ["get", "list", "watch", "create", "patch"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["list", "delete"]
-  # The desktop endpoint and public client script are operator-bootstrapped;
-  # the deployer may update exactly these two, never arbitrary work config.
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["work-docker-desktop-endpoint", "work-desktop-vm-cli"]
-    verbs: ["get", "patch"]
+  - apiGroups:
+      - apps
+    resources:
+      - statefulsets
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - list
+      - delete
+  - apiGroups:
+      - ""
+    resourceNames:
+      - work-docker-desktop-endpoint
+      - work-desktop-vm-cli
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: deployer
   namespace: work
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: deployer }
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployer
 subjects:
-  - { kind: ServiceAccount, name: deployer, namespace: agents }
+  - kind: ServiceAccount
+    name: deployer
+    namespace: agents
 ---
-# sandbox: the factory base minus its RBAC.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: deployer
   namespace: sandbox
 rules:
-  - apiGroups: ["batch"]
-    resources: ["cronjobs"]
-    verbs: ["get", "create", "patch"]
-  - apiGroups: [""]
-    resources: ["configmaps", "serviceaccounts"]
-    verbs: ["get", "create", "patch"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["get", "create", "patch"]
-  - apiGroups: ["external-secrets.io"]
-    resources: ["externalsecrets"]
-    verbs: ["get", "create", "patch"]
+  - apiGroups:
+      - batch
+    resources:
+      - cronjobs
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+      - serviceaccounts
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - networking.k8s.io
+    resources:
+      - networkpolicies
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - external-secrets.io
+    resources:
+      - externalsecrets
+    verbs:
+      - get
+      - create
+      - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: deployer
   namespace: sandbox
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: deployer }
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployer
 subjects:
-  - { kind: ServiceAccount, name: deployer, namespace: agents }
+  - kind: ServiceAccount
+    name: deployer
+    namespace: agents
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -104,25 +218,49 @@ metadata:
   name: deployer
   namespace: email-agent
 rules:
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    verbs: ["get", "list", "watch", "create", "patch"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["list"]
-  # No resourceNames: the API code ConfigMap's name changes with its content.
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "create", "patch"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["get", "create", "patch"]
+  - apiGroups:
+      - apps
+    resources:
+      - deployments
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - list
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - networking.k8s.io
+    resources:
+      - networkpolicies
+    verbs:
+      - get
+      - create
+      - patch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: deployer
   namespace: email-agent
-roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: deployer }
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployer
 subjects:
-  - { kind: ServiceAccount, name: deployer, namespace: agents }
+  - kind: ServiceAccount
+    name: deployer
+    namespace: agents

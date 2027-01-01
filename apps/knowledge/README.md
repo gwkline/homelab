@@ -2,7 +2,7 @@
 
 Hybrid retrieval library for the homelab knowledge base: ingest sources into Postgres, rank chunks with BM25 and pgvector, and fuse the two rankings into one deterministic list of cited chunks. It ends at ranked chunks; there is no answer generation.
 
-The two services compile to one Bun executable (`dist/knowledge`) in one image. Each Deployment selects its subcommand, `ingest` or `retrieval` (see `deploy/knowledge/README.md`):
+The two services compile to one Bun executable (`dist/knowledge`) in one image. Each Deployment selects its subcommand, `ingest` or `retrieval` (see `deploy/knowledge/README.md`). The same binary also runs `personal-publish`, which extracts iMessage from a copied `chat.db`, walks the NAS corpus, and posts `/v1/ingest/version` plus `/v1/ingest/inventory`:
 
 - **`server/ingest.ts`** (`server/ingest/`) runs the durable queue: `source_sync` jobs call `src/git/`, and `document-version` jobs call `processDocumentVersion`. `document-version` jobs come from git syncs, from `POST /v1/ingest/version`, which accepts inline content and derives the same document identity a git sync would have, or from the [personal backlog](#personal-backlog). While the worker is enabled, ingest also enqueues a GitHub `source_sync` for every registered GitHub source every 30 minutes (`KNOWLEDGE_INGEST_SYNC_INTERVAL_MS`, `0` disables). File sources have no crawler: a publisher that replaces a tree posts `POST /v1/ingest/inventory` with the current `externalIds`, and paths missing from that list are tombstoned.
 - **`server/retrieval.ts`** (`server/retrieval/`) serves `POST /v1/search` using the channel queries here and RRF fusion. Without `DATABASE_URL` it falls back to an in-memory store.

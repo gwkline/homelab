@@ -15,6 +15,7 @@ import {
   coreModules,
   extraModules,
   knowledgeModule,
+  personalKnowledgeModule,
   renderModule,
 } from "../src/modules.ts";
 import {
@@ -42,6 +43,7 @@ const expectedDeployerTargets = {
   "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],
   "deploy/knowledge/base": ["Deployment", "NetworkPolicy", "CronJob"],
+  "deploy/personal-knowledge/base": ["CronJob", "NetworkPolicy"],
   "deploy/t3code-desktop/base": ["StatefulSet"],
   "deploy/t3code/base": ["StatefulSet"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
@@ -314,12 +316,15 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
           "deploy/chat-model/base",
           "deploy/kured/base",
           "deploy/nas-backup/base",
+          "deploy/personal-knowledge/base",
         ]);
         const extras = yield* Effect.forEach(extraModules, renderModule);
         for (const { objects } of extras) {
           expect(objects.length).toBeGreaterThan(0);
         }
-        const extraObjects = extras.flatMap(({ objects }) => objects);
+        const extraObjects = extras.flatMap(({ module, objects }) =>
+          objects.filter((object) => !isDeployerTarget(module, object))
+        );
         const extraIds = new Set(extraObjects.map(objectId));
         const defaults = (yield* renderApps()).flat();
         expect(defaults.map(objectId).filter((id) => extraIds.has(id))).toEqual(
@@ -411,7 +416,11 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
       Effect.gen(function* ownership() {
         const targets = Object.entries(expectedDeployerTargets);
         expect(deployerTargets).toEqual(expectedDeployerTargets);
-        const modules = [...coreModules, knowledgeModule];
+        const modules = [
+          ...coreModules,
+          knowledgeModule,
+          personalKnowledgeModule,
+        ];
         const all = yield* Effect.forEach(modules, (module) =>
           renderModule(module)
         );
@@ -468,7 +477,11 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
         expect(byId(normal)).toEqual(
           byId(
             all
-              .filter(({ module }) => module !== knowledgeModule)
+              .filter(
+                ({ module }) =>
+                  module !== knowledgeModule &&
+                  module !== personalKnowledgeModule
+              )
               .flatMap(({ objects }) => objects)
               .filter((object) => !ownedIds.has(objectId(object)))
           )

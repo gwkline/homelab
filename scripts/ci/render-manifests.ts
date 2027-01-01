@@ -25,6 +25,7 @@ import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
 import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
+import { manifests as personalKnowledge } from "../../deploy/personal-knowledge/manifests.ts";
 import { manifests as photos } from "../../deploy/photos/manifests.ts";
 import {
   canaryNodeImage,
@@ -66,6 +67,7 @@ export const bases = {
   "nas-backup": nasBackup,
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
+  "personal-knowledge": personalKnowledge,
   photos,
   policies,
   postgres,

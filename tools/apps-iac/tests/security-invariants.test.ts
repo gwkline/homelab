@@ -190,6 +190,7 @@ const pinnedToDesktop = new Set([
   "apps:Deployment:agents:chat-model",
   "apps:StatefulSet:agents:t3code-desktop",
   "apps:StatefulSet:work:work-t3code-desktop",
+  "batch:CronJob:backup:knowledge-personal-publish",
   "batch:CronJob:backup:nas-backup",
 ]);
 const requestExceptions = new Set([
