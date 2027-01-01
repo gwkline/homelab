@@ -94,6 +94,7 @@ const Bm25SearchOptionsSchema = Schema.Struct({
   indexName: Schema.optional(IndexName),
   limit: Schema.optional(Limit),
   namespace: Schema.optional(Namespace),
+  namespaces: Schema.optional(Schema.Array(Schema.String)),
   pathPrefixes: Schema.optional(Schema.Array(Schema.NonEmptyString)),
 });
 export type Bm25SearchOptions = typeof Bm25SearchOptionsSchema.Type;
@@ -139,16 +140,17 @@ export const buildBm25SearchQuery = (
     );
     const indexName = decoded.indexName ?? BM25_INDEX_NAME;
     const namespace = decoded.namespace ?? DEFAULT_NAMESPACE;
+    const namespaces = decoded.namespaces ?? [namespace];
     const limit = decoded.limit ?? DEFAULT_BM25_LIMIT;
     const pathPrefixes = decoded.pathPrefixes ?? [];
     // `to_bm25query` resolves the index as an identity, so the allow-listed
     // name is inlined; the query, namespace and limit stay bind parameters.
     const scored = `"${BM25_COLUMN}" <@> to_bm25query($1, '${indexName}')`;
     return {
-      params: [text, namespace, limit, pathPrefixes],
+      params: [text, namespaces, limit, pathPrefixes],
       text: `SELECT "${BM25_ID_COLUMN}", "document_id", "version_id", "namespace", "${BM25_COLUMN}", "anchors", (${scored}) AS score
 FROM "${BM25_TABLE}"
-WHERE "namespace" = $2
+WHERE (cardinality($2::text[]) = 0 OR "namespace" = ANY($2))
   AND "valid_to" IS NULL
   AND (cardinality($4::text[]) = 0 OR EXISTS (
     SELECT 1 FROM document d

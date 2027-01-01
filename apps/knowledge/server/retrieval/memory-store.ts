@@ -312,9 +312,10 @@ export class MemoryStore implements RetrievalStore {
           storeError("decode", issue.message)
         )
       );
+      const namespaces = decoded.namespaces ?? [decoded.namespace];
       const visible = chunks.filter(
         (chunk) =>
-          chunk.namespace === decoded.namespace &&
+          (namespaces.length === 0 || namespaces.includes(chunk.namespace)) &&
           chunkVisible(chunk, decoded.filters)
       );
       return {

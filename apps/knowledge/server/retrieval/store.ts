@@ -103,6 +103,7 @@ export const SearchOptionsSchema = Schema.Struct({
   filters: SearchFiltersSchema,
   limitPerChannel: Schema.Int.check(Schema.isGreaterThan(0)),
   namespace: Schema.String,
+  namespaces: Schema.optionalKey(Schema.Array(Schema.String)),
   query: Schema.String,
   queryEmbedding: ChunkEmbeddingSchema,
 });
