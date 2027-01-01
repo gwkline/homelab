@@ -49,46 +49,89 @@ spec:
             - name: DEFAULT_GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: hermes-default-github
                   key: token
+                  name: hermes-default-github
                   optional: true
             - name: HOMELAB_GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: hermes-homelab-github
                   key: token
+                  name: hermes-homelab-github
                   optional: true
-            - { name: PHOTON_PROFILE, value: default }
+            - name: PHOTON_PROFILE
+              value: default
             - name: DEFAULT_PHOTON_PROJECT_ID
               valueFrom:
                 secretKeyRef:
-                  name: hermes-photon
                   key: PHOTON_PROJECT_ID
-                  optional: true
+                  name: hermes-photon
+                  optional: false
             - name: DEFAULT_PHOTON_PROJECT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: hermes-photon
                   key: PHOTON_PROJECT_SECRET
-                  optional: true
+                  name: hermes-photon
+                  optional: false
             - name: DEFAULT_PHOTON_ALLOWED_USERS
               valueFrom:
                 secretKeyRef:
-                  name: hermes-photon
                   key: PHOTON_ALLOWED_USERS
-                  optional: true
+                  name: hermes-photon
+                  optional: false
             - name: DEFAULT_PHOTON_HOME_CHANNEL
               valueFrom:
                 secretKeyRef:
-                  name: hermes-photon
                   key: PHOTON_HOME_CHANNEL
-                  optional: true
+                  name: hermes-photon
+                  optional: false
             - name: DEFAULT_API_SERVER_KEY
               valueFrom:
                 secretKeyRef:
-                  name: hermes-console-api
                   key: token
+                  name: hermes-console-api
                   optional: true
+            - name: DEFAULT_DISCORD_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: DISCORD_BOT_TOKEN
+                  name: hermes-discord-default
+                  optional: false
+            - name: DEFAULT_DISCORD_ALLOWED_USERS
+              valueFrom:
+                secretKeyRef:
+                  key: DISCORD_ALLOWED_USERS
+                  name: hermes-discord-default
+                  optional: false
+            - name: DEFAULT_DISCORD_HOME_CHANNEL
+              valueFrom:
+                secretKeyRef:
+                  key: DISCORD_HOME_CHANNEL
+                  name: hermes-discord-default
+                  optional: false
+            - name: HOMELAB_DISCORD_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: DISCORD_BOT_TOKEN
+                  name: hermes-discord-homelab
+                  optional: false
+            - name: HOMELAB_DISCORD_ALLOWED_USERS
+              valueFrom:
+                secretKeyRef:
+                  key: DISCORD_ALLOWED_USERS
+                  name: hermes-discord-homelab
+                  optional: false
+            - name: DEFAULT_OPENCODE_GO_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: OPENCODE_GO_API_KEY
+                  name: hermes-opencode-go
+                  optional: false
+            - name: HOMELAB_OPENCODE_GO_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: OPENCODE_GO_API_KEY
+                  name: hermes-opencode-go
+                  optional: false
           volumeMounts:
             - { name: state, mountPath: /volume, readOnly: true }
             - { name: profile-env, mountPath: /profile-env }

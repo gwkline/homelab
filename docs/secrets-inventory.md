@@ -46,7 +46,7 @@ The [Photos credential manifests](../deploy/photos/credentials.yaml) are outside
 
 ## Planned Hermes desktop credentials
 
-The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credentials.yaml) is excluded from the home deployment and deployer targets. Its `ClusterSecretStore/onepassword-hermes-desktop` admits only the dedicated `hermes-desktop` namespace. The shared `onepassword` store stays unchanged and cannot serve this namespace. The new store uses a read-only 1Password service account scoped only to the `hermes-desktop` vault, bootstrapped out of band in `external-secrets/onepassword-hermes-desktop-service-account` (key `token`). These are planned references, not evidence that items, a store, or Secrets exist.
+The [opt-in desktop credential bundle](../deploy/hermes/trial/desktop/credentials.yaml) is excluded from the home deployment and deployer targets. Its `ClusterSecretStore/onepassword-hermes-desktop` admits only the dedicated `hermes-desktop` namespace. The shared `onepassword` store stays unchanged and cannot serve this namespace. The new store uses a read-only 1Password service account scoped only to the `hermes-desktop` vault, bootstrapped out of band in `external-secrets/onepassword-hermes-desktop-service-account` (key `token`). These are planned references, not evidence that items, a store, or Secrets exist.
 
 | Secret | Namespace | Secret key | 1Password source | Consumer / when to activate |
 | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credenti
 | `hermes-default-github` | `hermes-desktop` | `token` | `hermes-default-github/token` | Intentionally new; default GitHub skills, only when needed; use minimum repo permissions |
 | `hermes-homelab-github` | `hermes-desktop` | `token` | `hermes-homelab-github/token` | Intentionally new; homelab GitHub skills, only when needed; use minimum repo permissions |
 | `hermes-webapp` | `hermes-desktop` | `HERMES_DASHBOARD_SESSION_TOKEN` | `hermes-webapp/HERMES_DASHBOARD_SESSION_TOKEN` | Gateway Webapp sign-in; shared endpoint, not a profile provider key |
-| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_ID` | `photon-project/project_id` | Photon receiving profile: default unless Gavin explicitly approves homelab |
+| `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_ID` | `photon-project/project_id` | Photon receiving profile: default only |
 | `hermes-photon` | `hermes-desktop` | `PHOTON_PROJECT_SECRET` | `photon-project/token` | Same receiving profile only |
 | `hermes-photon` | `hermes-desktop` | `PHOTON_ALLOWED_USERS` | `photon-project/allowed_users` | Private allowlist; required on the receiving profile |
 | `hermes-photon` | `hermes-desktop` | `PHOTON_HOME_CHANNEL` | `photon-project/home_channel` | Private home channel; receiving profile only |
@@ -63,8 +63,14 @@ The [inactive desktop credential bundle](../deploy/hermes/trial/desktop/credenti
 | `hermes-backup-offsite` | `hermes-desktop` | `appKey` | `hermes-backup-offsite/appKey` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
 | `hermes-backup-offsite` | `hermes-desktop` | `repository` | `hermes-backup-offsite/repository` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
 | `hermes-backup-offsite` | `hermes-desktop` | `password` | `hermes-backup-offsite/password` | Phase 3 backup and restore only; scoped B2 key and separate restic repository |
+| `hermes-discord-default` | `hermes-desktop` | `DISCORD_BOT_TOKEN` | `hermes-discord-default/token` | Required for `default` only |
+| `hermes-discord-default` | `hermes-desktop` | `DISCORD_ALLOWED_USERS` | `hermes-discord-default/allowed_users` | Required for `default` only |
+| `hermes-discord-default` | `hermes-desktop` | `DISCORD_HOME_CHANNEL` | `hermes-discord-default/home_channel` | Required for `default` only |
+| `hermes-discord-homelab` | `hermes-desktop` | `DISCORD_BOT_TOKEN` | `hermes-discord-homelab/token` | Required for `homelab` only |
+| `hermes-discord-homelab` | `hermes-desktop` | `DISCORD_ALLOWED_USERS` | `hermes-discord-homelab/allowed_users` | Required for `homelab` only |
+| `hermes-opencode-go` | `hermes-desktop` | `OPENCODE_GO_API_KEY` | `hermes-opencode-go/token` | Required for both profiles; OpenCode Go subscription only |
 
-Omit ExternalSecrets for disabled or unprovisioned integrations from the applied selection. The private API bearer is [a separate opt-in selection](#opt-in-hermes-desktop-protected-api), not the Webapp token. Neither `discord-bot-homelabby/token` nor `discord-bot-jarvis/token` is selected until the owner confirms bot-to-profile assignments. Keep credentials profile-scoped and never inject the complete bundle as gateway-wide environment variables. The staged gateway uses subscription-only Codex OAuth; no paid provider ExternalSecrets are staged for it. Before activation, complete the [operator inventory and verification](hermes-desktop-secrets.md).
+Photon requires all four bindings on `default`. Use distinct Discord bots and numeric allowlists for the two profiles. The private API bearer is [a separate opt-in selection](#opt-in-hermes-desktop-protected-api), not the Webapp token. Deliver credentials through the init container, not gateway-wide environment variables. Keep Codex OAuth as the default; only `env:OPENCODE_GO_API_KEY` at `https://opencode.ai/zen/go/v1` is allowed for OpenCode Go. Never provision metered provider keys. See the [operator inventory and verification](hermes-desktop-secrets.md).
 
 **Intentionally excluded:** Do not migrate raw macOS Keychain items or Keychain-bound refresh tokens, macOS app/Apple account credentials, iMessage or BlueBubbles tokens and pairing state, or credentials used only by AppleScript, Shortcuts, or other macOS-only skills. Leave their dependent skills disabled server-side and record them individually during the operator inventory. Do not copy Claude/Codex CLI keychains, browser sessions, or whole auth stores as Secrets. Reauthorize an approved portable integration headlessly, or leave it disabled.
 

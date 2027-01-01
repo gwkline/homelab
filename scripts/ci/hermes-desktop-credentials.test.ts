@@ -114,7 +114,17 @@ it("allows only the isolated vault and inventory-backed references, not literal 
         data,
         refreshInterval: "24h",
         secretStoreRef: { kind: "ClusterSecretStore", name: storeName },
-        target: { creationPolicy: "Owner", name },
+        target: {
+          creationPolicy: "Owner",
+          name,
+          ...([
+            "hermes-discord-default",
+            "hermes-discord-homelab",
+            "hermes-opencode-go",
+          ].includes(name)
+            ? { deletionPolicy: "Retain" }
+            : {}),
+        },
       },
     })),
   ]);
@@ -357,13 +367,7 @@ it("renders no paid provider ExternalSecrets for the subscription-only trial", (
   );
 });
 
-it("does not select either Discord bot and writes separate scoped profile files", () => {
-  expect(read(`${trial}/credentials.yaml`)).not.toMatch(
-    /hermes-discord|discord-bot-(?:homelabby|jarvis)/u
-  );
-  expect(read(`${trial}/deployment.yaml`)).not.toMatch(
-    /hermes-discord|DISCORD_BOT_TOKEN/u
-  );
+it("keeps Discord and Photon scoped while sharing the Go subscription", () => {
   const output = mkdtempSync(path.join(tmpdir(), "hermes-profile-env-"));
   const run = (env: NodeJS.ProcessEnv) =>
     spawnSync("python3", [path.join(root, trial, "profile-env.py"), output], {
@@ -373,23 +377,29 @@ it("does not select either Discord bot and writes separate scoped profile files"
   const profile = (name: string) =>
     readFileSync(path.join(output, name), "utf-8");
   try {
-    expect(run({}).status).toBe(0);
-    expect(profile("default")).toBe("");
-    expect(profile("homelab")).toBe("");
-
     const scoped = run({
       DEFAULT_GITHUB_TOKEN: "fixture-default",
       DEFAULT_PHOTON_ALLOWED_USERS: "fixture-allowed-user",
       DEFAULT_PHOTON_HOME_CHANNEL: "fixture-home",
       DEFAULT_PHOTON_PROJECT_ID: "fixture-photon",
       DEFAULT_PHOTON_PROJECT_SECRET: "fixture-photon-secret",
-      DISCORD_BOT_TOKEN: "fixture-homelabby-bot",
+      DEFAULT_DISCORD_BOT_TOKEN: "fixture-first",
+      DEFAULT_DISCORD_ALLOWED_USERS: "123",
+      DEFAULT_DISCORD_HOME_CHANNEL: "456",
+      HOMELAB_DISCORD_BOT_TOKEN: "fixture-second",
+      HOMELAB_DISCORD_ALLOWED_USERS: "789",
+      DEFAULT_OPENCODE_GO_API_KEY: "fixture-go",
+      HOMELAB_OPENCODE_GO_API_KEY: "fixture-go",
       HOMELAB_GITHUB_TOKEN: "fixture-homelab",
     });
     expect(scoped.status).toBe(0);
     expect(profile("default")).toBe(
       [
+        "OPENCODE_GO_API_KEY='fixture-go'",
         "GITHUB_TOKEN='fixture-default'",
+        "DISCORD_BOT_TOKEN='fixture-first'",
+        "DISCORD_ALLOWED_USERS='123'",
+        "DISCORD_HOME_CHANNEL='456'",
         "PHOTON_PROJECT_ID='fixture-photon'",
         "PHOTON_PROJECT_SECRET='fixture-photon-secret'",
         "PHOTON_ALLOWED_USERS='fixture-allowed-user'",
@@ -399,7 +409,14 @@ it("does not select either Discord bot and writes separate scoped profile files"
       ].join("\n")
     );
     expect(profile("homelab")).toBe(
-      "GITHUB_TOKEN='fixture-homelab'\nGH_TOKEN='fixture-homelab'\n"
+      [
+        "OPENCODE_GO_API_KEY='fixture-go'",
+        "GITHUB_TOKEN='fixture-homelab'",
+        "DISCORD_BOT_TOKEN='fixture-second'",
+        "DISCORD_ALLOWED_USERS='789'",
+        "GH_TOKEN='fixture-homelab'",
+        "",
+      ].join("\n")
     );
 
     expect(run({ DEFAULT_GITHUB_TOKEN: "invalid\nfixture" })).toMatchObject({

@@ -76,6 +76,32 @@ it("binds activation in the single-replica Deployment without opting in the base
     );
     const documents = parseAllDocuments(rendered);
     expect(documents.flatMap((document) => document.errors)).toStrictEqual([]);
+    const bindings = documents
+      .map(
+        (document) =>
+          document.toJS() as { kind: string; metadata: { name: string } }
+      )
+      .filter(
+        (resource) =>
+          resource.kind === "ConfigMap" &&
+          resource.metadata.name === "hermes-desktop-activation"
+      );
+    expect(bindings).toStrictEqual(
+      overlay === "desktop"
+        ? []
+        : [
+            {
+              apiVersion: "v1",
+              kind: "ConfigMap",
+              metadata: {
+                name: "hermes-desktop-activation",
+                namespace: "hermes-desktop",
+              },
+              immutable: true,
+              data: { cutover_id: "desktop-7783afd" },
+            },
+          ]
+    );
     return documents
       .map(
         (document) =>
@@ -101,9 +127,31 @@ it("binds activation in the single-replica Deployment without opting in the base
     metadata: { name: "hermes-desktop", namespace: "hermes-desktop" },
     spec: { replicas: 1, strategy: { type: "Recreate" } },
   });
-  expect(JSON.stringify(activated)).not.toMatch(
-    /(?:OPENAI|ANTHROPIC|OPENROUTER)_API_KEY/u
+  const paidRefs = ["default", "homelab"].flatMap((profile) =>
+    ["openrouter", "anthropic", "openai"].map((provider) => {
+      const key = `${provider.toUpperCase()}_API_KEY`;
+      return {
+        name: `${profile.toUpperCase()}_${key}`,
+        valueFrom: {
+          secretKeyRef: {
+            name: `hermes-${profile}-${provider}`,
+            key,
+            optional: true,
+          },
+        },
+      };
+    })
   );
+  expect(activatedInit?.env.slice(0, 8)).toStrictEqual([
+    ...paidRefs.slice(0, 3),
+    baseInit?.env[0],
+    ...paidRefs.slice(3),
+    baseInit?.env[1],
+  ]);
+  expect(activatedInit?.env.slice(8, 19)).toStrictEqual(
+    baseInit?.env.slice(2, 13)
+  );
+  expect(activatedInit?.env.slice(20)).toStrictEqual(baseInit?.env.slice(13));
   const preflight = "python /bootstrap/check-rehearsal.py /volume/state";
   const bootstrap = "exec python /bootstrap/profile-env.py /profile-env";
   expect(baseArgs?.[0]).toContain(`${preflight}\n${bootstrap}`);
@@ -111,7 +159,7 @@ it("binds activation in the single-replica Deployment without opting in the base
   expect(JSON.stringify(baseInit?.env)).not.toContain(
     "HERMES_ACTIVATION_CUTOVER_ID"
   );
-  expect(activatedInit?.env).toContainEqual({
+  expect(activatedInit?.env[19]).toStrictEqual({
     name: "HERMES_ACTIVATION_CUTOVER_ID",
     valueFrom: {
       configMapKeyRef: {
@@ -122,7 +170,7 @@ it("binds activation in the single-replica Deployment without opting in the base
     },
   });
   const cutoverArg = `--expected-cutover-id "\${HERMES_ACTIVATION_CUTOVER_ID:-}"`;
-  expect(activatedArgs?.[0]?.trimEnd()).toBe(
+  expect(activatedArgs?.[0]).toBe(
     baseArgs?.[0]
       ?.trimEnd()
       .replace(
