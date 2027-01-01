@@ -1,4 +1,4 @@
-# Changes to the deployer CronJobs need a manual apply.
+# The running deployer applies later CronJob changes. The first rollout onto a new ops image is applied once by hand.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

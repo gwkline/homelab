@@ -10,7 +10,7 @@ The personal corpus lives on the NAS host `gkline-desktop` at `/srv/personal-kno
   raw/imessage/chat.db    snapshot copied from the Mac
 ```
 
-Create the directory on `gkline-desktop`, owned by UID 1000, before the first CronJob run. The job fails closed while the directory is missing.
+The publish CronJob creates `/srv/personal-knowledge` if it is missing and chowns it to UID 1000. The Mac seed writes the current corpus into that directory after the mount exists.
 
 ## Mac install
 

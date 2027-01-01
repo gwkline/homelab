@@ -42,9 +42,11 @@ The deployer does not query a release workflow. When publishing moves out of CI,
 
 ## Applied by hand
 
-The deployer writes no RBAC. Writing Roles needs `escalate`/`bind`, which would make it admin of `sandbox`. After merging a change to any of these, a cluster admin applies it:
+The deployer applies its own CronJobs and RBAC after that RBAC is already live. It does not receive `escalate` or `bind`, so it can only write Roles whose permissions it already holds. The first install of a new grant, and the first rollout onto an ops image that knows the new targets, cannot be done by the previously running deployer. After CI publishes that ops image, apply `deploy/deployer/base` once with the new digest. Later merges apply Namespaces, Knowledge ExternalSecrets, and deployer RBAC.
 
-- **The deployer itself** (both CronJobs and their RBAC): `kubectl apply -k deploy/deployer/base`.
+A cluster admin still applies these by hand when they change:
+
+- **The deployer itself**, only for that first image and RBAC install: `kubectl apply -k deploy/deployer/base`.
 - **Backup alert provisioning**: `kubectl apply -k deploy/victoriametrics/base`.
 - **Roles and RoleBindings in the app stack**, including the factory's: run from the repo root with Node 24 after `npm ci`. This selects those kinds across the stack, not just one base.
 

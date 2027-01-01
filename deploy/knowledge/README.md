@@ -13,10 +13,7 @@ Two Deployments in `agents` over the `knowledge` database ([deploy/postgres](../
 
 ## Apply
 
-```sh
-kubectl apply -k deploy/knowledge/base
-kubectl -n agents rollout status deploy/knowledge-ingest deploy/knowledge-retrieval
-```
+The deployer applies the Knowledge Deployments, NetworkPolicies, CronJob, and ExternalSecrets after its image and RBAC include those kinds. A rebuild still uses the app stack in the [rebuild runbook](../../docs/rebuild-runbook.md).
 
 knowledge-ingest applies pending schema migrations on boot under a Postgres advisory lock. Retrieval never issues DDL; it answers 503 until the schema version it needs is in place, so the two can start in either order.
 

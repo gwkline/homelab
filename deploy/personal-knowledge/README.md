@@ -10,4 +10,4 @@ The Mac launchd job and the one-time seed are in [tools/personal-knowledge](../.
 
 ## Deploy
 
-The deployer applies the CronJob and NetworkPolicy after merge, once its Role in `backup` can write those kinds. The ExternalSecret is not a deployer target. Until `backup/knowledge-api-token` exists, the job fails closed.
+After the deployer image and RBAC from this change are installed, a merge applies the `backup` namespace, the Knowledge ExternalSecrets, the CronJob, and the NetworkPolicy. The CronJob creates `/srv/personal-knowledge` and chowns it to UID 1000. The running deployer cannot install that image or grant itself the new RBAC; that one apply of `deploy/deployer/base` is still required. Until `backup/knowledge-api-token` exists, the job fails closed.
