@@ -87,6 +87,9 @@ spec:
             # Thinking would spend Ask's output budget before any answer.
             - --reasoning
             - "off"
+            # Native OpenAI tool calls need the GGUF Jinja template. This
+            # llama.cpp build already defaults --jinja on; pin it anyway.
+            - --jinja
             - --no-ui
           ports:
             - name: http

@@ -1,6 +1,6 @@
 # chat-model
 
-[llama.cpp](https://github.com/ggml-org/llama.cpp) serving [Qwen3 8B (Q4_K_M)](https://huggingface.co/Qwen/Qwen3-8B-GGUF) on the RTX 3060 Ti in `gkline-desktop`. Console's [Ask](../../docs/console/ask.md) is its only client, over an OpenAI-compatible API at `chat-model.agents.svc.cluster.local:8080`, under the model ID `qwen3:8b`. Prompts stay in the cluster; the only outbound request is the first-start weight download, pinned by revision and SHA-256.
+[llama.cpp](https://github.com/ggml-org/llama.cpp) serving [Qwen3 8B (Q4_K_M)](https://huggingface.co/Qwen/Qwen3-8B-GGUF) on the RTX 3060 Ti in `gkline-desktop`. Console's [Ask](../../docs/console/ask.md) is its only client, over an OpenAI-compatible API at `chat-model.agents.svc.cluster.local:8080`, under the model ID `qwen3:8b`. The server runs with `--jinja` so Ask can send native `tools` and read `tool_calls`. Prompts stay in the cluster; the only outbound request is the first-start weight download, pinned by revision and SHA-256.
 
 No secrets, so there is no row to add to `docs/secrets-inventory.md`.
 

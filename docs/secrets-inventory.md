@@ -171,6 +171,7 @@ Consumers read these optionally; nothing creates them, so the feature is off.
 | --- | --- | --- | --- |
 | `hermes-telegram` (`TELEGRAM_BOT_TOKEN`), `hermes-discord` (`DISCORD_BOT_TOKEN`) | agents | hermes chat gateways | 1Password item `telegram-bot` / `discord-bot`, then an ExternalSecret in `deploy/hermes/base/credentials.yaml` |
 | `executor-admin` (`email`, `password`), `executor-client` (`token`) | agents | `deploy/executor`, hermes, t3code | Optional v1-era bootstrap/client tokens. v2 auth uses the hand-created `executor-auth` instead; hermes reads `EXECUTOR_CLIENT_TOKEN` optionally, so this stays a dormant feature |
+| `console-executor-token` (`token`) | agents | Console Ask | Optional Executor personal access token for Console's agent loop. Without it, Ask keeps `search_knowledge` and does not list Executor tools |
 | `ghcr-pull` (`.dockerconfigjson`) | per namespace | none today | Only if GHCR packages go private |
 
 ## Generated in-cluster

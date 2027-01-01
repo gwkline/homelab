@@ -43,7 +43,7 @@ it.effect(
       );
       assert(model);
       const result = yield* model(input);
-      expect(result).toEqual(reply);
+      expect(result).toEqual({ reply, steps: [] });
       const [call] = fetcher.mock.calls;
       expect(call?.[0].toString()).toBe(endpoint);
       expect(call?.[1]).toMatchObject({ method: "POST", redirect: "error" });
@@ -124,21 +124,21 @@ it.effect(
         ],
       });
       const callsAfterListing = fetcher.mock.calls.length;
-      expect(yield* registry.ask(input)).toEqual({
+      expect(yield* registry.ask(input)).toMatchObject({
         model: "default-local",
         reply,
         source: "homelab",
       });
       expect(
         yield* registry.ask(input, { model: "extra-local", source: "homelab" })
-      ).toEqual({
+      ).toMatchObject({
         model: "extra-local",
         reply,
         source: "homelab",
       });
       expect(
         yield* registry.ask(input, { model: "new-mac", source: "mac" })
-      ).toEqual({
+      ).toMatchObject({
         model: "new-mac",
         reply,
         source: "mac",

@@ -9,6 +9,8 @@ import { assert, expect, vi } from "vitest";
 import { askHandlers } from "../server/src/ask/ask.ts";
 import { makeAskModel } from "../server/src/ask/model-request.ts";
 import { AskModel } from "../server/src/ask/model.ts";
+import { searchKnowledgeTool } from "../server/src/ask/search-knowledge-tool.ts";
+import type { KnowledgeState } from "../server/src/ask/search-knowledge-tool.ts";
 import { KnowledgeSearchFixture } from "../server/src/knowledge/knowledge-search-fixture.ts";
 import { LogSearchFixture } from "../server/src/logs/log-search-fixture.ts";
 import { MachinesState } from "../server/src/machines-state.ts";
@@ -16,7 +18,7 @@ import { modelsFixture } from "../server/src/models-fixture.ts";
 
 const endpoint = "https://chat.test/v1/chat/completions";
 const current = {
-  coverage: [],
+  coverage: ["Knowledge: 2 matching sources"],
   evidence: [{ id: "doc-1", label: "Runbook", summary: "Read the runbook." }],
   proposals: [],
   question: "Where are the docs?",
@@ -26,12 +28,15 @@ const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeBody = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
-      messages: Schema.Array(Schema.Struct({ content: Schema.String })),
+      messages: Schema.Array(
+        Schema.Struct({
+          content: Schema.optional(Schema.String),
+          role: Schema.String,
+        })
+      ),
+      tools: Schema.optional(Schema.Unknown),
     })
   )
-);
-const decodeContext = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Unknown)
 );
 
 it.effect(
@@ -40,10 +45,16 @@ it.effect(
     const model = Layer.succeed(AskModel, {
       ask: (request) =>
         Effect.gen(function* () {
-          assert(request.searchKnowledge);
-          const refined = yield* request.searchKnowledge("fixture-no-matches");
-          expect(refined.evidence).toEqual(request.evidence);
-          expect(refined.coverage).toContain("Knowledge: 2 matching sources");
+          const search = request.tools?.find(
+            ({ name }) => name === "search_knowledge"
+          );
+          assert(search);
+          const refined = yield* search.execute({
+            query: "fixture-no-matches",
+          });
+          expect(refined.ok).toBe(true);
+          expect(refined.content).toContain("doc-1");
+          expect(refined.content).toContain("Knowledge: 2 matching sources");
           return {
             model: "fixture-model",
             reply: {
@@ -52,6 +63,7 @@ it.effect(
               proposal: null,
             },
             source: "homelab" as const,
+            steps: [],
           };
         }),
       configured: true,
@@ -96,10 +108,6 @@ it.effect(
 
 it.effect("runs one Knowledge tool call and answers with its results", () =>
   Effect.gen(function* () {
-    const tool = yield* encode({
-      tool: "search_knowledge",
-      query: " recovery ",
-    });
     const answer = {
       answer: "See the runbook.",
       citations: ["doc-1"],
@@ -109,67 +117,125 @@ it.effect("runs one Knowledge tool call and answers with its results", () =>
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        Response.json({ choices: [{ message: { content: tool } }] })
+        Response.json({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    function: {
+                      arguments: '{"query":" recovery "}',
+                      name: "search_knowledge",
+                    },
+                    id: "call_1",
+                    type: "function",
+                  },
+                ],
+              },
+            },
+          ],
+        })
       )
       .mockResolvedValueOnce(
         Response.json({ choices: [{ message: { content } }] })
       );
-    const searchKnowledge = vi.fn(() =>
+    const search = vi.fn(() =>
       Effect.succeed({
-        coverage: ["Knowledge: 1 matching source"],
-        evidence: current.evidence,
+        _tag: "available" as const,
+        response: {
+          hits: [
+            {
+              anchors: [],
+              fusedRank: 1,
+              fusedScore: 1,
+              namespace: "test",
+              sourceHref: "/knowledge",
+              sourceId: "runbook",
+              sourceKind: "note" as const,
+              sourcePath: "runbook.md",
+              text: "Read the runbook.",
+              title: "Runbook",
+              versionCommit: null,
+              versionStatus: "current" as const,
+            },
+          ],
+          mode: "hybrid" as const,
+          namespace: "test",
+          totalCandidates: 1,
+        },
       })
     );
+    const state: KnowledgeState = {
+      coverage: [...current.coverage],
+      evidence: [
+        {
+          href: "/knowledge",
+          id: "doc-1",
+          kind: "knowledge",
+          label: "Runbook",
+          summary: "Read the runbook.",
+        },
+      ],
+    };
     const model = makeAskModel(endpoint, "fixture-model", undefined, fetcher);
     assert(model);
-    expect(yield* model({ ...input, searchKnowledge })).toEqual(answer);
-    expect(searchKnowledge).toHaveBeenCalledExactlyOnceWith("recovery");
+    expect(
+      yield* model({
+        ...input,
+        tools: [searchKnowledgeTool(search, state)],
+      })
+    ).toEqual({
+      reply: answer,
+      steps: [
+        {
+          name: "search_knowledge",
+          ok: true,
+          summary: expect.stringContaining("Knowledge:"),
+        },
+      ],
+    });
+    expect(search).toHaveBeenCalledExactlyOnceWith({
+      mode: "hybrid",
+      query: "recovery",
+      topK: 5,
+    });
     const [first, second] = yield* Effect.forEach(
       fetcher.mock.calls,
-      ([, options]) =>
-        decodeBody(options?.body).pipe(
-          Effect.flatMap(({ messages }) =>
-            decodeContext(messages.at(-1)?.content)
-          )
-        )
+      ([, options]) => decodeBody(options?.body)
     );
-    expect(first).toMatchObject({ availableTools: ["search_knowledge"] });
-    expect(second).not.toHaveProperty("availableTools");
-    expect(second).toMatchObject({
-      coverage: ["Knowledge: 1 matching source"],
+    expect(first?.tools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          function: expect.objectContaining({ name: "search_knowledge" }),
+          type: "function",
+        }),
+      ])
+    );
+    expect(second?.messages.at(-1)).toMatchObject({
+      role: "tool",
     });
+    expect(state.coverage).toContain("Knowledge: 1 matching source");
   })
 );
 
-it.effect(
-  "does not dispatch unsupported, blank or repeated tool requests",
-  () =>
-    Effect.gen(function* () {
-      const searchKnowledge = vi.fn(() =>
-        Effect.succeed({ coverage: [], evidence: [] })
+it.effect("does not offer search_knowledge when the tool is omitted", () =>
+  Effect.gen(function* () {
+    const answer = {
+      answer: "Hello.",
+      citations: [],
+      proposal: null,
+    };
+    const content = yield* encode(answer);
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json({ choices: [{ message: { content } }] })
       );
-      const tool = yield* encode({
-        tool: "search_knowledge",
-        query: "recovery",
-      });
-      const blank = yield* encode({ tool: "search_knowledge", query: " " });
-      const fetcher = vi
-        .fn<typeof fetch>()
-        .mockImplementation(() =>
-          Promise.resolve(
-            Response.json({ choices: [{ message: { content: tool } }] })
-          )
-        )
-        .mockResolvedValueOnce(
-          Response.json({ choices: [{ message: { content: blank } }] })
-        );
-      const model = makeAskModel(endpoint, "fixture-model", undefined, fetcher);
-      assert(model);
-      expect(yield* model({ ...input, searchKnowledge })).toBeNull();
-      expect(yield* model(input)).toBeNull();
-      expect(searchKnowledge).not.toHaveBeenCalled();
-      expect(yield* model({ ...input, searchKnowledge })).toBeNull();
-      expect(searchKnowledge).toHaveBeenCalledTimes(1);
-      expect(fetcher).toHaveBeenCalledTimes(4);
-    })
+    const model = makeAskModel(endpoint, "fixture-model", undefined, fetcher);
+    assert(model);
+    expect(yield* model(input)).toEqual({ reply: answer, steps: [] });
+    const body = yield* decodeBody(fetcher.mock.calls[0]?.[1]?.body);
+    expect(body.tools).toBeUndefined();
+  })
 );

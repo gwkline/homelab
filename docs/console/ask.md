@@ -1,6 +1,6 @@
 # Ask the homelab
 
-Open **Chat** in Console or from the command palette. Pick a chat model, then type a message or choose a starter prompt. Press Enter to send or Shift+Enter for a new line. For homelab questions, Homelab and Mac chat models combine Knowledge search with observed machine and pod state and Console's VictoriaMetrics usage readings. Mention logs to include a sample of the latest redacted Loki lines from the last hour (agents and sandbox only). Check **Sources and coverage** for the evidence behind an answer and whether a feed was missing or stale. Clearly casual messages and Gavin Voice turns do not gather new Console evidence. The conversation isn't saved or added to the URL.
+Open **Chat** in Console or from the command palette. Pick a chat model, then type a message or choose a starter prompt. Press Enter to send or Shift+Enter for a new line. For homelab questions, Homelab and Mac chat models run a bounded tool-calling loop. Console still gathers machine, pod, metrics and optional log observations up front, then lets the model call `search_knowledge` and any allowlisted Executor tools. Check **Tools used** for the calls that ran, and **Sources and coverage** for the evidence behind an answer and whether a feed was missing or stale. Clearly casual messages and Gavin Voice turns do not gather new Console evidence or offer tools. The conversation isn't saved or added to the URL.
 
 On desktop, choose **Full-page chat** to hide the Console panel and give the conversation more room. Choose **Show Console panel** or pick a destination in the sidebar to restore it. On smaller screens, the header switches between Chat and the panel. Switching views keeps your draft and conversation.
 
@@ -16,7 +16,13 @@ The deployment points Ask at Qwen3 8B on the homelab's RTX 3060 Ti ([deploy/chat
 - `CONSOLE_ASK_MODEL_API_KEY`: optional bearer token.
 - `CONSOLE_ASK_MAC_URL` and `CONSOLE_ASK_MAC_MODEL`: optional second endpoint and default model ID, for example an Apple Silicon Mac running [oMLX](https://github.com/jundot/omlx) with a private Tailscale HTTPS URL ending in `/v1/chat/completions`.
 - `CONSOLE_ASK_MAC_MODELS` and `CONSOLE_ASK_MAC_API_KEY`: optional additional model IDs or aliases and bearer token for the Mac.
-- `CONSOLE_ASK_TIMEOUT_SECONDS`: chat request timeout (defaults to 25). Increase it if cold loads or CPU offload are slow.
+- `CONSOLE_ASK_TIMEOUT_SECONDS`: whole-turn timeout (defaults to 25). Increase it if cold loads or CPU offload are slow.
+- `CONSOLE_ASK_MAX_STEPS`: maximum model calls in one turn, including tool rounds (defaults to 6).
+- `CONSOLE_ASK_STEP_TIMEOUT_SECONDS`: timeout for one model call (defaults to 45).
+- `CONSOLE_ASK_TOOL_TIMEOUT_SECONDS`: timeout for one tool call (defaults to 20).
+- `EXECUTOR_MCP_URL`, `EXECUTOR_CLIENT_ID` and `EXECUTOR_CLIENT_TOKEN`: optional Executor MCP endpoint, client identity and bearer token. Ask lists tools only when the URL, token and allowlist are all set.
+- `CONSOLE_ASK_EXECUTOR_TOOLS`: comma-separated Executor tool names, or `*` for every listed tool. Empty means no Executor tools.
+- `CONSOLE_ASK_MUTATING_TOOLS`: `true` to offer Executor tools that are not marked read-only. Defaults to `false`. Console's confirmed Kubernetes actions stay on the existing action path.
 
 Ask checks `/v1/models` when the page opens and every 15 seconds while it's open. Discovered IDs are added to the configured IDs and aliases. The configured Homelab models remain selectable if their listing request fails. Mac models only appear if the Mac answers that request; this doesn't guarantee it can load every listed model. If the Mac disconnects, the picker falls back to the first available model for the **next** submission; an in-flight question is never resent to another backend automatically. Follow-ups include recent turns even when you switch models.
 
@@ -24,7 +30,9 @@ If deploying keys with Kubernetes Secrets, supply them through External Secrets 
 
 Use only a trusted endpoint authorized to receive private prompts, excerpts from Knowledge, cluster observations and, when requested, best-effort redacted logs. Console doesn't send these to a provider by default. For another in-cluster endpoint, add and manually apply the narrowly scoped NetworkPolicies that let Console reach it; the existing deny-by-default ingress policy does not grant model access.
 
-The private Hermes API also exposes an OpenAI-compatible chat route, but it runs the Hermes agent with its configured tools. It is reserved for the Console action executor, not a read-only inference backend for Ask.
+The private Hermes API also exposes an OpenAI-compatible chat route, but it runs the Hermes agent with its configured tools. It is reserved for the Console action executor, not the chat-model backend for Ask.
+
+Ask's chat-model llama.cpp server needs Jinja chat templates for native tool calls. The pinned build enables `--jinja` by default; the chat-model Deployment also sets it explicitly. If a backend ignores `tools` and still returns the old `{"tool":"search_knowledge","query":"..."}` JSON, Ask accepts that one search as a fallback.
 
 ### MacBook setup (oMLX + Tailscale Serve)
 

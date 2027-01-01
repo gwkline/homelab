@@ -1,13 +1,18 @@
 import type { AskInput, AskResult } from "@homelab/api/ask";
 import { AskRpcs } from "@homelab/api/ask";
-import { Effect } from "effect";
+import { Config, Duration, Effect, Option, Schema } from "effect";
 
 import { KnowledgeSearchService } from "../knowledge/knowledge-search.ts";
 import { LogSearchService } from "../logs/log-search.ts";
 import { MachinesState } from "../machines-state.ts";
 import { ModelInference } from "../model-inference.ts";
-import { gatherEvidence, searchKnowledgeEvidence } from "./ask-evidence.ts";
+import { gatherEvidence } from "./ask-evidence.ts";
+import { connectExecutor } from "./executor-mcp.ts";
+import { adaptExecutorTools, parseAllowlist } from "./executor-tools.ts";
 import { AskModel } from "./model.ts";
+import type { KnowledgeState } from "./search-knowledge-tool.ts";
+import { searchKnowledgeTool } from "./search-knowledge-tool.ts";
+import type { AgentTool } from "./tool.ts";
 
 const greeting =
   /^(?:hi|hey|hello|yo|sup|what(?:'s|s)? up)(?: (?:there|everyone|friend|dude|man|bro|bitch?|how are you))?$/u;
@@ -55,6 +60,52 @@ const modelEvidence = (
   }[]
 ) => evidence.map(({ id, label, summary }) => ({ id, label, summary }));
 
+const positiveSeconds = Schema.NumberFromString.check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(1)
+);
+
+const executorTools = Effect.fnUntraced(function* () {
+  const url = yield* Config.String("EXECUTOR_MCP_URL").pipe(
+    Config.withDefault("")
+  );
+  const clientId = yield* Config.String("EXECUTOR_CLIENT_ID").pipe(
+    Config.withDefault("console")
+  );
+  const token = yield* Config.Redacted("EXECUTOR_CLIENT_TOKEN").pipe(
+    Config.option
+  );
+  const allow = yield* Config.String("CONSOLE_ASK_EXECUTOR_TOOLS").pipe(
+    Config.withDefault("")
+  );
+  const mutating = yield* Config.Boolean("CONSOLE_ASK_MUTATING_TOOLS").pipe(
+    Config.withDefault(false)
+  );
+  const timeout = yield* Config.schema(
+    positiveSeconds,
+    "CONSOLE_ASK_TOOL_TIMEOUT_SECONDS"
+  ).pipe(Config.withDefault(20));
+  if (url.trim() === "" || Option.isNone(token) || allow.trim() === "") {
+    return [] as const;
+  }
+  const client = yield* connectExecutor({
+    clientId,
+    token: token.value,
+    url,
+  });
+  if (client === null) {
+    return [] as const;
+  }
+  const listed = yield* client.list();
+  return adaptExecutorTools(
+    listed,
+    client,
+    parseAllowlist(allow),
+    { allowMutating: mutating },
+    Duration.seconds(timeout)
+  );
+});
+
 export const askHandlers = AskRpcs.toLayer(
   Effect.gen(function* () {
     const model = yield* AskModel;
@@ -86,7 +137,8 @@ export const askHandlers = AskRpcs.toLayer(
               }
             : { _tag: "unavailable" };
         }
-        const context = isCasualTurn(query, history)
+        const casual = isCasualTurn(query, history);
+        const context = casual
           ? {
               canSearchKnowledge: false,
               coverage: [],
@@ -98,30 +150,30 @@ export const askHandlers = AskRpcs.toLayer(
               logSearch,
               state,
             });
-        const { canSearchKnowledge, proposals } = context;
-        let { coverage, evidence } = context;
-        const searchKnowledge = Effect.fnUntraced(function* (terms: string) {
-          const result = yield* searchKnowledgeEvidence(terms, knowledgeSearch);
-          if (result.available && result.evidence.length === 0) {
-            return { coverage, evidence: modelEvidence(evidence) };
-          }
-          coverage = coverage.map((item) =>
-            item.startsWith("Knowledge:") ? result.coverage : item
+        const knowledge: KnowledgeState = {
+          coverage: [...context.coverage],
+          evidence: [...context.evidence],
+        };
+        const tools: AgentTool[] = [];
+        if (!casual && context.canSearchKnowledge) {
+          tools.push(searchKnowledgeTool(knowledgeSearch, knowledge));
+        }
+        if (!casual) {
+          tools.push(
+            ...(yield* executorTools().pipe(Effect.orElseSucceed(() => [])))
           );
-          evidence = [
-            ...result.evidence,
-            ...evidence.filter(({ kind }) => kind !== "knowledge"),
-          ];
-          return { coverage, evidence: modelEvidence(evidence) };
-        });
+        }
         const answered = yield* model.ask(
           {
-            coverage,
-            evidence: modelEvidence(evidence),
+            coverage: knowledge.coverage,
+            evidence: modelEvidence(knowledge.evidence),
             history,
-            proposals: proposals.map(({ id, target }) => ({ id, target })),
+            proposals: context.proposals.map(({ id, target }) => ({
+              id,
+              target,
+            })),
             question: query,
-            ...(canSearchKnowledge ? { searchKnowledge } : {}),
+            tools,
           },
           source === undefined
             ? { model: input.model }
@@ -135,12 +187,14 @@ export const askHandlers = AskRpcs.toLayer(
         return {
           _tag: "answered",
           answer: reply.answer,
-          coverage,
-          evidence: evidence.filter(({ id }) => cited.has(id)),
+          coverage: knowledge.coverage,
+          evidence: knowledge.evidence.filter(({ id }) => cited.has(id)),
           model: answered.model,
           proposal:
-            proposals.find(({ id }) => id === reply.proposal)?.action ?? null,
+            context.proposals.find(({ id }) => id === reply.proposal)?.action ??
+            null,
           source: answered.source,
+          steps: answered.steps ?? [],
         };
       });
     return {
