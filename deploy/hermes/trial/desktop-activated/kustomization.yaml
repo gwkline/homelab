@@ -2,6 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../desktop
+  - activation.yaml
 patches:
   - target:
       group: apps
@@ -19,8 +20,66 @@ patches:
       - op: test
         path: /spec/template/spec/initContainers/0/name
         value: prepare-state
+      # Optional legacy refs are tripwires: profile-env rejects even empty paid keys.
       - op: add
-        path: /spec/template/spec/initContainers/0/env/-
+        path: /spec/template/spec/initContainers/0/env/0
+        value:
+          name: DEFAULT_OPENROUTER_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: OPENROUTER_API_KEY
+              name: hermes-default-openrouter
+              optional: true
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/1
+        value:
+          name: DEFAULT_ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: ANTHROPIC_API_KEY
+              name: hermes-default-anthropic
+              optional: true
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/2
+        value:
+          name: DEFAULT_OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: OPENAI_API_KEY
+              name: hermes-default-openai
+              optional: true
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/4
+        value:
+          name: HOMELAB_OPENROUTER_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: OPENROUTER_API_KEY
+              name: hermes-homelab-openrouter
+              optional: true
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/5
+        value:
+          name: HOMELAB_ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: ANTHROPIC_API_KEY
+              name: hermes-homelab-anthropic
+              optional: true
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/6
+        value:
+          name: HOMELAB_OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              key: OPENAI_API_KEY
+              name: hermes-homelab-openai
+              optional: true
+      - op: test
+        path: /spec/template/spec/initContainers/0/env/19/name
+        value: DEFAULT_OPENCODE_GO_API_KEY
+      - op: add
+        path: /spec/template/spec/initContainers/0/env/19
         value:
           name: HERMES_ACTIVATION_CUTOVER_ID
           valueFrom:
@@ -30,7 +89,7 @@ patches:
               optional: true
       - op: replace
         path: /spec/template/spec/initContainers/0/args/0
-        value: |
+        value: |-
           if [ ! -f /volume/.hermes-state ] || [ -L /volume/.hermes-state ] ||
              [ "$(cat /volume/.hermes-state)" != hermes-desktop ]; then
             echo 'Dedicated Hermes SSD marker is missing or invalid' >&2

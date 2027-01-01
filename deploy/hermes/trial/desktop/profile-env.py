@@ -35,13 +35,13 @@ for prefix in ("", "DEFAULT_", "HOMELAB_"):
         if prefix + key in os.environ:
             raise SystemExit(f"Paid provider environment variable is not allowed: {prefix}{key}")
 
-common = ("GITHUB_TOKEN",)
+common = ("OPENCODE_GO_API_KEY", "GITHUB_TOKEN", "DISCORD_BOT_TOKEN", "DISCORD_ALLOWED_USERS", "DISCORD_HOME_CHANNEL")
 photon_keys = (
     "PHOTON_PROJECT_ID", "PHOTON_PROJECT_SECRET",
     "PHOTON_ALLOWED_USERS", "PHOTON_HOME_CHANNEL",
 )
 profile_keys = {
-    "default": (*common, "DISCORD_BOT_TOKEN", "API_SERVER_KEY"),
+    "default": (*common, "API_SERVER_KEY"),
     "homelab": common,
 }
 photon_profile = os.getenv("PHOTON_PROFILE", "default")
@@ -69,4 +69,10 @@ if photon_profiles:
         raise SystemExit("Photon requires both project credentials")
 
 for profile, values in values_by_profile.items():
+    if not values.get('DISCORD_ALLOWED_USERS','').isdigit() or not values.get('DISCORD_BOT_TOKEN'):
+        raise SystemExit('Missing scoped Discord credentials')
+    if values_by_profile['default']['DISCORD_BOT_TOKEN'] == values_by_profile['homelab'].get('DISCORD_BOT_TOKEN'):
+        raise SystemExit('Discord identity collision')
+    if profile=='default' and (not all(values.get(k) for k in photon_keys) or not values.get('DISCORD_HOME_CHANNEL')):
+        raise SystemExit('Default profile bindings incomplete')
     write_profile(profile, values)

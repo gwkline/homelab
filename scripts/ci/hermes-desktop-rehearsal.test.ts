@@ -334,6 +334,53 @@ it.each([JSON.stringify(defaultAuth), JSON.stringify(defaultAuth, null, 2)])(
     );
   }
 );
+const goEntry = {
+  base_url: "https://opencode.ai/zen/go/v1",
+  source: "env:OPENCODE_GO_API_KEY",
+};
+const goPool = { "opencode-go": [goEntry] };
+
+it("accepts the Go environment entry alongside Codex and with named-profile fallback", () => {
+  write(path.join(state, "auth.json"), {
+    ...defaultAuth,
+    credential_pool: goPool,
+  });
+  write(path.join(homelab, "auth.json"), { credential_pool: goPool });
+  expect(rehearsal()).toMatchObject({ status: 0, stderr: "" });
+  write(path.join(state, "auth.json"), { credential_pool: goPool });
+  rejectRehearsal("default/auth.json: expected openai-codex auth");
+});
+
+it.each([
+  { source: "manual" },
+  { source: "env:OTHER_KEY" },
+  { api_key: "fixture" },
+  { access_token: "fixture" },
+  { refresh_token: "fixture" },
+  { base_url: "https://other.example.test/v1" },
+])(
+  "rejects an unsafe Go credential even alongside a valid entry: %j",
+  (override) => {
+    write(path.join(homelab, "auth.json"), {
+      credential_pool: {
+        "opencode-go": [goEntry, { ...goEntry, ...override }],
+      },
+    });
+    rejectRehearsal(
+      "homelab/auth.json: opencode-go must come only from its environment key"
+    );
+  }
+);
+
+it("does not exempt OpenRouter in a mixed Go pool", () => {
+  write(path.join(state, "auth.json"), {
+    ...defaultAuth,
+    credential_pool: { ...goPool, openrouter: [goEntry] },
+  });
+  rejectRehearsal(
+    "default/auth.json: auth credential pool must contain only openai-codex"
+  );
+});
 
 it("allows Codex credential-pool auth with an empty providers map", () => {
   write(path.join(state, "auth.json"), {
@@ -384,7 +431,7 @@ it.each([
     JSON.stringify({
       credential_pool: {
         "openai-codex": [{ id: "fixture" }],
-        openrouter: [{ api_key: "sk-or-fixture" }],
+        openrouter: [{ api_key: "«redacted:sk-…»" }],
       },
       providers: {},
     }),
@@ -392,7 +439,7 @@ it.each([
   ],
   [
     JSON.stringify({
-      credential_pool: { openrouter: [{ api_key: "sk-or-fixture" }] },
+      credential_pool: { openrouter: [{ api_key: "«redacted:sk-…»" }] },
       providers: {},
     }),
     "auth credential pool must contain only openai-codex",
