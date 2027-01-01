@@ -302,6 +302,7 @@ export const manifests = {
       kind: "NetworkPolicy",
       metadata: {
         labels: {
+          "homelab.gwkline.io/desktop-bootstrap": "true",
           "homelab.gwkline.io/kube-api-egress": "true",
         },
         name: "t3code-kube-api",
@@ -350,9 +351,13 @@ export const manifests = {
           },
         ],
         podSelector: {
-          matchLabels: {
-            app: "t3code",
-          },
+          matchExpressions: [
+            {
+              key: "app",
+              operator: "In",
+              values: ["t3code", "t3code-desktop"],
+            },
+          ],
         },
         policyTypes: ["Egress"],
       },
@@ -456,6 +461,7 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
       metadata: {
+        labels: { "homelab.gwkline.io/desktop-bootstrap": "true" },
         name: "agents-egress-default",
         namespace: "agents",
       },

@@ -101,11 +101,14 @@ metadata:
   name: t3code-kube-api
   namespace: agents
   labels:
+    homelab.gwkline.io/desktop-bootstrap: "true"
     homelab.gwkline.io/kube-api-egress: "true"
 spec:
   podSelector:
-    matchLabels:
-      app: t3code
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [t3code, t3code-desktop]
   policyTypes: [Egress]
   egress:
     - to:

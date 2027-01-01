@@ -42,7 +42,7 @@ The deployer does not query a release workflow. When publishing moves out of CI,
 
 ## Applied by hand
 
-The deployer applies its own CronJobs and RBAC after that RBAC is already live. It does not receive `escalate` or `bind`, so it can only write Roles whose permissions it already holds. The first install of a new grant, and the first rollout onto an ops image that knows the new targets, cannot be done by the previously running deployer. After CI publishes that ops image, apply `deploy/deployer/base` once with the new digest. Later merges apply Namespaces, Knowledge ExternalSecrets, and deployer RBAC.
+The deployer applies its own CronJobs and RBAC after that RBAC is already live. It does not receive `escalate` or `bind`, so it can only write Roles whose permissions it already holds. The first install of a new grant, and the first rollout onto an ops image that knows the new targets, cannot be done by the previously running deployer. After CI publishes that ops image, apply `deploy/deployer/base` once with the new digest. Later merges apply Namespaces, Knowledge ExternalSecrets, deployer RBAC and the [CLIProxyAPI hubs](../cliproxyapi/README.md#bootstrap). The agents Role limits hub Service, Ingress and claim writes to the two hub names. Desktop ConfigMaps and NetworkPolicies follow the personal desktop window.
 
 A cluster admin still applies these by hand when they change:
 

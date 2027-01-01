@@ -39,7 +39,14 @@ const byId = (objects: readonly KubeObject[]) =>
   );
 
 const expectedDeployerTargets = {
-  "deploy/cliproxyapi/base": ["Deployment"],
+  "deploy/cliproxyapi/base": [
+    "Deployment",
+    "PersistentVolumeClaim",
+    "Service",
+    "Ingress",
+    "ExternalSecret",
+    "NetworkPolicy",
+  ],
   "deploy/console/base": ["Deployment"],
   "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],
@@ -63,7 +70,7 @@ const expectedDeployerTargets = {
     "NetworkPolicy",
     "ExternalSecret",
   ],
-  "deploy/t3code-desktop/base": ["StatefulSet"],
+  "deploy/t3code-desktop/base": ["StatefulSet", "ConfigMap", "NetworkPolicy"],
   "deploy/t3code/base": ["StatefulSet"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
   "deploy/work-t3code/base": ["StatefulSet"],
@@ -225,7 +232,10 @@ const deployerNeeds = ({ apiVersion, kind }: KubeObject) => ({
     ? apiVersion.slice(0, apiVersion.indexOf("/"))
     : "",
   resource:
-    kind === "NetworkPolicy" ? "networkpolicies" : `${kind.toLowerCase()}s`,
+    new Map([
+      ["Ingress", "ingresses"],
+      ["NetworkPolicy", "networkpolicies"],
+    ]).get(kind) ?? `${kind.toLowerCase()}s`,
   verbs:
     kind === "Deployment" || kind === "StatefulSet"
       ? ["get", "create", "patch", "list", "watch"]
@@ -419,10 +429,13 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
                   (rule.resourceNames?.includes(name) ?? true)
               );
             const { group, resource, verbs } = deployerNeeds(object);
-            // A grant by name is for an object an operator creates first.
-            const bootstrapped = rules.some((rule) =>
-              rule.resourceNames?.includes(name)
-            );
+            // Only the existing work desktop ConfigMaps require operator creation.
+            const bootstrapped =
+              namespace === "work" &&
+              object.kind === "ConfigMap" &&
+              ["work-docker-desktop-endpoint", "work-desktop-vm-cli"].includes(
+                name
+              );
             missing.push(
               ...verbs
                 .filter((verb) => !(bootstrapped && verb === "create"))
@@ -478,9 +491,15 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
         const { desktop, regular, workT3code } = yield* renderDeployerBatches(
           fileURLToPath(repoRoot)
         );
-        expect(desktop.map(({ metadata }) => metadata.name)).toEqual([
-          "t3code-desktop",
-        ]);
+        expect(desktop.map(({ metadata }) => metadata.name).toSorted()).toEqual(
+          [
+            "allow-tailscale-to-t3code-desktop",
+            "cliproxyapi-tools",
+            "t3code-desktop",
+            "t3code-desktop-egress",
+            "t3code-desktop-workspaces",
+          ]
+        );
         expect(
           workT3code.map(({ kind, metadata }) => [
             kind,

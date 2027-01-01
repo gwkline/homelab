@@ -46,6 +46,40 @@ rules:
       - get
       - patch
   - apiGroups:
+      - ""
+    resourceNames:
+      - cliproxyapi-tools
+      - t3code-desktop-workspaces
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - ""
+    resourceNames:
+      - cliproxyapi-personal
+      - cliproxyapi-work
+    resources:
+      - persistentvolumeclaims
+      - services
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
+      - networking.k8s.io
+    resourceNames:
+      - cliproxyapi-personal
+      - cliproxyapi-work
+    resources:
+      - ingresses
+    verbs:
+      - get
+      - create
+      - patch
+  - apiGroups:
       - networking.k8s.io
     resources:
       - networkpolicies

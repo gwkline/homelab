@@ -5,8 +5,17 @@ Each profile has its own CLIProxyAPI instance, Tailscale HTTPS name, keys and pe
 ## Bootstrap
 
 1. In the homelab 1Password vault create `cliproxyapi-personal` and `cliproxyapi-work`. Give each an `access-key` and a `management-key`. Generate four independent 48-character random alphanumeric values. Never paste them in chat or a shell command.
-2. Review the [Alchemy apps plan](../../tools/apps-iac/README.md#planning-and-deploying-the-app-stack) from the intended commit with the normal core selection. Bootstrap both PVCs, ExternalSecrets, Services, Ingresses and NetworkPolicies, the updated agents default policy, and the personal desktop ConfigMap and egress policy through that stack. Check all four ExternalSecrets are Ready before enabling the new deployer targets.
-3. The [deployer](../deployer/README.md) needs a rebuilt ops image with this target list and a manual update of its pinned image. It owns both Deployments and the desktop StatefulSet. The desktop rolls in its normal maintenance window. Keep the auth claims on upgrades. Losing a claim requires signing in again.
+2. After the target changes merge and CI publishes the signed ops image, pin that digest in both deployer CronJobs through git. Wait for the pin to land on green main. Applying the previous digest leaves the old target list active.
+3. From the repo root on an authorized laptop, update the two shared network policies first. The selector limits the apply to `agents-egress-default` and `t3code-kube-api`. Kustomize resolves the server addresses. Install the [deployer](../deployer/README.md#applied-by-hand) grants and pinned CronJobs once.
+
+```sh
+git switch main
+git pull --ff-only
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/policies/base -l homelab.gwkline.io/desktop-bootstrap=true
+KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/deployer/base
+```
+
+The regular deployer batch provisions the hub Services, Ingresses, claims, ExternalSecrets, network policies and Deployments. The desktop batch owns its ConfigMaps, network policies and StatefulSet during 03:00–06:00 America/New_York. Verify four Ready ExternalSecrets and two available Deployments after reconciliation. Retain both claims on upgrades to preserve OAuth grants.
 
 From an authorized laptop, find the two HTTPS hostnames and check readiness without reading Secret data.
 

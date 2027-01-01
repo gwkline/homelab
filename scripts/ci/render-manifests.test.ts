@@ -719,3 +719,19 @@ it("keeps each desktop proxy profile on its own client key, service and auth vol
     }
   }
 });
+
+it("allows API egress only for personal T3 instances in the shared T3 policy", () => {
+  const policy = policies["kube-api-egress.yaml"].find(
+    (item) => item.metadata.name === "t3code-kube-api"
+  );
+  expect(policy?.metadata.namespace).toBe("agents");
+  expect(policy?.spec.podSelector).toEqual({
+    matchExpressions: [
+      { key: "app", operator: "In", values: ["t3code", "t3code-desktop"] },
+    ],
+  });
+  expect(policy?.spec.egress[0]?.ports).toEqual([
+    { port: 443, protocol: "TCP" },
+    { port: 6443, protocol: "TCP" },
+  ]);
+});
