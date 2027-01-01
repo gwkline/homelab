@@ -11,6 +11,7 @@ import {
   HttpApiSchema,
 } from "effect/http-api";
 
+import { firstMarkdownHeading } from "../../src/chunk/layout.ts";
 import {
   classifyContent,
   documentIdFor as gitDocumentIdFor,
@@ -552,7 +553,9 @@ export const ingestRoutes = (deps: AppDeps) => {
                   namespace: body.namespace,
                   provenance: { contentHash, path: body.externalId },
                   source: GIT_SOURCE_KIND,
-                  title: path.basename(body.externalId),
+                  title:
+                    firstMarkdownHeading(body.content) ??
+                    path.basename(body.externalId),
                   url: null,
                   versionId: `${documentId}-c${contentHash.slice(0, 12)}`,
                 },

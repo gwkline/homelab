@@ -237,7 +237,7 @@ it("ingest/version enqueues a git-identity document version and dedupes replays"
   assert.equal(payload.externalId, "email/2026/2026-11-21.md");
   assert.equal(payload.source, "git");
   assert.equal(payload.format, "markdown");
-  assert.equal(payload.title, "2026-11-21.md");
+  assert.equal(payload.title, "Email digest — 2026-11-21");
   assert.equal(
     payload.documentId,
     documentIdFor("homelab-docs", "email/2026/2026-11-21.md")

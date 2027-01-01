@@ -206,6 +206,17 @@ JOIN (
 WHERE d.id = v.document_id AND d.source = 'git' AND v.commit_sha IS NULL
   AND ledger.version_id = v.id AND ledger.content_hash = v.content_hash;`,
   },
+  {
+    // The ledger prune drops commit_ref after 14 days, so older git versions
+    // never received migration 4. The blob URL still carries the commit.
+    id: 5,
+    name: "document-version-commit-from-url",
+    sql: `UPDATE document_version AS v
+SET commit_sha = substring(d.url from '/blob/([a-fA-F0-9]{7,64})/')
+FROM document AS d
+WHERE d.id = v.document_id AND d.source = 'git' AND v.commit_sha IS NULL
+  AND d.url ~ '^https://github.com/.+/blob/[a-fA-F0-9]{7,64}/';`,
+  },
 ];
 
 /** The schema version this build needs; recorded in eval provenance. */
