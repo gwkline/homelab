@@ -69,6 +69,9 @@ The [opt-in desktop credential bundle](../deploy/hermes/trial/desktop/credential
 | `hermes-discord-homelab` | `hermes-desktop` | `DISCORD_BOT_TOKEN` | `hermes-discord-homelab/token` | Required for `homelab` only |
 | `hermes-discord-homelab` | `hermes-desktop` | `DISCORD_ALLOWED_USERS` | `hermes-discord-homelab/allowed_users` | Required for `homelab` only |
 | `hermes-opencode-go` | `hermes-desktop` | `OPENCODE_GO_API_KEY` | `hermes-opencode-go/token` | Required for both profiles; OpenCode Go subscription only |
+| `hermes-browser-auth` | `hermes-desktop` | `HERMES_DASHBOARD_BASIC_AUTH_USERNAME` | `hermes-browser-auth/username` | Gateway Webapp browser sign-in; required at startup |
+| `hermes-browser-auth` | `hermes-desktop` | `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH` | `hermes-browser-auth/password_hash` | Gateway Webapp browser sign-in; required at startup |
+| `hermes-browser-auth` | `hermes-desktop` | `HERMES_DASHBOARD_BASIC_AUTH_SECRET` | `hermes-browser-auth/signing_secret` | Gateway Webapp browser sign-in; required at startup |
 
 Photon requires all four bindings on `default`. Use distinct Discord bots and numeric allowlists for the two profiles. The private API bearer is [a separate opt-in selection](#opt-in-hermes-desktop-protected-api), not the Webapp token. Deliver credentials through the init container, not gateway-wide environment variables. Keep Codex OAuth as the default; only `env:OPENCODE_GO_API_KEY` at `https://opencode.ai/zen/go/v1` is allowed for OpenCode Go. Never provision metered provider keys. See the [operator inventory and verification](hermes-desktop-secrets.md).
 

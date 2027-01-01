@@ -118,6 +118,7 @@ it("allows only the isolated vault and inventory-backed references, not literal 
           creationPolicy: "Owner",
           name,
           ...([
+            "hermes-browser-auth",
             "hermes-discord-default",
             "hermes-discord-homelab",
             "hermes-opencode-go",

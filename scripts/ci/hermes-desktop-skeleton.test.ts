@@ -237,6 +237,15 @@ it("renders one pinned gateway, guarded storage, probes and a required Webapp cr
                     },
                   },
                 },
+                ...["USERNAME", "PASSWORD_HASH", "SECRET"].map((key) => ({
+                  name: `HERMES_DASHBOARD_BASIC_AUTH_${key}`,
+                  valueFrom: {
+                    secretKeyRef: {
+                      key: `HERMES_DASHBOARD_BASIC_AUTH_${key}`,
+                      name: "hermes-browser-auth",
+                    },
+                  },
+                })),
               ]),
               image,
               livenessProbe: {

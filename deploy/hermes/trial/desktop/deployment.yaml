@@ -157,6 +157,21 @@ spec:
                 secretKeyRef:
                   name: hermes-webapp
                   key: HERMES_DASHBOARD_SESSION_TOKEN
+            - name: HERMES_DASHBOARD_BASIC_AUTH_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-browser-auth
+                  key: HERMES_DASHBOARD_BASIC_AUTH_USERNAME
+            - name: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-browser-auth
+                  key: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH
+            - name: HERMES_DASHBOARD_BASIC_AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: hermes-browser-auth
+                  key: HERMES_DASHBOARD_BASIC_AUTH_SECRET
           ports:
             - { name: webapp, containerPort: 9120 }
             - { name: api, containerPort: 8642 }
