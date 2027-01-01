@@ -524,6 +524,8 @@ export const manifests = {
               key: "app",
               operator: "NotIn",
               values: [
+                "cliproxyapi-personal",
+                "cliproxyapi-work",
                 "cloudbeaver",
                 "console-actions",
                 "email-triage",

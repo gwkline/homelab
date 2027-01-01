@@ -24,6 +24,7 @@ export const coreModules = [
   base("tailscale"),
   postgresModule,
   base("t3code"),
+  base("cliproxyapi"),
   base("t3code-desktop"),
   base("hermes"),
   base("panel-storage"),

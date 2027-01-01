@@ -39,6 +39,7 @@ const byId = (objects: readonly KubeObject[]) =>
   );
 
 const expectedDeployerTargets = {
+  "deploy/cliproxyapi/base": ["Deployment"],
   "deploy/console/base": ["Deployment"],
   "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],

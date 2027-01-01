@@ -685,3 +685,37 @@ it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app 
     });
   }
 });
+
+it("keeps each desktop proxy profile on its own client key, service and auth volume", () => {
+  const hub = bases.cliproxyapi;
+  const desktop = t3codeDesktop["statefulset.yaml"][0].spec.template.spec;
+  const scripts = t3codeDesktop["configmap.yaml"][0].data;
+  for (const profile of ["personal", "work"]) {
+    const name = `cliproxyapi-${profile}`;
+    const client = `${name}-client`;
+    const deployment = hub["deployment.yaml"].find(
+      (item) => item.metadata.name === name
+    );
+    expect(deployment?.spec.template.spec.volumes).toEqual(
+      expect.arrayContaining([
+        { name: "state", persistentVolumeClaim: { claimName: name } },
+        { name: "config", secret: { secretName: name } },
+      ])
+    );
+    expect(
+      hub["externalsecret.yaml"].find((item) => item.metadata.name === client)
+        ?.spec.data
+    ).toEqual([
+      { remoteRef: { key: `${name}/access-key` }, secretKey: "access" },
+    ]);
+    expect(desktop.volumes).toContainEqual({
+      name: `hub-${profile}`,
+      secret: { optional: true, secretName: client },
+    });
+    for (const tool of ["claude", "codex"]) {
+      const script = Reflect.get(scripts, `${tool}-${profile}`);
+      expect(script).toContain(`/opt/cliproxyapi/${profile}/token`);
+      expect(script).toContain(`http://${name}.agents.svc.cluster.local:8317`);
+    }
+  }
+});

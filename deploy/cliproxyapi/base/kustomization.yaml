@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+components:
+  - ../../components/labels
+kind: Kustomization
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/name: cliproxyapi
+resources:
+  - externalsecret.yaml
+  - pvc.yaml
+  - netpol.yaml
+  - service.yaml
+  - deployment.yaml
