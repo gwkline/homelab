@@ -15,6 +15,7 @@
 
 import { Effect, Schema } from "effect";
 
+import { firstMarkdownHeading } from "../../src/chunk/layout.ts";
 import {
   embeddingVectorProblem,
   isFakeEmbeddingProvider,
@@ -74,6 +75,7 @@ const MetadataRowSchema = Schema.Struct({
   document_id: Schema.NonEmptyString,
   external_id: Schema.NonEmptyString,
   namespace: Schema.String,
+  registered_source_id: Schema.NullOr(Schema.String),
   source: Schema.String,
   text: Schema.NonEmptyString,
   title: Schema.NullOr(Schema.String),
@@ -85,32 +87,57 @@ const MetadataRowSchema = Schema.Struct({
 const githubBlobPattern =
   /^https:\/\/github\.com\/(?<sourceId>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/blob\/(?<urlCommit>[a-fA-F0-9]{7,64})\/(?<urlPath>.+)$/u;
 
+const citationCommit = (
+  row: typeof MetadataRowSchema.Type,
+  urlCommit: string | undefined
+): string | null => {
+  if (row.commit_sha !== null && /^[a-f0-9]{7,64}$/iu.test(row.commit_sha)) {
+    return row.commit_sha;
+  }
+  if (urlCommit !== undefined && /^[a-f0-9]{7,64}$/iu.test(urlCommit)) {
+    return urlCommit;
+  }
+  return null;
+};
+
+const citationTitle = (row: typeof MetadataRowSchema.Type): string => {
+  const basename = row.external_id.split("/").at(-1) ?? row.external_id;
+  if (
+    row.title !== null &&
+    row.title.length > 0 &&
+    row.title !== basename &&
+    row.title !== row.external_id
+  ) {
+    return row.title;
+  }
+  return firstMarkdownHeading(row.text) ?? row.external_id;
+};
+
 const citationSource = (row: typeof MetadataRowSchema.Type): SourceRef => {
-  if (row.source === "git" && row.url !== null && row.commit_sha !== null) {
-    const { sourceId, urlCommit, urlPath } =
-      githubBlobPattern.exec(row.url)?.groups ?? {};
-    const encodedPath = row.external_id
-      .split("/")
-      .map(encodeURIComponent)
-      .join("/");
-    if (
-      sourceId !== undefined &&
-      /^[a-f0-9]{7,64}$/iu.test(row.commit_sha) &&
-      (row.valid_to !== null || urlCommit === row.commit_sha) &&
-      (urlPath === encodedPath || urlPath === row.external_id)
-    ) {
-      return {
-        kind: "github",
-        path: row.external_id,
-        sourceId,
-        url: `https://github.com/${sourceId}/blob/${row.commit_sha}/${encodedPath}`,
-      };
-    }
+  const encodedPath = row.external_id
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/");
+  const github =
+    row.url === null ? undefined : githubBlobPattern.exec(row.url)?.groups;
+  const commit = citationCommit(row, github?.urlCommit);
+  if (
+    row.source === "git" &&
+    github?.sourceId !== undefined &&
+    commit !== null &&
+    (github.urlPath === encodedPath || github.urlPath === row.external_id)
+  ) {
+    return {
+      kind: "github",
+      path: row.external_id,
+      sourceId: github.sourceId,
+      url: `https://github.com/${github.sourceId}/blob/${commit}/${encodedPath}`,
+    };
   }
   return {
     kind: contractSourceKind(row.source),
     path: row.external_id,
-    sourceId: row.document_id,
+    sourceId: row.registered_source_id ?? github?.sourceId ?? row.document_id,
     url: row.url,
   };
 };
@@ -152,13 +179,22 @@ const buildMetadataQuery = (
   params: [chunkIds, sourceIds],
   text: `SELECT c.chunk_id, c.document_id, c.namespace, c.text, c.anchors,
        c.valid_to, d.title, d.url, d.source, d.external_id,
-       v.id AS version_row_id, v.created_at, v.commit_sha
+       v.id AS version_row_id, v.created_at, v.commit_sha,
+       latest.source_id AS registered_source_id
 FROM chunks c
 JOIN document d ON d.id = c.document_id
 JOIN document_version v ON v.id = c.version_id
+LEFT JOIN LATERAL (
+  SELECT idoc.source_id
+  FROM ingest_document idoc
+  WHERE idoc.namespace = d.namespace AND idoc.external_id = d.external_id
+  ORDER BY idoc.published_at DESC, idoc.document_id DESC
+  LIMIT 1
+) latest ON true
 WHERE c.chunk_id = ANY($1::text[])
   AND d.deleted_at IS NULL
   AND (cardinality($2::text[]) = 0 OR d.id = ANY($2)
+       OR latest.source_id = ANY($2)
        OR (d.source = 'git' AND d.url LIKE 'https://github.com/%'
            AND (split_part(d.url, '/', 4) || '/' || split_part(d.url, '/', 5)) = ANY($2)))`,
 });
@@ -263,7 +299,9 @@ export class PgRetrievalStore implements RetrievalStore {
         if (
           sourceIds.length > 0 &&
           !sourceIds.includes(source.sourceId) &&
-          !sourceIds.includes(row.document_id)
+          !sourceIds.includes(row.document_id) &&
+          (row.registered_source_id === null ||
+            !sourceIds.includes(row.registered_source_id))
         ) {
           continue;
         }
@@ -273,7 +311,12 @@ export class PgRetrievalStore implements RetrievalStore {
         );
         const createdAt = iso(row.created_at);
         const version: DocumentVersion = {
-          commit: row.commit_sha,
+          commit: citationCommit(
+            row,
+            row.url === null
+              ? undefined
+              : githubBlobPattern.exec(row.url)?.groups?.urlCommit
+          ),
           createdAt,
           status: row.valid_to === null ? "current" : "superseded",
           versionId: row.version_row_id,
@@ -291,10 +334,7 @@ export class PgRetrievalStore implements RetrievalStore {
           source,
           tags: [],
           text: row.text,
-          title:
-            row.title !== null && row.title.length > 0
-              ? row.title
-              : row.external_id,
+          title: citationTitle(row),
           version,
         });
       }

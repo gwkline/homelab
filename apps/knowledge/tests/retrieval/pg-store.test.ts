@@ -80,6 +80,7 @@ const metadataRow = (
   document_id: "doc-1",
   external_id: "docs/runbook.md",
   namespace: "default",
+  registered_source_id: "homelab-docs",
   source: "git",
   text: "Restart the postgres primary.",
   title: "runbook.md",
@@ -120,9 +121,9 @@ it("bm25-only search: channel query + citation join, mapped candidates", async (
   const candidate = result.bm25[0] as NonNullable<(typeof result.bm25)[0]>;
   assert.equal(candidate.chunk.chunkId, "chunk-1");
   assert.equal(candidate.bm25Score, 3.5, "negative BM25 inverted to positive");
-  assert.equal(candidate.chunk.title, "runbook.md");
+  assert.equal(candidate.chunk.title, "docs/runbook.md");
   assert.equal(candidate.chunk.source.kind, "git", "git label maps onto git");
-  assert.equal(candidate.chunk.source.sourceId, "doc-1");
+  assert.equal(candidate.chunk.source.sourceId, "homelab-docs");
   assert.equal(candidate.chunk.source.path, "docs/runbook.md");
   assert.equal(candidate.chunk.version.commit, null);
   assert.equal(candidate.chunk.version.versionId, "ver-1");
@@ -278,6 +279,40 @@ it("tag filters return an honest empty (no tag column in #56)", async () => {
   );
   assert.deepEqual(result, { bm25: [], vector: [] });
   assert.equal(pool.queries.length, 0, "no SQL ran at all");
+});
+
+it("a GitHub URL supplies the commit and repository when commit_sha is missing", async () => {
+  const commit = "c".repeat(40);
+  const pool = rig({
+    bm25: [
+      {
+        anchors: [],
+        chunk_id: "chunk-1",
+        document_id: "doc-1",
+        namespace: "default",
+        score: -1,
+        text: "# Restart\n\nRestart the postgres primary.",
+        version_id: "ver-1",
+      },
+    ],
+    metadata: [
+      metadataRow({
+        commit_sha: null,
+        text: "# Restart\n\nRestart the postgres primary.",
+        url: `https://github.com/gwkline/homelab/blob/${commit}/docs/runbook.md`,
+      }),
+    ],
+  });
+  const result = await pool.store.search(searchOptions());
+  const hit = result.bm25[0]?.chunk;
+  assert.equal(hit?.title, "Restart");
+  assert.equal(hit?.version.commit, commit);
+  assert.deepEqual(hit?.source, {
+    kind: "github",
+    path: "docs/runbook.md",
+    sourceId: "gwkline/homelab",
+    url: `https://github.com/gwkline/homelab/blob/${commit}/docs/runbook.md`,
+  });
 });
 
 it("title falls back to the external id when the document has none", async () => {

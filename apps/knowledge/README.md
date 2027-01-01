@@ -73,6 +73,7 @@ Notes, saved articles and loose documents enter the `personal` namespace through
 - **Fake vectors are labelled fake.** The fake provider tags every vector `fake/<dims>`, whatever `_MODEL` says, and refuses any other tag. While it is configured, retrieval serves every search as BM25 and reports `mode: "bm25"`. At startup it logs whether stored vectors match the configured model, and `/metrics` exposes `knowledge_vector_search_enabled` and `knowledge_embedding_model_mismatch_chunks`.
 - **Git auth and secrets.** The token comes from `GitSourceConfig.token`, `GIT_SOURCE_TOKEN_FILE`, or `GIT_SOURCE_TOKEN`, and reaches git only through `GIT_CONFIG_*` env vars. URLs with embedded credentials are rejected. Secret-looking files are never ingested, even with `applyDefaultExcludes: false`.
 - **No bodies in logs.** Log entries carry identifiers and counts only.
+- **Citations.** A GitHub blob URL is enough to cite `kind: github` with the repository as `sourceId`; `commit_sha` is preferred, and the commit in the URL is the fallback. Other documents cite the registered ingest `sourceId` when the ledger still has one. Titles use the first markdown heading, otherwise the path. Ingest applies `document-version-commit-from-url` on boot to fill missing `commit_sha` values from stored blob URLs.
 
 ## Evaluation
 

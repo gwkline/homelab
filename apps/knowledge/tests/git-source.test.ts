@@ -675,7 +675,7 @@ it("fixture repo: first sync ingests selected files with full provenance", async
   assert.equal(readme.namespace, NAMESPACE);
   assert.equal(readme.externalId, "README.md");
   assert.equal(readme.path, "README.md");
-  assert.equal(readme.title, "README.md");
+  assert.equal(readme.title, "Fixture repo");
   assert.equal(readme.repositoryUrl, fixture.repoDir);
   assert.equal(readme.ref, "main");
   assert.equal(readme.commitSha, commit);
@@ -1135,7 +1135,7 @@ it("documents convert to worker-shaped ingest jobs deterministically", async ({
   assert.equal(payload["format"], "markdown");
   assert.equal(payload["namespace"], NAMESPACE);
   assert.equal(payload["source"], "git");
-  assert.equal(payload["title"], "README.md");
+  assert.equal(payload["title"], "Fixture repo");
   assert.equal(payload["url"], readme.url);
   assert.equal(payload["versionId"], `${readme.documentId}-v1`);
 
