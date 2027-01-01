@@ -16,6 +16,7 @@ import {
   HttpApiSchema,
 } from "effect/http-api";
 
+import { diversifyByDocument } from "../../src/search/diversify.ts";
 import { fuseReciprocalRank } from "../../src/search/fusion.ts";
 import type { ChannelRanking } from "../../src/search/fusion.ts";
 import { roleAllowsPath, roleForHeader } from "../../src/shared/auth-token.ts";
@@ -281,7 +282,11 @@ const buildResponse = (
     return yield* Schema.decodeUnknownEffect(SearchResponseSchema)({
       mode,
       namespace,
-      results: fused.slice(0, topK).map((fusedCandidate, index) => {
+      results: diversifyByDocument(
+        fused,
+        (candidate) => candidate.chunk.documentId,
+        topK
+      ).map((fusedCandidate, index) => {
         const { chunk } = fusedCandidate;
         return {
           anchors: chunk.anchors,
@@ -429,7 +434,9 @@ const handleSearch = (
     const { namespace, namespaces } = resolved;
     const topK = body.topK ?? deps.config.defaultTopK;
     const runId = `run_${randomUUID()}`;
-    const limitPerChannel = topK * deps.config.channelWindowFactor;
+    // Diversify needs a wider channel window so one long document cannot
+    // consume every candidate before the per-document cap runs.
+    const limitPerChannel = topK * deps.config.channelWindowFactor * 2;
     const filters = {
       includeSuperseded: body.filters?.includeSuperseded ?? false,
       pathPrefixes: body.filters?.pathPrefixes ?? [],

@@ -3,6 +3,7 @@ import { performance } from "node:perf_hooks";
 import { Effect } from "effect";
 import * as Schema from "effect/Schema";
 
+import { diversifyByDocument } from "../src/search/diversify.ts";
 import {
   DEFAULT_RRF_K,
   DEFAULT_WINDOW_SIZE,
@@ -159,7 +160,7 @@ export const corpusTopKFor = (
   if (strategy === "vector-only") {
     return vectorIds;
   }
-  return Effect.runSync(
+  const fused = Effect.runSync(
     fuseReciprocalRank(
       [
         { candidates: bm25Ids, channel: "bm25" },
@@ -167,9 +168,12 @@ export const corpusTopKFor = (
       ],
       { k: config.rrfK, windowSize: config.windowSize }
     )
-  )
-    .slice(0, config.k)
-    .map((candidate) => candidate.chunkId);
+  );
+  return diversifyByDocument(
+    fused,
+    (candidate) => docOfChunk.get(candidate.chunkId) ?? candidate.chunkId,
+    config.k
+  ).map((candidate) => candidate.chunkId);
 };
 
 const CorpusQueryResultSchema = Schema.Struct({
