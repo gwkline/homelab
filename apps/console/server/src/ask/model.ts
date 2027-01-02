@@ -36,6 +36,7 @@ interface Registry {
     selection?: Selection
   ) => Effect.Effect<Answer | null>;
   readonly configured: boolean;
+  readonly discovery: () => Effect.Effect<AskModelsResult["homelabStatus"]>;
   readonly health: () => Effect.Effect<{
     homelab: AskHealthStatus;
     mac: AskHealthStatus;
@@ -85,6 +86,11 @@ export const makeAskModelRegistry = Effect.fnUntraced(function* (
         return reply ? { model, reply, source: backend.source } : null;
       }),
     configured,
+    // Lists the homelab's models without the completion that health runs.
+    discovery: () =>
+      homelab
+        ? Effect.map(homelab.probe, ({ status }) => status)
+        : Effect.succeed("unconfigured" as const),
     health: () =>
       Effect.all([backendHealth(homelab), backendHealth(mac)], {
         concurrency: 2,
@@ -200,6 +206,7 @@ export const AskModelFixture = Layer.succeed(AskModel, {
     );
   },
   configured: true,
+  discovery: () => Effect.succeed("listed"),
   health: () =>
     Effect.succeed({ homelab: "healthy", mac: "healthy", ok: true }),
   listModels: () =>

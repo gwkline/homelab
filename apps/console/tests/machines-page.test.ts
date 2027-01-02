@@ -61,12 +61,15 @@ it.live(
       assert.include(text, "Ineligible");
       assert.include(text, "Allocatable / Requested");
       assert.include(text, "14 cores / 4.5 cores");
-      assert.include(text, "VRAM Unknown");
+      assert.notInclude(text, "VRAM Unknown");
       assert.include(text, "Unregistered");
       assert.include(text, "build-1");
       assert.include(text, "Pending enrollment: pending-desktop");
       assert.include(text, "Physical volumes");
       assert.include(text, "PVCs");
+      assert.include(text, "If offline");
+      assert.notInclude(text, "Model: Unknown");
+      assert.notInclude(text, "Availability: Unknown");
     })
 );
 
@@ -99,10 +102,45 @@ it.live("does not reuse stale fleet fields or hide the live list", () =>
       });
       assert.include(text, notice);
       assert.include(text, "build-1");
-      assert.include(text, "Unknown");
+      assert.include(text, "Not assessed");
       assert.notInclude(text, "14 cores / 4.5 cores");
       assert.notInclude(text, "pending-desktop");
     }
+  })
+);
+
+it.live("stops vouching for offline impact once the feed drops", () =>
+  Effect.gen(function* () {
+    const published = yield* publishedFleet;
+    const [template] = published.snapshot.hosts;
+    assert.isDefined(template);
+    const names = ["agent-1", "agent-2", "agent-3", "build-1", "server"];
+    const hosts = names.map((id) => ({
+      ...template,
+      id,
+      offlineImpact: {
+        ...template.offlineImpact,
+        capacityBlockers: [],
+        maintenanceBlockers: [],
+        quorumImpact: {
+          ...template.offlineImpact.quorumImpact,
+          status: "safe" as const,
+        },
+        singleHostOrPinnedOutages: [],
+        unknowns: [],
+      },
+    }));
+    const options = {
+      fleet: { ...published, snapshot: { ...published.snapshot, hosts } },
+      machineOverrides: Object.fromEntries(
+        names.map((name) => [name, { ready: true }])
+      ),
+    };
+    const live = yield* renderList(options);
+    assert.include(live, "No outage reported");
+    const dropped = yield* renderList({ ...options, dropped: true });
+    assert.include(dropped, "Not verified");
+    assert.notInclude(dropped, "No outage reported");
   })
 );
 

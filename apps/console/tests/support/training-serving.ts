@@ -4,10 +4,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { decodeSwitch, encode } from "./training-outcomes.ts";
 
-export const syntheticServing = () => {
+export const syntheticServing = (pausePromotion = true) => {
   let holdSwitch: (() => void) | undefined;
   const state = {
     failReadback: true,
+    unhealthy: false,
     get holdSwitch() {
       return holdSwitch;
     },
@@ -20,6 +21,10 @@ export const syntheticServing = () => {
     response: ServerResponse
   ) => {
     if (request.url === "/readyz") {
+      if (state.unhealthy && state.version === "mock-v2") {
+        response.writeHead(503).end();
+        return;
+      }
       const model_version =
         state.version === "mock-v2" && state.failReadback
           ? "different-v2"
@@ -54,10 +59,11 @@ export const syntheticServing = () => {
     }
     state.mutations.push(targetVersion);
     state.version = targetVersion;
-    if (!state.failReadback && targetVersion === "mock-v2") {
+    if (pausePromotion && !state.failReadback && targetVersion === "mock-v2") {
       await new Promise<void>((resolve) => {
         holdSwitch = resolve;
       });
+      holdSwitch = undefined;
     }
     if (key.endsWith("-rollback")) {
       compensated.add(key);
@@ -67,5 +73,9 @@ export const syntheticServing = () => {
   const server = createServer((request, response) => {
     void handleRequest(request, response);
   });
-  return Object.assign(state, { server });
+  return Object.assign(state, {
+    rememberCompensation: (operationId: string) =>
+      compensated.add(`${operationId}-rollback`),
+    server,
+  });
 };

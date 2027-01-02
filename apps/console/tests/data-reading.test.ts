@@ -48,6 +48,14 @@ describe("readStream", () => {
     assert.equal(reading.state, "reconnecting");
   });
 
+  it("a live value waiting on a dropped connection reads reconnecting", () => {
+    const reading = readStream(
+      AsyncResult.success(envelope("live", STAMP), { waiting: true })
+    );
+    assert.equal(reading.state, "reconnecting");
+    assert.equal(reading.asOf, STAMP);
+  });
+
   it("a permission refusal reads denied, carried in the data", () => {
     const reading = readStream(
       AsyncResult.success(envelope("permission-denied", STAMP))
