@@ -12,6 +12,8 @@ import {
   AggregateShadowComparisonSchema,
   AggregateShadowModelSummarySchema,
   EmailAggregateRunRecordSchema,
+  publicationReconciliationBlocker,
+  ReconciliationAuditBlocker,
 } from "@homelab/model-factory/aggregate-contract";
 import type { Postgres } from "@homelab/pg/postgres";
 import { Effect, Schema } from "effect";
@@ -85,12 +87,24 @@ const Audit = Schema.Struct({
   status: Schema.Literals(["succeeded", "failed", "skipped-overlap"]),
 });
 const audits = Schema.decodeUnknownEffect(Schema.Array(Audit));
+// Timestamps come from the writer, which can run with an explicit cutoff or
+// a clock that moved. The publication sequence is assigned by the database
+// under one lock, so it is the order that cannot be argued with.
+const Publication = Schema.Struct({
+  blocker: Schema.NullOr(ReconciliationAuditBlocker),
+  superseded: Schema.Boolean,
+});
+const publications = Schema.decodeUnknownEffect(Schema.Array(Publication));
 const staleAfterMs = 36 * 60 * 60 * 1000;
 
 export const reconciliationBlock = (
   audit: typeof Audit.Type | undefined,
-  run: AggregateRun | null
+  run: AggregateRun | null,
+  publication: typeof Publication.Type | undefined
 ): "failed" | "pending" | undefined => {
+  if (publication?.blocker) {
+    return publication.blocker === "failed" ? "failed" : "pending";
+  }
   if (
     !audit ||
     audit.at < (run?.completedAt ?? 0) ||
@@ -105,7 +119,7 @@ export const freshEvidence = (
   snapshot: Effect.Success<ReturnType<typeof readTrainingAggregate>>
 ) =>
   snapshot.freshness.status === "fresh" &&
-  !reconciliationBlock(snapshot.audit, snapshot.run)
+  !reconciliationBlock(snapshot.audit, snapshot.run, snapshot.publication)
     ? snapshot.run
     : null;
 
@@ -132,12 +146,30 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
       AND (${selected}::text IS NULL OR source_id = ${selected}::text)
     ORDER BY at DESC, id DESC LIMIT 1`.pipe(Effect.flatMap(audits));
   const [audit] = auditRows;
+  // A later publication replaces this run as evidence even when its cutoff
+  // is older, and an unsuccessful attempt published after the run blocks it
+  // even when its timestamp is earlier.
+  const [publication] = run
+    ? yield* sql`SELECT EXISTS (
+        SELECT 1 FROM model_reconciliation_runs n
+        WHERE n.task_id = r.task_id AND n.mode = 'live'
+          AND n.source_scope = r.source_scope AND n.source_id = r.source_id
+          AND n.published_seq > r.published_seq
+      ) AS superseded,
+      ${publicationReconciliationBlocker(sql, run.sourceId)} AS blocker
+      FROM model_reconciliation_runs r
+      WHERE r.source_id = ${run.sourceId} AND r.run_id = ${run.runId}`.pipe(
+        Effect.flatMap(publications)
+      )
+    : [];
   const completed = run?.completedAt ?? null;
   const freshnessStatus = (): "empty" | "fresh" | "stale" => {
     if (completed === null) {
       return "empty";
     }
-    return completed > now || now - completed > staleAfterMs
+    return completed > now ||
+      now - completed > staleAfterMs ||
+      publication?.superseded !== false
       ? "stale"
       : "fresh";
   };
@@ -150,6 +182,7 @@ export const readTrainingAggregate = Effect.fnUntraced(function* (
   return {
     audit,
     freshness,
+    publication,
     run,
     sourceId: selected ?? audit?.sourceId ?? null,
   };

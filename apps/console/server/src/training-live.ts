@@ -44,8 +44,8 @@ const toRun = (
 
 const readReconciliation = (sql: Postgres["Service"]["sql"], now: number) =>
   readTrainingAggregate(sql, now).pipe(
-    Effect.map(({ audit, freshness, run }) => ({
-      blocked: reconciliationBlock(audit, run),
+    Effect.map(({ audit, freshness, publication, run }) => ({
+      blocked: reconciliationBlock(audit, run, publication),
       freshness,
       run,
     })),
