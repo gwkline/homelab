@@ -29,15 +29,26 @@ case "${1:-}" in
     fi
     psql=(docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres)
     "${psql[@]}" -d postgres \
-      -c 'CREATE ROLE model_factory_console_reader NOLOGIN NOINHERIT' \
       -c 'CREATE ROLE training_test_denied LOGIN' \
       -c 'CREATE DATABASE training_integration' \
       -c 'CREATE DATABASE training_browser'
+    # The operator's order, then a replay of the reconciliation migrations:
+    # the replay must be a no-op that leaves Console's journal grant in place.
+    reconciliation=(
+      models/factory/migrations/002_model_factory_email_reconciliation.sql
+      models/factory/migrations/002_model_factory_roles.sql
+    )
     for database in training_integration training_browser; do
       cat models/factory/migrations/001_model_factory_outcomes.sql \
-        apps/console/tests/support/training-schema.sql \
-        deploy/console/training-releases.sql |
+        "${reconciliation[@]}" \
+        deploy/console/training-releases.sql \
+        "${reconciliation[@]}" |
         "${psql[@]}" -d "$database"
+      "${psql[@]}" -d "$database" -tA -c "SELECT
+        has_table_privilege('model_factory_console_reader', 'console_training_releases', 'SELECT')
+        AND has_table_privilege('model_factory_console_reader', 'model_reconciliation_runs', 'SELECT')
+        AND NOT has_table_privilege('model_factory_console_reader', 'model_predictions', 'SELECT')" |
+        grep -qx t
     done
     ;;
   *)
