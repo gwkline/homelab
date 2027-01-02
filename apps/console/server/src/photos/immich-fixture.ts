@@ -149,7 +149,8 @@ const fixtureMedia = (rendition: string, index: number, url: URL) => {
   });
 };
 
-// Each layer build gets its own library, so favorites never leak between servers or tests.
+// Each layer build gets its own library, so favorites never leak between
+// servers or tests.
 const fixtureClient = () => {
   const assets = Array.from({ length: assetCount }, (_, i) => makeAsset(i));
 

@@ -18,6 +18,8 @@ const media = (index: number, rendition: string) =>
 const jpegWidth = 4032;
 const jpegHeight = 3024;
 
+// Every case opens the file-name search, whose "." matches the whole library:
+// it is the paged grid, where each thumbnail loads through the retrying loader.
 export const testPhotoMedia = <
   T extends PlaywrightTestArgs & PlaywrightTestOptions,
   W extends PlaywrightWorkerArgs &
@@ -53,7 +55,7 @@ export const testPhotoMedia = <
       originals += 1;
       return route.abort();
     });
-    await page.goto(`${library.url}/photos`);
+    await page.goto(`${library.url}/photos?q=.`);
     await expect(page.getByText("Loading photo…").first())
       .toBeVisible()
       .finally(() => pendingThumbnail.resolve(null));
@@ -129,7 +131,7 @@ export const testPhotoMedia = <
         response,
       });
     });
-    await page.goto(`${library.url}/photos`);
+    await page.goto(`${library.url}/photos?q=.`);
     const viewer = page.getByRole("dialog");
     await page.getByRole("button", { name: /^beach-morning-1\.jpg/u }).click();
     await expect(viewer.locator(".photos-rendition")).toHaveAttribute(
@@ -189,7 +191,7 @@ export const testPhotoMedia = <
         })
       )
     );
-    await page.goto(`${library.url}/photos`);
+    await page.goto(`${library.url}/photos?q=.`);
     const viewer = page.getByRole("dialog");
     await page.getByRole("button", { name: /^beach-morning-1\.jpg/u }).click();
     await expect.poll(() => [...requested]).toEqual([1]);

@@ -15,6 +15,7 @@ import { PanelLinks } from "../shell/panel-links.ts";
 import { albumListShown, PhotosPage } from "./photos-component.ts";
 import { problemReasons } from "./photos-format.ts";
 import { Message } from "./photos-message.ts";
+import { ArchiveTimeline } from "./photos-timeline.ts";
 import { Albums, Timeline } from "./photos-views.ts";
 
 const loadNearEnd = Mount.make("LoadPhotosNearEnd", {}, (node: HTMLElement) =>
@@ -99,61 +100,114 @@ const Assets = PhotosPage.fragment((h) =>
   })
 );
 
-export const Body = PhotosPage.fragment((h, denied: boolean) => {
-  if (denied) {
-    return Failure(h, "denied");
+const emptyArchive = ({
+  album,
+  favorite,
+}: {
+  readonly album?: string | undefined;
+  readonly favorite?: string | undefined;
+}) => {
+  if (favorite) {
+    return "No favorites yet.";
   }
-  const status = AsyncResult.value(h.queries.status);
-  if (Option.isNone(status)) {
-    return SkeletonRows(h, { label: "Checking Immich", rows: 3 });
+  return album ? "This album is empty." : "No photos yet.";
+};
+
+const archiveTimeline = (...args: Parameters<typeof ArchiveTimeline>) => {
+  if (import.meta.env.VITE_CONSOLE_GALLERY !== "true") {
+    return ArchiveTimeline(...args);
   }
-  if (status.value.state !== "ready") {
-    return Failure(h, status.value.state);
-  }
-  const { album, favorite, q, view } = h.props.route.search;
-  const albumsView = view === "albums" || album !== undefined;
-  return h.div.class("photos-content").children(
-    PanelLinks(h, "Photo views", [
-      {
-        href: AppRoute.Photos.href(),
-        label: "Timeline",
-        selected: !albumsView,
-      },
-      {
-        href: AppRoute.Photos.href({ search: { view: "albums" } }),
-        label: "Albums",
-        selected: albumsView,
-      },
-    ]),
-    albumListShown(h.props.route.search)
-      ? AsyncResult.match(h.queries.albums, {
-          onFailure: () => Failure(h, "unreachable"),
-          onInitial: () =>
-            SkeletonRows(h, { label: "Loading albums", rows: 3 }),
-          onSuccess: ({ value }) => Albums(h, value.albums),
-        })
-      : h.div.class("photos-content").children(
-          h.div.class("photos-filters").children(
-            SearchField(h, {
-              hideLabel: true,
-              id: "photos-search",
-              label: "Search by file name",
-              onClear: () => Message.UpdatedSearch({ value: "" }),
-              onUpdate: (value) => Message.UpdatedSearch({ value }),
-              placeholder: "Search by file name",
-              value: q ?? "",
+  const start = performance.now();
+  const view = ArchiveTimeline(...args);
+  performance.measure("photos:archive-view", { start });
+  return view;
+};
+
+const Archive = PhotosPage.fragment(
+  (h, archive: Parameters<typeof ArchiveTimeline>[2], viewer: boolean) =>
+    AsyncResult.match(h.queries.buckets, {
+      onFailure: () =>
+        Failure(
+          h,
+          Option.match(AsyncResult.error(h.queries.buckets), {
+            onNone: () => "unreachable" as const,
+            onSome: (error) => error.state,
+          })
+        ),
+      onInitial: () =>
+        SkeletonRows(h, { label: "Loading photo archive", rows: 3 }),
+      onSuccess: ({ value }) =>
+        value.buckets.length > 0
+          ? archiveTimeline(h, value.buckets, archive, viewer)
+          : EmptyState(h, {
+              icon: "search",
+              reason: emptyArchive(h.props.route.search),
             }),
-            // ui-button: a pressed state Button does not offer
-            h.button
-              .class("button", "button-secondary", "button-md")
-              .attrs({
-                "aria-pressed": favorite ? "true" : "false",
-                type: "button",
-              })
-              .on("click", Message.ToggledFavorites())
-              .children("Favorites only")
-          ),
-          Assets(h)
-        )
-  );
-});
+    })
+);
+
+export const Body = PhotosPage.fragment(
+  (
+    h,
+    denied: boolean,
+    archive: Parameters<typeof ArchiveTimeline>[2],
+    viewer: boolean
+  ) => {
+    if (denied) {
+      return Failure(h, "denied");
+    }
+    const status = AsyncResult.value(h.queries.status);
+    if (Option.isNone(status)) {
+      return SkeletonRows(h, { label: "Checking Immich", rows: 3 });
+    }
+    if (status.value.state !== "ready") {
+      return Failure(h, status.value.state);
+    }
+    const { album, favorite, q, view } = h.props.route.search;
+    const albumsView = view === "albums" || album !== undefined;
+    return h.div.class("photos-content").children(
+      PanelLinks(h, "Photo views", [
+        {
+          href: AppRoute.Photos.href(),
+          label: "Timeline",
+          selected: !albumsView,
+        },
+        {
+          href: AppRoute.Photos.href({ search: { view: "albums" } }),
+          label: "Albums",
+          selected: albumsView,
+        },
+      ]),
+      albumListShown(h.props.route.search)
+        ? AsyncResult.match(h.queries.albums, {
+            onFailure: () => Failure(h, "unreachable"),
+            onInitial: () =>
+              SkeletonRows(h, { label: "Loading albums", rows: 3 }),
+            onSuccess: ({ value }) => Albums(h, value.albums),
+          })
+        : h.div.class("photos-content").children(
+            h.div.class("photos-filters").children(
+              SearchField(h, {
+                hideLabel: true,
+                id: "photos-search",
+                label: "Search by file name",
+                onClear: () => Message.UpdatedSearch({ value: "" }),
+                onUpdate: (value) => Message.UpdatedSearch({ value }),
+                placeholder: "Search by file name",
+                value: q ?? "",
+              }),
+              // ui-button: a pressed state Button does not offer
+              h.button
+                .class("button", "button-secondary", "button-md")
+                .attrs({
+                  "aria-pressed": favorite ? "true" : "false",
+                  type: "button",
+                })
+                .on("click", Message.ToggledFavorites())
+                .children("Favorites only")
+            ),
+            q?.trim() ? Assets(h) : Archive(h, archive, viewer)
+          )
+    );
+  }
+);

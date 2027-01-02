@@ -1,24 +1,28 @@
 import type { PhotoAsset, PhotosProblem } from "@homelab/api/photos";
 import { DateTime, Option } from "effect";
 
+const fullDay = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "full",
+  timeZone: "UTC",
+});
+const shortTime = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+
 // Capture times are the camera's wall clock written as UTC, so they are
 // formatted in UTC to keep their own date.
 export const dayLabel = (day: string) =>
   Option.match(DateTime.make(day), {
     onNone: () => "Unknown date",
-    onSome: (date) =>
-      DateTime.formatUtc(date, { dateStyle: "full", locale: "en-GB" }),
+    onSome: (date) => fullDay.format(DateTime.toEpochMillis(date)),
   });
 
 export const takenLabel = (takenAt: string) =>
   Option.match(DateTime.make(takenAt), {
     onNone: () => takenAt,
-    onSome: (date) =>
-      DateTime.formatUtc(date, {
-        dateStyle: "medium",
-        locale: "en-GB",
-        timeStyle: "short",
-      }),
+    onSome: (date) => shortTime.format(DateTime.toEpochMillis(date)),
   });
 
 export const byDay = (assets: readonly PhotoAsset[]) => {

@@ -6,9 +6,12 @@ import { Effect, Schema } from "effect";
 import { HttpClientRequest, HttpServerRequest } from "effect/http";
 
 import {
+  Asset,
   ImmichTimeBucket,
   ImmichTimeBucketAssets,
+  isDisplayMonth,
   MonthBucket,
+  photoAsset,
   photoBucketAssets,
 } from "./immich-decode.ts";
 import { me, readJson } from "./immich-upstream.ts";
@@ -29,6 +32,15 @@ const timelineParams = (query: typeof TimelineQuery.Type) => ({
   ...(query.favorite ? { isFavorite: "true" } : {}),
 });
 
+export const assetDetail = (immich: ImmichConnection, id: string) =>
+  Effect.all(
+    [
+      readJson(immich, HttpClientRequest.get(`/assets/${id}`), Asset),
+      me(immich),
+    ],
+    { concurrency: 2 }
+  ).pipe(Effect.map(([asset, user]) => photoAsset(asset, user)));
+
 export const timeBuckets = Effect.fnUntraced(function* (
   immich: ImmichConnection
 ) {
@@ -40,7 +52,14 @@ export const timeBuckets = Effect.fnUntraced(function* (
     ),
     Schema.Array(ImmichTimeBucket)
   );
-  return { buckets, state: "ready" } satisfies typeof TimeBucketsResponse.Type;
+  const displayBuckets = buckets.filter(({ timeBucket }) =>
+    isDisplayMonth(timeBucket)
+  );
+  return {
+    buckets: displayBuckets,
+    skippedBuckets: buckets.length - displayBuckets.length,
+    state: "ready",
+  } satisfies typeof TimeBucketsResponse.Type;
 });
 
 export const timeBucket = Effect.fnUntraced(function* (

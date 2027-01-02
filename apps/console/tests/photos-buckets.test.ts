@@ -21,6 +21,8 @@ import {
   invalidBucketLists,
   invalidColumnarPayloads,
   invalidRequests,
+  outlyingAsset,
+  outlyingBuckets,
   searchWithThumbhash,
   thumbhashCases,
 } from "./support/photos-bucket-payloads.ts";
@@ -29,7 +31,6 @@ const album = fixtureId("album", 1);
 const december = "2026-12-01";
 const bucket = `${photosApi}/bucket?timeBucket=${december}`;
 const buckets = `${photosApi}/buckets`;
-
 const read = <S extends Schema.Top>(response: Response, schema: S) => {
   assert.strictEqual(response.status, 200);
   assert.strictEqual(
@@ -49,6 +50,27 @@ const upstream = (respond: (url: URL) => Response) =>
       Effect.sync(() => HttpClientResponse.fromWeb(request, respond(url)))
     ),
   });
+
+it.effect("keeps photos with rounded ratios and outlying offsets", () =>
+  Effect.gen(function* () {
+    const { request } = yield* photosApp(upstream(outlyingAsset));
+    const response = yield* request(bucket);
+    const result = yield* read(response, TimeBucketAssetsResponse);
+    assert.strictEqual(result.items[0]?.ratio, 0.25);
+    assert.strictEqual(result.items[0]?.takenAt, "2026-12-31T13:15:00");
+    const [, wide, narrow] = result.items;
+    assert.deepStrictEqual([wide?.ratio, narrow?.ratio], [20, 0.05]);
+    const index = yield* photosApp(
+      upstream(() => Response.json(outlyingBuckets(december)))
+    );
+    const responseIndex = yield* index.request(buckets);
+    const listing = yield* read(responseIndex, TimeBucketsResponse);
+    const [supported] = listing.buckets;
+    assert.strictEqual(listing.buckets.length, 1);
+    assert.deepStrictEqual(supported, { count: 1, timeBucket: december });
+    assert.strictEqual(listing.skippedBuckets, 2);
+  })
+);
 
 it.effect(
   "counts the whole library and applies album and favorite filters",

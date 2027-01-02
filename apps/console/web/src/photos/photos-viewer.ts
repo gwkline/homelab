@@ -8,17 +8,52 @@ import { InlineAlert } from "@homelab/design/InlineAlert";
 import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
 import type { Html } from "effect/ui/html";
 
+import { hydrateMonth } from "./photo-archive-data.ts";
+import type { ArchiveState } from "./photos-archive.ts";
 import { factsOf } from "./photos-format.ts";
 import { PhotoMedia } from "./photos-media.ts";
 import { Message } from "./photos-message.ts";
 
 export interface ViewerState {
+  readonly archive: ArchiveState;
   readonly asset: PhotoAsset | null;
   readonly failed: boolean;
   readonly hasNext: boolean;
   readonly hasPrevious: boolean;
   readonly saving: boolean;
 }
+
+const StepStatus = (h: Html.H<typeof Message.Type>, archive: ArchiveState) => {
+  const timeBucket = archive.viewerStep?.key;
+  if (!timeBucket) {
+    return null;
+  }
+  const entry = archive.entries[timeBucket];
+  if (entry?.unavailable) {
+    return InlineAlert(h, {
+      kind: "warn",
+      reason: "Could not load more photos. Try stepping again.",
+      role: "alert",
+    });
+  }
+  return h.p.attrs({ role: "status" }).children("Loading more photos…");
+};
+
+export const ViewerMonthRequest = (
+  h: Html.H<typeof Message.Type>,
+  archive: ArchiveState
+) => {
+  const timeBucket = archive.viewerStep?.key;
+  if (!timeBucket || archive.entries[timeBucket]?.unavailable) {
+    return null;
+  }
+  const retry = archive.entries[timeBucket]?.retry ?? 0;
+  return h.span
+    .key(`${timeBucket}:${retry}`)
+    .attrs({ hidden: "" })
+    .onMount(hydrateMonth({ retry, scope: archive.scope, timeBucket }))
+    .children();
+};
 
 const Media = <M>(h: Html.H<M>, asset: PhotoAsset) =>
   PhotoMedia(
@@ -74,6 +109,7 @@ const Body = (h: Html.H<typeof Message.Type>, state: ViewerState) => {
         variant: "secondary",
       })
     ),
+    StepStatus(h, state.archive),
     state.failed
       ? InlineAlert(h, {
           kind: "warn",

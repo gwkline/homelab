@@ -13,6 +13,7 @@ const number = Schema.optional(Schema.NullOr(Schema.Finite));
 export const MonthBucket = Schema.String.check(
   Schema.isPattern(/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])-01$/u)
 );
+export const isDisplayMonth = Schema.is(MonthBucket);
 
 const Exif = Schema.Struct({
   city: text,
@@ -40,7 +41,7 @@ export const canPreviewOriginal = (asset: typeof OriginalPreviewAsset.Type) =>
   asset.isEdited === false &&
   browserImage(asset.originalMimeType ?? "");
 
-const Asset = Schema.Struct({
+export const Asset = Schema.Struct({
   ...OriginalPreviewAsset.fields,
   duration: number,
   exifInfo: Schema.optional(Exif),
@@ -66,7 +67,9 @@ export const SearchResponse = Schema.Struct({
 
 export const ImmichTimeBucket = Schema.Struct({
   count: Schema.Natural,
-  timeBucket: MonthBucket,
+  timeBucket: Schema.String.check(
+    Schema.isPattern(/^(?:\d{4}|[1-9]\d{4,}|[+-]\d{6})-(?:0[1-9]|1[0-2])-01$/u)
+  ),
 });
 
 export const ImmichTimeBucketAssets = Schema.Struct({
@@ -77,11 +80,9 @@ export const ImmichTimeBucketAssets = Schema.Struct({
   id: Schema.Array(Schema.String.check(Schema.isUUID())),
   isFavorite: Schema.Array(Schema.Boolean),
   isImage: Schema.Array(Schema.Boolean),
-  localOffsetHours: Schema.Array(
-    Schema.Finite.check(Schema.isBetween({ maximum: 14, minimum: -14 }))
-  ),
+  localOffsetHours: Schema.Array(Schema.Finite),
   ownerId: Schema.Array(Schema.String),
-  ratio: Schema.Array(Schema.Finite.check(Schema.isGreaterThan(0))),
+  ratio: Schema.Array(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   thumbhash: Schema.Array(Schema.Unknown),
 });
 
@@ -166,11 +167,19 @@ const parseAssetTimestamp = (utc: string) => {
   return DateTime.make(zone ? utc : `${utc}Z`);
 };
 
+const offsetLimit = 14;
+const minimumPhotoRatio = 0.05;
+const maximumPhotoRatio = 20;
+
 const localTime = (utc: string, offsetHours: number) =>
   parseAssetTimestamp(utc).pipe(
     Option.flatMap((time) =>
       DateTime.make(
-        DateTime.toEpochMillis(time) + Math.round(offsetHours * 3_600_000)
+        DateTime.toEpochMillis(time) +
+          Math.round(
+            Math.max(-offsetLimit, Math.min(offsetLimit, offsetHours)) *
+              3_600_000
+          )
       )
     ),
     Option.map((time) => DateTime.formatIso(time).slice(0, 19)),
@@ -221,7 +230,10 @@ export const photoBucketAssets = Effect.fnUntraced(function* (
       id,
       owned: me === null || ownerId === me.id,
       place: joined([columnar.city?.[index], columnar.country?.[index]], ", "),
-      ratio,
+      ratio:
+        ratio === 0
+          ? 0.25
+          : Math.max(minimumPhotoRatio, Math.min(maximumPhotoRatio, ratio)),
       takenAt,
       thumbhash: photoThumbhash(thumbhash),
       type: isImage ? "image" : "video",
