@@ -294,6 +294,18 @@ export const manifests = {
                     value: "work",
                   },
                   {
+                    name: "WORK_SCRATCH_DIR",
+                    value: "/home/node/.t3/scratch",
+                  },
+                  {
+                    name: "TMPDIR",
+                    value: "/home/node/.t3/scratch",
+                  },
+                  {
+                    name: "AGENT_STATE_LOCK",
+                    value: "/data/.agent-state.lock",
+                  },
+                  {
                     name: "WORK_SERVER_START_GIB",
                     value: "22",
                   },
@@ -432,7 +444,8 @@ export const manifests = {
                   },
                   {
                     mountPath: "/tmp",
-                    name: "tmp",
+                    name: "t3state",
+                    subPath: "scratch",
                   },
                 ],
               },
@@ -468,10 +481,6 @@ export const manifests = {
               {
                 emptyDir: {},
                 name: "home",
-              },
-              {
-                emptyDir: {},
-                name: "tmp",
               },
             ],
           },

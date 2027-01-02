@@ -21,6 +21,12 @@ spec:
               value: "1"
             - name: WORK_RESOURCE_SCOPE
               value: work
+            - name: WORK_SCRATCH_DIR
+              value: /home/node/.t3/scratch
+            - name: TMPDIR
+              value: /home/node/.t3/scratch
+            - name: AGENT_STATE_LOCK
+              value: /data/.agent-state.lock
             - name: WORK_SERVER_START_GIB
               value: "22"
             - name: WORK_GUARD_START_GIB
@@ -103,7 +109,8 @@ spec:
               name: work-github-token
               readOnly: true
             - mountPath: /tmp
-              name: tmp
+              name: t3state
+              subPath: scratch
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
@@ -123,5 +130,3 @@ spec:
             claimName: t3state-work-t3code-ssd
         - emptyDir: {}
           name: home
-        - emptyDir: {}
-          name: tmp

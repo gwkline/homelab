@@ -639,7 +639,7 @@ it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app 
     },
     {
       doc: workT3code["statefulset.yaml"][0],
-      requiredEmptyDirs: { "work-t3code": ["/home/node", "/tmp"] },
+      requiredEmptyDirs: { "work-t3code": ["/home/node"] },
     },
     {
       doc: workT3codeDesktop["statefulset.yaml"][0],
@@ -671,6 +671,13 @@ it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app 
       }
     }
   }
+
+  const [work] = workT3code["statefulset.yaml"];
+  expect(work.spec.template.spec.containers[0].volumeMounts).toContainEqual({
+    mountPath: "/tmp",
+    name: "t3state",
+    subPath: "scratch",
+  });
 
   for (const doc of [
     t3code["statefulset.yaml"][0],

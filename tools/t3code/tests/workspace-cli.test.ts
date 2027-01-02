@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -20,7 +21,7 @@ import { makeProcessFake, makeProcessScript } from "@homelab/process/fake";
 import { Process } from "@homelab/process/process";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { AgentStateIOLive } from "../agent-state-io.ts";
 import {
@@ -53,6 +54,48 @@ beforeAll(() => {
 });
 
 afterAll(() => rmSync(root, { force: true, recursive: true }));
+
+it("keeps the executable Git askpass helper out of persistent scratch", async () => {
+  const dir = path.join(root, "askpass");
+  const home = path.join(dir, "home");
+  const scratch = path.join(home, ".t3/scratch");
+  const data = path.join(dir, "data");
+  mkdirSync(scratch, { recursive: true });
+  mkdirSync(data);
+  vi.stubEnv("TMPDIR", scratch);
+  vi.stubEnv("GIT_ASKPASS", "");
+  try {
+    await Effect.runPromise(
+      decodeInitEnvironment({
+        AGENT_STATE_LOCK: path.join(data, ".agent-state.lock"),
+        DATA_DIR: data,
+        GITHUB_TOKEN: "askpass-fixture",
+        HOME: home,
+        WORK_RESOURCE_GUARD: "1",
+        WORK_RESOURCE_SCOPE: "work",
+        WORK_SCRATCH_DIR: scratch,
+      }).pipe(
+        Effect.flatMap((settings) =>
+          initialiseWorkspace(settings, Effect.void)
+        ),
+        Effect.provide([
+          NodeServices.layer,
+          AgentStateIOLive,
+          makeProcessFake(makeProcessScript()),
+        ])
+      )
+    );
+    const helper = process.env.GIT_ASKPASS ?? "";
+    expect(path.dirname(path.dirname(helper))).toBe(home);
+    expect(statSync(helper).mode % 0o1000).toBe(0o700);
+    expect(
+      execFileSync(helper, ["Password for fixture:"], { encoding: "utf-8" })
+    ).toBe("askpass-fixture\n");
+    expect(readdirSync(scratch)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it("allows Git clone and pull to exceed the default command timeout", async () => {
   const data = path.join(root, "repo-sync-data");
@@ -238,6 +281,8 @@ it.each([143, 42])(
     const file = path.join(home, ".claude/shutdown");
     const saved = path.join(data, "agent-state/.claude/shutdown");
     mkdirSync(path.dirname(file), { recursive: true });
+    mkdirSync(path.dirname(saved), { recursive: true });
+    writeFileSync(path.join(path.dirname(saved), "resume"), "previous session");
     mkdirSync(path.join(home, ".t3/userdata"), { recursive: true });
     mkdirSync(path.join(data, "repos/test/.git"), { recursive: true });
     const t3 = path.join(bin, "t3");
@@ -246,6 +291,7 @@ it.each([143, 42])(
       `#!/usr/bin/env node
 const fs = require("node:fs");
 if (process.argv[2] === "project") process.exit(0);
+if (fs.readFileSync(${JSON.stringify(path.join(path.dirname(file), "resume"))}, "utf-8") !== "previous session") process.exit(1);
 fs.writeFileSync(${JSON.stringify(file)}, "before TERM");
 if (${exitCode} === 42) process.exit(42);
 process.on("SIGTERM", () => {
@@ -298,3 +344,43 @@ setInterval(() => {}, 1000);
     }
   }
 );
+
+it("reports only bounded aggregate bytes through the compiled work entrypoint", () => {
+  const home = path.join(root, "diagnostics");
+  const scratch = path.join(home, ".t3/scratch");
+  const run = (scope: string) =>
+    execFileSync(entrypoint, ["--work-storage-diagnostics"], {
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        HOME: home,
+        WORK_RESOURCE_GUARD: "1",
+        WORK_RESOURCE_SCOPE: scope,
+        WORK_SCRATCH_DIR: scratch,
+      },
+    });
+  expect(run("work")).toBe(
+    "[t3code] sampled disk bytes: temp=0 caches=0 mirroredAgentState=0 logs=0 unknown=0\n"
+  );
+  mkdirSync(scratch, { recursive: true });
+  for (let i = 0; i < 140; i += 1) {
+    writeFileSync(path.join(scratch, `fixture-private-${i}`), "sample");
+  }
+  const state = path.join(home, ".claude");
+  mkdirSync(path.join(state, "logs"), { recursive: true });
+  writeFileSync(path.join(state, "logs", "private-logs"), "sample");
+  writeFileSync(path.join(state, "private-home-state"), "sample");
+  symlinkSync(scratch, path.join(home, ".cache"));
+  const deep = path.join(home, ".bun/a/b/c/d/e/f");
+  mkdirSync(deep, { recursive: true });
+  writeFileSync(path.join(deep, "private-deep"), "sample");
+  const bytes = statSync(path.join(scratch, "fixture-private-0")).blocks * 512;
+  const stateBytes =
+    statSync(path.join(state, "private-home-state")).blocks * 512;
+  const logBytes =
+    statSync(path.join(state, "logs", "private-logs")).blocks * 512;
+  expect(run("work")).toBe(
+    `[t3code] sampled disk bytes: temp=${bytes * 127} caches=0 mirroredAgentState=${stateBytes} logs=${logBytes} unknown=0\n`
+  );
+  expect(run("personal")).toBe("");
+});
