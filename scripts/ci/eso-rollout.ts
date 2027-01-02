@@ -64,6 +64,7 @@ const manifestSources: readonly (readonly [string, readonly string[]])[] = [
   ["postgres/base/owner-secrets.yaml", ["database/pg-primary-knowledge-owner"]],
   ["postgres/base/pitr-secrets.yaml", ["database/pg-backup-b2"]],
   ["retained-secrets/base/panel-auth.yaml", ["agents/panel-auth"]],
+  ["t3code/base/claude-oauth.yaml", ["agents/claude-oauth"]],
   [
     "t3code-desktop/base/externalsecret.yaml",
     ["agents/t3code-desktop-opencode"],

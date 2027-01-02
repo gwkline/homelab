@@ -249,6 +249,11 @@ export const manifests = {
                     "token"
                   ),
                   optionalSecretEnv("OPENCODE_API_KEY", opencode, "token"),
+                  optionalSecretEnv(
+                    "CLAUDE_CODE_OAUTH_TOKEN",
+                    "claude-oauth",
+                    "token"
+                  ),
                   // Tool caches persist on the t3state claim.
                   {
                     name: "PLAYWRIGHT_BROWSERS_PATH",
