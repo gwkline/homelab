@@ -236,15 +236,19 @@ node --experimental-strip-types ../factory/src/hand-label-cli.ts \
   --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl" \
   --ids "$EMAIL_CLASSIFIER_HOME/data/label_ids.json"
 
-# per-row predictions from an existing neural eval JSON or a classical bundle
+# artifacts/neural-eval-v4.json is the frozen v1 gate. Gate v2 needs a fresh file.
+# Score the fused v4 model on the gate-v2 rows, then emit those predictions.
+.venv-mlx/bin/python src/eval_neural_v4_gate.py --gate v2 \
+  --out "$EMAIL_CLASSIFIER_HOME/artifacts/neural-eval-v4-v2.json"
 .venv/bin/python src/emit_predictions.py --gate v2 --name neural-v4 \
-  --from-eval-json "$EMAIL_CLASSIFIER_HOME/artifacts/neural-eval-v4.json"
+  --from-eval-json "$EMAIL_CLASSIFIER_HOME/artifacts/neural-eval-v4-v2.json"
 .venv/bin/python src/emit_predictions.py --gate v2 --name v1.5 \
-  --bundle "$EMAIL_CLASSIFIER_HOME/artifacts/model-v1.5-snapshot"
+  --bundle "$EMAIL_CLASSIFIER_HOME/artifacts/model-v1.5-snapshot" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl"
 
 node --experimental-strip-types ../factory/src/paired-compare-cli.ts \
   --a "$EMAIL_CLASSIFIER_HOME/eval/predictions/neural-v4-v2.jsonl" \
   --b "$EMAIL_CLASSIFIER_HOME/eval/predictions/v1.5-v2.jsonl"
 ```
 
-v4 predictions are mapped (`respond → reply`, `archive`/`mark-read` → `not-needed`) so the old serving labels can still be scored on gate v2. Stream reports include needs-Gavin recall and auto-clear on the post-filter inbox. Reply recall is scored only on the historical reply slice (`--reply-a` / `--reply-b`) and never stands in for the stream. Append later weekly mail with `gate-v2-cli.ts append`; frozen rows keep their sha256.
+`emit_predictions.py` reads gate-v2 sender, subject, and snippet from the frozen gate rows, then from `--labeled` or `data/labeled_v3.jsonl`. It does not rewrite `data/labeled.jsonl`. Reusing `artifacts/neural-eval-v4.json` on gate v2 exits and lists the gate ids that file does not cover. v4 predictions are mapped (`respond → reply`, `archive`/`mark-read` → `not-needed`) so the old serving labels can still be scored on gate v2. Stream reports include needs-Gavin recall and auto-clear on the post-filter inbox. Reply recall is scored only on the historical reply slice (`--reply-a` / `--reply-b`) and never stands in for the stream. Append later weekly mail with `gate-v2-cli.ts append`; frozen rows keep their sha256.

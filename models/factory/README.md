@@ -37,7 +37,7 @@ node --experimental-strip-types models/factory/src/hand-label-cli.ts \
   --seed 1
 ```
 
-`--ids` is a JSON array or JSONL of message ids. The tool walks that list in seeded random order. Each email shows sender, subject, and snippet. Keys: `r` reply, `w` wait_for_gavin, `a` archive, `u` unsubscribe. Enter does not accept a label. `--no-suggestions` hides the suggested class. Votes stay under `$EMAIL_CLASSIFIER_HOME`. Append a prospective weekly slice without changing frozen rows:
+`--ids` is a JSON array or JSONL of message ids. The tool walks that list in seeded random order. Each email shows sender, subject, and snippet. Keys: `r` reply, `w` wait_for_gavin, `a` archive, `u` unsubscribe. Enter does not accept a label. `--no-suggestions` hides the suggested class. Each accepted key is appended and fsynced to `$EMAIL_CLASSIFIER_HOME/data/gate_v2_hand_labels.jsonl` before the next email. An invalid key or Enter re-prompts. Ctrl-C saves the labels already entered and exits. A later run resumes from that file. Votes stay under `$EMAIL_CLASSIFIER_HOME`. Append a prospective weekly slice without changing frozen rows:
 
 ```sh
 node --experimental-strip-types models/factory/src/gate-v2-cli.ts append \

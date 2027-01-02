@@ -17,6 +17,17 @@ from pathlib import Path
 
 from common import data_dir, home, is_test, labeled_path
 
+LABELED_INPUT = None
+
+
+def labeled_input_path() -> Path:
+    if LABELED_INPUT is not None:
+        return Path(LABELED_INPUT)
+    v3 = data_dir() / "labeled_v3.jsonl"
+    if v3.exists():
+        return v3
+    return labeled_path()
+
 LEGACY_MAP = {"respond": "reply", "archive": "not-needed", "mark-read": "not-needed"}
 V2_LABELS = {"reply", "wait_for_gavin", "archive", "unsubscribe", "not-needed"}
 
@@ -88,7 +99,8 @@ def gate_rows(gate: str) -> list[dict]:
         if slices.exists():
             for path in sorted(slices.glob("*.jsonl")):
                 rows.extend(load_jsonl(path))
-        labeled = {r["id"]: r for r in load_jsonl(labeled_path())} if labeled_path().exists() else {}
+        labeled_file = labeled_input_path()
+        labeled = {r["id"]: r for r in load_jsonl(labeled_file)} if labeled_file.exists() else {}
         out = []
         for row in rows:
             extra = labeled.get(row["id"], {})
@@ -99,9 +111,9 @@ def gate_rows(gate: str) -> list[dict]:
                 "t": row.get("thread") or extra.get("t") or row["id"],
                 "d": int(row.get("d") or extra.get("d") or 0),
                 "label": map_label(row["label"]),
-                "from": extra.get("from", ""),
-                "subject": extra.get("subject", ""),
-                "snippet": extra.get("snippet", ""),
+                "from": row.get("from") or extra.get("from", ""),
+                "subject": row.get("subject") or extra.get("subject", ""),
+                "snippet": row.get("snippet") or extra.get("snippet", ""),
                 "filter_handled": bool(
                     row.get("filter_handled")
                     or row.get("filter_archive")
@@ -132,7 +144,8 @@ def preds_from_eval_json(path: Path, rows: list[dict]) -> tuple[list[str], list[
     by_id = dict(zip(pred.get("ids", []), pred["y_pred"]))
     missing = [r["id"] for r in rows if r["id"] not in by_id]
     if missing:
-        raise SystemExit(f"{path} is missing {len(missing)} gate ids")
+        listed = ", ".join(missing)
+        raise SystemExit(f"{path} is missing {len(missing)} gate ids: {listed}")
     scores = None
     raw_scores = pred.get("p_needs_gavin", pred.get("p_respond"))
     if isinstance(raw_scores, list) and len(raw_scores) == len(pred.get("ids", [])):
@@ -224,7 +237,11 @@ def main() -> int:
     parser.add_argument("--filters")
     parser.add_argument("--out")
     parser.add_argument("--name", default="candidate")
+    parser.add_argument("--labeled")
     args = parser.parse_args()
+    global LABELED_INPUT
+    if args.labeled:
+        LABELED_INPUT = args.labeled
     if bool(args.from_eval_json) == bool(args.bundle):
         raise SystemExit("pass exactly one of --from-eval-json or --bundle")
 
