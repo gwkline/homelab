@@ -61,6 +61,8 @@ type RequestJson = (
   timeoutMs: number
 ) => Promise<unknown>;
 
+const RESPONSE_STATUS = "ingest responded ";
+
 const requestJson =
   (base: URL, token: string, fetcher: typeof fetch): RequestJson =>
   async (path, method, timeoutMs) => {
@@ -71,11 +73,64 @@ const requestJson =
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
-      throw new Error("ingest request failed");
+      throw new Error(`${RESPONSE_STATUS}${res.status}`);
     }
     const result: unknown = await res.json();
     return result;
   };
+
+const isTimeout = (error: unknown) =>
+  error instanceof DOMException && error.name === "TimeoutError";
+
+// `fetch` rejects with a TypeError when no HTTP response arrived.
+const neverConnected = (error: unknown) =>
+  error instanceof TypeError && !isTimeout(error);
+
+// A fresh pod can out-run kube-router's policy sync and have its first
+// connections rejected, so a refused connect is retried for this long.
+const CONNECT_WINDOW_MS = 30_000;
+
+const listSources = async (
+  request: RequestJson,
+  now: () => number,
+  pause: (ms: number) => Promise<void>,
+  timeoutMs: number
+) => {
+  const deadline = now() + CONNECT_WINDOW_MS;
+  for (;;) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- each attempt decides whether to retry
+      return readSources(await request("/v1/sources", "GET", timeoutMs));
+    } catch (error) {
+      if (!neverConnected(error) || now() >= deadline) {
+        throw error;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- retries must wait between attempts
+      await pause(2000);
+    }
+  }
+};
+
+// Names why a run could not start without echoing any response body.
+export const reconcileFailureReason = (error: unknown) => {
+  if (isTimeout(error)) {
+    return "ingest request timed out";
+  }
+  if (error instanceof Error && error.message.startsWith(RESPONSE_STATUS)) {
+    return error.message;
+  }
+  if (neverConnected(error)) {
+    // Bun sets the system code on the error, Node on its cause.
+    const { cause, code = cause?.code } = error as {
+      cause?: { code?: unknown };
+      code?: unknown;
+    };
+    return typeof code === "string"
+      ? `ingest unreachable (${code})`
+      : "ingest unreachable";
+  }
+  return "invalid configuration or ingest response";
+};
 
 const reconcileSource = async (
   source: Source,
@@ -125,10 +180,7 @@ const reconcileSource = async (
       }
     }
   } catch (error) {
-    if (
-      remaining() > 0 &&
-      !(error instanceof DOMException && error.name === "TimeoutError")
-    ) {
+    if (remaining() > 0 && !isTimeout(error)) {
       return { ...result, status: "request_failed" };
     }
   }
@@ -160,8 +212,11 @@ export const reconcileGithubSources = async (
     throw new Error("invalid ingest URL or token");
   }
   const request = requestJson(base, token, fetcher);
-  const { sources } = readSources(
-    await request("/v1/sources", "GET", Math.min(30_000, options.jobTimeoutMs))
+  const { sources } = await listSources(
+    request,
+    now,
+    pause,
+    Math.min(30_000, options.jobTimeoutMs)
   );
   const selected = sources.filter(
     (source) =>

@@ -1,5 +1,5 @@
 // The one place that holds the Immich API key and talks to Immich.
-import { Config, Context, Effect, Layer, Redacted } from "effect";
+import { Config, Context, Effect, Layer, Redacted, Stream } from "effect";
 import type { Schema } from "effect";
 import {
   FetchHttpClient,
@@ -73,9 +73,18 @@ export const send = (
     .pipe(
       Effect.timeout("10 seconds"),
       Effect.mapError(() => new ImmichFailure({ state: "unreachable" })),
-      Effect.filterOrFail(
+      // Opening the unread body of a refused answer and closing it at once
+      // aborts the request, so its connection comes back now.
+      Effect.filterOrElse(
         (response) => response.status >= 200 && response.status < 300,
-        (response) => new ImmichFailure({ state: failureOf(response.status) })
+        (response) =>
+          Effect.scoped(Stream.toPull(response.stream)).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ImmichFailure({ state: failureOf(response.status) })
+              )
+            )
+          )
       )
     );
 
