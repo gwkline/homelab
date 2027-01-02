@@ -719,3 +719,57 @@ it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app 
     });
   }
 });
+
+it("keeps each proxy profile on its own client key, service and auth volume", () => {
+  const hub = bases.cliproxyapi;
+  const instances = [bases.t3code, bases["t3code-desktop"]].map(
+    (base) => base["statefulset.yaml"][0].spec.template.spec
+  );
+  const scripts = hub["configmap.yaml"][0].data;
+  for (const profile of ["personal", "work"]) {
+    const name = `cliproxyapi-${profile}`;
+    const client = `${name}-client`;
+    const deployment = hub["deployment.yaml"].find(
+      (item) => item.metadata.name === name
+    );
+    expect(deployment?.spec.template.spec.volumes).toEqual(
+      expect.arrayContaining([
+        { name: "state", persistentVolumeClaim: { claimName: name } },
+        { name: "config", secret: { secretName: name } },
+      ])
+    );
+    expect(
+      hub["externalsecret.yaml"].find((item) => item.metadata.name === client)
+        ?.spec.data
+    ).toEqual([
+      { remoteRef: { key: `${name}/access-key` }, secretKey: "access" },
+    ]);
+    for (const instance of instances) {
+      expect(instance.volumes).toContainEqual({
+        name: `hub-${profile}`,
+        secret: { optional: true, secretName: client },
+      });
+    }
+    for (const tool of ["claude", "codex"]) {
+      const script = Reflect.get(scripts, `${tool}-${profile}`);
+      expect(script).toContain(`/opt/cliproxyapi/${profile}/token`);
+      expect(script).toContain(`http://${name}.agents.svc.cluster.local:8317`);
+    }
+  }
+});
+
+it("allows API egress only for personal T3 instances in the shared T3 policy", () => {
+  const policy = policies["kube-api-egress.yaml"].find(
+    (item) => item.metadata.name === "t3code-kube-api"
+  );
+  expect(policy?.metadata.namespace).toBe("agents");
+  expect(policy?.spec.podSelector).toEqual({
+    matchExpressions: [
+      { key: "app", operator: "In", values: ["t3code", "t3code-desktop"] },
+    ],
+  });
+  expect(policy?.spec.egress[0]?.ports).toEqual([
+    { port: 443, protocol: "TCP" },
+    { port: 6443, protocol: "TCP" },
+  ]);
+});

@@ -586,6 +586,20 @@ const CronJob = resource("batch/v1", "CronJob", {
       spec: Struct({
         activeDeadlineSeconds: optional(Int),
         backoffLimit: optional(Int),
+        podFailurePolicy: optional(
+          Struct({
+            rules: List(
+              Struct({
+                action: Literal("FailJob"),
+                onExitCodes: Struct({
+                  containerName: String,
+                  operator: Literal("In"),
+                  values: List(Int),
+                }),
+              })
+            ),
+          })
+        ),
         template: Struct({ metadata: optional(PodMetadata), spec: PodSpec }),
         ttlSecondsAfterFinished: optional(Int),
       }),
@@ -594,6 +608,7 @@ const CronJob = resource("batch/v1", "CronJob", {
     startingDeadlineSeconds: optional(Int),
     successfulJobsHistoryLimit: optional(Int),
     suspend: optional(Boolean),
+    timeZone: optional(String),
   }),
 });
 const cnpgApi = "postgresql.cnpg.io";

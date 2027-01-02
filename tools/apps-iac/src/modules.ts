@@ -24,6 +24,7 @@ export const coreModules = [
   base("tailscale"),
   postgresModule,
   base("t3code"),
+  base("cliproxyapi"),
   base("t3code-desktop"),
   base("hermes"),
   base("panel-storage"),
@@ -41,6 +42,8 @@ export const coreModules = [
 
 export const knowledgeModule = base("knowledge");
 
+export const personalKnowledgeModule = base("personal-knowledge");
+
 export const extraModules = [
   base("photos"),
   base("executor"),
@@ -48,6 +51,7 @@ export const extraModules = [
   base("chat-model"),
   base("kured"),
   base("nas-backup"),
+  base("personal-knowledge"),
 ] as const;
 
 export type AppModule<E = never, R = never> =

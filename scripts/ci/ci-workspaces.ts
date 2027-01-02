@@ -180,6 +180,7 @@ const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
 // The bases clusters/home renders, which Photos and TypeScript fixtures assert
 // on. The CI gate keeps this list equal to the kustomization.
 export const homeRenderBases = [
+  "cliproxyapi",
   "console",
   "coredns",
   "deployer",
@@ -268,6 +269,7 @@ const allFixtureSuiteInputs = [
 const shellFixturePath = /^(?:apps\/|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const manifestDriftInputs = [
   "chat-model",
+  "cliproxyapi",
   "coredns",
   "deployer",
   "email-classifier",

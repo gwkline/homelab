@@ -4,6 +4,7 @@ import {
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { hubClientMounts, hubClientVolumes } from "../cliproxyapi/clients.ts";
 
 const name = "t3code-desktop";
 const namespace = "agents";
@@ -128,6 +129,8 @@ export const manifests = {
       spec: {
         egress: [
           dnsEgress,
+          toPods("cliproxyapi-personal", 8317),
+          toPods("cliproxyapi-work", 8317),
           toPods("executor", 4400),
           toPods("knowledge-retrieval", 3000),
           // Model APIs, GitHub, package registries.
@@ -212,6 +215,11 @@ export const manifests = {
                     "token"
                   ),
                   optionalSecretEnv("OPENCODE_API_KEY", opencode, "token"),
+                  optionalSecretEnv(
+                    "CLAUDE_CODE_OAUTH_TOKEN",
+                    "claude-oauth",
+                    "token"
+                  ),
                   // Tool caches persist on the t3state claim.
                   {
                     name: "PLAYWRIGHT_BROWSERS_PATH",
@@ -249,6 +257,7 @@ export const manifests = {
                   periodSeconds: 10,
                 },
                 volumeMounts: [
+                  ...hubClientMounts,
                   { mountPath: "/data", name: "data" },
                   { mountPath: "/home/node", name: "home" },
                   { mountPath: "/home/node/.t3", name: "t3state" },
@@ -278,6 +287,7 @@ export const manifests = {
             serviceAccountName: "t3code-readonly",
             terminationGracePeriodSeconds: 60,
             volumes: [
+              ...hubClientVolumes,
               {
                 name: "github-token",
                 secret: { optional: true, secretName: "github-token" },

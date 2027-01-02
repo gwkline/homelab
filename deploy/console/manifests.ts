@@ -1065,12 +1065,17 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     value: "true",
                   },
                   {
+                    name: "CONSOLE_HERMES_URL",
+                    value:
+                      "http://hermes-desktop-api.hermes-desktop.svc.cluster.local:8642",
+                  },
+                  {
                     name: "CONSOLE_HERMES_API_KEY",
                     valueFrom: {
                       secretKeyRef: {
                         key: "token",
-                        name: "hermes-console-api",
-                        optional: true,
+                        name: "hermes-desktop-console-api",
+                        optional: false,
                       },
                     },
                   },
@@ -1285,6 +1290,18 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                 podSelector: {
                   matchLabels: {
                     app: "hermes",
+                  },
+                },
+              },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "hermes-desktop",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    app: "hermes-desktop",
                   },
                 },
               },

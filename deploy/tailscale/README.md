@@ -271,7 +271,7 @@ Only once the Service has withdrawn, continue at [Preview and apply the target p
 
 ## How exposure works
 
-Standalone uses one proxy device per Ingress; optional HA advertises one Tailscale Service per Ingress through the shared group. The proxy terminates HTTPS and forwards requests (including WebSockets) to the ClusterIP Service. The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
+Standalone uses one proxy device per Ingress; optional HA advertises one Tailscale Service per Ingress through the shared group. The two [CLIProxyAPI hubs](../cliproxyapi/README.md) use their own standalone proxies in either profile. The proxy terminates HTTPS and forwards requests (including WebSockets) to the ClusterIP Service. The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
 
 ```yaml
 apiVersion: networking.k8s.io/v1

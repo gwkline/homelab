@@ -285,6 +285,14 @@ const buildGoldenFixtures = (): {
         name: "console ingress with empty tls",
       },
       {
+        doc: mutate(consoleIngress, (d) => {
+          if (d.spec) {
+            d.spec.tls = [{ hosts: ["console", "console.example.invalid"] }];
+          }
+        }),
+        name: "console ingress with a short hostname and an extra FQDN",
+      },
+      {
         doc: withTag(tailscaleService, "tag:photos"),
         name: "tailscale service with photos tag",
       },
@@ -328,7 +336,7 @@ it("enforces the Tailnet exposure contract for valid and invalid fixtures", () =
 });
 
 it.live(
-  "offline renders of clusters/home and Console trials pass Tailnet exposure rules",
+  "offline renders of clusters/home and trials pass Tailnet exposure rules",
   () =>
     Effect.gen(function* verifyRenderedExposure() {
       const targets = [
@@ -336,11 +344,13 @@ it.live(
         "deploy/console/trial",
         "deploy/console/trial/egress-opt-in",
         "deploy/console/trial/photos",
+        "deploy/hermes/trial/desktop-standalone-ingress",
       ];
       for (const target of targets) {
         const docs = yield* renderKustomize(target);
         assert.isNotEmpty(docs, `${target} rendered no manifests`);
         assert.deepEqual(checkTailnetExposure(docs), [], target);
       }
-    }).pipe(Effect.provide(liveLayer))
+    }).pipe(Effect.provide(liveLayer)),
+  15_000
 );

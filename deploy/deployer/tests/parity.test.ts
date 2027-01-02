@@ -22,8 +22,10 @@ import {
 import { TestClock } from "effect/testing";
 
 import { deployProgram, DeployerReconciler } from "../src/deploy.ts";
+import { hermesHoldAnnotation } from "../src/hermes-hold.ts";
 import { rollbackProgram } from "../src/rollback.ts";
 import { DeployerOutput, deployerExitCode } from "../src/shared.ts";
+import type { HermesLiveMutation } from "./fake-command.ts";
 import { fakeCommand } from "./fake-command.ts";
 import { fixtureHttp, withFixtureReconciler } from "./parity-effects.ts";
 
@@ -153,7 +155,9 @@ const outputStream = (text: string) =>
 const fixtureSpawner = (
   scenario: string,
   trace: string,
-  kind: "deploy" | "rollback"
+  kind: "deploy" | "rollback",
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) =>
   Layer.effect(
     ChildProcessSpawner,
@@ -179,7 +183,15 @@ const fixtureSpawner = (
               : "";
             const result = yield* Effect.promise(() =>
               Promise.resolve(
-                fakeCommand(command.command, args, scenario, trace, () => stdin)
+                fakeCommand(
+                  command.command,
+                  args,
+                  scenario,
+                  trace,
+                  () => stdin,
+                  previousPass,
+                  mutateHermesLive
+                )
               )
             );
             if (
@@ -219,12 +231,16 @@ const runInProcess = (
   scenario: string,
   kind: "deploy" | "rollback",
   signal: AbortSignal,
-  now?: number
+  now?: number,
+  previousPass?: string,
+  mutateHermesLive?: HermesLiveMutation
 ) => {
   const trace = path.join(tmp, "trace");
   writeFileSync(trace, "");
   const runtime = ProcessLive.pipe(
-    Layer.provideMerge(fixtureSpawner(scenario, trace, kind)),
+    Layer.provideMerge(
+      fixtureSpawner(scenario, trace, kind, previousPass, mutateHermesLive)
+    ),
     Layer.merge(NodeFileSystem.layer),
     Layer.merge(fixtureHttp(scenario, trace))
   );
@@ -428,18 +444,27 @@ for (const [scenario, skipped, reason] of [
           assert.match(trace, /"get","pods","-l","app=app","-o","json"/u);
           if (skipped) {
             assert.equal(status, 0, stderr);
+            const workload = scenario.startsWith("stalled-stateful-")
+              ? "statefulset"
+              : "deployment";
             assert.ok(
               stdout.includes(
-                `skip agents/deployment/app: ${reason}; continuing without the rollout wait\n`
+                `skip agents/${workload}/app: ${reason}; continuing without the rollout wait\n`
               ),
               stdout
             );
             assert.doesNotMatch(trace, /"rollout"/u);
-            assert.doesNotMatch(trace, /"patch","deployment\/app"/u);
+            assert.doesNotMatch(
+              trace,
+              /"patch","(?:deployment|statefulset)\/app"/u
+            );
           } else {
             assert.equal(status, 1, stderr);
             assert.doesNotMatch(stdout, /continuing without the rollout wait/u);
-            assert.match(trace, /"rollout","status","deployment\/app"/u);
+            assert.match(
+              trace,
+              /"rollout","status","(?:deployment|statefulset)\/app"/u
+            );
             assert.ok(stderr.includes("fixture: rollout failed"), stderr);
           }
         }
@@ -524,6 +549,468 @@ for (const [scenario, time, expected] of [
 
 const workFixtureTime = Date.parse("2026-01-01T09:00:00Z");
 
+for (const [scenario, message] of [
+  ["off", undefined],
+  ["queue-missing", undefined],
+  ["queue-missing-running", undefined],
+  ["queue-missing-zero", undefined],
+  ["queue-missing-zero-held", /fixture-hold.*fixture cutover/u],
+  ["queue-recreated-zero-held", /fixture-hold.*fixture cutover/u],
+  ["released-running", undefined],
+  ["held", /fixture-hold.*fixture cutover/u],
+  ["malformed", /invalid deployer\.homelab\/hermes-legacy-hold annotation/u],
+] as const) {
+  test(`legacy Hermes deploy hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(trace, /"kustomize","deploy\/hermes\/base"/u);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
+      const diff = /"diff"[^\n]+hermes/u;
+      const reconcile = /"reconcile","regular"[^\n]+hermes/u;
+      const sync = /"rollout","status","statefulset\/hermes"/u;
+      const pass = /"patch","configmap"[^\n]+legacyHermes[^\n]+held/u;
+      if (message) {
+        assert.match(stdout, /holding agents\/statefulset\/hermes:/u);
+        assert.match(stdout, message);
+        assert.doesNotMatch(trace, diff);
+        assert.doesNotMatch(trace, reconcile);
+        assert.doesNotMatch(trace, sync);
+        assert.match(trace, pass);
+      } else {
+        assert.doesNotMatch(stdout, /holding/u);
+        assert.match(trace, diff);
+        assert.match(trace, /"diff"[^\n]+hermes[^\n]+replicas[^\n]+: 1/u);
+        assert.match(trace, reconcile);
+        assert.match(trace, sync);
+        assert.doesNotMatch(trace, pass);
+      }
+    });
+  });
+}
+
+for (const scenario of ["denied", "timeout", "invalid-json"]) {
+  test(`deployer reads the Hermes hold independently of the queue: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-queue-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-queue-${scenario}-held`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, stdout, trace }) => {
+      assert.equal(status, 0, stderr);
+      assert.match(stdout, /holding agents\/statefulset\/hermes:/u);
+      assert.match(trace, /"reconcile","regular"[^\n]+Deployment/u);
+      assert.doesNotMatch(trace, /"reconcile","regular"[^\n]+hermes/u);
+    });
+  });
+}
+
+for (const [scenario, message] of [
+  ["read-error", /fixture: StatefulSet read failed/u],
+  ["invalid-live", /cannot verify legacy Hermes hold; applying nothing/u],
+  ["incomplete-live", /cannot verify legacy Hermes hold; applying nothing/u],
+] as const) {
+  test(`deployer does not apply when the legacy Hermes hold is unreadable: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-live-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `hermes-deploy-${scenario}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.doesNotMatch(trace, /"diff"|"reconcile"|"rollout"/u);
+      assert.equal(
+        status,
+        1,
+        `expected a failed pass, got ${status}: ${stderr}`
+      );
+      assert.match(stderr, message);
+    });
+  });
+}
+
+test("a due pass clears the previous Hermes hold record after release", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-release-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const lastPass = (trace: string) => {
+    const line = trace
+      .trimEnd()
+      .split("\n")
+      .findLast((entry) => entry.includes('"patch","configmap"'));
+    assert.ok(line, "expected a pass state patch");
+    const { argv } = JSON.parse(line);
+    const patch = JSON.parse(argv[argv.indexOf("-p") + 1]);
+    return patch.metadata.annotations["deployer.homelab/pass"] as string;
+  };
+  return runInProcess(
+    tmp,
+    "hermes-deploy-held",
+    "deploy",
+    t.signal,
+    Date.parse("2026-01-01T12:00:00Z")
+  )
+    .then((held) => {
+      assert.equal(held.status, 0, held.stderr);
+      const previousPass = lastPass(held.trace);
+      assert.equal(JSON.parse(previousPass).legacyHermes, "held");
+      return runInProcess(
+        tmp,
+        "hermes-deploy-released-running",
+        "deploy",
+        t.signal,
+        Date.parse("2026-01-01T12:11:00Z"),
+        previousPass
+      );
+    })
+    .then((released) => {
+      assert.equal(released.status, 0, released.stderr);
+      assert.match(released.trace, /"reconcile","regular"[^\n]+hermes/u);
+      const recorded = JSON.parse(lastPass(released.trace));
+      assert.equal(recorded.legacyHermes, undefined);
+    });
+});
+
+test("a hold added during diff does not stop an already-running pass", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-late-hold-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "hermes-deploy-hold-during-diff-running",
+    "deploy",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    assert.equal(status, 0, stderr);
+    const check = trace.indexOf(
+      '"get","--ignore-not-found","statefulset/hermes"'
+    );
+    const diff = trace.indexOf('"diff"');
+    assert.ok(check !== -1 && check < diff);
+    assert.match(trace, /"diff"[^\n]+hermes/u);
+    assert.match(trace, /"reconcile","regular"[^\n]+hermes/u);
+  });
+});
+
+for (const [scenario, failure] of [
+  [
+    "hermes-rollback-zero-held",
+    /"patch","configmap"[^\n]+failed[^\n]+Legacy Hermes is held/u,
+  ],
+  ["hermes-rollback-zero", undefined],
+  [
+    "hermes-rollback-invalid-live",
+    /"patch","configmap"[^\n]+failed[^\n]+Could not verify the legacy Hermes hold/u,
+  ],
+  ["other-rollback-held", undefined],
+] as const) {
+  test(`legacy Hermes rollback hold: ${scenario}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "rollback-hermes-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(tmp, scenario, "rollback", t.signal).then(
+      ({ status, stderr, trace }) => {
+        assert.equal(status, failure ? 1 : 0, stderr);
+        if (failure) {
+          assert.doesNotMatch(trace, /"apply"|"rollout"|"delete"/u);
+          assert.match(trace, failure);
+        } else {
+          assert.match(trace, /"apply"/u);
+          assert.match(trace, /"patch","configmap"[^\n]+applied/u);
+        }
+      }
+    );
+  });
+}
+
+// The queue asks for one workload and Kubernetes answers with held Hermes,
+// whose UID, history and intent all match the request.
+for (const [field, applies] of [
+  ["name", 0],
+  ["namespace", 0],
+  ["kind", 0],
+  ["dry-run", 1],
+] as const) {
+  for (const hold of field === "dry-run" ? [""] : ["", "-held"]) {
+    test(`rollback stops when the returned workload is not the requested one: ${field}${hold}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-swapped-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `swapped-rollback-${field}${hold}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        const calls = trace.split("\n").filter(Boolean);
+        const applied = calls.filter((line) => line.includes('"apply"'));
+        assert.equal(applied.length, applies, "unexpected rollback apply");
+        assert.ok(
+          applied.every((line) => line.includes("--dry-run=server")),
+          "unexpected rollback write"
+        );
+        assert.doesNotMatch(
+          trace,
+          /"rollout"|"delete"|"wait"|"patch","(?:statefulset|deployment)\//u
+        );
+        assert.equal(status, 1, stderr);
+        const patch = calls.findLast((line) =>
+          line.includes('"patch","configmap"')
+        );
+        assert.ok(patch, "expected a failed rollback outcome");
+        const { argv } = JSON.parse(patch);
+        const { data } = JSON.parse(argv[argv.indexOf("-p") + 1]);
+        const outcome = JSON.parse(data.outcome);
+        assert.equal(outcome.state, "failed");
+        assert.equal(
+          outcome.message,
+          "Kubernetes returned a different workload than the one requested. The workload was not changed."
+        );
+        assert.doesNotMatch(outcome.message + stderr, /fixture-hold|cutover/u);
+      });
+    });
+  }
+}
+
+// Fixture scenarios that return a complete live Hermes StatefulSet.
+const hermesScenario = {
+  deploy: {
+    absent: "hermes-deploy-released-running",
+    held: "hermes-deploy-held",
+  },
+  rollback: {
+    absent: "hermes-rollback-zero",
+    held: "hermes-rollback-zero-held",
+  },
+} as const;
+
+const withHermesAnnotation =
+  (key: string, value: string): HermesLiveMutation =>
+  (live) => ({
+    ...live,
+    metadata: {
+      ...live.metadata,
+      annotations: {
+        ...(live.metadata.annotations as Record<string, string>),
+        [key]: value,
+      },
+    },
+  });
+
+const annotationValue = "fixture-annotation-value";
+const invalidHermesResponses: [string, HermesLiveMutation, string?][] = [
+  ...(["apiVersion", "kind"] as const).flatMap((key) =>
+    [
+      ["missing", undefined],
+      ["wrong type", 1],
+      ["wrong value", key === "apiVersion" ? "apps/v9" : "Deployment"],
+    ].map(([label, value]): [string, HermesLiveMutation] => [
+      `${key}: ${label}`,
+      (live) => ({ ...live, [key]: value }),
+    ])
+  ),
+  ...(
+    [
+      ["namespace", "default"],
+      ["name", "other"],
+      ["uid", " \t"],
+    ] as const
+  ).flatMap(([key, wrong]) =>
+    [
+      ["missing", undefined],
+      ["wrong type", 1],
+      ["wrong value", wrong],
+    ].map(([label, value]): [string, HermesLiveMutation] => [
+      `metadata.${key}: ${label}`,
+      (live) => ({ ...live, metadata: { ...live.metadata, [key]: value } }),
+    ])
+  ),
+  ...(
+    [
+      ["deletionTimestamp", ["2026-01-01T12:00:00Z", "", 1, null]],
+      ["annotations", [[], "text", 1, null]],
+    ] as const
+  ).flatMap(([key, values]) =>
+    values.map((value): [string, HermesLiveMutation] => [
+      `metadata.${key}: ${JSON.stringify(value)}`,
+      (live) => ({ ...live, metadata: { ...live.metadata, [key]: value } }),
+    ])
+  ),
+  [
+    "annotation value must be a string",
+    (live) => ({
+      ...live,
+      metadata: {
+        ...live.metadata,
+        annotations: { other: { note: annotationValue } },
+      },
+    }),
+    'expected steady Hermes metadata and a string annotation map: invalid field at ["annotations","other"]',
+  ],
+  ...[
+    hermesHoldAnnotation.replace("legacy", "leg\uFFFDcy"),
+    "",
+    "a/b/c",
+    "a..b/key",
+    `${"a".repeat(254)}/key`,
+    "a".repeat(64),
+    "-bad",
+    "bad-",
+  ].map((key): [string, HermesLiveMutation, string] => [
+    `annotation key: ${JSON.stringify(key)}`,
+    withHermesAnnotation(key, annotationValue),
+    key.includes("\uFFFD")
+      ? `Unicode replacement character in metadata key: ${JSON.stringify(key)}`
+      : `invalid Kubernetes annotation key: ${JSON.stringify(key)}`,
+  ]),
+  ...[
+    "Deployer.Homelab/hermes-legacy-hold",
+    "deployer.homelab/Hermes-Legacy-Hold",
+  ].map((key): [string, HermesLiveMutation, string] => [
+    `case-only hold key: ${key}`,
+    withHermesAnnotation(key, annotationValue),
+    `case-only mismatch for Hermes hold annotation key: ${JSON.stringify(key)}`,
+  ]),
+  [
+    "replacement character in annotation value",
+    withHermesAnnotation("example.com/note", `${annotationValue}\uFFFD`),
+    'Unicode replacement character in metadata value at key: "example.com/note"',
+  ],
+  [
+    "replacement character in a nested metadata key",
+    (live) => ({
+      ...live,
+      metadata: {
+        ...live.metadata,
+        managedFields: [{ fieldsV1: { "f:broken\uFFFD": {} } }],
+      },
+    }),
+    'Unicode replacement character in metadata key: "f:broken\uFFFD"',
+  ],
+  [
+    "replacement character in a metadata label",
+    (live) => ({
+      ...live,
+      metadata: { ...live.metadata, labels: { app: "hermes\uFFFD" } },
+    }),
+    'Unicode replacement character in metadata value at key: "app"',
+  ],
+  ["incomplete object", () => ({ metadata: {} })],
+  [
+    "List wrapper",
+    (live) => ({ apiVersion: "v1", kind: "List", items: [live] }),
+  ],
+];
+
+for (const [label, mutate, diagnostic] of invalidHermesResponses) {
+  for (const worker of ["deploy", "rollback"] as const) {
+    test(`legacy Hermes ${worker} rejects live response: ${label}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-identity-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        hermesScenario[worker].absent,
+        worker,
+        t.signal,
+        undefined,
+        undefined,
+        mutate
+      ).then(({ status, stderr, trace }) => {
+        const workloadMutation =
+          /"apply"|"reconcile"|"rollout"|"delete"|"patch","statefulset\/hermes"/u.test(
+            trace
+          );
+        assert.equal(workloadMutation, false, "unexpected workload mutation");
+        assert.equal(status, 1, stderr);
+        if (worker === "deploy") {
+          assert.match(
+            stderr,
+            /cannot verify legacy Hermes hold; applying nothing/u
+          );
+          assert.doesNotMatch(trace, /"diff"/u);
+        } else {
+          assert.ok(
+            /"patch","configmap"[^\n]+Could not verify the legacy Hermes hold\./u.test(
+              trace
+            ),
+            "expected a failed rollback outcome explaining the hold read error"
+          );
+        }
+        if (diagnostic) {
+          let output = stderr;
+          if (worker === "rollback") {
+            const patch = trace
+              .split("\n")
+              .findLast((line) => line.includes('"patch","configmap"'));
+            assert.ok(patch);
+            const { argv } = JSON.parse(patch);
+            const { data } = JSON.parse(argv[argv.indexOf("-p") + 1]);
+            output = JSON.parse(data.outcome).message;
+          }
+          assert.ok(
+            output.includes(diagnostic),
+            `missing diagnostic: ${diagnostic}`
+          );
+          assert.ok(
+            !output.includes(annotationValue),
+            "annotation value leaked"
+          );
+        }
+      });
+    });
+  }
+}
+
+for (const key of [
+  "Example.COM/note",
+  "UpperCase123",
+  "example.com/Uppercase_Is_OK_123",
+  "My.Example.COM/My_Key-1.2",
+  "UPPER/lower",
+  "a.B-c.d/Name",
+  "\u0130.Example/\u212Aey",
+]) {
+  for (const worker of ["deploy", "rollback"] as const) {
+    for (const hold of ["absent", "held"] as const) {
+      test(`legacy Hermes ${worker} accepts annotation ${key} when ${hold}`, (t) => {
+        const tmp = mkdtempSync(path.join(tmpdir(), "deployer-hermes-key-"));
+        t.after(() => rmSync(tmp, { recursive: true, force: true }));
+        return runInProcess(
+          tmp,
+          hermesScenario[worker][hold],
+          worker,
+          t.signal,
+          undefined,
+          undefined,
+          withHermesAnnotation(key, "healthy")
+        ).then(({ status, stderr, stdout, trace }) => {
+          if (worker === "deploy") {
+            assert.equal(status, 0, stderr);
+            if (hold === "held") {
+              assert.match(stdout, /holding agents\/statefulset\/hermes/u);
+              assert.doesNotMatch(trace, /"reconcile","regular"[^\n]+hermes/u);
+            } else {
+              assert.match(trace, /"reconcile","regular"[^\n]+hermes/u);
+            }
+          } else if (hold === "held") {
+            assert.equal(status, 1, stderr);
+            assert.match(trace, /Legacy Hermes is held/u);
+            assert.doesNotMatch(trace, /"apply"/u);
+          } else {
+            assert.equal(status, 0, stderr);
+            assert.match(trace, /"apply"/u);
+          }
+        });
+      });
+    }
+  }
+}
+
 for (const [scenario, expected] of [
   ["unchanged", "healthy"],
   ["image", "deferred"],
@@ -582,6 +1069,396 @@ for (const [scenario, expected] of [
   });
 }
 
+const rollbackOutcome = (trace: string) => {
+  const patch = trace
+    .split("\n")
+    .findLast((line) => line.includes('"patch","configmap"'));
+  assert.ok(patch, "expected a recorded rollback outcome");
+  const { argv } = JSON.parse(patch);
+  const { data } = JSON.parse(argv[argv.indexOf("-p") + 1]);
+  return JSON.parse(data.outcome);
+};
+const writeUnverified =
+  "The rollback write was sent, but Kubernetes then answered with something other than the requested workload, so the result could not be verified. Check the workload before retrying.";
+const workloadPatch = /"patch","(?:statefulset|deployment)\//u;
+const identityFields = ["apiVersion", "kind", "namespace", "name"] as const;
+// Every way an answer can match (m), omit (a), contradict (c) or null (n)
+// apiVersion, kind, namespace and name, in that order, except the fully
+// matching answer, plus a kind in another casing (k).
+const identityStates = ["m", "a", "c", "n"] as const;
+const identityShapes = [
+  ...identityStates
+    .flatMap((apiVersion) =>
+      identityStates.flatMap((kind) =>
+        identityStates.flatMap((namespace) =>
+          identityStates.map(
+            (name) => `id${apiVersion}${kind}${namespace}${name}`
+          )
+        )
+      )
+    )
+    .filter((shape) => shape !== "idmmmm"),
+  "idmkmm",
+];
+// Only a field that is left out keeps an answer from being another object.
+const contradictsRequest = (shape: string) => /[ckn]/u.test(shape.slice(2));
+const identityCases = [...identityFields, ...identityShapes];
+// A pod list item may carry any name, so only its other fields vary.
+const podCases = [
+  "kind",
+  "namespace",
+  "name",
+  ...identityShapes.filter((shape) => shape.endsWith("m")),
+];
+
+// Once the write is sent, every later response still has to name the requested
+// workload before it may steer a wait, a pod delete or the history patch.
+for (const [stage, fields, forbidden] of [
+  ["write", identityCases, /"wait"|"delete"|"rollout"/u],
+  ["read", identityCases, /"delete"|"rollout"/u],
+  ["pods", podCases, /"delete"|"rollout"/u],
+  ["confirm", identityCases, /"never"/u],
+] as const) {
+  for (const field of fields) {
+    test(`rollback stops when a response after the write is not the requested workload: ${stage} ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `stateful-unverified-${stage}-${field}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        assert.doesNotMatch(trace, forbidden);
+        assert.doesNotMatch(trace, workloadPatch);
+        if (stage === "confirm") {
+          // The last read comes after recovery, so pods may already be gone.
+          assert.match(trace, /"delete","--raw"/u);
+          assert.match(trace, /"rollout","status"/u);
+        }
+        assert.equal(status, 1, stderr);
+        const outcome = rollbackOutcome(trace);
+        assert.equal(outcome.state, "failed");
+        assert.equal(outcome.message, writeUnverified);
+        assert.doesNotMatch(
+          outcome.message + stderr,
+          /fixture-other|apps\/v9|app-uid/u
+        );
+      });
+    });
+  }
+}
+
+test("rollback treats a write answered with another UID as unverified", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "stateful-unverified-write-uid",
+    "rollback",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
+    assert.doesNotMatch(trace, workloadPatch);
+    assert.equal(status, 1, stderr);
+    const outcome = rollbackOutcome(trace);
+    assert.equal(outcome.state, "failed");
+    assert.equal(outcome.message, writeUnverified);
+    assert.doesNotMatch(outcome.message + stderr, /replacement|app-uid/u);
+  });
+});
+
+test("rollback does not write when the dry run answers with another UID", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "stateful-unverified-dry-run-uid",
+    "rollback",
+    t.signal
+  ).then(({ status, stderr, trace }) => {
+    const applied = trace
+      .split("\n")
+      .filter((line) => line.includes('"apply"'));
+    assert.equal(applied.length, 1, "unexpected rollback write");
+    assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
+    assert.doesNotMatch(trace, workloadPatch);
+    assert.equal(status, 1, stderr);
+    const outcome = rollbackOutcome(trace);
+    assert.equal(outcome.state, "failed");
+    assert.equal(
+      outcome.message,
+      "Kubernetes returned a different workload than the one requested. The workload was not changed."
+    );
+  });
+});
+
+// The regular worker applies manifests from git, but live reads still steer the
+// revision it keeps, the history patch and the Work approval.
+for (const field of identityCases) {
+  test(`deploy stops before recording a rollout read from another workload: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-sync-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(trace, /"rollout"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned a different workload than agents\/deployment\/app; not recording its rollout/u
+      );
+      assert.doesNotMatch(stderr, /fixture-other|apps\/v9|app-uid/u);
+    });
+  });
+
+  test(`deploy patches no history when the read after the rollout wait is another workload: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-resync-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.match(trace, /"rollout","status","deployment\/app"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned a different workload than agents\/deployment\/app; not recording its rollout/u
+      );
+      assert.doesNotMatch(stderr, /fixture-other|apps\/v9|app-uid/u);
+    });
+  });
+
+  test(`deploy applies nothing when the live read is another workload: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-live-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(trace, /"diff"|"reconcile"|"apply"|"rollout"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned a different workload than agents\/deployment\/app; applying nothing/u
+      );
+      assert.doesNotMatch(stderr, /fixture-other|apps\/v9|app-uid/u);
+    });
+  });
+
+  test(`deploy applies nothing when the pass record comes from another object: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-queue-${field}`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(
+        trace,
+        /"clone"|"diff"|"reconcile"|"apply"|"rollout"|"patch"/u
+      );
+      assert.match(
+        stderr,
+        /Kubernetes returned something other than the rollback queue/u
+      );
+    });
+  });
+
+  for (const stage of ["work", "projected"] as const) {
+    // An answer with no contradicting field is only unverified, so Work still
+    // waits for its approval instead of stopping the pass.
+    const contradicts = !field.startsWith("id") || contradictsRequest(field);
+    test(`Work T3 deploy ${contradicts ? "spends no approval when" : "still needs approval when no field contradicts and"} the ${stage} answer is not the requested workload: ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `work-deploy-unverified-${stage}-${field}-approved`,
+        "deploy",
+        t.signal,
+        workFixtureTime
+      ).then(({ status, stderr, trace }) => {
+        const stopped =
+          /Kubernetes returned a different workload than work\/statefulset\/work-t3code; applying nothing to it/u;
+        if (!contradicts) {
+          assert.doesNotMatch(stderr, stopped);
+          assert.match(trace, /"patch","configmap".*maintenance-consumed/u);
+          assert.match(trace, /"reconcile","workT3code"/u);
+          return;
+        }
+        assert.equal(status, 1, stderr);
+        assert.doesNotMatch(trace, /"reconcile","workT3code"/u);
+        assert.doesNotMatch(
+          trace,
+          /"patch","configmap".*maintenance-consumed/u
+        );
+        assert.match(stderr, stopped);
+      });
+    });
+  }
+
+  for (const stage of ["queue", "approval", "claim"] as const) {
+    test(`Work T3 deploy stops when the approval ${stage === "approval" ? "queue read after the pass record" : stage} is another object: ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "deployer-work-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `work-deploy-unverified-${stage}-${field}-approved`,
+        "deploy",
+        t.signal,
+        workFixtureTime
+      ).then(({ status, stderr, trace }) => {
+        assert.equal(status, 1, stderr);
+        assert.doesNotMatch(trace, /"reconcile","workT3code"/u);
+        assert.doesNotMatch(trace, /"patch","statefulset\/work-t3code"/u);
+        assert.match(
+          stderr,
+          /Kubernetes returned something other than the rollback queue/u
+        );
+      });
+    });
+  }
+}
+
+// The pass record is only used when its annotations can be read, but an answer
+// with unreadable ones that names another object still stops the pass.
+for (const shape of identityShapes) {
+  const contradicts = contradictsRequest(shape);
+  test(`deploy ${contradicts ? "applies nothing" : "runs without a pass record"} when an unreadable queue answer ${contradicts ? "contradicts" : "omits part of"} the queue identity: ${shape}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-unverified-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `unverified-queue-${shape}b`,
+      "deploy",
+      t.signal
+    ).then(({ status, stderr, trace }) => {
+      const stopped =
+        /Kubernetes returned something other than the rollback queue/u;
+      if (!contradicts) {
+        assert.doesNotMatch(stderr, stopped);
+        assert.match(trace, /"reconcile"/u);
+        return;
+      }
+      assert.equal(status, 1, stderr);
+      assert.doesNotMatch(
+        trace,
+        /"clone"|"diff"|"reconcile"|"apply"|"rollout"|"patch"/u
+      );
+      assert.match(stderr, stopped);
+    });
+  });
+}
+
+// The rollback's first live read and its dry-run answer, over every shape.
+for (const [stage, forbidden] of [
+  ["sync", /"apply"/u],
+  ["dry-run", /"wait"|"delete"|"rollout"/u],
+] as const) {
+  for (const shape of identityShapes) {
+    test(`rollback writes nothing when the ${stage === "sync" ? "live read" : "dry run"} is not the requested workload: ${shape}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `stateful-unverified-${stage}-${shape}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        assert.equal(status, 1, stderr);
+        assert.doesNotMatch(trace, forbidden);
+        assert.doesNotMatch(trace, workloadPatch);
+        assert.ok(
+          trace
+            .split("\n")
+            .filter((line) => line.includes('"apply"'))
+            .every((line) => line.includes("--dry-run=server")),
+          "unexpected rollback write"
+        );
+        const outcome = rollbackOutcome(trace);
+        assert.equal(outcome.state, "failed");
+        assert.equal(
+          outcome.message,
+          "Kubernetes returned a different workload than the one requested. The workload was not changed."
+        );
+      });
+    });
+  }
+}
+
+for (const [stage, fields] of [
+  ["queue", identityCases],
+  ["schedule", identityCases],
+] as const) {
+  for (const field of fields) {
+    test(`rollback stops before any change when a control response is not the requested object: ${stage} ${field}`, (t) => {
+      const tmp = mkdtempSync(path.join(tmpdir(), "rollback-unverified-"));
+      t.after(() => rmSync(tmp, { recursive: true, force: true }));
+      return runInProcess(
+        tmp,
+        `stateful-unverified-${stage}-${field}`,
+        "rollback",
+        t.signal
+      ).then(({ status, stderr, trace }) => {
+        assert.doesNotMatch(trace, /"apply"|"wait"|"delete"|"rollout"/u);
+        assert.doesNotMatch(trace, workloadPatch);
+        assert.equal(status, 1, stderr);
+        if (stage === "queue") {
+          assert.doesNotMatch(trace, /"patch"/u);
+          assert.match(
+            stderr,
+            /Kubernetes returned something other than the rollback queue/u
+          );
+        } else {
+          assert.equal(rollbackOutcome(trace).state, "failed");
+        }
+      });
+    });
+  }
+}
+
+for (const field of ["name", ...identityShapes]) {
+  test(`Work T3 rollback stops when the approval claim answers with another object: ${field}`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "rollback-work-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      `work-rollback-unverified-claim-${field}-approved`,
+      "rollback",
+      t.signal,
+      workFixtureTime
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.ok(
+        trace
+          .split("\n")
+          .filter((line) => line.includes('"apply"'))
+          .every((line) => line.includes("--dry-run=server")),
+        "unexpected rollback write"
+      );
+      assert.doesNotMatch(trace, /"wait"|"delete"|"rollout"/u);
+      assert.doesNotMatch(trace, workloadPatch);
+      assert.match(
+        stderr,
+        /Kubernetes returned something other than the rollback queue/u
+      );
+    });
+  });
+}
+
 for (const [scenario, allowed] of [
   ["missing", false],
   ["consumed", false],
@@ -626,6 +1503,131 @@ for (const [scenario, allowed] of [
           /"delete"|"patch","statefulset\/work-t3code"/u
         );
       }
+    });
+  });
+}
+
+// The README's regular-worker table, row by row: the order of the steps that
+// change something or wait, for an answer that is another object at each stage.
+const stageSteps = (trace: string) =>
+  trace
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => {
+      const { argv, tool } = JSON.parse(line) as {
+        argv: string[];
+        tool: string;
+      };
+      const args = argv.filter((arg) => !arg.startsWith("-"));
+      const [first = "", second = "", third = "", fourth = ""] = args;
+      if (tool === "alchemy") {
+        return `reconcile ${second}`;
+      }
+      if (tool === "git") {
+        return first === "clone" ? "clone" : "";
+      }
+      if (tool !== "kubectl" || first === "kustomize") {
+        return "";
+      }
+      if (first === "diff") {
+        return "diff";
+      }
+      if (third === "configmap") {
+        const claim = line.includes("maintenance-consumed") ? " claim" : "";
+        return `${second} queue${claim}`;
+      }
+      if (second === "apply") {
+        return "dry-run work";
+      }
+      return second === "rollout" ? `rollout ${fourth}` : `${second} ${third}`;
+    })
+    .filter((step) => step !== "");
+const rolloutOf = (...names: string[]) => [
+  ...names.map((name) => `get ${name}`),
+  ...names.map((name) => `rollout ${name}`),
+  ...names.map((name) => `get ${name}`),
+  ...names.map((name) => `patch ${name}`),
+];
+const app = "deployment/app";
+const desktop = "statefulset/t3code-desktop";
+const workSet = "statefulset/work-t3code";
+const opened = ["get queue", "patch queue", "clone", `get ${app}`];
+const regular = [...opened, "diff", "reconcile regular"];
+const batches = [...regular, `get ${desktop}`, "diff", "reconcile desktop"];
+const workRead = [...batches, `get ${workSet}`, "dry-run work"];
+const stageRows: readonly [string, string, readonly string[]][] = [
+  ["pass-record queue read", "unverified-queue-kind", ["get queue"]],
+  [
+    "kept-revision read of the regular batch",
+    "unverified-live-kind",
+    [...opened, "patch queue"],
+  ],
+  [
+    "kept-revision read of the desktop batch",
+    "work-deploy-unverified-desktop-kind-approved",
+    [
+      ...regular,
+      `get ${desktop}`,
+      `get ${workSet}`,
+      "dry-run work",
+      "get queue",
+      "patch queue claim",
+      "reconcile workT3code",
+      "patch queue",
+      ...rolloutOf(app, workSet),
+      "patch queue",
+    ],
+  ],
+  [
+    "Work read",
+    "work-deploy-unverified-work-kind-approved",
+    [...workRead, ...rolloutOf(app, desktop), "patch queue"],
+  ],
+  [
+    "Work dry-run answer",
+    "work-deploy-unverified-projected-kind-approved",
+    [...workRead, ...rolloutOf(app, desktop), "patch queue"],
+  ],
+  [
+    "approval queue read",
+    "work-deploy-unverified-approval-kind-approved",
+    [...workRead, "get queue", ...rolloutOf(app, desktop), "patch queue"],
+  ],
+  [
+    "approval claim answer",
+    "work-deploy-unverified-claim-kind-approved",
+    [
+      ...workRead,
+      "get queue",
+      "patch queue claim",
+      ...rolloutOf(app, desktop),
+      "patch queue",
+    ],
+  ],
+  [
+    "first rollout read",
+    "unverified-sync-kind",
+    [...regular, `get ${app}`, "patch queue"],
+  ],
+  [
+    "read after the rollout wait",
+    "unverified-resync-kind",
+    [...regular, `get ${app}`, `rollout ${app}`, `get ${app}`, "patch queue"],
+  ],
+];
+for (const [stage, scenario, steps] of stageRows) {
+  test(`deploy runs exactly the documented steps when the ${stage} is another object`, (t) => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "deployer-stage-"));
+    t.after(() => rmSync(tmp, { recursive: true, force: true }));
+    return runInProcess(
+      tmp,
+      scenario,
+      "deploy",
+      t.signal,
+      workFixtureTime
+    ).then(({ status, stderr, trace }) => {
+      assert.equal(status, 1, stderr);
+      assert.deepEqual(stageSteps(trace), steps);
     });
   });
 }

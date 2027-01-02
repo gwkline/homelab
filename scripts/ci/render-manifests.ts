@@ -7,6 +7,7 @@ import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 import type { Scalar } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
+import { manifests as cliproxyapi } from "../../deploy/cliproxyapi/manifests.ts";
 import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
 import { manifests as coredns } from "../../deploy/coredns/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
@@ -25,6 +26,7 @@ import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
 import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
+import { manifests as personalKnowledge } from "../../deploy/personal-knowledge/manifests.ts";
 import { manifests as photos } from "../../deploy/photos/manifests.ts";
 import {
   canaryNodeImage,
@@ -54,6 +56,7 @@ import type { ManifestBundle } from "./manifest-schema.ts";
 
 export const bases = {
   "chat-model": chatModel,
+  cliproxyapi,
   console: consoleManifests,
   coredns,
   deployer,
@@ -72,6 +75,7 @@ export const bases = {
   "nas-backup": nasBackup,
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
+  "personal-knowledge": personalKnowledge,
   photos,
   policies,
   postgres,

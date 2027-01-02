@@ -1,14 +1,23 @@
 import {
   dnsEgress,
+  externalSecret,
   kustomization,
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  hubClientMounts,
+  hubClientVolumes,
+  hubEgress,
+} from "../cliproxyapi/clients.ts";
 import { coreIngressAnnotations } from "../tailscale/manifests.ts";
 
 const t3codeImage = "ghcr.io/gwkline/homelab/t3code:latest";
 
 export const manifests = {
+  "claude-oauth.yaml": [
+    externalSecret("claude-oauth", "agents", "claude-oauth", ["token"]),
+  ],
   "configmap.yaml": [
     {
       apiVersion: "v1",
@@ -52,6 +61,7 @@ https://github.com/gwkline/launchpad.git
       ],
       resources: [
         "t3state-pvc.yaml",
+        "claude-oauth.yaml",
         "configmap.yaml",
         "executor.yaml",
         "skills-sync.yaml",
@@ -99,6 +109,9 @@ https://github.com/gwkline/launchpad.git
         policyTypes: ["Ingress"],
       },
     },
+    // t3code runs agents on repo content, so its egress is an allowlist. The
+    // read-only Kubernetes API comes from t3code-kube-api in deploy/policies.
+    // No LAN, tailnet, link-local or other in-cluster services.
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
@@ -109,6 +122,7 @@ https://github.com/gwkline/launchpad.git
       spec: {
         egress: [
           dnsEgress,
+          ...hubEgress,
           {
             ports: [
               {
@@ -403,6 +417,16 @@ software-development/poteto-mode
                     },
                   },
                   {
+                    name: "CLAUDE_CODE_OAUTH_TOKEN",
+                    valueFrom: {
+                      secretKeyRef: {
+                        key: "token",
+                        name: "claude-oauth",
+                        optional: true,
+                      },
+                    },
+                  },
+                  {
                     name: "PLAYWRIGHT_BROWSERS_PATH",
                     value: "/home/node/.t3/tools/playwright",
                   },
@@ -460,6 +484,7 @@ software-development/poteto-mode
                   periodSeconds: 10,
                 },
                 volumeMounts: [
+                  ...hubClientMounts,
                   {
                     mountPath: "/data",
                     name: "data",
@@ -585,6 +610,7 @@ exit 0
               },
             ],
             volumes: [
+              ...hubClientVolumes,
               {
                 name: "github-token",
                 secret: {

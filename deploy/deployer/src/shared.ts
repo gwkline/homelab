@@ -201,6 +201,82 @@ const decorateWorkload = Effect.fnUntraced(function* decorateWorkload(
   };
 });
 
+const identityFields = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      apiVersion: Schema.optionalKey(Schema.Unknown),
+      kind: Schema.optionalKey(Schema.Unknown),
+      metadata: Schema.optionalKey(Schema.Unknown),
+    })
+  )
+);
+const identityNames = Schema.decodeUnknownOption(
+  Schema.Struct({
+    name: Schema.optionalKey(Schema.Unknown),
+    namespace: Schema.optionalKey(Schema.Unknown),
+  })
+);
+
+/**
+ * How a kubectl response relates to the object that was asked for. A field
+ * that is present with anything but the exact requested value makes the answer
+ * another object whichever other fields are missing, so a partial answer cannot
+ * hide a mismatch. Kind is compared in the casing the API server returns.
+ */
+const requestedIdentity = (
+  input: string,
+  apiVersion: string,
+  kind: string,
+  namespace: string,
+  name: string
+) => {
+  const returned = identityFields(input);
+  if (returned._tag === "None") {
+    return "unreadable";
+  }
+  const names = identityNames(returned.value.metadata);
+  const metadata = names._tag === "Some" ? names.value : {};
+  const fields = [
+    [returned.value.apiVersion, apiVersion],
+    [returned.value.kind, kind],
+    [metadata.namespace, namespace],
+    [metadata.name, name],
+  ] as const;
+  // Null, a non-string or another casing is a value the request did not ask for.
+  if (
+    fields.some(
+      ([value, expected]) => value !== undefined && value !== expected
+    )
+  ) {
+    return "another";
+  }
+  return fields.every(([value, expected]) => value === expected)
+    ? "requested"
+    : "unreadable";
+};
+
+/**
+ * True when a kubectl response is the object that was asked for. A response
+ * for another object must not steer a later change to the requested one.
+ */
+export const isRequestedObject = (
+  input: string,
+  apiVersion: string,
+  kind: string,
+  namespace: string,
+  name: string
+) =>
+  requestedIdentity(input, apiVersion, kind, namespace, name) === "requested";
+
+/** True when any identity field a response carries is not the one asked for. */
+export const isAnotherObject = (
+  input: string,
+  apiVersion: string,
+  kind: string,
+  namespace: string,
+  name: string
+) => requestedIdentity(input, apiVersion, kind, namespace, name) === "another";
+
 const liveWorkload = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({

@@ -18,6 +18,7 @@ models/email-classifier/data/
 models/email-classifier/artifacts/
 models/email-classifier/mine/
 models/email-classifier/eval/sender-profiles.md
+models/email-classifier/eval/predictions/
 models/email-classifier/venv/
 models/email-classifier/src/__pycache__/
 
