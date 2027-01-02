@@ -2,7 +2,7 @@ import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 import { encodeWorkloadsSearch } from "../workloads/workloads-search.ts";
-import type { Finding } from "./overview-health.ts";
+import type { automationCoverage, Finding } from "./overview-health.ts";
 
 export type SourceState =
   | "denied"
@@ -18,6 +18,7 @@ export interface Source {
   // Null until the source has reported anything.
   readonly total: number | null;
   readonly listHref: string;
+  readonly automation?: ReturnType<typeof automationCoverage>;
 }
 
 const gapCopy: Record<Exclude<SourceState, "live">, string> = {
@@ -29,24 +30,34 @@ const gapCopy: Record<Exclude<SourceState, "live">, string> = {
 
 const unit = {
   Apps: "OK",
-  Automations: "OK",
+  Automations: "latest OK",
   Machines: "ready",
 } as const;
 
 const emptyValue = {
   Apps: "None running",
-  Automations: "None observed",
+  Automations: "No runs observed",
   Machines: "None observed",
 } as const;
 
+const scheduleDetail = (unobserved: number | null) => {
+  if (unobserved === null) {
+    return "Schedule coverage unavailable";
+  }
+  if (!unobserved) {
+    return null;
+  }
+  return `${unobserved} ${unobserved === 1 ? "schedule" : "schedules"} without observed runs`;
+};
+
 const tile = <M>(h: Html.H<M>, source: Source) => {
-  const { findings, label, listHref, state, total } = source;
+  const { automation, findings, label, listHref, state, total } = source;
   const [first] = findings;
   const shown = state === "live" || state === "paused" ? total : null;
   let value = "—";
   if (shown !== null) {
     value = shown
-      ? `${shown - findings.length} of ${shown} ${unit[label]}`
+      ? `${automation?.outcomes.Succeeded ?? shown - findings.length} of ${shown} ${unit[label]}`
       : emptyValue[label];
   }
   let detail = "";
@@ -57,6 +68,17 @@ const tile = <M>(h: Html.H<M>, source: Source) => {
       findings.length === 1
         ? `${first.name} · ${first.detail}`
         : `${findings.length} to check · ${first.name}`;
+  } else if (automation) {
+    const { outcomes, recovered, unobserved } = automation;
+    detail = [
+      outcomes.Running ? `${outcomes.Running} running` : null,
+      scheduleDetail(unobserved),
+      recovered
+        ? `${recovered} recovered ${recovered === 1 ? "failure" : "failures"}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   return h.li.key(label).children(
     h.a
