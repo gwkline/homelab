@@ -7,8 +7,8 @@
 // remembered columns.
 import type { Html } from "effect/ui/html";
 
-import { Menu } from "../../select/index.ts";
-import type { MenuAction } from "../../select/index.ts";
+import { Menu } from "../../select/menu.ts";
+import type { MenuAction } from "../../select/menu.ts";
 
 export type DataTableColumnDirection = "up" | "down";
 

@@ -138,6 +138,10 @@
 }
 .machines-wide .meter {
   min-width: 0;
+  flex-wrap: wrap;
+}
+.machines-wide .meter-value {
+  margin-inline-start: auto;
 }
 .machines-wide .meter-value,
 .machines-narrow .meter-value {
@@ -152,6 +156,12 @@
 .machines-wide .data-table :is(td, th) {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.machines-wide .data-table th {
+  overflow-wrap: normal;
+}
+.machines-wide .data-table th:first-child {
+  width: 5.5rem;
 }
 .machines-wide .data-table td {
   vertical-align: top;

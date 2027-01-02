@@ -14,6 +14,11 @@ const timeOf = (at: string | null) =>
         onSome: DateTime.toEpochMillis,
       });
 
+const isFresh = (at: string | null, serverTime: number) => {
+  const age = serverTime - timeOf(at);
+  return age >= 0 && age <= FRESHNESS_MS;
+};
+
 export const evidenceSources = (
   snapshot: OverviewEvidence | null,
   transportDown: boolean
@@ -21,11 +26,10 @@ export const evidenceSources = (
   const serverTime = timeOf(snapshot?.provenance.generatedAt ?? null);
   return (snapshot?.provenance.sources ?? []).map(
     ({ id, label, observedAt, status }) => {
-      const age = serverTime - timeOf(observedAt);
       let state: typeof status | "paused" = status;
       if (status === "live" && transportDown) {
         state = "paused";
-      } else if (status === "live" && !(age >= 0 && age <= FRESHNESS_MS)) {
+      } else if (status === "live" && !isFresh(observedAt, serverTime)) {
         state = "stale";
       }
       return {
@@ -61,17 +65,26 @@ const assessedDataset = (
 
 export const overviewEvidenceModels = (
   snapshot: OverviewEvidence | null,
-  nowMs: number
+  nowMs: number,
+  live: ReadonlySet<string>
 ) => {
   const work = snapshot?.workT3Capacity;
+  const sharedSsdAvailableBytes =
+    snapshot &&
+    work?.state === "available" &&
+    live.has("work-t3") &&
+    isFresh(work.observedAt, timeOf(snapshot.provenance.generatedAt))
+      ? work.sharedSsdAvailableBytes
+      : null;
   return {
     capacity: work
       ? {
           ...work,
           buildMarginBytes:
-            work.sharedSsdAvailableBytes === null
+            sharedSsdAvailableBytes === null
               ? null
-              : work.sharedSsdAvailableBytes - work.buildStartFloorBytes,
+              : sharedSsdAvailableBytes - work.buildStartFloorBytes,
+          sharedSsdAvailableBytes,
         }
       : null,
     datasets:

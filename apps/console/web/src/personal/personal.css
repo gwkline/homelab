@@ -18,6 +18,23 @@
   gap: var(--s4);
 }
 
+.workspace-links[aria-label="Personal sections"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4);
+}
+
+.workspace-links[aria-label="Personal sections"] [aria-current="page"] {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.personal-decision-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--s3);
+}
+
 .personal-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));

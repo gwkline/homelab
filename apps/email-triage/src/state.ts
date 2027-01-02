@@ -81,6 +81,41 @@ const healthSchema = Schema.Struct({
 });
 export type Health = typeof healthSchema.Type;
 
+const intent = Schema.Struct({
+  at: Schema.String,
+  id: Schema.String,
+  labelIds: Schema.Array(Schema.String),
+  model: Schema.String,
+  probabilities: Schema.Record(Schema.String, Schema.Finite),
+  reason: Schema.Literal("remove_INBOX_keep_UNREAD"),
+  threadId: Schema.String,
+});
+const sweep = Schema.Struct({
+  held: Schema.Record(Schema.String, Schema.String),
+  limit: Schema.Int,
+  tokens: Schema.Array(Schema.String),
+});
+const messageState = Schema.Struct({
+  audit: Schema.Array(
+    Schema.Struct({
+      ...intent.fields,
+      outcome: Schema.Literals(["verified", "uncertain", "absent"]),
+    })
+  ),
+  binding: Schema.String,
+  pending: Schema.Array(intent),
+  shadow: sweep,
+  write: sweep,
+});
+export type MessageState = typeof messageState.Type;
+export type MessageIntent = typeof intent.Type;
+
+export const emptySweep = {
+  held: {},
+  limit: 0,
+  tokens: [],
+} satisfies typeof sweep.Type;
+
 const emptyState: WorkerState = {
   audit: [],
   binding: null,
@@ -92,6 +127,7 @@ const emptyState: WorkerState = {
 
 export const workerStore = (stateDir: string, healthDir = stateDir) => {
   const statePath = path.join(stateDir, "worker.json");
+  const messagePath = path.join(stateDir, "executor-messages.json");
   const healthPath = path.join(healthDir, "health.json");
   const atomic = (file: string, data: unknown) =>
     io(() => {
@@ -119,11 +155,18 @@ export const workerStore = (stateDir: string, healthDir = stateDir) => {
         ? null
         : Schema.decodeUnknownSync(healthSchema)(data);
     }),
+    messages: io(() => {
+      const data = parseFile(messagePath);
+      return data === undefined
+        ? null
+        : Schema.decodeUnknownSync(messageState)(data);
+    }),
     save: (state: WorkerState) => atomic(statePath, state),
     saveHealth: (health: Health) =>
       io(() => mkdirSync(healthDir, { mode: 0o700, recursive: true })).pipe(
         Effect.andThen(atomic(healthPath, health))
       ),
+    saveMessages: (state: MessageState) => atomic(messagePath, state),
     state: io(() => {
       const data = parseFile(statePath);
       return data === undefined

@@ -4,6 +4,7 @@ import { StatusBadge } from "@homelab/design/Status";
 
 import { readQuery } from "../data/reading.ts";
 import { localTimestamp } from "../data/time.ts";
+import { AppRoute } from "../registry/routes.ts";
 import { StoragePageDef } from "./storage-page-def.ts";
 import { volumeLink } from "./volume-link.ts";
 
@@ -23,9 +24,17 @@ const activeWork = (backup: BackupStatus | null) => {
   return backup?.activeCleanup ? "Backup cleanup in progress." : null;
 };
 
+const drillTone = (live: boolean, succeeded: boolean) => {
+  if (!live) {
+    return "neutral";
+  }
+  return succeeded ? "ok" : "danger";
+};
+
 export const BackupStatusPanel = StoragePageDef.fragment((h) => {
   const { data, state } = readQuery(h.queries.backup);
-  const active = activeWork(data);
+  const live = state === "live";
+  const active = live ? activeWork(data) : null;
   const unavailable = data
     ? "Backup status unavailable. Showing the last known status."
     : "Backup status unavailable.";
@@ -38,8 +47,8 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
         .children(
           h.h2
             .attr("id", "backup-status-title")
-            .children("Backup & restore drill"),
-          data
+            .children("Postgres (Knowledge DB): backup & restore drill"),
+          live && data
             ? StatusBadge(
                 h,
                 data.freshness === "overdue" ? "warn" : "neutral",
@@ -76,9 +85,10 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
                     ? [
                         StatusBadge(
                           h,
-                          data.lastDrill.outcome === "succeeded"
-                            ? "ok"
-                            : "danger",
+                          drillTone(
+                            live,
+                            data.lastDrill.outcome === "succeeded"
+                          ),
                           data.lastDrill.outcome === "succeeded"
                             ? "Passed"
                             : "Failed"
@@ -110,6 +120,13 @@ export const BackupStatusPanel = StoragePageDef.fragment((h) => {
             })
           )
           .children("View backup volume")
+      ),
+      h.p.children(
+        h.a
+          .attr("href", `${AppRoute.Overview.href()}#overview-protection`)
+          .children(
+            "View read-only backup and restore evidence for all datasets"
+          )
       ),
       data
         ? h.details
