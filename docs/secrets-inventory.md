@@ -29,7 +29,7 @@ Leave the nine live exceptions in place. Absence from Git says nothing about use
 | `sandbox/knowledge-api-token` | No matching sandbox definition. Do not substitute the agents object; confirm ownership and consumers separately. |
 | Three live Photos ExternalSecrets | Separate store; excluded from this rollout. See [Photos credentials](#photos-credentials). |
 
-Separately, `agents/knowledge-db` is deferred: Git renders `pg-primary-pooler-rw` but live uses `pg-primary-rw`. Preserve the live template. An interval-only change against the live spec requires separate approval; the Git template can only be applied following the [pooler readiness and connectivity gate](../deploy/postgres/README.md#apply).
+`agents/knowledge-db` uses `pg-primary-rw` in Git and live. Change it to `pg-primary-pooler-rw` only after the [pooler readiness and connectivity gate](../deploy/postgres/README.md#apply): the poolers are not installed, and the deployer applies this object on merge.
 
 ## Photos credentials
 
@@ -92,10 +92,15 @@ The two items must hold the same desktop-only bearer, distinct from the legacy `
 
 | Secret (keys) | Namespace | 1Password item → fields | Consumers | Notes |
 | --- | --- | --- | --- | --- |
+| `claude-oauth` (`token`) | agents | `claude-oauth` → `token` | t3code, t3code-desktop (`CLAUDE_CODE_OAUTH_TOKEN`) | From `claude setup-token`; optional; restart both after rotating. Never shared with Work, which has `work-claude-oauth` |
 | `github-token` (`token`) | agents, sandbox | `github-readonly` → `token` | hermes, t3code, knowledge-ingest, `tools/new-job/src/main.ts`, `tools/egress-smoke` | Fine-grained PAT. The scope still carries Contents, Issues and Pull requests write on the factory repos from the removed software factory; no remaining consumer writes, so the item is over-scoped and can be narrowed |
 | `github-app` (`app-id`, `installation-id`, `private-key`) | sandbox | `factory-github-app` → `app-id`, `installation-id`, `private-key` | none — **orphaned** since the factory collector was removed | **ExternalSecret removed until the vault item exists** (#490): the item was never created, the Secret never existed, and the red sync masked the ESO-overwrite trap. The only consumer was the removed factory collector, so this stays manifest-less unless the factory returns; bootstrap notes in [github-app.md](github-app.md) and #327. Short-lived installation tokens; a one-line key with `\n` escapes is expanded |
 | `hermes-openrouter` (`OPENROUTER_API_KEY`) | agents | `openrouter` → `token` | hermes | The legacy `sandbox/factory-opencode-auth` is tracked separately under [live coverage](#1074-live-coverage). |
 | `hermes-console-api` (`token`) | agents | `hermes-console-api` → `token` | hermes, console-actions | **ExternalSecret omitted until the vault item exists** (#1074, as with `github-app` #490). Preserve live objects and any materialized Secret pending separate owner review. |
+| `cliproxyapi-personal` (`config.yaml`) | agents | `cliproxyapi-personal` → `access-key`, `management-key`; `opencode-go` → `token`; `openrouter` → `token` | cliproxyapi-personal | Independent random keys for clients and management, plus the two API-key providers. |
+| `cliproxyapi-work` (`config.yaml`) | agents | `cliproxyapi-work` → `access-key`, `management-key` | cliproxyapi-work | Independent random keys for clients and management. |
+| `cliproxyapi-personal-client` (`token`) | agents | `cliproxyapi-personal` → `access-key` | t3code, t3code-desktop | Client access only. |
+| `cliproxyapi-work-client` (`token`) | agents | `cliproxyapi-work` → `access-key` | t3code, t3code-desktop | Client access only. |
 | `t3code-desktop-opencode` (`api_key`) | agents | `opencode-go` → `token` | t3code-desktop | Preserve the target key `api_key`. |
 | `work-cursor-api-key` (`token`) | work | `work-cursor` → `token` | work-t3code, work-t3code-desktop | Optional consumer references only; no ExternalSecret declared. |
 | `work-github-token` (`token`, `repos`) | work | `work-github-writer` → `token`, `repos` | work-t3code | PAT limited to the selected work repos (read+write); `repos` = clone URLs, kept out of this public repo. Never synced elsewhere |
@@ -104,7 +109,7 @@ The two items must hold the same desktop-only bearer, distinct from the legacy `
 | `knowledge-db` (`username`, `password`, `databaseUrl`) | agents | `knowledge-db` → `username`, `password` | knowledge-ingest, knowledge-retrieval | Same item as `pg-primary-knowledge-owner` |
 | `pg-primary-knowledge-owner` (basic-auth) | database | `knowledge-db` → `username`, `password` | CNPG managed role `knowledge_owner`, `pg-backup` CronJob (pg_dump) | CNPG applies a changed password to the role; restart the knowledge Deployments after rotating. The backup CronJob reads it fresh on each run |
 | `pg-backup-b2` (`keyID`, `appKey`) | database | `pg-backup-b2` → `keyID`, `appKey` | `pg-primary` CNPG Barman Cloud WAL archiving and base backups | B2 application key scoped to `gwkline-homelab-pg-pitr` |
-| `knowledge-api-token` (`token`) | agents, sandbox | `knowledge-api-token` → `token` | knowledge services; Write-like-Gavin in agents | Admin bearer: every knowledge route, including ingest (`openssl rand -base64 32`) |
+| `knowledge-api-token` (`token`) | agents, sandbox, backup | `knowledge-api-token` → `token` | knowledge services; Write-like-Gavin in agents; `knowledge-personal-publish` in backup | Admin bearer: every knowledge route, including ingest (`openssl rand -base64 32`) |
 | `write-like-gavin-token` (`token`) | agents | `write-like-gavin-token` → `token` | Write-like-Gavin | Dedicated bearer for the internal rewrite endpoint; grants access to cited style excerpts. Do not share with other principals |
 | `knowledge-search-token` (`token`) | agents | `knowledge-search-token` → `token` | knowledge-retrieval and Console (optional) | Corpus-scoped bearer for search, source listing, GitHub source sync and job lookup; no raw ingest or version publishing (`openssl rand -base64 32`). Restart knowledge-retrieval and Console after creating or rotating |
 | `panel-auth` (`users`, `tokens`) | agents | `panel-auth` → `users`, `tokens` | retired Panel; retained pending manual live cutover | Preserve the existing Secret during source retirement. Do not remove it until operators verify no external caller still depends on it. |

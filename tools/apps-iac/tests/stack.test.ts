@@ -8,6 +8,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
 import { ConfigProvider, Effect, Schema } from "effect";
 
+import { hubTools } from "../../../deploy/cliproxyapi/clients.ts";
 import { onlyKindsConfig } from "../src/config.ts";
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
 import { renderDeployerBatches } from "../src/deployer.ts";
@@ -15,6 +16,7 @@ import {
   coreModules,
   extraModules,
   knowledgeModule,
+  personalKnowledgeModule,
   renderModule,
 } from "../src/modules.ts";
 import {
@@ -38,12 +40,40 @@ const byId = (objects: readonly KubeObject[]) =>
   );
 
 const expectedDeployerTargets = {
+  "deploy/cliproxyapi/base": [
+    "ConfigMap",
+    "Deployment",
+    "PersistentVolumeClaim",
+    "Service",
+    "Ingress",
+    "ExternalSecret",
+    "NetworkPolicy",
+  ],
   "deploy/console/base": ["Deployment"],
   "deploy/email-classifier/base": ["Deployment", "NetworkPolicy", "ConfigMap"],
   "deploy/hermes/base": ["StatefulSet"],
-  "deploy/knowledge/base": ["Deployment", "NetworkPolicy", "CronJob"],
-  "deploy/t3code-desktop/base": ["StatefulSet"],
-  "deploy/t3code/base": ["StatefulSet"],
+  "deploy/deployer/base": [
+    "ServiceAccount",
+    "Role",
+    "RoleBinding",
+    "ClusterRole",
+    "ClusterRoleBinding",
+    "CronJob",
+  ],
+  "deploy/knowledge/base": [
+    "Deployment",
+    "NetworkPolicy",
+    "CronJob",
+    "ExternalSecret",
+  ],
+  "deploy/namespaces/base": ["Namespace"],
+  "deploy/personal-knowledge/base": [
+    "CronJob",
+    "NetworkPolicy",
+    "ExternalSecret",
+  ],
+  "deploy/t3code-desktop/base": ["StatefulSet", "ConfigMap", "NetworkPolicy"],
+  "deploy/t3code/base": ["StatefulSet", "NetworkPolicy"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
   "deploy/work-t3code/base": ["StatefulSet"],
 };
@@ -204,7 +234,10 @@ const deployerNeeds = ({ apiVersion, kind }: KubeObject) => ({
     ? apiVersion.slice(0, apiVersion.indexOf("/"))
     : "",
   resource:
-    kind === "NetworkPolicy" ? "networkpolicies" : `${kind.toLowerCase()}s`,
+    new Map([
+      ["Ingress", "ingresses"],
+      ["NetworkPolicy", "networkpolicies"],
+    ]).get(kind) ?? `${kind.toLowerCase()}s`,
   verbs:
     kind === "Deployment" || kind === "StatefulSet"
       ? ["get", "create", "patch", "list", "watch"]
@@ -314,12 +347,15 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
           "deploy/chat-model/base",
           "deploy/kured/base",
           "deploy/nas-backup/base",
+          "deploy/personal-knowledge/base",
         ]);
         const extras = yield* Effect.forEach(extraModules, renderModule);
         for (const { objects } of extras) {
           expect(objects.length).toBeGreaterThan(0);
         }
-        const extraObjects = extras.flatMap(({ objects }) => objects);
+        const extraObjects = extras.flatMap(({ module, objects }) =>
+          objects.filter((object) => !isDeployerTarget(module, object))
+        );
         const extraIds = new Set(extraObjects.map(objectId));
         const defaults = (yield* renderApps()).flat();
         expect(defaults.map(objectId).filter((id) => extraIds.has(id))).toEqual(
@@ -351,7 +387,7 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
       Effect.gen(function* deployerGrants() {
         const rbac = yield* kustomize("deploy/deployer/base");
         const grants = yield* Effect.forEach(
-          rbac.filter(({ kind }) => kind === "Role"),
+          rbac.filter(({ kind }) => kind === "Role" || kind === "ClusterRole"),
           (role) =>
             Schema.decodeUnknownEffect(RoleRules)(role["rules"]).pipe(
               Effect.map((rules) => ({
@@ -372,11 +408,21 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
               continue;
             }
             const { name, namespace } = object.metadata;
+            const clusterScoped = namespace === undefined;
             const rules = grants
-              .filter((role) => role.namespace === namespace)
+              .filter((role) =>
+                clusterScoped
+                  ? role.namespace === undefined
+                  : role.namespace === namespace
+              )
               .flatMap((role) => role.rules);
+            const clusterBound = rbac.some(
+              (binding) =>
+                binding.kind === "ClusterRoleBinding" &&
+                binding.metadata.name === "deployer-namespaces"
+            );
             const allows = (group: string, resource: string, verb: string) =>
-              bound.has(namespace) &&
+              (clusterScoped ? clusterBound : bound.has(namespace)) &&
               rules.some(
                 (rule) =>
                   rule.apiGroups.includes(group) &&
@@ -385,10 +431,13 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
                   (rule.resourceNames?.includes(name) ?? true)
               );
             const { group, resource, verbs } = deployerNeeds(object);
-            // A grant by name is for an object an operator creates first.
-            const bootstrapped = rules.some((rule) =>
-              rule.resourceNames?.includes(name)
-            );
+            // Only the existing work desktop ConfigMaps require operator creation.
+            const bootstrapped =
+              namespace === "work" &&
+              object.kind === "ConfigMap" &&
+              ["work-docker-desktop-endpoint", "work-desktop-vm-cli"].includes(
+                name
+              );
             missing.push(
               ...verbs
                 .filter((verb) => !(bootstrapped && verb === "create"))
@@ -411,7 +460,11 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
       Effect.gen(function* ownership() {
         const targets = Object.entries(expectedDeployerTargets);
         expect(deployerTargets).toEqual(expectedDeployerTargets);
-        const modules = [...coreModules, knowledgeModule];
+        const modules = [
+          ...coreModules,
+          knowledgeModule,
+          personalKnowledgeModule,
+        ];
         const all = yield* Effect.forEach(modules, (module) =>
           renderModule(module)
         );
@@ -440,9 +493,18 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
         const { desktop, regular, workT3code } = yield* renderDeployerBatches(
           fileURLToPath(repoRoot)
         );
-        expect(desktop.map(({ metadata }) => metadata.name)).toEqual([
-          "t3code-desktop",
-        ]);
+        // The launchers are shell scripts, so the rendered text must be exact.
+        expect(
+          regular.find(({ metadata }) => metadata.name === "cliproxyapi-tools")
+        ).toHaveProperty("data", hubTools);
+        expect(desktop.map(({ metadata }) => metadata.name).toSorted()).toEqual(
+          [
+            "allow-tailscale-to-t3code-desktop",
+            "t3code-desktop",
+            "t3code-desktop-egress",
+            "t3code-desktop-workspaces",
+          ]
+        );
         expect(
           workT3code.map(({ kind, metadata }) => [
             kind,
@@ -468,7 +530,11 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
         expect(byId(normal)).toEqual(
           byId(
             all
-              .filter(({ module }) => module !== knowledgeModule)
+              .filter(
+                ({ module }) =>
+                  module !== knowledgeModule &&
+                  module !== personalKnowledgeModule
+              )
               .flatMap(({ objects }) => objects)
               .filter((object) => !ownedIds.has(objectId(object)))
           )
