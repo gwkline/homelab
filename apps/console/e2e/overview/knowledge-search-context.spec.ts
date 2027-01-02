@@ -3,21 +3,9 @@ import path from "node:path";
 
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
-import type { Page } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
-
-// A width or a contrast ratio read while a CSS transition is still running is
-// an in-between value, so each reading waits for the running ones to end.
-const transitionsSettled = (page: Page) =>
-  page.evaluate(async () => {
-    await Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((animation) => animation instanceof CSSTransition)
-        .map((animation) => animation.finished)
-    );
-  });
+import { transitionsSettled } from "./transitions.ts";
 
 test("Knowledge search has no overflow and passes axe across themes and widths", async ({
   console,
