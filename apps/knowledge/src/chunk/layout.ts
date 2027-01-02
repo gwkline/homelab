@@ -56,6 +56,33 @@ const headingOf = (line: string): { level: number; text: string } | null => {
   return { level: (match.groups?.hashes ?? "").length, text };
 };
 
+/** First ATX heading outside a fence; used as the document title when present. */
+export const firstMarkdownHeading = (content: string): string | null => {
+  const lines = scanLines(content);
+  let fence: string | null = null;
+  for (const line of lines) {
+    const fenceMatch = FENCE_LINE.exec(line.text);
+    if (fence !== null) {
+      if (
+        fenceMatch !== null &&
+        (fenceMatch.groups?.marker ?? "").startsWith(fence)
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fenceMatch !== null) {
+      fence = fenceMatch.groups?.marker ?? "`";
+      continue;
+    }
+    const heading = headingOf(line.text);
+    if (heading !== null) {
+      return heading.text;
+    }
+  }
+  return null;
+};
+
 const isBlank = (line: string): boolean => line.trim().length === 0;
 
 /** An unclosed fence runs to EOF as one atomic segment. */
