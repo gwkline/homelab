@@ -107,7 +107,7 @@ const readExpected = Effect.fnUntraced(function* readExpected(path: string) {
   return policies;
 });
 
-const check = Effect.fnUntraced(function* check(
+export const checkNetwork = Effect.fnUntraced(function* checkNetwork(
   expectedPath: string,
   livePath: string
 ) {
@@ -173,13 +173,15 @@ const check = Effect.fnUntraced(function* check(
         workload.desired > 0 &&
         workload.ready >= workload.desired
     );
-  yield* print(yield* encode(report), passed ? 0 : 1);
+  return { passed, report };
 });
 
-const extract = Effect.fnUntraced(function* extract(expectedPath: string) {
-  const expected = yield* readExpected(expectedPath);
-  yield* print(yield* encode(expected.get("server-to-db")?.manifest), 0);
-});
+export const extractServerPolicy = Effect.fnUntraced(
+  function* extractServerPolicy(expectedPath: string) {
+    const expected = yield* readExpected(expectedPath);
+    return expected.get("server-to-db")?.manifest;
+  }
+);
 
 const invalid = <E, R>(program: Effect.Effect<void, E, R>) =>
   program.pipe(catchEffect(() => printStatus("invalid_input", 2)));
@@ -196,12 +198,26 @@ const command = Command.make("network-preflight").pipe(
         live: Argument.String("live_json"),
       },
       ({ expected, live }) =>
-        invalid(check(inputPath(expected), inputPath(live)))
+        invalid(
+          checkNetwork(inputPath(expected), inputPath(live)).pipe(
+            Effect.flatMap(({ passed, report }) =>
+              encode(report).pipe(
+                Effect.flatMap((json) => print(json, passed ? 0 : 1))
+              )
+            )
+          )
+        )
     ),
     Command.make(
       "server-to-db",
       { expected: Argument.String("rendered_base") },
-      ({ expected }) => invalid(extract(inputPath(expected)))
+      ({ expected }) =>
+        invalid(
+          extractServerPolicy(inputPath(expected)).pipe(
+            Effect.flatMap(encode),
+            Effect.flatMap((json) => print(json, 0))
+          )
+        )
     ),
   ])
 );

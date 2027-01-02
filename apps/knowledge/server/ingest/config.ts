@@ -65,6 +65,11 @@ export const IngestConfigSchema = Schema.Struct({
   port: PositiveInt,
   /** Source URLs must start with one of these https prefixes. */
   sourceUrlPrefixes: Schema.Array(SourceUrlPrefix),
+  /**
+   * How often ingest enqueues GitHub source syncs. Zero disables the loop
+   * so a test or a one-shot process does not keep scheduling.
+   */
+  syncIntervalMs: Schema.Natural,
   /** Secret-backed bearer token (required; the service fails closed). */
   token: Schema.NonEmptyString,
   worker: WorkerConfigSchema,
@@ -96,6 +101,7 @@ export const CONFIG_DEFAULTS = {
   retryBaseMs: 1000,
   retryMaxMs: 60_000,
   statementTimeoutMs: 30_000,
+  syncIntervalMs: 30 * 60 * 1000,
   workerEnabled: true,
 } as const;
 
@@ -159,6 +165,27 @@ const resolveToken = (
   );
 };
 
+const nonNegativeInt = (
+  env: Record<string, string | undefined>,
+  name: string,
+  fallback: number
+): Result.Result<number, IngestConfigError> => {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") {
+    return Result.succeed(fallback);
+  }
+  const value = Math.trunc(Number(raw));
+  if (!Number.isInteger(value) || value < 0) {
+    return Result.fail(
+      new IngestConfigError({
+        message: `${name} must be a non-negative integer, got ${JSON.stringify(raw)}`,
+        variable: name,
+      })
+    );
+  }
+  return Result.succeed(value);
+};
+
 const resolveSourceUrlPrefixes = (
   env: Record<string, string | undefined>
 ): Result.Result<string[], IngestConfigError> => {
@@ -186,6 +213,14 @@ const buildIngestConfig = (
   const prefixes = resolveSourceUrlPrefixes(env);
   if (Result.isFailure(prefixes)) {
     return Result.fail(prefixes.failure);
+  }
+  const syncIntervalMs = nonNegativeInt(
+    env,
+    "KNOWLEDGE_INGEST_SYNC_INTERVAL_MS",
+    CONFIG_DEFAULTS.syncIntervalMs
+  );
+  if (Result.isFailure(syncIntervalMs)) {
+    return Result.fail(syncIntervalMs.failure);
   }
   const numbers = Result.all({
     claimBatchSize: positiveInt(
@@ -256,6 +291,7 @@ const buildIngestConfig = (
       },
       port: values.port,
       sourceUrlPrefixes: prefixes.success,
+      syncIntervalMs: syncIntervalMs.success,
       token: token.success,
       worker: {
         claimBatchSize: values.claimBatchSize,
@@ -307,6 +343,7 @@ export const baseConfig = (
   },
   port: CONFIG_DEFAULTS.port,
   sourceUrlPrefixes: [...DEFAULT_SOURCE_URL_PREFIXES],
+  syncIntervalMs: CONFIG_DEFAULTS.syncIntervalMs,
   token,
   worker: {
     claimBatchSize: CONFIG_DEFAULTS.claimBatchSize,

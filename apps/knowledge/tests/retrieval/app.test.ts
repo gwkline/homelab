@@ -336,6 +336,7 @@ it("the request filters reach the store", async () => {
     assert.equal(res.status, 200);
     assert.deepEqual(seen[0]?.filters, {
       includeSuperseded: true,
+      pathPrefixes: [],
       sourceIds: ["homelab-docs"],
       tags: ["ops"],
     });
