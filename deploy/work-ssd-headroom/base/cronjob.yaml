@@ -1,0 +1,52 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: work-ssd-headroom
+  namespace: agents
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 90
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: work-ssd-headroom
+            homelab.gwkline.io/ssd-headroom-managed: "true"
+        spec:
+          automountServiceAccountToken: true
+          containers:
+            - env:
+                - name: NOTIFY_URL
+                  valueFrom:
+                    secretKeyRef:
+                      key: url
+                      name: grafana-ntfy
+              image: ghcr.io/gwkline/homelab/work-ssd-headroom@sha256:9866521ceb274330fd640805172261a8bf0648aa67cdfa2c61e187cb87a2fa8b
+              name: work-ssd-headroom
+              resources:
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+                requests:
+                  cpu: 25m
+                  memory: 48Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 1000
+          restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+          serviceAccountName: work-ssd-headroom
+  schedule: "*/10 * * * *"
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 3
+  suspend: true

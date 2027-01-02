@@ -46,6 +46,10 @@ spec:
               value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
             - name: CONSOLE_AUTH_DIR
               value: /secrets-console-auth
+            - name: CONSOLE_FLEET_SNAPSHOT_PATH
+              value: /var/run/console-fleet/fleet-snapshot.json
+            - name: CONSOLE_OVERVIEW_EVIDENCE_PATH
+              value: /overview-evidence/overview-evidence.json
             - name: CONSOLE_TRUST_TAILNET_LOGIN
               value: "true"
             - name: CONSOLE_TAILNET_NAME
@@ -77,6 +81,18 @@ spec:
               value: "90"
             - name: CONSOLE_MODELS_EMAIL_URL
               value: http://email-classifier.email-agent.svc.cluster.local
+            - name: CONSOLE_TRAINING_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: console-training
+                  key: database-url
+                  optional: true
+            - name: CONSOLE_TRAINING_RELEASE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: console-training-release
+                  key: token
+                  optional: true
             - name: CONSOLE_KNOWLEDGE_API_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -89,6 +105,9 @@ spec:
                 optional: true
             - configMapRef:
                 name: console-ask-mac
+                optional: true
+            - configMapRef:
+                name: console-training
                 optional: true
           ports:
             - name: http
@@ -108,6 +127,12 @@ spec:
             - name: console-auth
               mountPath: /secrets-console-auth
               readOnly: true
+            - name: fleet-snapshot
+              mountPath: /var/run/console-fleet
+              readOnly: true
+            - name: overview-evidence
+              mountPath: /overview-evidence
+              readOnly: true
           startupProbe:
             httpGet:
               path: /healthz
@@ -124,6 +149,14 @@ spec:
               port: http
             periodSeconds: 10
       volumes:
+        - name: fleet-snapshot
+          configMap:
+            name: console-fleet-snapshot
+            optional: true
+        - name: overview-evidence
+          configMap:
+            name: console-overview-evidence
+            optional: true
         - name: console-auth
           projected:
             sources:

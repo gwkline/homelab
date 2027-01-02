@@ -20,10 +20,9 @@
 // every WebSocket read. The generic caller middleware remains available for
 // future RPCs that need a named actor; it does not replace the handshake gate.
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { Config, Context, Effect } from "effect";
+import { Config, Context, Effect, FileSystem } from "effect";
 import type { Headers as HeadersModule } from "effect/http";
 
 import { Unauthorized } from "./unauthorized.ts";
@@ -43,17 +42,8 @@ export class Caller extends Context.Service<Caller, CallerShape>()(
 // label.
 const CALLER_NAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$/u;
 
-// The credential file is an adapter edge: a missing secret means
-// nobody is authenticated.
-const readPairs = (file: string): { credential: string; name: string }[] => {
-  let text: string;
-  // slop: reading the mounted-or-absent credential file is the edge
-  try {
-    text = readFileSync(file, "utf-8");
-  } catch {
-    return [];
-  }
-  return text.split(/[\n,]/u).flatMap((entry) => {
+const parsePairs = (text: string) =>
+  text.split(/[\n,]/u).flatMap((entry) => {
     const eq = entry.indexOf("=");
     const name = entry.slice(0, eq).trim();
     const credential = entry.slice(eq + 1).trim();
@@ -61,27 +51,42 @@ const readPairs = (file: string): { credential: string; name: string }[] => {
       ? [{ credential, name }]
       : [];
   });
-};
+
+// A missing or unreadable secret means nobody is authenticated.
+const readPairs = Effect.fnUntraced(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const text = yield* Effect.orElseSucceed(fs.readFileString(file), () => "");
+  return parsePairs(text);
+});
 
 const sha256 = (value: string): Buffer =>
   createHash("sha256").update(value).digest();
 
-const tokenCaller = (authDir: string, token: string): string | null => {
+const tokenCaller = Effect.fnUntraced(function* (
+  authDir: string,
+  token: string
+) {
   const presented = sha256(token);
   let caller: string | null = null;
   // Fixed-length digests compared in constant time, over every entry.
-  for (const { credential, name } of readPairs(path.join(authDir, "tokens"))) {
+  for (const { credential, name } of yield* readPairs(
+    path.join(authDir, "tokens")
+  )) {
     if (timingSafeEqual(sha256(credential), presented) && caller === null) {
       caller = name;
     }
   }
   return caller;
-};
+});
 
-const userCaller = (authDir: string, login: string): string | null =>
-  readPairs(path.join(authDir, "users")).find(
-    ({ credential }) => credential.toLowerCase() === login.toLowerCase()
-  )?.name ?? null;
+const userCaller = (authDir: string, login: string) =>
+  Effect.map(
+    readPairs(path.join(authDir, "users")),
+    (pairs) =>
+      pairs.find(
+        ({ credential }) => credential.toLowerCase() === login.toLowerCase()
+      )?.name ?? null
+  );
 
 // The Origin header's host, null when it names none.
 const hostOf = (origin: string): string | null => {
@@ -143,98 +148,107 @@ export const callerAuth: Effect.Effect<CallerAuth, Config.ConfigError> =
 // unknown one, a login without the trust flag, or a cross-site browser
 // request — fails typed, and logins and tokens never appear in the
 // reason.
-export const callerFrom = (
+export const callerFrom = Effect.fnUntraced(function* (
   auth: CallerAuth,
   headers: HeadersModule.Headers
-): Effect.Effect<CallerShape, Unauthorized> =>
-  Effect.gen(function* () {
-    const token = bearerOf(headers);
-    if (token !== null) {
-      const name = tokenCaller(auth.authDir, token);
-      if (name === null) {
-        return yield* new Unauthorized({ reason: "invalid bearer token" });
-      }
-      return Caller.of({ name });
+) {
+  const token = bearerOf(headers);
+  if (token !== null) {
+    const name = yield* tokenCaller(auth.authDir, token);
+    if (name === null) {
+      return yield* new Unauthorized({ reason: "invalid bearer token" });
     }
-    const login = headers["tailscale-user-login"];
-    if (login !== undefined && login !== "") {
-      if (!auth.trustTailnetLogin) {
-        return yield* new Unauthorized({
-          reason: "tailnet logins are not accepted by this console",
-        });
-      }
-      const site = requestSite(headers);
-      if (site !== "same-origin") {
-        return yield* new Unauthorized({
-          reason: "browser requests must come from the console page",
-        });
-      }
-      const name = userCaller(auth.authDir, login);
-      if (name === null) {
-        return yield* new Unauthorized({
-          reason: "this login may not use the console",
-        });
-      }
-      return Caller.of({ name });
-    }
-    return yield* new Unauthorized({
-      reason: "send a bearer token or sign in through the tailnet",
-    });
-  });
-
-// The Machines trial exposes reads over the WebSocket itself, so its
-// identity check runs on the HTTP upgrade request before any RPC frame is
-// accepted. It deliberately accepts only a Tailscale login from the
-// dedicated ingress, never a caller claim carried in an RPC message.
-export const tailnetCallerFrom = (
-  auth: CallerAuth,
-  headers: HeadersModule.Headers
-): Effect.Effect<CallerShape, Unauthorized> =>
-  Effect.gen(function* () {
+    return Caller.of({ name });
+  }
+  const login = headers["tailscale-user-login"];
+  if (login !== undefined && login !== "") {
     if (!auth.trustTailnetLogin) {
       return yield* new Unauthorized({
         reason: "tailnet logins are not accepted by this console",
       });
     }
-    const login = headers["tailscale-user-login"];
-    if (login === undefined || login === "") {
-      return yield* new Unauthorized({
-        reason: "sign in through the tailnet",
-      });
-    }
-    if (requestSite(headers) !== "same-origin") {
+    const site = requestSite(headers);
+    if (site !== "same-origin") {
       return yield* new Unauthorized({
         reason: "browser requests must come from the console page",
       });
     }
-    const name = userCaller(auth.authDir, login);
+    const name = yield* userCaller(auth.authDir, login);
     if (name === null) {
       return yield* new Unauthorized({
         reason: "this login may not use the console",
       });
     }
     return Caller.of({ name });
+  }
+  return yield* new Unauthorized({
+    reason: "send a bearer token or sign in through the tailnet",
   });
+});
+
+// The Machines trial exposes reads over the WebSocket itself, so its
+// identity check runs on the HTTP upgrade request before any RPC frame is
+// accepted. It deliberately accepts only a Tailscale login from the
+// dedicated ingress, never a caller claim carried in an RPC message.
+export const tailnetCallerFrom = Effect.fnUntraced(function* (
+  auth: CallerAuth,
+  headers: HeadersModule.Headers
+) {
+  if (!auth.trustTailnetLogin) {
+    return yield* new Unauthorized({
+      reason: "tailnet logins are not accepted by this console",
+    });
+  }
+  const login = headers["tailscale-user-login"];
+  if (login === undefined || login === "") {
+    return yield* new Unauthorized({
+      reason: "sign in through the tailnet",
+    });
+  }
+  if (requestSite(headers) !== "same-origin") {
+    return yield* new Unauthorized({
+      reason: "browser requests must come from the console page",
+    });
+  }
+  const name = yield* userCaller(auth.authDir, login);
+  if (name === null) {
+    return yield* new Unauthorized({
+      reason: "this login may not use the console",
+    });
+  }
+  return Caller.of({ name });
+});
 
 // An allowlisted Console user is not necessarily the Photos owner.
-export const isPhotosOwner = (
+const isNamedOwner = (
   auth: CallerAuth,
   headers: HeadersModule.Headers,
   owner: string
 ) =>
-  tailnetCallerFrom(auth, headers).pipe(
-    Effect.map(({ name }) => {
-      if (owner === "" || name !== owner) {
-        return false;
+  Effect.suspend(() =>
+    auth.authDir.trim() === "" || owner.trim() === ""
+      ? new Unauthorized({ reason: "owner access is not configured" })
+      : tailnetCallerFrom(auth, headers)
+  ).pipe(
+    Effect.flatMap(({ name }) => {
+      if (name !== owner) {
+        return Effect.succeed(false);
       }
-      const matches = readPairs(path.join(auth.authDir, "users")).filter(
-        (pair) => pair.name === owner
-      );
-      return (
-        matches.length === 1 &&
-        matches[0]?.credential.toLowerCase() ===
-          headers["tailscale-user-login"]?.toLowerCase()
+      return Effect.map(
+        readPairs(path.join(auth.authDir, "users")),
+        (pairs) => {
+          const matches = pairs.filter((pair) => pair.name === owner);
+          return (
+            matches.length === 1 &&
+            matches[0]?.credential.toLowerCase() ===
+              headers["tailscale-user-login"]?.toLowerCase()
+          );
+        }
       );
     }),
     Effect.catchTag("Unauthorized", () => Effect.succeed(false))
   );
+
+// Both boundaries require a unique allowlisted same-origin owner.
+export const isPhotosOwner = isNamedOwner;
+export const isPersonalOwner = isNamedOwner;

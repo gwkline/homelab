@@ -20,15 +20,17 @@ const affinity = {
   topologyKey: "kubernetes.io/hostname",
 };
 const synchronous = { dataDurability: "preferred", method: "any", number: 1 };
-const barmanObjectStore = {
-  data: { compression: "gzip", jobs: 2 },
+const pluginName = "barman-cloud.cloudnative-pg.io";
+const objectStoreName = "pg-primary-backup";
+const configuration = {
+  data: { compression: "gzip", encryption: "AES256", jobs: 2 },
   destinationPath: "s3://gwkline-homelab-pg-pitr/",
   endpointURL: "https://s3.us-west-004.backblazeb2.com",
   s3Credentials: {
     accessKeyId: { key: "keyID", name: "pg-backup-b2" },
     secretAccessKey: { key: "appKey", name: "pg-backup-b2" },
   },
-  wal: { compression: "gzip", maxParallel: 2 },
+  wal: { compression: "gzip", encryption: "AES256", maxParallel: 2 },
 };
 
 it("wires B2 archiving and scheduled backups without requiring multiple nodes", () => {
@@ -38,13 +40,38 @@ it("wires B2 archiving and scheduled backups without requiring multiple nodes", 
     kind: "Cluster",
     metadata,
     spec: {
-      backup: { barmanObjectStore, retentionPolicy: "14d" },
       instances: 3,
+      plugins: [
+        {
+          isWALArchiver: true,
+          name: pluginName,
+          parameters: { barmanObjectName: objectStoreName },
+        },
+      ],
       postgresql: { synchronous },
     },
   });
   expect(cluster).toHaveProperty("spec.affinity", affinity);
-  expect(parse(read("pitr.yaml"))).toMatchObject({
+  expect(cluster).not.toHaveProperty("spec.backup");
+  const [store, schedule] = parseAllDocuments(read("pitr.yaml")).map(
+    (doc): unknown => doc.toJS()
+  );
+  expect(store).toMatchObject({
+    apiVersion: "barmancloud.cnpg.io/v1",
+    kind: "ObjectStore",
+    metadata: { name: objectStoreName, namespace: metadata.namespace },
+    spec: {
+      configuration,
+      instanceSidecarConfiguration: {
+        env: [
+          { name: "AWS_REQUEST_CHECKSUM_CALCULATION", value: "when_required" },
+          { name: "AWS_RESPONSE_CHECKSUM_VALIDATION", value: "when_required" },
+        ],
+      },
+      retentionPolicy: "14d",
+    },
+  });
+  expect(schedule).toMatchObject({
     apiVersion: "postgresql.cnpg.io/v1",
     kind: "ScheduledBackup",
     metadata: {
@@ -55,7 +82,8 @@ it("wires B2 archiving and scheduled backups without requiring multiple nodes", 
       backupOwnerReference: "cluster",
       cluster: { name: metadata.name },
       immediate: true,
-      method: "barmanObjectStore",
+      method: "plugin",
+      pluginConfiguration: { name: pluginName },
       schedule: "0 0 3 * * *",
       target: "prefer-standby",
     },
@@ -65,13 +93,11 @@ it("wires B2 archiving and scheduled backups without requiring multiple nodes", 
     kind: "ExternalSecret",
     metadata: { name: "pg-backup-b2", namespace: metadata.namespace },
     spec: {
-      data: Object.values(barmanObjectStore.s3Credentials).map(
-        ({ key, name }) => ({
-          remoteRef: { key: `${name}/${key}` },
-          secretKey: key,
-        })
-      ),
-      refreshInterval: "1h",
+      data: Object.values(configuration.s3Credentials).map(({ key, name }) => ({
+        remoteRef: { key: `${name}/${key}` },
+        secretKey: key,
+      })),
+      refreshInterval: "24h",
       secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
       target: { creationPolicy: "Owner", name: "pg-backup-b2" },
     },
@@ -143,13 +169,25 @@ it.each([
         bootstrap: {
           recovery: { recoveryTarget: target, source: "pg-primary" },
         },
-        externalClusters: [{ barmanObjectStore, name: "pg-primary" }],
+        externalClusters: [
+          {
+            name: "pg-primary",
+            plugin: {
+              name: pluginName,
+              parameters: {
+                barmanObjectName: objectStoreName,
+                serverName: "pg-primary",
+              },
+            },
+          },
+        ],
         instances: 3,
         postgresql: { synchronous },
       },
     });
     expect(cluster.spec.affinity).toStrictEqual(affinity);
     expect(cluster.spec).not.toHaveProperty("backup");
+    expect(cluster.spec).not.toHaveProperty("plugins");
     expect(cluster.spec.bootstrap).not.toHaveProperty("initdb");
   }
 );

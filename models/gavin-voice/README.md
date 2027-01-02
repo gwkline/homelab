@@ -102,6 +102,33 @@ With `--commit`, an aggregate-only baseline (`evals/results/baseline-<tag>.json`
 
 On the primary holdout with the default base model, `--skip-base` reuses the historical judge, perplexity and length/format aggregates from `baseline-v1clean.json` (the cleaned holdout). It does not regenerate the base samples. Omit the flag for a fresh comparison, including on other splits or models.
 
+After successful `make train`, `make eval-sweep` runs the primary eval with `--skip-base --commit` and writes `summary.md` in the private results directory. It compares against the latest other primary baseline and flags judge drops greater than 0.1 or perplexity increases greater than 0.05. By default the tag is the adapter directory name without a leading `adapter_`; set `TAG` explicitly to use a different version, or set `POST_TRAIN_EVAL=0` to train without evaluating. Rerun a sweep with `make eval-sweep TAG=<version> ADAPTER=<path>`.
+
+The summary is printed locally and optionally sent to `GAVIN_VOICE_BRIEFING_WEBHOOK_URL` as JSON with a `text` field or piped to `GAVIN_VOICE_BRIEFING_CMD` on standard input. Only the aggregate comparison is sent; private samples stay under `$GAVIN_VOICE_LOCAL`. The sweep needs the Node 24 workspace dependencies as well as the Python eval environment and judge credentials.
+
+For a blind human comparison of the fine-tune against the Write-like-Gavin v1 RAG rewrite on synthetic data, see [its evaluation notes](../../apps/write-like-gavin/README.md#fine-tune-vs-v1-rag-synthetic).
+
+Promotion vs adapter v3 is the blind A/B in [../GOALS.md](../GOALS.md), not the glm-5.3 judge. Email and text are scored separately. Votes stay under `$GAVIN_VOICE_LOCAL`.
+
+```sh
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts prepare \
+  --holdout "$GAVIN_VOICE_LOCAL/evals/holdout.jsonl" \
+  --a "$GAVIN_VOICE_LOCAL/evals/results-candidate/generations.json" --a-arm ft \
+  --b "$GAVIN_VOICE_LOCAL/evals/results-v3/generations.json" --b-arm ft \
+  --out-dir "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3"
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts vote \
+  --pairs "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/pairs.json" \
+  --votes "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/votes.jsonl"
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts score \
+  --key "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/key.json" \
+  --votes "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/votes.jsonl"
+# real-vs-model detection:
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts prepare --mode detect \
+  --holdout "$GAVIN_VOICE_LOCAL/evals/holdout.jsonl" \
+  --a "$GAVIN_VOICE_LOCAL/evals/results-candidate/generations.json" --a-arm ft \
+  --out-dir "$GAVIN_VOICE_LOCAL/evals/ab/candidate-detect"
+```
+
 ### Regenerate aggregate reports
 
 From the repository root, use Node 24 and the root `bun install --frozen-lockfile` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `~/git-dev/gavin-voice-local`).
@@ -130,7 +157,6 @@ make instructions                # alpaca-cleaned download + instruction mix (#5
 #   scripts/build_corpus.py
 make leak-check                  # twin-leak gate — must PASS pre-train
 make train ADAPTER="$GAVIN_VOICE_LOCAL/checkpoints/adapter_candidate"  # use a fresh path
-make eval TAG=candidate ADAPTER="$GAVIN_VOICE_LOCAL/checkpoints/adapter_candidate"
 make merge                       # fused fp16 model for serving
 make serve                       # local OpenAI-compatible endpoint (SERVING.md)
 ```

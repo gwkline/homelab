@@ -259,6 +259,36 @@ export const DeleteSourceResultSchema = Schema.Struct({
 });
 export type DeleteSourceResult = typeof DeleteSourceResultSchema.Type;
 
+/** Registry kind for a source first seen through one of its versions. */
+export const sourceKindForVersion = (source: string): SourceKind => {
+  if (source === "git") {
+    return "github";
+  }
+  return source === "file" ? "file" : "url";
+};
+
+// One personal document submission, read from its `ingest_job` row.
+export const BacklogItemSchema = Schema.Struct({
+  attempts: Schema.Natural,
+  contentHash: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  externalId: Schema.String,
+  finishedAt: Schema.NullOr(Schema.String),
+  jobId: Schema.String,
+  sourceId: Schema.String,
+  status: JobStateSchema,
+  submittedAt: Schema.String,
+});
+export type BacklogItem = typeof BacklogItemSchema.Type;
+
+export interface BacklogFilter {
+  readonly limit: number;
+  readonly sourceId?: string;
+  /** The corpus external id carried by the job, not the submitted path. */
+  readonly externalId?: string;
+  readonly status?: JobState;
+}
+
 export interface IngestStore {
   readonly backend: "memory" | "postgres";
   /**
@@ -310,6 +340,17 @@ export interface IngestStore {
   ) => Promise<DeleteSourceResult>;
   listSources: (namespace?: string) => Promise<SourceStatus[]>;
   /**
+   * Tombstone live documents of a file source whose external ids are absent
+   * from `externalIds`. GitHub sources use git sync for deletes instead.
+   */
+  applySourceInventory: (
+    sourceId: string,
+    namespace: string,
+    externalIds: readonly string[]
+  ) => Promise<{ kept: number; tombstoned: number }>;
+  /** Personal backlog items, newest first. */
+  listBacklog: (filter: BacklogFilter) => Promise<BacklogItem[]>;
+  /**
    * Publish a version keyed by (namespace, source_id, external_id, version_id).
    * False when it already existed, which keeps stale-claim recovery from
    * double-publishing.
@@ -322,7 +363,7 @@ export interface IngestStore {
   ping: () => Promise<void>;
   /**
    * Delete finished jobs older than `retentionDays`, keeping each source's
-   * latest succeeded and dead job. Returns the number deleted.
+   * latest succeeded and dead job and every personal backlog item. Returns the number deleted.
    */
   pruneFinished: (retentionDays: number) => Promise<number>;
 }

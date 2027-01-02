@@ -87,8 +87,11 @@ it("ops image scope follows the deployer's compiled inputs", () => {
 
   expect(select("tools/apps-iac/src/durability.ts")).toStrictEqual([]);
   expect(select("tools/apps-iac/src/modules.ts")).toStrictEqual([]);
+  expect(select("packages/domain/src/scheduling.ts")).toStrictEqual([ops]);
   expect(select("tools/apps-iac/src/deployer.ts")).toStrictEqual([ops]);
   expect(select("deploy/deployer/src/deploy.ts")).toStrictEqual([ops]);
+  expect(select("packages/domain/package.json")).toStrictEqual([ops]);
+  expect(select("packages/domain/src/fleet.ts")).toStrictEqual([ops]);
 });
 
 it("CI-only root scripts do not invalidate dependency installs", () => {
@@ -267,7 +270,7 @@ it.live(
       expect(yield* run("--github-output", "")).toBe(`${all}\n`);
       expect(yield* run("--github-output", "0".repeat(40))).toBe(`${all}\n`);
       expect(readFileSync(output, "utf-8")).toBe(
-        `previous=value\nimages=[]\nimages=[]\nrenovate=true\nimages=${all}\nrenovate=true\nimages=${all}\nrenovate=true\n`
+        `previous=value\nimages=[]\nimages=[]\nimages=${all}\nimages=${all}\n`
       );
     });
   },

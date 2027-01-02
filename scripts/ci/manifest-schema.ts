@@ -482,7 +482,11 @@ const PodSpec = Struct({
           name: String,
         }),
         Struct({
-          configMap: Struct({ defaultMode: optional(Int), name: String }),
+          configMap: Struct({
+            defaultMode: optional(Int),
+            name: String,
+            optional: optional(Boolean),
+          }),
           name: String,
         }),
         Struct({
@@ -582,6 +586,20 @@ const CronJob = resource("batch/v1", "CronJob", {
       spec: Struct({
         activeDeadlineSeconds: optional(Int),
         backoffLimit: optional(Int),
+        podFailurePolicy: optional(
+          Struct({
+            rules: List(
+              Struct({
+                action: Literal("FailJob"),
+                onExitCodes: Struct({
+                  containerName: String,
+                  operator: Literal("In"),
+                  values: List(Int),
+                }),
+              })
+            ),
+          })
+        ),
         template: Struct({ metadata: optional(PodMetadata), spec: PodSpec }),
         ttlSecondsAfterFinished: optional(Int),
       }),
@@ -590,10 +608,36 @@ const CronJob = resource("batch/v1", "CronJob", {
     startingDeadlineSeconds: optional(Int),
     successfulJobsHistoryLimit: optional(Int),
     suspend: optional(Boolean),
+    timeZone: optional(String),
   }),
 });
 const cnpgApi = "postgresql.cnpg.io";
 const CnpgSecretKeyRef = Struct({ key: String, name: String });
+const BarmanEncryption = Schema.Literals(["AES256", "aws:kms"]);
+const BarmanObjectStore = resource("barmancloud.cnpg.io/v1", "ObjectStore", {
+  spec: Struct({
+    configuration: Struct({
+      data: Struct({
+        compression: String,
+        encryption: BarmanEncryption,
+        jobs: Int,
+      }),
+      destinationPath: String,
+      endpointURL: String,
+      s3Credentials: Struct({
+        accessKeyId: CnpgSecretKeyRef,
+        secretAccessKey: CnpgSecretKeyRef,
+      }),
+      wal: Struct({
+        compression: String,
+        encryption: BarmanEncryption,
+        maxParallel: Int,
+      }),
+    }),
+    instanceSidecarConfiguration: Struct({ env: List(Env) }),
+    retentionPolicy: String,
+  }),
+});
 const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
   spec: Struct({
     affinity: Struct({
@@ -602,21 +646,6 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
       podAntiAffinityType: optional(Schema.Literals(["preferred", "required"])),
       topologyKey: optional(String),
     }),
-    backup: optional(
-      Struct({
-        barmanObjectStore: Struct({
-          data: optional(Struct({ compression: String, jobs: Int })),
-          destinationPath: String,
-          endpointURL: String,
-          s3Credentials: Struct({
-            accessKeyId: CnpgSecretKeyRef,
-            secretAccessKey: CnpgSecretKeyRef,
-          }),
-          wal: optional(Struct({ compression: String, maxParallel: Int })),
-        }),
-        retentionPolicy: String,
-      })
-    ),
     bootstrap: Struct({ initdb: Struct({ dataChecksums: Boolean }) }),
     enableSuperuserAccess: Boolean,
     imageCatalogRef: Struct({
@@ -637,6 +666,11 @@ const CnpgCluster = resource(`${cnpgApi}/v1`, "Cluster", {
         })
       ),
     }),
+    plugins: optional(
+      List(
+        Struct({ isWALArchiver: Boolean, name: String, parameters: StringMap })
+      )
+    ),
     postgresql: Struct({
       extensions: List(
         Struct({ image: optional(Struct({ reference: String })), name: String })
@@ -662,7 +696,8 @@ const CnpgScheduledBackup = resource(`${cnpgApi}/v1`, "ScheduledBackup", {
     backupOwnerReference: Schema.Literals(["none", "self", "cluster"]),
     cluster: Struct({ name: String }),
     immediate: Boolean,
-    method: Literal("barmanObjectStore"),
+    method: Literal("plugin"),
+    pluginConfiguration: Struct({ name: String }),
     schedule: String,
     target: Schema.Literals(["primary", "prefer-standby"]),
   }),
@@ -781,6 +816,7 @@ const Manifest = Schema.Union([
   DaemonSet,
   PodDisruptionBudget,
   CronJob,
+  BarmanObjectStore,
   CnpgCluster,
   CnpgScheduledBackup,
   CnpgPooler,
@@ -835,30 +871,37 @@ export const externalSecret = (
   name: string,
   namespace: string,
   item: string,
-  keys: readonly string[]
-): typeof ExternalSecret.Type => ({
-  apiVersion: "external-secrets.io/v1",
-  kind: "ExternalSecret",
-  metadata: { name, namespace },
-  spec: {
-    data: keys.map((key) => ({
-      remoteRef: { key: `${item}/${key}` },
-      secretKey: key,
-    })),
-    refreshInterval: "1h",
-    secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
-    target: {
-      creationPolicy: "Owner",
-      name,
-      template: {
-        data: Object.fromEntries(
-          keys.map((key) => [key, `{{ .${key} | trim }}`])
-        ),
-        engineVersion: "v2",
+  keys: readonly (string | readonly [secretKey: string, field: string])[]
+): typeof ExternalSecret.Type => {
+  const data = keys.map((entry) => {
+    const [secretKey, field] =
+      typeof entry === "string" ? [entry, entry] : entry;
+    return { remoteRef: { key: `${item}/${field}` }, secretKey };
+  });
+  return {
+    apiVersion: "external-secrets.io/v1",
+    kind: "ExternalSecret",
+    metadata: { name, namespace },
+    spec: {
+      data,
+      refreshInterval: "24h",
+      secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
+      target: {
+        creationPolicy: "Owner",
+        name,
+        template: {
+          data: Object.fromEntries(
+            data.map(({ secretKey }) => [
+              secretKey,
+              `{{ .${secretKey} | trim }}`,
+            ])
+          ),
+          engineVersion: "v2",
+        },
       },
     },
-  },
-});
+  };
+};
 
 export const tailnetIngress = (
   name: string,

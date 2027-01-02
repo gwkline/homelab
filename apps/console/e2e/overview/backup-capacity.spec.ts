@@ -2,8 +2,17 @@ import { expect } from "playwright/test";
 import type { Page } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { checkOverviewEvidence } from "./overview-evidence-assertions.ts";
 
 const at = "2026-12-20T02:30:00.000Z";
+
+for (const width of [390, 1280]) {
+  test(`Overview evidence is actionable, read-only and keyboard-readable at ${width}`, ({
+    console,
+    page,
+  }, info) => checkOverviewEvidence(page, console, info, width));
+}
+
 const cron = { name: "pg-backup", namespace: "database", uid: "fixture-cron" };
 const claim = { ...cron, uid: "fixture-claim" };
 interface FixtureAction {
@@ -117,7 +126,14 @@ test("Storage shows backup evidence, capacity estimates and audited operator con
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${console.url}/storage`);
-  const panel = page.getByRole("region", { name: "Backup & restore drill" });
+  const panel = page.getByRole("region", {
+    name: "Postgres (Knowledge DB): backup & restore drill",
+  });
+  await expect(
+    panel.getByRole("link", {
+      name: "View read-only backup and restore evidence for all datasets",
+    })
+  ).toHaveAttribute("href", "/#overview-protection");
   await expect(panel.getByText("Backup is overdue")).toBeVisible();
   await expect(panel.getByText("No completed drill recorded")).toBeVisible();
   const submit = async (label: string) => {
@@ -203,7 +219,9 @@ test("Backup volume controls remain reachable without current filesystem reading
   await expect(
     table.getByRole("link", { name: "database/pg-backup" })
   ).toHaveCount(0);
-  const panel = page.getByRole("region", { name: "Backup & restore drill" });
+  const panel = page.getByRole("region", {
+    name: "Postgres (Knowledge DB): backup & restore drill",
+  });
   const link = panel.getByRole("link", { name: "View backup volume" });
   await link.click();
   const detail = page.getByRole("region", { name: "database/pg-backup" });

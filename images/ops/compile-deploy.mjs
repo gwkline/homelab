@@ -1,11 +1,23 @@
-import { readFile } from "node:fs/promises";
-
+import { NodeFileSystem, NodeRuntime } from "@effect/platform-node";
 import { build } from "bun";
+import { Console, Data, Effect, FileSystem } from "effect";
 
-const [target] = process.argv.slice(2);
-const result = await build({
+class DeployCompileError extends Data.TaggedError("DeployCompileError") {}
+
+// Applying raw manifests never builds container entrypoints.
+const deferRuntimeResolution = (source) =>
+  source.replaceAll(
+    /platformModule: (?<resolve>import\.meta\.resolve\("alchemy\/Runtime\/Container(?:Node|Bun)"\)),/gu,
+    "get platformModule() { return $<resolve>; },"
+  );
+
+const buildConfig = (target, loadRuntime) => ({
   compile: { outfile: "/out/deploy", target },
+  // Sigil's terminal DevTools are not part of the deployer. Bun resolves the
+  // guarded dynamic import even when the guard is disabled at build time.
+  define: { "process.env.SIGIL_DEV": '"false"' },
   entrypoints: ["deploy/deployer/src/deploy.ts"],
+  external: ["react-devtools-core"],
   plugins: [
     {
       name: "defer-alchemy-container-runtime-resolution",
@@ -15,24 +27,63 @@ const result = await build({
             filter:
               /[\\/]@alchemy\.run[\\/]docker[\\/](?:src|lib)[\\/]ContainerRuntime\.(?:ts|js)$/u,
           },
-          async ({ path }) => {
-            const source = await readFile(path, "utf-8");
-            // Applying raw manifests never builds container entrypoints.
-            const contents = source.replaceAll(
-              /platformModule: (?<resolve>import\.meta\.resolve\("alchemy\/Runtime\/Container(?:Node|Bun)"\)),/gu,
-              "get platformModule() { return $<resolve>; },"
-            );
-            if (contents === source) {
-              throw new Error("Alchemy container runtime resolution changed");
-            }
-            return { contents, loader: path.endsWith(".ts") ? "ts" : "js" };
-          }
+          ({ path }) => loadRuntime(path)
         );
       },
     },
   ],
+  throw: false,
 });
-if (!result.success) {
-  throw new AggregateError(result.logs, "Could not compile the deployer");
+
+export const compileDeploy = Effect.fnUntraced(
+  function* compile(target, runBuild) {
+    const fs = yield* FileSystem.FileSystem;
+    const config = buildConfig(target, (path) =>
+      Effect.runPromise(
+        fs.readFileString(path).pipe(
+          Effect.flatMap((source) => {
+            const contents = deferRuntimeResolution(source);
+            return contents === source
+              ? Effect.fail(
+                  new DeployCompileError({
+                    message: "Alchemy container runtime resolution changed",
+                    path,
+                  })
+                )
+              : Effect.succeed({
+                  contents,
+                  loader: path.endsWith(".ts") ? "ts" : "js",
+                });
+          })
+        )
+      )
+    );
+    const compileError = (cause) =>
+      new DeployCompileError({
+        cause,
+        message: "Could not compile the deployer",
+        target,
+      });
+    const result = yield* Effect.tryPromise({
+      catch: compileError,
+      try: () => runBuild(config),
+    });
+    if (!result.success) {
+      for (const log of result.logs) {
+        yield* Console.error(log);
+      }
+      return yield* compileError(
+        new AggregateError(result.logs, "Bun build reported errors")
+      );
+    }
+    yield* Console.log(`Compiled /out/deploy (${target})`);
+  }
+);
+
+if (import.meta.main) {
+  const [target] = process.argv.slice(2);
+  compileDeploy(target, build).pipe(
+    Effect.provide(NodeFileSystem.layer),
+    NodeRuntime.runMain
+  );
 }
-console.log(`Compiled /out/deploy (${target})`);

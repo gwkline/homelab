@@ -1,0 +1,9 @@
+{
+  "name": "@homelab/console-board",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "@vercel/board": "0.89.0"
+  }
+}

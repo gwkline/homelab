@@ -1,8 +1,6 @@
-import { fileURLToPath } from "node:url";
+import { Effect } from "effect";
 
-import { Data, Effect, FileSystem, Schema } from "effect";
-
-import { kustomize, objectId, parseObjects, repoRoot } from "./objects.ts";
+import { kustomize, objectId } from "./objects.ts";
 import type { KubeObject } from "./objects.ts";
 import { postgresModule } from "./postgres.ts";
 
@@ -26,6 +24,7 @@ export const coreModules = [
   base("tailscale"),
   postgresModule,
   base("t3code"),
+  base("cliproxyapi"),
   base("t3code-desktop"),
   base("hermes"),
   base("panel-storage"),
@@ -35,12 +34,15 @@ export const coreModules = [
   base("victoriametrics"),
   base("deployer"),
   base("work-docker-vm"),
+  base("work-ssd-headroom"),
   base("work-t3code"),
   base("work-t3code-desktop"),
   base("email-classifier"),
 ] as const;
 
 export const knowledgeModule = base("knowledge");
+
+export const personalKnowledgeModule = base("personal-knowledge");
 
 export const extraModules = [
   base("photos"),
@@ -49,6 +51,7 @@ export const extraModules = [
   base("chat-model"),
   base("kured"),
   base("nas-backup"),
+  base("personal-knowledge"),
 ] as const;
 
 export type AppModule<E = never, R = never> =
@@ -59,48 +62,6 @@ export interface RenderedModule<E = never, R = never> {
   readonly module: AppModule<E, R>;
   readonly objects: readonly KubeObject[];
 }
-
-const DockerEndpoint = Schema.Struct({
-  data: Schema.Record(Schema.String, Schema.String),
-});
-const NodeSettings = Schema.Struct({
-  data: Schema.Struct({ "cni-ip": Schema.NonEmptyString }),
-});
-const nodeSettingsPath = "clusters/home/node/node.yaml";
-
-class ReplacementError extends Data.TaggedError("ReplacementError")<{
-  readonly message: string;
-}> {}
-
-const dockerEndpoint = Effect.fnUntraced(function* dockerEndpoint(
-  objects: readonly KubeObject[]
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const sources = yield* parseObjects(
-    yield* fs.readFileString(fileURLToPath(new URL(nodeSettingsPath, repoRoot)))
-  );
-  const source = sources.find(
-    ({ kind, metadata }) =>
-      kind === "ConfigMap" && metadata.name === "homelab-node"
-  );
-  const { data } = yield* Schema.decodeUnknownEffect(NodeSettings)(source);
-  const targets = objects.filter(
-    ({ kind, metadata }) =>
-      kind === "ConfigMap" && metadata.name === "work-docker-endpoint"
-  );
-  const [target] = targets;
-  if (targets.length !== 1 || !target) {
-    return yield* new ReplacementError({
-      message: "Expected one work-docker-endpoint ConfigMap",
-    });
-  }
-  const endpoint = yield* Schema.decodeUnknownEffect(DockerEndpoint)(target);
-  return objects.map((object) =>
-    object === target
-      ? { ...target, data: { ...endpoint.data, host: data["cni-ip"] } }
-      : object
-  );
-});
 
 const renderManifestModule = Effect.fnUntraced(function* renderManifestModule(
   module: ManifestModule
@@ -116,13 +77,14 @@ const renderManifestModule = Effect.fnUntraced(function* renderManifestModule(
     );
     objects = objects.map((object) => policies.get(objectId(object)) ?? object);
   }
+  if (module.base === "deploy/work-ssd-headroom/base") {
+    const home = yield* kustomize("clusters/home/base");
+    const ids = new Set(objects.map(objectId));
+    objects = home.filter((object) => ids.has(objectId(object)));
+  }
   return {
     module,
-    // Kustomize excludes the node's local-config ConfigMap from its output.
-    objects:
-      module.base === "deploy/work-docker-vm/base"
-        ? yield* dockerEndpoint(objects)
-        : objects,
+    objects,
   } satisfies RenderedModule;
 });
 

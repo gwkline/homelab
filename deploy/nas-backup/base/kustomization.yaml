@@ -7,8 +7,8 @@ labels:
     pairs:
       app.kubernetes.io/name: nas-backup
 resources:
-  - namespace.yaml
   - externalsecret.yaml
   - netpol.yaml
   - jobs.yaml
   - pvc-backups.yaml
+  - overview-evidence-rbac.yaml

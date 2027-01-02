@@ -71,6 +71,19 @@ export interface RolloutEvidence {
   } | null;
 }
 
+export interface AggregateRolloutEvidence {
+  readonly now: number;
+  readonly incumbent: { readonly artifact: ArtifactRecord } | null;
+  readonly aggregate: {
+    readonly assessedAt: number;
+    readonly matchedEligibleCount: number;
+    readonly promotionEligible: boolean;
+    readonly frozenPassed: boolean;
+    readonly rollingPassed: boolean;
+    readonly baselinePassed: boolean;
+  };
+}
+
 type RolloutFailure =
   | "invalid-transition"
   | "invalid-lineage"
@@ -80,13 +93,14 @@ type RolloutFailure =
   | "rolling-gates"
   | "baseline";
 
+// oxlint-disable-next-line complexity -- Both evidence formats must pass the same ordered rollout checks.
 export const advanceRollout = (
   spec: TaskSpec,
   artifact: ArtifactRecord,
   to: Stage,
-  evidence: RolloutEvidence
+  evidence: RolloutEvidence | AggregateRolloutEvidence
 ): Result.Result<ArtifactRecord, RolloutFailure> => {
-  const { now, frozen, candidate, incumbent } = evidence;
+  const { now, incumbent } = evidence;
   const from = artifact.stage;
   if (now < artifact.stageStartedAt || !Number.isSafeInteger(now)) {
     return Result.fail("stage-window");
@@ -108,6 +122,34 @@ export const advanceRollout = (
   if (now - artifact.stageStartedAt < requirement.minHours * hourMs) {
     return Result.fail("stage-window");
   }
+  if ("aggregate" in evidence) {
+    const { aggregate } = evidence;
+    if (
+      aggregate.assessedAt > now ||
+      aggregate.assessedAt - artifact.stageStartedAt <
+        requirement.minHours * hourMs
+    ) {
+      return Result.fail("stage-window");
+    }
+    if (aggregate.matchedEligibleCount < requirement.minSamples) {
+      return Result.fail("stage-samples");
+    }
+    if (!aggregate.frozenPassed) {
+      return Result.fail("frozen-gates");
+    }
+    if (!aggregate.rollingPassed) {
+      return Result.fail("rolling-gates");
+    }
+    if (
+      !aggregate.promotionEligible ||
+      !aggregate.baselinePassed ||
+      incumbent?.artifact.stage !== "promote"
+    ) {
+      return Result.fail("baseline");
+    }
+    return Result.succeed({ ...artifact, stage: to, stageStartedAt: now });
+  }
+  const { candidate, frozen } = evidence;
   const current = rollingSamples(
     candidate,
     artifact.stageStartedAt,
@@ -136,15 +178,15 @@ export const advanceRollout = (
     return Result.fail("rolling-gates");
   }
   if (
-    incumbent !== null &&
-    (incumbent.artifact.stage !== "promote" ||
+    evidence.incumbent !== null &&
+    (evidence.incumbent.artifact.stage !== "promote" ||
       !compareBaseline(
         spec,
         current,
-        incumbent.samples.filter(
+        evidence.incumbent.samples.filter(
           ({ source }) =>
             source.kind === "reconciled" &&
-            source.artifactId === incumbent.artifact.artifactId
+            source.artifactId === evidence.incumbent?.artifact.artifactId
         ),
         now
       ).passed)

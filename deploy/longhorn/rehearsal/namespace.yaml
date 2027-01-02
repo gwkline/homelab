@@ -1,0 +1,7 @@
+# Disposable volumes only; run by hand per ../README.md, never by the deployer.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: longhorn-rehearsal
+  labels:
+    pod-security.kubernetes.io/enforce: restricted

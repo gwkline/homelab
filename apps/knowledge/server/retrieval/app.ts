@@ -16,6 +16,7 @@ import {
   HttpApiSchema,
 } from "effect/http-api";
 
+import { diversifyByDocument } from "../../src/search/diversify.ts";
 import { fuseReciprocalRank } from "../../src/search/fusion.ts";
 import type { ChannelRanking } from "../../src/search/fusion.ts";
 import { roleAllowsPath, roleForHeader } from "../../src/shared/auth-token.ts";
@@ -205,11 +206,13 @@ const fetchChannels = (
   mode: RetrievalConfig["defaultMode"],
   filters: {
     readonly includeSuperseded: boolean;
+    readonly pathPrefixes: readonly string[];
     readonly sourceIds: readonly string[];
     readonly tags: readonly string[];
   },
   limitPerChannel: number,
   namespace: string,
+  namespaces: readonly string[],
   query: string
 ): Effect.Effect<ChannelResults, StoreUnavailable> =>
   Effect.gen(function* fetchChannelsEffect() {
@@ -228,6 +231,7 @@ const fetchChannels = (
           filters,
           limitPerChannel,
           namespace,
+          namespaces,
           query,
           queryEmbedding,
         }),
@@ -278,7 +282,11 @@ const buildResponse = (
     return yield* Schema.decodeUnknownEffect(SearchResponseSchema)({
       mode,
       namespace,
-      results: fused.slice(0, topK).map((fusedCandidate, index) => {
+      results: diversifyByDocument(
+        fused,
+        (candidate) => candidate.chunk.documentId,
+        topK
+      ).map((fusedCandidate, index) => {
         const { chunk } = fusedCandidate;
         return {
           anchors: chunk.anchors,
@@ -311,6 +319,55 @@ const buildResponse = (
       totalCandidates: fused.length,
     }).pipe(Effect.mapError((issue) => responseInvalid(issue.message)));
   });
+
+const resolveSearchNamespaces = (
+  body: SearchRequest,
+  config: RetrievalConfig,
+  role: string,
+  requestId: string | null
+):
+  | {
+      readonly namespace: string;
+      readonly namespaces: readonly string[];
+    }
+  | HttpServerResponse.HttpServerResponse => {
+  if (body.namespace !== undefined && body.namespaces !== undefined) {
+    return errorResponse(
+      "invalid_request",
+      "pass namespace or namespaces, not both",
+      requestId,
+      422
+    );
+  }
+  const requested = body.namespaces ?? [
+    body.namespace ?? config.defaultNamespace,
+  ];
+  if (requested.includes("*") && requested.length > 1) {
+    return errorResponse(
+      "invalid_request",
+      "namespaces '*' must be the only entry",
+      requestId,
+      422
+    );
+  }
+  const searchAll = requested.length === 1 && requested[0] === "*";
+  const namespaces = searchAll ? [] : requested;
+  const namespace = searchAll
+    ? (requested[0] ?? config.defaultNamespace)
+    : (namespaces[0] ?? config.defaultNamespace);
+  if (
+    role === "search" &&
+    (searchAll || namespaces.some((name) => name !== config.searchNamespace))
+  ) {
+    return errorResponse(
+      "forbidden",
+      "the search token cannot access this namespace",
+      requestId,
+      403
+    );
+  }
+  return { namespace, namespaces };
+};
 
 const handleSearch = (
   deps: AppDeps,
@@ -365,20 +422,24 @@ const handleSearch = (
     const requestedMode = body.mode ?? deps.config.defaultMode;
     // Without a real embedding model the vector channel is noise.
     const mode = deps.store.vectorSearch === false ? "bm25" : requestedMode;
-    const namespace = body.namespace ?? deps.config.defaultNamespace;
-    if (role === "search" && namespace !== deps.config.searchNamespace) {
-      return errorResponse(
-        "forbidden",
-        "the search token cannot access this namespace",
-        requestId,
-        403
-      );
+    const resolved = resolveSearchNamespaces(
+      body,
+      deps.config,
+      role,
+      requestId
+    );
+    if (!("namespaces" in resolved)) {
+      return resolved;
     }
+    const { namespace, namespaces } = resolved;
     const topK = body.topK ?? deps.config.defaultTopK;
     const runId = `run_${randomUUID()}`;
-    const limitPerChannel = topK * deps.config.channelWindowFactor;
+    // Diversify needs a wider channel window so one long document cannot
+    // consume every candidate before the per-document cap runs.
+    const limitPerChannel = topK * deps.config.channelWindowFactor * 2;
     const filters = {
       includeSuperseded: body.filters?.includeSuperseded ?? false,
+      pathPrefixes: body.filters?.pathPrefixes ?? [],
       sourceIds: body.filters?.sourceIds ?? [],
       tags: body.filters?.tags ?? [],
     };
@@ -392,6 +453,7 @@ const handleSearch = (
             filters,
             limitPerChannel,
             namespace,
+            namespaces,
             query
           ),
           Duration.millis(deps.config.requestTimeoutMs)
@@ -560,6 +622,33 @@ const passthrough = (
     return HttpServerResponse.fromWeb(result);
   });
 
+const handleInventory = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleInventoryEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const raw = yield* request.text.pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (value) => value,
+      })
+    );
+    if (raw === null) {
+      return errorResponse(
+        "invalid_request",
+        "request body could not be read",
+        requestId,
+        422
+      );
+    }
+    return yield* passthrough(deps, requestId, {
+      body: raw,
+      method: "POST",
+      path: "/v1/ingest/inventory",
+    });
+  });
+
 const handlePublish = (
   deps: AppDeps,
   request: HttpServerRequest.HttpServerRequest
@@ -585,6 +674,42 @@ const handlePublish = (
       method: "POST",
       path: "/v1/ingest/version",
     });
+  });
+
+const handleBacklogSubmit = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* handleBacklogSubmitEffect() {
+    const requestId = requestIdFrom(request.headers["x-request-id"]);
+    const raw = yield* request.text.pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (value) => value,
+      })
+    );
+    if (raw === null) {
+      return errorResponse(
+        "invalid_request",
+        "request body could not be read",
+        requestId,
+        422
+      );
+    }
+    return yield* passthrough(deps, requestId, {
+      body: raw,
+      method: "POST",
+      path: "/v1/backlog",
+    });
+  });
+
+const handleBacklogList = (
+  deps: AppDeps,
+  request: HttpServerRequest.HttpServerRequest
+) =>
+  passthrough(deps, requestIdFrom(request.headers["x-request-id"]), {
+    method: "GET",
+    path: `/v1/backlog${new URL(request.originalUrl, "http://request.invalid").search}`,
   });
 
 const handleSources = (
@@ -728,7 +853,29 @@ const handleMetrics = (
       }
       report = fetched;
     }
-    const rendered = yield* renderMetricsEffect(vectorSearch, report).pipe(
+    const staleFn = deps.store.sourceStalenessReport;
+    let staleness: { sources: number; stale: number } | null = null;
+    if (staleFn !== undefined) {
+      const fetchedStale = yield* Effect.tryPromise({
+        catch: (error) => reasonOf(error),
+        try: () => staleFn(),
+      }).pipe(
+        Effect.match({
+          onFailure: (reason) => reason,
+          onSuccess: (value) => value,
+        })
+      );
+      if (typeof fetchedStale === "string") {
+        deps.logger.warn("metrics unavailable", { reason: fetchedStale });
+        return reportUnavailable();
+      }
+      staleness = fetchedStale;
+    }
+    const rendered = yield* renderMetricsEffect(
+      vectorSearch,
+      report,
+      staleness
+    ).pipe(
       Effect.match({
         onFailure: () => null,
         onSuccess: (text) => text,
@@ -780,6 +927,17 @@ const buildApi = (contract: ReturnType<typeof buildContract>) => {
     "/v1/ingest/version",
     { success: Schema.Unknown }
   );
+  const publishInventory = HttpApiEndpoint.post(
+    "publishInventory",
+    "/v1/ingest/inventory",
+    { success: Schema.Unknown }
+  );
+  const submitBacklog = HttpApiEndpoint.post("submitBacklog", "/v1/backlog", {
+    success: Schema.Unknown,
+  });
+  const listBacklog = HttpApiEndpoint.get("listBacklog", "/v1/backlog", {
+    success: Schema.Unknown,
+  });
   const health = HttpApiEndpoint.get("health", "/healthz", {
     success: StatusOk,
   });
@@ -789,7 +947,16 @@ const buildApi = (contract: ReturnType<typeof buildContract>) => {
   });
 
   const retrieval = HttpApiGroup.make("retrieval")
-    .add(search, sources, syncSource, syncJob, publishVersion)
+    .add(
+      search,
+      sources,
+      syncSource,
+      syncJob,
+      publishVersion,
+      publishInventory,
+      submitBacklog,
+      listBacklog
+    )
     .middleware(RequestScope);
   const ops = HttpApiGroup.make("ops").add(health, ready, metrics);
   return HttpApi.make("knowledge-retrieval").add(retrieval).add(ops);
@@ -849,6 +1016,15 @@ export const retrievalRoutes = (deps: AppDeps) => {
         )
         .handleRaw("publishVersion", ({ request }) =>
           handlePublish(deps, request)
+        )
+        .handleRaw("publishInventory", ({ request }) =>
+          handleInventory(deps, request)
+        )
+        .handleRaw("submitBacklog", ({ request }) =>
+          handleBacklogSubmit(deps, request)
+        )
+        .handle("listBacklog", ({ request }) =>
+          handleBacklogList(deps, request)
         )
     ),
     HttpApiBuilder.group(api, "ops", (groupHandlers) =>

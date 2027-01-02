@@ -2,6 +2,7 @@ FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91
 ARG TARGETARCH
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
+COPY packages/domain/package.json packages/domain/
 COPY packages/process/package.json packages/process/
 COPY tools/apps-iac/package.json tools/apps-iac/
 # Bun needs the manifest of every workspace these depend on, directly or not.
@@ -10,6 +11,7 @@ COPY tools/host-ops/package.json tools/host-ops/
 COPY deploy/image-policy/package.json deploy/image-policy/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
   bun install --frozen-lockfile --ignore-scripts --filter ./ --filter ./packages/process --filter ./tools/apps-iac
+COPY packages/domain/src/ packages/domain/src/
 COPY packages/process/src/ packages/process/src/
 COPY tools/apps-iac/src/deployer.ts tools/apps-iac/src/deployer-boundary.ts tools/apps-iac/src/objects.ts tools/apps-iac/src/
 COPY deploy/deployer/src/ deploy/deployer/src/
@@ -31,6 +33,25 @@ RUN case "$TARGETARCH" in \
     done; \
     exit "$status"
 
+# Temporary alternate commands for the seven-target rollout. Never replace
+# the default commands in the build stage or fetch source at build time.
+FROM build AS hermes-hold
+ARG TARGETARCH
+COPY images/ops/hermes-hold/ /hold/
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) target=bun-linux-x64-musl ;; \
+      arm64) target=bun-linux-arm64-musl ;; \
+      *) exit 1 ;; \
+    esac; \
+    for f in /hold/deploy/deployer/src/*.ts.snapshot /hold/tools/apps-iac/src/*.ts.snapshot; do \
+      rel="${f#/hold/}"; cp "$f" "${rel%.snapshot}"; \
+    done; \
+    sha256sum -c /hold/SHA256SUMS; \
+    mv /out /standard; mkdir /out; \
+    bun images/ops/compile-deploy.mjs "$target"; \
+    bun build --compile --target="$target" deploy/deployer/src/rollback.ts --outfile=/out/rollback
+
 # Utility image: the deployer CronJob and one-off Jobs (tools/new-job/src/main.ts,
 # tools/egress-smoke). Shell tools, kubectl, and node/npm for the probe
 # and repo commands those Jobs run; no compilers, browsers or agent CLIs.
@@ -43,6 +64,7 @@ RUN --mount=type=bind,from=build,source=/out/fetch-pinned,target=/tmp/fetch-pinn
 
 COPY --from=build /out/run-job /usr/local/bin/run-job
 COPY --from=build /out/deploy /out/rollback /usr/local/lib/deployer/
+COPY --from=hermes-hold /out/deploy /out/rollback /usr/local/lib/hermes-hold/
 
 # uid 1000, the runAsUser of every pod that runs this image. Its home is /tmp,
 # the one writable path those pods mount (git config, kubectl's cache).

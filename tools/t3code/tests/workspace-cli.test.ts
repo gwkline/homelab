@@ -23,6 +23,7 @@ import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
+import { AgentStateIOLive } from "../agent-state-io.ts";
 import {
   decodeInitEnvironment,
   initialiseWorkspace,
@@ -119,7 +120,11 @@ it("allows Git clone and pull to exceed the default command timeout", async () =
         "https://example.test/existing.git https://example.test/fresh.git",
     }).pipe(
       Effect.flatMap((settings) => initialiseWorkspace(settings, Effect.void)),
-      Effect.provide([NodeServices.layer, makeProcessFake(script)])
+      Effect.provide([
+        NodeServices.layer,
+        AgentStateIOLive,
+        makeProcessFake(script),
+      ])
     )
   );
 
@@ -196,7 +201,9 @@ it("continues startup when repos exhaust the shared Git sync budget", async () =
         ],
       ]);
       expect(existsSync(path.join(existing, ".git"))).toBe(true);
-    }).pipe(Effect.provide([NodeServices.layer, TestClock.layer()]))
+    }).pipe(
+      Effect.provide([NodeServices.layer, AgentStateIOLive, TestClock.layer()])
+    )
   );
 });
 

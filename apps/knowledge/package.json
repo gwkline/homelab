@@ -6,8 +6,10 @@
   "scripts": {
     "build": "if command -v bun >/dev/null 2>&1; then set -- bun; else set -- npx --yes bun@1.5.0; fi; \"$@\" build --compile --aot --minify-syntax server/main.ts --outfile dist/knowledge",
     "test": "npm run build && vitest run --no-isolate",
+    "test:pg": "npm run build && vitest run --no-isolate server/ingest/knowledge-sink.test.ts src/schema/integration.pg.test.ts tests/embed-backfill.test.ts tests/ingest/backlog.pg.test.ts tests/ingest/delete-source.test.ts tests/ingest/integration.pg.test.ts tests/retrieval/boot-order.test.ts tests/retrieval/eval-production.test.ts tests/retrieval/git-commit-citation.test.ts tests/search/bm25.test.ts tests/search/pgvector.test.ts",
     "eval": "node --experimental-strip-types eval/run-eval.ts",
     "eval:real": "node --experimental-strip-types eval/real-eval.ts",
+    "eval:style": "node --experimental-strip-types eval/run-style-eval.ts",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {

@@ -6,6 +6,7 @@ import type {
 export const canaryNodeTag = "24.22.3-bookworm-slim";
 export const canaryNodeImage =
   "docker.io/library/node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54";
+const sandboxJobPolicy = "sandbox-job-admission";
 
 // A pod selected only by default-deny-egress must not reach any target.
 const egressCanary = (namespace: string): CronJobManifest => ({
@@ -106,66 +107,6 @@ const egressCanary = (namespace: string): CronJobManifest => ({
 export const manifests = {
   "egress-canary.yaml": [egressCanary("work")],
   "kube-api-egress.yaml": [
-    {
-      apiVersion: "networking.k8s.io/v1",
-      kind: "NetworkPolicy",
-      metadata: {
-        labels: {
-          "homelab.gwkline.io/kube-api-egress": "true",
-        },
-        name: "headlamp-kube-api",
-        namespace: "agents",
-      },
-      spec: {
-        egress: [
-          {
-            ports: [
-              {
-                port: 443,
-                protocol: "TCP",
-              },
-              {
-                port: 6443,
-                protocol: "TCP",
-              },
-            ],
-            to: [
-              {
-                ipBlock: {
-                  cidr: "10.43.0.1/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.2/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.3/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.4/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.5/32",
-                },
-              },
-            ],
-          },
-        ],
-        podSelector: {
-          matchLabels: {
-            app: "headlamp",
-          },
-        },
-        policyTypes: ["Egress"],
-      },
-    },
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
@@ -289,6 +230,7 @@ export const manifests = {
                 "kube-state-metrics",
                 "console",
                 "victoriametrics",
+                "work-ssd-headroom",
               ],
             },
           ],
@@ -361,6 +303,7 @@ export const manifests = {
       kind: "NetworkPolicy",
       metadata: {
         labels: {
+          "homelab.gwkline.io/desktop-bootstrap": "true",
           "homelab.gwkline.io/kube-api-egress": "true",
         },
         name: "t3code-kube-api",
@@ -409,9 +352,13 @@ export const manifests = {
           },
         ],
         podSelector: {
-          matchLabels: {
-            app: "t3code",
-          },
+          matchExpressions: [
+            {
+              key: "app",
+              operator: "In",
+              values: ["t3code", "t3code-desktop"],
+            },
+          ],
         },
         policyTypes: ["Egress"],
       },
@@ -493,8 +440,8 @@ export const manifests = {
         "priorityclasses.yaml",
         "networkpolicy.yaml",
         "kube-api-egress.yaml",
-        "work-docker-egress.yaml",
         "egress-canary.yaml",
+        "sandbox-job-admission.yaml",
       ],
     },
   ],
@@ -515,6 +462,7 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
       metadata: {
+        labels: { "homelab.gwkline.io/desktop-bootstrap": "true" },
         name: "agents-egress-default",
         namespace: "agents",
       },
@@ -583,8 +531,12 @@ export const manifests = {
               key: "app",
               operator: "NotIn",
               values: [
+                "cliproxyapi-personal",
+                "cliproxyapi-work",
                 "cloudbeaver",
                 "console-actions",
+                "email-triage",
+                "email-triage-health",
                 "executor",
                 "executor-backup",
                 "grafana",
@@ -596,7 +548,19 @@ export const manifests = {
                 "loki-backup",
                 "t3code",
                 "victoriametrics-backup",
+                "work-ssd-headroom",
+                "write-like-gavin",
               ],
+            },
+            {
+              key: "homelab.gwkline.io/ssd-headroom-managed",
+              operator: "NotIn",
+              values: ["true"],
+            },
+            {
+              key: "homelab.gwkline.io/backup-alert-delivery",
+              operator: "NotIn",
+              values: ["true"],
             },
           ],
         },
@@ -811,45 +775,128 @@ export const manifests = {
       value: -1000,
     },
   ],
-  "work-docker-egress.yaml": [
+  "sandbox-job-admission.yaml": [
     {
-      apiVersion: "networking.k8s.io/v1",
-      kind: "NetworkPolicy",
-      metadata: {
-        labels: {
-          "homelab.gwkline.io/work-docker-egress": "true",
-        },
-        name: "work-docker-egress",
-        namespace: "work",
-      },
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicy",
+      metadata: { name: sandboxJobPolicy },
       spec: {
-        egress: [
+        failurePolicy: "Fail",
+        matchConditions: [
+          { expression: "request.namespace == 'sandbox'", name: "sandbox" },
           {
-            ports: [
-              {
-                port: 2376,
-                protocol: "TCP",
-              },
-              {
-                port: 2377,
-                protocol: "TCP",
-              },
-            ],
-            to: [
-              {
-                ipBlock: {
-                  cidr: "127.0.0.1/32",
-                },
-              },
-            ],
+            expression: "!('system:masters' in request.userInfo.groups)",
+            name: "not-break-glass",
+          },
+          {
+            expression:
+              "request.operation != 'UPDATE' || object.spec.template != oldObject.spec.template",
+            name: "new-or-changed-template",
           },
         ],
-        podSelector: {
-          matchLabels: {
-            app: "work-t3code",
-          },
+        matchConstraints: {
+          resourceRules: [
+            {
+              apiGroups: ["batch"],
+              apiVersions: ["v1"],
+              operations: ["CREATE", "UPDATE"],
+              resources: ["jobs"],
+            },
+          ],
         },
-        policyTypes: ["Egress"],
+        validations: [
+          {
+            expression: `(!has(variables.pod.hostPID) || !variables.pod.hostPID) &&
+(!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+(!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork)`,
+            message:
+              "Sandbox Jobs cannot use hostPID, hostIPC, or hostNetwork.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.ports) ||
+  c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))`,
+            message: "Sandbox Jobs cannot use host ports.",
+          },
+          {
+            expression: `variables.volumes.all(v, has(v.emptyDir) || has(v.configMap) ||
+  has(v.downwardAPI) || has(v.projected) || has(v.secret))`,
+            message:
+              "Sandbox Jobs allow only emptyDir, configMap, downwardAPI, projected, or secret volumes; hostPath is forbidden.",
+          },
+          {
+            expression: `variables.volumes.all(v, !has(v.projected) ||
+  v.projected.sources.all(s, has(s.configMap) || has(s.downwardAPI) || has(s.secret)))`,
+            message:
+              "Sandbox Jobs allow only configMap, downwardAPI, or secret projections; ServiceAccount token projections are forbidden.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.volumeMounts) ||
+  c.volumeMounts.all(m, !(m.name in variables.secretVolumes) || (has(m.readOnly) && m.readOnly)))`,
+            message: "Sandbox Jobs must mount secret volumes read-only.",
+          },
+          {
+            expression: `(!has(variables.pod.serviceAccountName) || variables.pod.serviceAccountName in ['', 'default']) &&
+(!has(variables.pod.serviceAccount) || variables.pod.serviceAccount in ['', 'default'])`,
+            message: "Sandbox Jobs can use only the default ServiceAccount.",
+          },
+          {
+            expression:
+              "has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken",
+            message:
+              "Sandbox Jobs must set automountServiceAccountToken: false.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.securityContext) ||
+  ((!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+   (!has(c.securityContext.allowPrivilegeEscalation) || !c.securityContext.allowPrivilegeEscalation)))`,
+            message:
+              "Sandbox Jobs cannot use privileged mode or allow privilege escalation.",
+          },
+          {
+            expression: `variables.containers.all(c,
+  c.image.matches('^ghcr[.]io/gwkline/homelab/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'))`,
+            message:
+              "Sandbox Jobs must use SHA-256 digest-pinned images from ghcr.io/gwkline/homelab/.",
+          },
+          {
+            expression: `variables.containers.all(c, has(c.resources) && has(c.resources.limits) &&
+  'cpu' in c.resources.limits && 'memory' in c.resources.limits &&
+  quantity(c.resources.limits['cpu']).compareTo(quantity('0')) > 0 &&
+  quantity(c.resources.limits['memory']).compareTo(quantity('0')) > 0)`,
+            message:
+              "Sandbox Job containers must set positive CPU and memory limits.",
+          },
+          {
+            expression: `variables.containers.all(c, !has(c.resources) || !has(c.resources.limits) ||
+  (!('cpu' in c.resources.limits) || quantity(c.resources.limits['cpu']).compareTo(quantity('4')) <= 0) &&
+  (!('memory' in c.resources.limits) || quantity(c.resources.limits['memory']).compareTo(quantity('8Gi')) <= 0))`,
+            message:
+              "Sandbox Job container limits cannot exceed 4 CPU or 8 GiB of memory.",
+          },
+        ],
+        variables: [
+          { expression: "object.spec.template.spec", name: "pod" },
+          {
+            expression:
+              "variables.pod.containers + variables.pod.?initContainers.orValue([])",
+            name: "containers",
+          },
+          { expression: "variables.pod.?volumes.orValue([])", name: "volumes" },
+          {
+            expression: `variables.volumes.filter(v, has(v.secret) ||
+  (has(v.projected) && v.projected.sources.exists(s, has(s.secret)))).map(v, v.name)`,
+            name: "secretVolumes",
+          },
+        ],
+      },
+    },
+    {
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicyBinding",
+      metadata: { name: sandboxJobPolicy },
+      spec: {
+        policyName: sandboxJobPolicy,
+        validationActions: ["Deny"],
       },
     },
   ],

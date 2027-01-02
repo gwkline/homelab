@@ -11,20 +11,41 @@ import {
   unlink,
 } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
 
-import { Clock, Console, Effect } from "effect";
+import { Clock, Console, Context, Effect, Layer, Schema } from "effect";
+import { Argument, Command, Flag } from "effect/cli";
 
-import { readHistory } from "./history.ts";
+import { isMain } from "./cli.ts";
+import { HistoryLedgerLive, readHistory } from "./history.ts";
 import {
-  isReportMain,
+  reportOutcome,
   ReportUnavailable,
+  reportUsageError,
   runReportCommand,
 } from "./report-command.ts";
 
 type Kind = "disk" | "recovery";
-const allowedFindings = new Set(["ready", "pressure", "root", "unverified"]);
+type ReportName = `${Kind}.json`;
 const diskLimit = 1024;
+
+export class ReportFiles extends Context.Service<
+  ReportFiles,
+  {
+    readonly readDisk: (
+      source: string
+    ) => Effect.Effect<Uint8Array, ReportUnavailable>;
+    readonly exportGroup: (
+      source: string,
+      directory: string
+    ) => Effect.Effect<number, ReportUnavailable>;
+    readonly replace: (
+      directory: string,
+      name: ReportName,
+      group: number,
+      encoded: string
+    ) => Effect.Effect<void, ReportUnavailable>;
+  }
+>()("homelab/photos/ReportFiles") {}
 
 const io = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ catch: () => new ReportUnavailable(), try: run });
@@ -45,17 +66,68 @@ const readBounded = Effect.fnUntraced(function* readBounded(
     }
     offset += bytesRead;
   }
-  return yield* Effect.fail(new ReportUnavailable());
+  return yield* new ReportUnavailable();
 });
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const rawJson = (JSON as JSON & { rawJSON: (value: string) => unknown })
   .rawJSON;
-const encodeDisk = (observed: bigint, findings: unknown[], media: unknown) =>
+const Media = Schema.Struct({
+  available_bytes: Schema.BigInt,
+  capacity_bytes: Schema.BigInt,
+});
+const Disk = Schema.Struct({
+  findings: Schema.Array(
+    Schema.Literals(["ready", "pressure", "root", "unverified"])
+  ),
+  format: Schema.Literal(1n),
+  media: Schema.optionalKey(Schema.NullOr(Media)),
+  observed_at: Schema.BigInt,
+});
+const decodePayload = Schema.decodeUnknownEffect(Disk);
+
+const validDisk = (
+  { observed_at: observed, findings, media }: typeof Disk.Type,
+  now: number
+) => {
+  if (
+    observed <= 0n ||
+    observed > now ||
+    findings.length === 0 ||
+    new Set(findings).size !== findings.length ||
+    (findings.includes("ready") && findings.length !== 1)
+  ) {
+    return false;
+  }
+  if (media === null || media === undefined) {
+    return findings.includes("unverified") && !findings.includes("pressure");
+  }
+  const { available_bytes: free, capacity_bytes: total } = media;
+  return (
+    free >= 0n &&
+    total > 0n &&
+    free <= total &&
+    free * 4n < total === findings.includes("pressure")
+  );
+};
+
+const encodeDisk = ({
+  observed_at: observed,
+  findings,
+  media,
+}: typeof Disk.Type) =>
   JSON.stringify(
-    { findings, format: 1, media, observed_at: Number(observed) },
+    {
+      findings,
+      format: 1,
+      media:
+        media === null || media === undefined
+          ? null
+          : {
+              available_bytes: rawJson(String(media.available_bytes)),
+              capacity_bytes: rawJson(String(media.capacity_bytes)),
+            },
+      observed_at: Number(observed),
+    },
     [
       "format",
       "observed_at",
@@ -66,35 +138,8 @@ const encodeDisk = (observed: bigint, findings: unknown[], media: unknown) =>
     ]
   );
 
-const decodeMedia = (media: unknown, findings: unknown[]) => {
-  if (media === null || media === undefined) {
-    if (!findings.includes("unverified") || findings.includes("pressure")) {
-      throw new ReportUnavailable();
-    }
-    return null;
-  }
-  if (!isObject(media)) {
-    throw new ReportUnavailable();
-  }
-  const { available_bytes: free, capacity_bytes: total } = media;
-  if (
-    typeof free !== "bigint" ||
-    typeof total !== "bigint" ||
-    free < 0n ||
-    total <= 0n ||
-    free > total ||
-    free * 4n < total !== findings.includes("pressure")
-  ) {
-    throw new ReportUnavailable();
-  }
-  return {
-    available_bytes: rawJson(String(free)),
-    capacity_bytes: rawJson(String(total)),
-  };
-};
-
-const decodeDisk = (raw: Buffer, now: number) => {
-  const data: unknown = JSON.parse(
+const parseDisk = (raw: Uint8Array): unknown =>
+  JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(raw),
     (_key, value: unknown, context?: { source?: string }) =>
       typeof value === "number" &&
@@ -103,31 +148,28 @@ const decodeDisk = (raw: Buffer, now: number) => {
         ? BigInt(context.source)
         : value
   );
-  if (!isObject(data) || data.format !== 1n) {
-    throw new ReportUnavailable();
+
+const decodeDisk = Effect.fnUntraced(function* decodeDisk(
+  raw: Uint8Array,
+  now: number
+) {
+  const payload = yield* Effect.try({
+    catch: () => new ReportUnavailable(),
+    try: () => parseDisk(raw),
+  });
+  const disk = yield* decodePayload(payload).pipe(
+    Effect.mapError(() => new ReportUnavailable())
+  );
+  if (!validDisk(disk, now)) {
+    return yield* new ReportUnavailable();
   }
-  const { observed_at: observed, findings, media } = data;
-  if (
-    typeof observed !== "bigint" ||
-    observed <= 0n ||
-    observed > now ||
-    !Array.isArray(findings) ||
-    findings.length === 0 ||
-    findings.some(
-      (item: unknown) => typeof item !== "string" || !allowedFindings.has(item)
-    ) ||
-    new Set(findings).size !== findings.length ||
-    (findings.includes("ready") && findings.length !== 1)
-  ) {
-    throw new ReportUnavailable();
-  }
-  return encodeDisk(observed, findings, decodeMedia(media, findings));
-};
+  return encodeDisk(disk);
+});
 
 const diskReadFlags =
   // oxlint-disable-next-line eslint/no-bitwise -- Node open flags are bitmasks.
   constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-const diskReport = (source: string, now: number) =>
+const readDisk = (source: string) =>
   Effect.acquireUseRelease(
     io(() => open(source, diskReadFlags)),
     Effect.fnUntraced(function* inspectDisk(file: FileHandle) {
@@ -137,13 +179,9 @@ const diskReport = (source: string, now: number) =>
         info.uid !== process.getuid?.() ||
         info.mode % 0o100 !== 0
       ) {
-        return yield* Effect.fail(new ReportUnavailable());
+        return yield* new ReportUnavailable();
       }
-      const data = yield* readBounded(file, diskLimit);
-      return yield* Effect.try({
-        catch: () => new ReportUnavailable(),
-        try: () => decodeDisk(data, now),
-      });
+      return yield* readBounded(file, diskLimit);
     }),
     (file) => io(() => file.close()).pipe(Effect.ignore)
   );
@@ -154,7 +192,7 @@ const removeDotSegments = (directory: string) =>
     .filter((segment) => segment !== "" && segment !== ".")
     .join("/")}`;
 
-const exportInfo = Effect.fnUntraced(function* inspectExport(
+const exportGroup = Effect.fnUntraced(function* inspectExport(
   source: string,
   directory: string
 ) {
@@ -162,13 +200,13 @@ const exportInfo = Effect.fnUntraced(function* inspectExport(
     !path.isAbsolute(directory) ||
     (yield* io(() => realpath(directory))) !== removeDotSegments(directory)
   ) {
-    return yield* Effect.fail(new ReportUnavailable());
+    return yield* new ReportUnavailable();
   }
   const info = yield* io(() => stat(directory));
   // oxlint-disable-next-line eslint/no-bitwise -- Mode bits enforce the export's permissions.
   const unsafeMode = (info.mode & 0o027) !== 0;
   if (!info.isDirectory() || info.uid !== process.getuid?.() || unsafeMode) {
-    return yield* Effect.fail(new ReportUnavailable());
+    return yield* new ReportUnavailable();
   }
   const fromExport = path.relative(
     directory,
@@ -181,12 +219,11 @@ const exportInfo = Effect.fnUntraced(function* inspectExport(
       !fromExport.startsWith("../")) ||
     sourceInfo.isSymbolicLink()
   ) {
-    return yield* Effect.fail(new ReportUnavailable());
+    return yield* new ReportUnavailable();
   }
-  return info;
+  return info.gid;
 });
 
-const encodeReport = (report: unknown) => JSON.stringify(report);
 const stagingPath = (directory: string) =>
   path.join(directory, `.photos-${randomUUID()}`);
 
@@ -204,7 +241,7 @@ const atomicReport = (
         yield* io(() => file.writeFile(encoded));
         const info = yield* io(() => file.stat());
         if (info.gid !== group) {
-          return yield* Effect.fail(new ReportUnavailable());
+          return yield* new ReportUnavailable();
         }
         yield* io(() => file.chmod(0o640));
         yield* io(() => file.sync());
@@ -219,64 +256,90 @@ const atomicReport = (
     );
   });
 
-export const publishReport = (
+export const ReportFilesLive = Layer.succeed(ReportFiles, {
+  exportGroup,
+  readDisk,
+  replace: Effect.fnUntraced(
+    function* replace(directory, name, group, encoded) {
+      const entries = yield* io(() =>
+        readdir(directory, { withFileTypes: true })
+      );
+      if (entries.some((entry) => entry.name !== name || !entry.isFile())) {
+        return yield* new ReportUnavailable();
+      }
+      yield* atomicReport(directory, name, group, encoded);
+    }
+  ),
+});
+
+export const publishReport = Effect.fnUntraced(function* publishOneReport(
   kind: Kind,
   source: string,
   directory: string,
   now: number
-) =>
-  Effect.gen(function* publishOneReport() {
-    const info = yield* exportInfo(source, directory);
-    const encoded = yield* kind === "disk"
-      ? diskReport(source, now)
-      : readHistory(source, now).pipe(Effect.map(encodeReport));
-    const name = `${kind}.json`;
-    const entries = yield* io(() =>
-      readdir(directory, { withFileTypes: true })
-    );
-    if (
-      entries.some((entry) => entry.name !== name || !entry.isFile()) ||
-      Buffer.byteLength(encoded) > (kind === "disk" ? diskLimit : 8192)
-    ) {
-      return yield* Effect.fail(new ReportUnavailable());
-    }
-    yield* atomicReport(directory, name, info.gid, encoded);
-  });
+) {
+  const files = yield* ReportFiles;
+  const group = yield* files.exportGroup(source, directory);
+  const encoded = yield* kind === "disk"
+    ? files.readDisk(source).pipe(Effect.flatMap((raw) => decodeDisk(raw, now)))
+    : readHistory(source, now).pipe(
+        Effect.map((report) => JSON.stringify(report))
+      );
+  if (Buffer.byteLength(encoded) > (kind === "disk" ? diskLimit : 8192)) {
+    return yield* new ReportUnavailable();
+  }
+  yield* files.replace(directory, `${kind}.json`, group, encoded);
+});
 
 const usage = "publish.ts {disk,recovery} SOURCE DIRECTORY";
-const parse = (
-  argv: string[]
-): { directory: string; kind: Kind; source: string } | undefined => {
-  const { positionals, values } = parseArgs({
-    allowPositionals: true,
-    args: argv,
-    options: { help: { short: "h", type: "boolean" } },
-  });
-  if (values.help) {
-    return;
-  }
-  const [kind, source, directory] = positionals;
-  if (
-    positionals.length !== 3 ||
-    (kind !== "disk" && kind !== "recovery") ||
-    source === undefined ||
-    directory === undefined
-  ) {
-    throw new Error("Expected report kind, source and export directory");
-  }
-  return { directory, kind, source };
-};
-
-if (isReportMain(import.meta.url)) {
-  process.exitCode = await runReportCommand(
-    parse,
-    ({ kind, source, directory }) =>
+const command = Command.make(
+  "publish",
+  {
+    help: Flag.Boolean("help").pipe(
+      Flag.withAlias("h"),
+      Flag.withoutNegation,
+      Flag.withOptionalValue("true"),
+      Flag.atLeast(0),
+      Flag.map((values) => values.length > 0)
+    ),
+    positionals: Argument.String("arguments").pipe(Argument.variadic()),
+  },
+  ({ help, positionals }) => {
+    if (help) {
+      return Console.log(`usage: ${usage}`);
+    }
+    const [kind, source, target] = positionals;
+    if (
+      positionals.length !== 3 ||
+      (kind !== "disk" && kind !== "recovery") ||
+      source === undefined ||
+      target === undefined
+    ) {
+      return reportUsageError(usage);
+    }
+    return reportOutcome(
       Clock.currentTimeMillis.pipe(
         Effect.flatMap((time) =>
-          publishReport(kind, source, directory, Math.floor(time / 1000))
+          publishReport(kind, source, target, Math.floor(time / 1000))
         )
       ),
-    usage,
-    Console.error("Photos report unavailable")
-  );
+      Console.error("Photos report unavailable")
+    );
+  }
+).pipe(Command.provide(Layer.mergeAll(HistoryLedgerLive, ReportFilesLive)));
+
+const prepareArgs = (args: readonly string[]) => {
+  for (const arg of args) {
+    if (arg === "--") {
+      break;
+    }
+    if (arg === "--h" || /^(?:--h(?:elp)?=|-h+=|--=|-(?:\d|\.\d))/u.test(arg)) {
+      return ["--invalid-arguments"];
+    }
+  }
+  return args;
+};
+
+if (isMain(import.meta.url)) {
+  runReportCommand(command, usage, { builtInHelp: false, prepareArgs });
 }

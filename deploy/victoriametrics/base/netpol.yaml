@@ -18,8 +18,8 @@ spec:
   policyTypes:
     - Ingress
 ---
-# Ingress: Console -> VictoriaMetrics and VictoriaMetrics -> kube-state-metrics
-# only.
+# Ingress: Console and the SSD monitor -> VictoriaMetrics;
+# VictoriaMetrics -> kube-state-metrics.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -35,6 +35,9 @@ spec:
         - podSelector:
             matchLabels:
               app: console
+        - podSelector:
+            matchLabels:
+              app: work-ssd-headroom
       ports:
         - protocol: TCP
           port: 8428

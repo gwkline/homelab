@@ -11,23 +11,20 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Providers } from "@alchemy.run/kubernetes";
-import { NodeServices } from "@effect/platform-node";
-import { assert, expect, layer } from "@effect/vitest";
-import { ProcessLive } from "@homelab/process/live";
+import { assert, expect, it, layer } from "@effect/vitest";
 import { collection } from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 import { objectId } from "../src/objects.ts";
 import type { KubeObject } from "../src/objects.ts";
 import { applyBatches, apps, renderApps } from "../src/stack.ts";
-import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
+import {
+  RenderFixtures,
+  renderOptions as renderFixtureOptions,
+} from "./kustomize-cache.ts";
 
-const Live = PrewarmedKustomizeCache.pipe(
-  Layer.provide(ProcessLive),
-  Layer.provideMerge(NodeServices.layer)
-);
 const options = { includeDeployerTargets: true, includeExtras: true };
 const postgres = "postgresql.cnpg.io:Cluster:database:pg-primary";
 const claim = ":PersistentVolumeClaim:database:pg-backup";
@@ -150,7 +147,34 @@ restic() {
 }
 `;
 
-layer(Live, { timeout: "60 seconds" })(
+it.each([
+  ["deploy/nas-backup/README.md", "First-time NAS repository seed"],
+  [
+    "docs/runbook-nas-backup-recovery.md",
+    "Initialize only a known-empty NAS repository",
+  ],
+])("documents the first NAS seed prerequisite in %s", (file, heading) => {
+  const markdown = readFileSync(
+    new URL(`../../../${file}`, import.meta.url),
+    "utf-8"
+  );
+  const section = markdown.split(`## ${heading}\n`)[1]?.split("\n## ")[0];
+  expect(section).toContain("NAS backup failed (restic exit 10)");
+  expect(section).toContain(
+    "Restic exit 10 is not proof that the repository is empty."
+  );
+  expect(section).toContain(
+    "Separate operator approval is required for the one-time `restic init` before the first backup Job."
+  );
+  expect(section).toContain(
+    "Verify in B2 that the exact `restic-nas/` prefix in `gwkline-homelab-nas` contains zero objects. Stop if you find any object, the listing is incomplete, or access fails."
+  );
+  expect(section).toContain(
+    "The NAS backup Job targets `b2:gwkline-homelab-nas:/restic-nas`. Its credential references are `backblaze-b2/key_id`, `backblaze-b2/secret_key`, and `restic-nas/password`."
+  );
+});
+
+layer(RenderFixtures, renderFixtureOptions)(
   "cold-start disaster recovery",
   (test) => {
     test.effect(
@@ -487,6 +511,94 @@ layer(Live, { timeout: "60 seconds" })(
                 },
               },
             });
+          }
+        }),
+      60_000
+    );
+
+    test.effect(
+      "fails the NAS Job without retrying its saved snapshot after a retention lock",
+      () =>
+        Effect.gen(function* () {
+          const objects = (yield* renderApps(options)).flat();
+          const job = resource(objects, nas);
+          const { args, command } = containerFor(job, "restic");
+          expect(command).toEqual(["/bin/sh", "-c"]);
+          expect(args[0]).not.toMatch(/\brestic\s+init\b/u);
+          expect(job.spec).toMatchObject({
+            jobTemplate: {
+              spec: {
+                backoffLimit: 2,
+                podFailurePolicy: {
+                  rules: [
+                    {
+                      action: "FailJob",
+                      onExitCodes: {
+                        containerName: "restic",
+                        operator: "In",
+                        values: [42],
+                      },
+                    },
+                  ],
+                },
+                template: { spec: { restartPolicy: "Never" } },
+              },
+            },
+          });
+          const run = (backupExit: number, forgetExit: number) => {
+            const result = spawnSync(
+              command[0],
+              [
+                ...command.slice(1),
+                `
+restic() {
+  printf '%s\\n' "$*" >&2
+  case "$1" in
+    backup) return "$BACKUP_EXIT" ;;
+    forget)
+      if [ "$FORGET_EXIT" -ne 0 ]; then echo "repository is already locked" >&2; fi
+      return "$FORGET_EXIT" ;;
+    *) exit 99 ;;
+  esac
+}
+${args[0]}`,
+              ],
+              {
+                encoding: "utf-8",
+                env: {
+                  BACKUP_EXIT: String(backupExit),
+                  FORGET_EXIT: String(forgetExit),
+                },
+                timeout: 5000,
+              }
+            );
+            expect(result.error).toBeUndefined();
+            return result;
+          };
+          const upload =
+            "backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1";
+          const forget = "forget --keep-within 90d --verbose=1";
+          const success = run(0, 0);
+          expect(success.status).toBe(0);
+          expect(success.stdout.trim()).toBe("NAS snapshot saved");
+          expect(success.stderr.trim().split("\n")).toEqual([upload, forget]);
+          const locked = run(0, 11);
+          expect(locked.status).toBe(42);
+          expect(locked.stdout.trim()).toBe("NAS snapshot saved");
+          expect(locked.stderr.trim().split("\n")).toEqual([
+            upload,
+            forget,
+            "repository is already locked",
+            "NAS snapshot saved, but retention failed (restic exit 11)",
+          ]);
+          for (const status of [10, 42]) {
+            const failed = run(status, 0);
+            expect(failed.status).toBe(1);
+            expect(failed.stdout).toBe("");
+            expect(failed.stderr.trim().split("\n")).toEqual([
+              upload,
+              `NAS backup failed (restic exit ${status})`,
+            ]);
           }
         }),
       60_000

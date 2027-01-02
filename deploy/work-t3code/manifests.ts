@@ -286,27 +286,6 @@ export const manifests = {
               {
                 env: [
                   {
-                    name: "DOCKER_VM_HOST",
-                    valueFrom: {
-                      configMapKeyRef: {
-                        key: "host",
-                        name: "work-docker-endpoint",
-                      },
-                    },
-                  },
-                  {
-                    name: "DOCKER_HOST",
-                    value: "tcp://$(DOCKER_VM_HOST):2376",
-                  },
-                  {
-                    name: "DOCKER_TLS_VERIFY",
-                    value: "1",
-                  },
-                  {
-                    name: "DOCKER_CERT_PATH",
-                    value: "/docker-client",
-                  },
-                  {
                     name: "WORK_RESOURCE_GUARD",
                     value: "1",
                   },
@@ -447,11 +426,6 @@ export const manifests = {
                 },
                 volumeMounts: [
                   {
-                    mountPath: "/docker-client",
-                    name: "docker-client",
-                    readOnly: true,
-                  },
-                  {
                     mountPath: "/data",
                     name: "data",
                   },
@@ -485,13 +459,6 @@ export const manifests = {
             },
             terminationGracePeriodSeconds: 60,
             volumes: [
-              {
-                name: "docker-client",
-                secret: {
-                  defaultMode: 288,
-                  secretName: "work-docker-client",
-                },
-              },
               {
                 name: "work-github-token",
                 secret: {

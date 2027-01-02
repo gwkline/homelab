@@ -21,7 +21,7 @@ The harness checks the theme, a single main heading, document and main content w
 | [Failed job](job.webp) | Failure and observed time are visible before technical details. |
 | [Issues](issues.webp) | Reasons narrow the queue. The selected issue has its own evidence and return action. |
 | [Updates paused](disconnected.webp) | The retained issue count and timestamp are labelled separately from the live machine feed. |
-| [Activity](events.webp) | The time strip separates warnings and supports selection. Raw event messages remain outside this review pending [#636](https://github.com/gwkline/homelab/issues/636). |
+| [Activity](events.webp) | The time strip separates warnings and supports selection. [The Activity event contract](../../../console/activity-events.md) keeps raw event messages private. |
 | [Machines](machines.webp) | The readiness count and observed CPU and memory coverage stay visible above the list. |
 | [Machine](machine.webp) | History uses a common time range. Hardware and conditions remain available. |
 | [Storage](storage.webp) | Compare volume usage in the treemap, then check the fullest volume on each machine. Host folder measurements stay separate because they can include the same data. |

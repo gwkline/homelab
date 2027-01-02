@@ -2,8 +2,10 @@
 // same options, one of them disabled, and a closed and an open menu of
 // actions. The open instances start open because a screenshot can't press
 // them, and the shell's theme toggle repaints the whole page.
-import type { MenuAction, SelectOption } from "@homelab/design/Select";
-import { Menu, Select } from "@homelab/design/Select";
+import type { MenuAction } from "@homelab/design/Menu";
+import { Menu } from "@homelab/design/Menu";
+import type { SelectOption } from "@homelab/design/Select";
+import { Select } from "@homelab/design/Select";
 import type { Html } from "effect/ui/html";
 
 import { GalleryHeading } from "./heading.ts";

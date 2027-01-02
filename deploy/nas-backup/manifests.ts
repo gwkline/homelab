@@ -4,6 +4,7 @@ import {
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { nasOverviewEvidenceAccess } from "../console/overview-evidence-manifests.ts";
 import { pvcBackupDocuments } from "./pvc-backups.ts";
 
 // renovate: datasource=docker depName=docker.io/restic/restic
@@ -15,18 +16,23 @@ const namespace = "backup";
 const app = { app: name };
 const b2Secret = "nas-backup-b2";
 const resticSecret = "nas-backup-restic";
+const retentionFailureExit = 42;
 
-const storedSecret = (secret: string, item: string, keys: readonly string[]) =>
+const storedSecret = (
+  secret: string,
+  item: string,
+  fields: readonly (readonly [secretKey: string, field: string])[]
+) =>
   ({
     apiVersion: "external-secrets.io/v1",
     kind: "ExternalSecret",
     metadata: { name: secret, namespace },
     spec: {
-      data: keys.map((key) => ({
-        remoteRef: { key: `${item}/${key}` },
-        secretKey: key,
+      data: fields.map(([secretKey, field]) => ({
+        remoteRef: { key: `${item}/${field}` },
+        secretKey,
       })),
-      refreshInterval: "1h",
+      refreshInterval: "24h",
       secretStoreRef: { kind: "ClusterSecretStore", name: "onepassword" },
       target: { creationPolicy: "Owner", name: secret },
     },
@@ -85,6 +91,20 @@ const resticJob = (
         spec: {
           activeDeadlineSeconds: deadline,
           backoffLimit: 2,
+          ...(job === name && {
+            podFailurePolicy: {
+              rules: [
+                {
+                  action: "FailJob",
+                  onExitCodes: {
+                    containerName: "restic",
+                    operator: "In",
+                    values: [retentionFailureExit],
+                  },
+                } as const,
+              ],
+            },
+          }),
           template: {
             metadata: { labels: app },
             spec: {
@@ -144,8 +164,11 @@ const resticJob = (
 
 export const manifests = {
   "externalsecret.yaml": [
-    storedSecret(b2Secret, "backblaze-b2", ["keyID", "appKey"]),
-    storedSecret(resticSecret, "restic-nas-password", ["password"]),
+    storedSecret(b2Secret, "backblaze-b2", [
+      ["keyID", "key_id"],
+      ["appKey", "secret_key"],
+    ]),
+    storedSecret(resticSecret, "restic-nas", [["password", "password"]]),
   ],
   "jobs.yaml": [
     resticJob(
@@ -153,11 +176,17 @@ export const manifests = {
       "30 3 * * 1",
       [
         "set -eu",
-        "restic init 2>/dev/null || true",
         "# 4000 KiB/s ~= 32 Mbps: seeds in ~17h without saturating the",
         "# home uplink that remote sessions also ride.",
-        "restic backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1",
-        "restic forget --keep-within 90d --verbose=1",
+        "restic backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1 || {",
+        '  echo "NAS backup failed (restic exit $?)" >&2',
+        "  exit 1",
+        "}",
+        'echo "NAS snapshot saved"',
+        "restic forget --keep-within 90d --verbose=1 || {",
+        '  echo "NAS snapshot saved, but retention failed (restic exit $?)" >&2',
+        `  exit ${retentionFailureExit}`,
+        "}",
       ],
       { deadline: 86_400, mountNas: true }
     ),
@@ -198,24 +227,13 @@ export const manifests = {
         { includeSelectors: false, pairs: { "app.kubernetes.io/name": name } },
       ],
       resources: [
-        "namespace.yaml",
         "externalsecret.yaml",
         "netpol.yaml",
         "jobs.yaml",
         "pvc-backups.yaml",
+        "overview-evidence-rbac.yaml",
       ],
     }),
-  ],
-  // hostPath volumes are forbidden under baseline and restricted PSA.
-  "namespace.yaml": [
-    {
-      apiVersion: "v1",
-      kind: "Namespace",
-      metadata: {
-        labels: { "pod-security.kubernetes.io/enforce": "privileged" },
-        name: namespace,
-      },
-    },
   ],
   "netpol.yaml": [
     {
@@ -244,5 +262,6 @@ export const manifests = {
       },
     },
   ],
+  "overview-evidence-rbac.yaml": nasOverviewEvidenceAccess,
   "pvc-backups.yaml": pvcBackupDocuments(RESTIC_IMAGE),
 } satisfies ManifestBundle;

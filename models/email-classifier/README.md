@@ -39,6 +39,12 @@ Local dev on the laptop keeps `EMAIL_CLASSIFIER_HOME` outside the repo (for exam
 
 `read-later` was considered and dropped: the mailbox shows no behavior that separates it from `mark-read`, so v2 keeps three classes.
 
+### Review sender profiles
+
+With `EMAIL_CLASSIFIER_HOME` set to a private directory outside the checkout, run `python3 src/sender_profiles.py` from this directory after the history sweep. It reads the cached `mine/threads_raw.jsonl` and any `mine/xmeta_raw.jsonl` tails; it does not fetch mail. The default window is 365 days ending at the newest message in the sweep. Use `--window-days` and `--cutoff` to reproduce a window; a date-only cutoff means midnight UTC. Replies after the cutoff can still count for in-window incoming messages. Gmail labels reflect the export, not a mailbox snapshot at the cutoff.
+
+Review `eval/sender-profiles.md` before using any of the derived labels. The versioned `data/sender_profiles.json` records the window, thresholds, counts, rates, and median response latency. Read-through is the share not classified as unread, not an open rate. The default rules require at least three messages and try respond (30%), archive (80%), then mark-read (70%); senders that meet none of the rules go to review. See `--help` for threshold and output overrides. Both outputs contain sender addresses, not message subjects, snippets, or bodies. Keep them private; this command does not change the serving classifier.
+
 ### v2 data expansion
 
 The v1 dataset (1,381 rows, 57 respond) was the constraint, not the model class. v2 expands it to ~2.9k rows:
@@ -207,3 +213,42 @@ curl -s localhost:8080/predict -H 'content-type: application/json' \
 ```
 
 Deployed to the homelab cluster from `deploy/email-classifier/` — see that directory's README for the populate-and-rollout steps (the model artifact travels out-of-band, never through this public repo).
+
+## Gate v2 and paired comparison
+
+Promotion bars are in [../GOALS.md](../GOALS.md). Gate v1 stays frozen. Build v2, emit per-row predictions, then compare two files. All outputs stay under `$EMAIL_CLASSIFIER_HOME`.
+
+```sh
+export EMAIL_CLASSIFIER_HOME=~/git-dev/email-classifier-local
+
+# new gate; does not modify data/gate_ids.json or the serving model
+node --experimental-strip-types ../factory/src/gate-v2-cli.ts build \
+  --home "$EMAIL_CLASSIFIER_HOME" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl" \
+  --train "$EMAIL_CLASSIFIER_HOME/data/labeled_v3_train.jsonl" \
+  --filters "$EMAIL_CLASSIFIER_HOME/data/filter_senders.json"
+node --experimental-strip-types ../factory/src/gate-v2-cli.ts reply-slice \
+  --home "$EMAIL_CLASSIFIER_HOME" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl" \
+  --train "$EMAIL_CLASSIFIER_HOME/data/labeled_v3_train.jsonl"
+node --experimental-strip-types ../factory/src/hand-label-cli.ts \
+  --home "$EMAIL_CLASSIFIER_HOME" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl" \
+  --ids "$EMAIL_CLASSIFIER_HOME/data/label_ids.json"
+
+# artifacts/neural-eval-v4.json is the frozen v1 gate. Gate v2 needs a fresh file.
+# Score the fused v4 model on the gate-v2 rows, then emit those predictions.
+.venv-mlx/bin/python src/eval_neural_v4_gate.py --gate v2 \
+  --out "$EMAIL_CLASSIFIER_HOME/artifacts/neural-eval-v4-v2.json"
+.venv/bin/python src/emit_predictions.py --gate v2 --name neural-v4 \
+  --from-eval-json "$EMAIL_CLASSIFIER_HOME/artifacts/neural-eval-v4-v2.json"
+.venv/bin/python src/emit_predictions.py --gate v2 --name v1.5 \
+  --bundle "$EMAIL_CLASSIFIER_HOME/artifacts/model-v1.5-snapshot" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl"
+
+node --experimental-strip-types ../factory/src/paired-compare-cli.ts \
+  --a "$EMAIL_CLASSIFIER_HOME/eval/predictions/neural-v4-v2.jsonl" \
+  --b "$EMAIL_CLASSIFIER_HOME/eval/predictions/v1.5-v2.jsonl"
+```
+
+`emit_predictions.py` reads gate-v2 sender, subject, and snippet from the frozen gate rows, then from `--labeled` or `data/labeled_v3.jsonl`. It does not rewrite `data/labeled.jsonl`. Reusing `artifacts/neural-eval-v4.json` on gate v2 exits and lists the gate ids that file does not cover. v4 predictions are mapped (`respond → reply`, `archive`/`mark-read` → `not-needed`) so the old serving labels can still be scored on gate v2. Stream reports include needs-Gavin recall and auto-clear on the post-filter inbox. Reply recall is scored only on the historical reply slice (`--reply-a` / `--reply-b`) and never stands in for the stream. Append later weekly mail with `gate-v2-cli.ts append`; frozen rows keep their sha256.

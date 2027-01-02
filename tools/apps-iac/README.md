@@ -2,6 +2,21 @@
 
 An [Alchemy v2](https://v2.alchemy.run) stack for the [home core set](../../docs/rebuild-runbook.md#36-core-set), after the operator bootstrap. TypeScript owns the composition, cross-base Docker endpoint replacement, image inputs and apply order. The existing kustomize bases still support the deployer and manual rebuild path.
 
+## N−1 scheduling analysis
+
+`src/scheduling.ts` exports a read-only `analyzeClusterCapacity` function and `buildOptInSchedulingProfile`. The versioned JSON-compatible report is defined by `@homelab/domain/scheduling`. Neither function reads kubeconfig, calls Kubernetes or changes the base manifests.
+
+Supply declared fleet intent and observed allocatable/reachability per logical host ID, plus explicit Kubernetes node Ready/cordon status, labels, taints and additional allocatable resources. The fleet values and Kubernetes data should be from the same snapshot. Supply a matching binding and PV node affinity for each local claim; an absent binding is not evidence that its data is portable.
+
+- Use millicores for CPU, bytes for memory and ephemeral storage, and whole units for extended resources. Reserve only system/API/etcd overhead **not already deducted** from Kubernetes allocatable, plus explicit interactive spare capacity.
+- Count each workload once: pass desired controllers, not also their managed Pods or old ReplicaSets. Supply DaemonSets as such; the analyzer charges them once per eligible machine. Put existing requests outside that modeled set in `otherPodRequests` on the host where they are already charged. Use explicit empty reservations when measured overhead is zero, and null when unknown.
+- CronJobs do not consume continuous capacity; supply active or representative Jobs with their own catalog entries. Give each workload a policy entry, even if it has no host preference. Direct binding, required inter-pod constraints, unresolved claims and missing evidence can make a fit indeterminate.
+- A witness fits all modeled demand together without preemption. It is not scheduler parity, actual replica spread, storage/API availability or ingress/backend readiness. The latter signals remain independent. A recovery witness may assume already-down hosts return, but never the excluded host or a cordoned/pending host. PDBs concern voluntary disruption only.
+
+Manual activation: none for the report. For a separately approved rollout, use the profile builder to review hostname `ScheduleAnyway` spread and preferred anti-affinity for Console/actions, Knowledge and CoreDNS with the intended inputs. The profile does not change replicas or upgrade order; do not apply generated objects as part of this PR. To roll back an independently adopted profile, restore the prior pod-template scheduling fields through the deployment source; reverting this PR alone changes no live objects.
+
+## Planning and deploying the app stack
+
 The [typed Postgres manifests](../../deploy/postgres/manifests.ts) define the Cluster, backup PVC and the backup file's CronJobs and NetworkPolicy. The apps stack uses those bodies with Kustomize labels; `render-manifests` checks their committed YAML for drift. The CNPG operator remains in [bootstrap-iac](../bootstrap-iac).
 
 With Node 24 and kubectl installed, after `bun install --frozen-lockfile`:

@@ -1,4 +1,3 @@
-// Production and fixture entries share one server assembly.
 import { createServer } from "node:http";
 import nodePath from "node:path";
 
@@ -29,6 +28,7 @@ import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
 import { servicesRpc } from "./feeds/services/services-rpc.ts";
 import { workloadsRpc } from "./feeds/workloads/workloads-rpc.ts";
+import { healthRoutes } from "./health-routes.ts";
 import { KnowledgeCorpus } from "./knowledge/knowledge-corpus.ts";
 import { knowledgeSearchRpcLayer } from "./knowledge/knowledge-search-server.ts";
 import { KnowledgeSearchLive } from "./knowledge/knowledge-search.ts";
@@ -42,13 +42,22 @@ import type { LogSearchService } from "./logs/log-search.ts";
 import { MachinesState } from "./machines-state.ts";
 import { modelsLive, modelsRpcLayer } from "./models-rpc.ts";
 import { namespacesRpc } from "./namespaces-rpc.ts";
+import {
+  OverviewEvidenceLive,
+  overviewEvidenceRpc,
+} from "./overview-evidence-rpc.ts";
+import type { OverviewEvidenceSource } from "./overview-evidence-rpc.ts";
+import { personalRecordRoutes } from "./personal/record-routes.ts";
+import { personalReminderInboxRoutes } from "./personal/reminder-inbox-route.ts";
+import { personalTravelRoutes } from "./personal/travel-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
 import { toolRoutes } from "./tools-route.ts";
+// oxfmt-ignore
+import { personalRoutes } from "./personal/personal-route.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
-
 // Serve built assets and route misses through the client index.
 const staticRoutes = Layer.unwrap(
   Effect.map(
@@ -107,10 +116,7 @@ const staticRoutes = Layer.unwrap(
       ).pipe(HttpRouter.provideRequest(NodeHttpServer.layerHttpServices))
   )
 );
-// The fold over both boundaries, closed so it only ever provides
-// MachinesState. It is built ONCE per server and passed to both the
-// health routes and the RPC handlers; Layer memoization means one fold
-// instance serves every consumer.
+// Layer memoization lets health routes and RPC handlers share one MachinesState.
 const foldDependencies = (
   kubernetes: Layer.Layer<
     Kubernetes,
@@ -151,37 +157,6 @@ const stateDependencies = (
     Layer.provideMerge(RpcSerialization.layerNdjson)
   );
 
-// Probes answer without an RPC client: liveness says the process answers;
-// readiness says the fold is live and has actually produced state — a
-// fold that never connected, or that died and left ageing data behind,
-// fails the probe instead of answering ok.
-const healthRoutes = (
-  fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>
-) =>
-  HttpRouter.use(
-    Effect.fnUntraced(function* (router) {
-      yield* router.add("GET", "/healthz", HttpServerResponse.text("ok"));
-      yield* router.add(
-        "GET",
-        "/readyz",
-        Effect.flatMap(MachinesState, (state) =>
-          Effect.flatMap(state.machines, (watch) =>
-            Effect.succeed(
-              watch.status === "live" && watch.lastUpdatedAt !== null
-                ? HttpServerResponse.text(
-                    `ok machines=${watch.machines.length}`
-                  )
-                : HttpServerResponse.text(
-                    `fold ${watch.status} lastUpdatedAt=${watch.lastUpdatedAt ?? "never"}`
-                  ).pipe(HttpServerResponse.setStatus(503))
-            )
-          )
-        )
-      );
-    })
-    // The request marker is route-specific, so provide exactly MachinesState.
-  ).pipe(HttpRouter.provideRequest(fold));
-
 // Close dependencies before serve; route markers require the visible output union.
 const consoleLayer = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
@@ -199,18 +174,29 @@ const consoleLayer = (
   logSearch: Layer.Layer<LogSearchService, Config.ConfigError>,
   askModel: typeof AskModelLive,
   corpus: Layer.Layer<KnowledgeCorpus, Config.ConfigError>,
-  actionRoutes: Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter>,
+  actionRoutes: Layer.Layer<
+    never,
+    Config.ConfigError,
+    HttpRouter.HttpRouter | FileSystem.FileSystem
+  >,
   inference: typeof modelsLive,
-  immich: typeof ImmichLive
+  immich: typeof ImmichLive,
+  evidence: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
     actionRoutes,
     photosRoutes(immich),
+    personalTravelRoutes,
     staticRoutes,
     tailnetHandshakeAuth,
     services,
     Layer.mergeAll(consoleRpc, uptimeRpc).pipe(Layer.provide(dependencies)),
+    overviewEvidenceRpc(evidence).pipe(
+      Layer.provide(
+        Layer.mergeAll(NodeFileSystem.layer, RpcSerialization.layerNdjson)
+      )
+    ),
     localDiskRpcRoute(localDiskSource, dependencies),
     RpcServer.layerHttp({
       group: PodLogsRpcs,
@@ -221,10 +207,18 @@ const consoleLayer = (
     logSearchRpcLayer(logSearch),
     askRoutes(
       askModel,
-      Layer.mergeAll(fold, knowledgeSearch, logSearch, inference)
+      Layer.mergeAll(fold, knowledgeSearch, logSearch, inference).pipe(
+        Layer.provide(NodeFileSystem.layer)
+      )
     ),
     toolRoutes.pipe(Layer.provide(inference)),
+    personalRoutes(),
+    personalRecordRoutes,
+    personalReminderInboxRoutes,
     modelsRpcLayer(inference)
+  ).pipe(
+    HttpRouter.provideRequest(NodeFileSystem.layer),
+    Layer.provide(NodeFileSystem.layer)
   );
 
 // The whole server. SIGTERM interrupts the launch fiber (NodeRuntime
@@ -241,6 +235,11 @@ export const consoleServer = (
     Config.ConfigError,
     HttpClient.HttpClient
   >,
+  evidence: Layer.Layer<
+    OverviewEvidenceSource,
+    never,
+    FileSystem.FileSystem
+  > = OverviewEvidenceLive,
   localDiskSource: LocalDiskSource = LocalDiskCollectorSource,
   knowledgeSearch: Layer.Layer<
     KnowledgeSearchService,
@@ -255,7 +254,7 @@ export const consoleServer = (
   actionRoutes: Layer.Layer<
     never,
     Config.ConfigError,
-    HttpRouter.HttpRouter
+    HttpRouter.HttpRouter | FileSystem.FileSystem
   > = actionProxy,
   inference = modelsLive,
   immich = ImmichLive
@@ -283,7 +282,8 @@ export const consoleServer = (
             corpus,
             actionRoutes,
             inference,
-            immich
+            immich,
+            evidence
           )
         ),
         NodeHttpServer.layerServer(createServer, {

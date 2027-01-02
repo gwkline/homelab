@@ -97,3 +97,25 @@ Environment overrides:
 - `GAVIN_REVIEW_AUTHOR` — GitHub login for PR review extraction (default `gwkline`)
 - `GAVIN_REVIEW_REPO_DIRS` — comma-separated local checkout directories for ADR + commit extraction (default `$HOME/git-dev/homelab,$HOME/git-dev/personal-site`)
 - `GAVIN_REVIEW_GIT_AUTHORS` — comma-separated git author filters (default `Gavin,gwkline`)
+
+## Blind A/B and keep ratings
+
+There is no recorded baseline yet. Score the adapter against base `Qwen2.5-Coder-7B-Instruct` with the shared harness; bars are in [../GOALS.md](../GOALS.md). Votes and pairs stay under `$GAVIN_REVIEW_LOCAL`.
+
+```sh
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts prepare \
+  --holdout "$GAVIN_REVIEW_LOCAL/evals/holdout.jsonl" \
+  --a "$GAVIN_REVIEW_LOCAL/evals/results-v1/generations.json" --a-arm ft \
+  --b "$GAVIN_REVIEW_LOCAL/evals/results-v1/generations.json" --b-arm base \
+  --out-dir "$GAVIN_REVIEW_LOCAL/evals/ab/v1-vs-base"
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts vote \
+  --pairs "$GAVIN_REVIEW_LOCAL/evals/ab/v1-vs-base/pairs.json" \
+  --votes "$GAVIN_REVIEW_LOCAL/evals/ab/v1-vs-base/votes.jsonl"
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts score \
+  --key "$GAVIN_REVIEW_LOCAL/evals/ab/v1-vs-base/key.json" \
+  --votes "$GAVIN_REVIEW_LOCAL/evals/ab/v1-vs-base/votes.jsonl"
+# keep/discard pass over adapter generations:
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts vote --mode keep \
+  --pairs "$GAVIN_REVIEW_LOCAL/evals/ab/v1-vs-base/pairs.json" \
+  --votes "$GAVIN_REVIEW_LOCAL/evals/ab/v1-keep.jsonl"
+```

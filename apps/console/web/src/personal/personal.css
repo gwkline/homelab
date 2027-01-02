@@ -1,0 +1,82 @@
+.personal-desk,
+.personal-form,
+.personal-list {
+  display: grid;
+  gap: var(--s4);
+  min-inline-size: 0;
+}
+
+.personal-scope {
+  display: grid;
+  gap: var(--s1);
+  color: var(--fg-muted);
+}
+
+.personal-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--s4);
+}
+
+.workspace-links[aria-label="Personal sections"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4);
+}
+
+.workspace-links[aria-label="Personal sections"] [aria-current="page"] {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.personal-decision-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--s3);
+}
+
+.personal-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--s3);
+}
+
+.personal-items {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.personal-item {
+  display: grid;
+  gap: var(--s2);
+  min-inline-size: 0;
+  padding-block: var(--s3);
+  border-block-start: var(--hairline) solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.personal-item h3 {
+  font-size: var(--text-lg);
+}
+
+.personal-item h3,
+.personal-item p,
+.personal-scope p {
+  margin: 0;
+}
+
+.personal-meta,
+.personal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.personal-meta {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 
 import {
+  PERSONAL_NAMESPACE,
   STALE_RECOVERY_MESSAGE,
   deriveDocumentVersionKey,
   deriveIngestIdempotencyKey,
@@ -10,6 +11,8 @@ import {
   newSyncIdempotencyKey,
 } from "./queue.ts";
 import type {
+  BacklogFilter,
+  BacklogItem,
   ClaimedJob,
   ClaimRequest,
   DeleteSourceResult,
@@ -32,6 +35,7 @@ import {
   IngestRequestInputSchema,
   JobOutcomeSchema,
   SourceNotFoundError,
+  sourceKindForVersion,
 } from "./store.ts";
 
 // Public methods are the store's boundary: inputs are decoded against the
@@ -281,6 +285,46 @@ export const createMemoryIngestStore = (
   };
 
   const store: IngestStore = {
+    applySourceInventory(
+      sourceId: string,
+      namespace: string,
+      externalIds: readonly string[]
+    ): Promise<{ kept: number; tombstoned: number }> {
+      const source = sources.get(sourceId);
+      if (source?.namespace !== namespace) {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
+      if (source.kind !== "file") {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
+      const keep = new Set(externalIds);
+      const live = new Set<string>();
+      for (const doc of documents.values()) {
+        if (doc.sourceId === sourceId && doc.namespace === namespace) {
+          live.add(doc.externalId);
+        }
+      }
+      let tombstoned = 0;
+      for (const [key, doc] of documents) {
+        if (
+          doc.sourceId === sourceId &&
+          doc.namespace === namespace &&
+          !keep.has(doc.externalId)
+        ) {
+          documents.delete(key);
+          tombstoned += 1;
+        }
+      }
+      const kept = [...live].filter((externalId) =>
+        keep.has(externalId)
+      ).length;
+      return Promise.resolve({ kept, tombstoned });
+    },
+
     backend: "memory",
 
     claim(request: ClaimRequest): Promise<ClaimedJob[]> {
@@ -357,7 +401,10 @@ export const createMemoryIngestStore = (
         if (row.sourceId !== sourceId || row.namespace !== source.namespace) {
           continue;
         }
-        if (row.status === "succeeded" || row.status === "dead") {
+        const backlog =
+          row.kind === "document-version" &&
+          row.namespace === PERSONAL_NAMESPACE;
+        if (row.status === "succeeded" || row.status === "dead" || backlog) {
           jobs.delete(jobId);
         } else if (row.status === "pending" || row.status === "retryable") {
           row.status = "dead";
@@ -399,7 +446,7 @@ export const createMemoryIngestStore = (
       if (!sources.has(sourceId)) {
         const provenanceRef = decoded.provenance?.["ref"];
         sources.set(sourceId, {
-          kind: decoded.source === "git" ? "github" : "url",
+          kind: sourceKindForVersion(decoded.source),
           namespace: decoded.namespace,
           path: null,
           ref: typeof provenanceRef === "string" ? provenanceRef : null,
@@ -546,6 +593,42 @@ export const createMemoryIngestStore = (
       return Promise.resolve();
     },
 
+    listBacklog(filter: BacklogFilter): Promise<BacklogItem[]> {
+      const items: BacklogItem[] = [];
+      // Insertion order is submission order; walk it backwards for newest first.
+      for (const row of [...jobs.values()].toReversed()) {
+        if (
+          row.payload.kind !== "document-version" ||
+          row.namespace !== PERSONAL_NAMESPACE
+        ) {
+          continue;
+        }
+        const { externalId, provenance } = row.payload.documentVersion;
+        if (
+          (filter.sourceId !== undefined && row.sourceId !== filter.sourceId) ||
+          (filter.externalId !== undefined &&
+            externalId !== filter.externalId) ||
+          (filter.status !== undefined && row.status !== filter.status)
+        ) {
+          continue;
+        }
+        const path = provenance?.["path"];
+        const contentHash = provenance?.["contentHash"];
+        items.push({
+          attempts: row.attempts,
+          contentHash: typeof contentHash === "string" ? contentHash : null,
+          error: row.error,
+          externalId: typeof path === "string" ? path : externalId,
+          finishedAt: iso(row.finishedAt),
+          jobId: row.jobId,
+          sourceId: row.sourceId,
+          status: row.status,
+          submittedAt: row.enqueuedAt.toISOString(),
+        });
+      }
+      return Promise.resolve(items.slice(0, filter.limit));
+    },
+
     listSources(namespace?: string): Promise<SourceStatus[]> {
       const rows = [...sources.values()]
         .filter(
@@ -583,7 +666,11 @@ export const createMemoryIngestStore = (
           (row.status === "succeeded" || row.status === "dead") &&
           row.finishedAt !== null &&
           row.finishedAt.getTime() < cutoff &&
-          !keep.has(row)
+          !keep.has(row) &&
+          !(
+            row.kind === "document-version" &&
+            row.namespace === PERSONAL_NAMESPACE
+          )
         ) {
           jobs.delete(jobId);
           pruned += 1;

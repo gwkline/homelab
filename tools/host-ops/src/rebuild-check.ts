@@ -1,26 +1,33 @@
 import path from "node:path";
 
 import { Process } from "@homelab/process/process";
-import { Clock, Config, Effect } from "effect";
+import { Clock, Config, Effect, Result } from "effect";
 import { FileSystem } from "effect/FileSystem";
 
 import type { CliOutcome, HostOpsError } from "./errors.ts";
 import { hostOpsError } from "./errors.ts";
 import { HttpProbe } from "./http-probe.ts";
+import { evaluateNasBackupDrift } from "./nas-backup-drift.ts";
 import {
-  extractHeadlampNodeIps,
+  extractApiEgressNodeIps,
   extractManifestDrift,
   extractRenderedKeys,
   filterOrphanKinds,
   parseUnownedLiveKeys,
 } from "./rebuild-check-parse.ts";
-import type { RebuildPhase } from "./rebuild-check-parse.ts";
+import type { RebuildPhase, RebuildScope } from "./rebuild-check-parse.ts";
+import {
+  prepareRebuildRouteAudit,
+  RETIRED_ROUTE_KEYS,
+} from "./rebuild-route-audit.ts";
 import { K3S_VERSION } from "./versions.ts";
 
 const HOMELAB_NS = ["agents", "sandbox", "work", "database"] as const;
 const EXTRA_BASES = [
   "deploy/eso/base",
   "deploy/cnpg/base",
+  "deploy/cert-manager/base",
+  "deploy/plugin-barman-cloud/base",
   "deploy/operator-policies/base",
   "deploy/knowledge/base",
   "deploy/chat-model/base",
@@ -28,6 +35,15 @@ const EXTRA_BASES = [
 ] as const;
 const DEPLOYER_MAX_AGE_SECS = 540;
 const KUBECTL_TIMEOUT_MS = 120_000;
+
+// Never ready on a fresh cluster until a human delivers its model.
+const AWAITS_OPERATOR: Readonly<Record<string, string>> = {
+  "Deployment/email-agent/email-classifier":
+    "needs its model (deploy/email-classifier/README.md)",
+};
+
+// Its 1Password item is optional and every consumer starts without the Secret.
+const OPTIONAL_EXTERNAL_SECRET = "ExternalSecret/agents/knowledge-search-token";
 
 interface HttpsTarget {
   readonly ingress: string;
@@ -114,17 +130,20 @@ const checkNodes = (rec: CheckRecorder, repoRoot: string) =>
       rec.bad("cannot list nodes");
       return;
     }
-    for (const raw of res.stdout.split(/\r?\n/u)) {
-      const trimmed = raw.trim();
-      if (trimmed.length === 0) {
-        continue;
-      }
+    const rows = res.stdout
+      .split(/\r?\n/u)
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
+    if (rows.length === 0) {
+      rec.bad("no nodes listed");
+    }
+    for (const trimmed of rows) {
       const [name = "", ver = "", conds = ""] = trimmed.split(/\s+/u);
       if (ver === K3S_VERSION) {
         rec.ok(`node ${name} kubelet ${ver}`);
       } else {
         rec.bad(
-          `node ${name} kubelet ${ver}, pinned ${K3S_VERSION} (re-run bootstrap/bootstrap.sh)`
+          `node ${name} kubelet ${ver}, pinned ${K3S_VERSION} (see docs/k3s-upgrade-runbook.md)`
         );
       }
       if (conds.includes(",Ready=True,")) {
@@ -144,15 +163,10 @@ const checkNodes = (rec: CheckRecorder, repoRoot: string) =>
     }
   });
 
-const checkNodeIp = (rec: CheckRecorder, repoRoot: string) =>
+const checkNodeIp = (rec: CheckRecorder, repoRoot: string, home: string) =>
   Effect.gen(function* checkNodeIpProgram() {
     rec.line("== rendered API policy covers every live API endpoint ==");
-    const kustomize = yield* runKubectl(
-      ["kustomize", "deploy/policies/base"],
-      repoRoot
-    );
-    const rendered =
-      kustomize.exitCode === 0 ? extractHeadlampNodeIps(kustomize.stdout) : [];
+    const rendered = extractApiEgressNodeIps(home);
     const liveRes = yield* runKubectl(
       [
         "get",
@@ -173,7 +187,7 @@ const checkNodeIp = (rec: CheckRecorder, repoRoot: string) =>
     const live = liveRes.stdout.trim().split(/\s+/u).filter(Boolean);
     const missing = live.filter((ip) => !rendered.includes(ip));
     if (rendered.length === 0) {
-      rec.bad("no server IPs rendered from deploy/policies/base");
+      rec.bad("no API egress server IPs rendered from clusters/home");
     } else if (live.length === 0) {
       rec.bad("the kubernetes EndpointSlice has no addresses");
     } else if (missing.length > 0) {
@@ -211,15 +225,18 @@ const checkManifestConformance = (rec: CheckRecorder, repoRoot: string) =>
     }
   });
 
-const checkOrphans = (rec: CheckRecorder, repoRoot: string) =>
-  Effect.gen(function* checkOrphansProgram() {
-    rec.line("== live objects not in the render ==");
+const renderDesired = (
+  repoRoot: string,
+  home: string,
+  homeOk: boolean,
+  nasRender: string | undefined
+) =>
+  Effect.gen(function* renderDesiredProgram() {
     const fs = yield* FileSystem;
-    const bases = ["clusters/home", ...EXTRA_BASES];
-    const renderParts: string[] = [];
-    let incomplete = false;
+    const renderParts = nasRender === undefined ? [home] : [nasRender, home];
+    let incomplete = !homeOk;
 
-    for (const base of bases) {
+    for (const base of EXTRA_BASES) {
       const exists = yield* fs
         .exists(path.join(repoRoot, base))
         .pipe(Effect.orElseSucceed(() => false));
@@ -233,7 +250,18 @@ const checkOrphans = (rec: CheckRecorder, repoRoot: string) =>
         incomplete = true;
       }
     }
-    const renderedKeys = extractRenderedKeys(renderParts.join("\n---\n"));
+    return { incomplete, yaml: renderParts.filter(Boolean).join("\n---\n") };
+  });
+
+const checkOrphans = (
+  rec: CheckRecorder,
+  repoRoot: string,
+  desired: { readonly incomplete: boolean; readonly yaml: string }
+) =>
+  Effect.gen(function* checkOrphansProgram() {
+    rec.line("== live objects not in the render ==");
+    const renderedKeys = extractRenderedKeys(desired.yaml);
+    let { incomplete } = desired;
 
     const apiRes = yield* runKubectl(
       ["api-resources", "--verbs=list", "-o", "name"],
@@ -293,56 +321,204 @@ const checkOrphans = (rec: CheckRecorder, repoRoot: string) =>
     const orphans = unowned.filter((key) => !renderedKeys.has(key));
     if (orphans.length > 0) {
       for (const key of orphans) {
-        rec.line(`    ${key}`);
+        rec.line(
+          `    ${key}${RETIRED_ROUTE_KEYS.has(key) ? " (retired identity; see docs/retired-routes-review-plan.md)" : ""}`
+        );
       }
-      rec.warn(
-        "live objects above are not in git; delete them or add them back"
-      );
+      rec.warn("live objects above are not in the render; verify ownership");
     } else {
       rec.ok("no orphans");
     }
   });
 
-const checkWorkloadsReady = (rec: CheckRecorder, repoRoot: string) =>
-  Effect.gen(function* checkWorkloadsReadyProgram() {
-    rec.line("== workloads ready ==");
+const checkNasBackupDrift = (rec: CheckRecorder, repoRoot: string) =>
+  Effect.gen(function* checkNasBackupDriftProgram() {
+    rec.line("== NAS backup deadlines and restore evidence ==");
+    const rendered = yield* runKubectl(
+      ["kustomize", "deploy/nas-backup/base"],
+      repoRoot
+    );
+    const cronJobs = yield* runKubectl(
+      ["-n", "backup", "get", "cronjobs", "-o", "json"],
+      repoRoot
+    );
+    const jobs = yield* runKubectl(
+      ["-n", "backup", "get", "jobs", "-o", "json"],
+      repoRoot
+    );
+    const nowMs = yield* Clock.currentTimeMillis;
+    for (const finding of evaluateNasBackupDrift({
+      cronJobsJson: cronJobs.exitCode === 0 ? cronJobs.stdout : undefined,
+      jobsJson: jobs.exitCode === 0 ? jobs.stdout : undefined,
+      nowMs,
+      renderedYaml: rendered.exitCode === 0 ? rendered.stdout : undefined,
+    })) {
+      rec[finding.level](finding.message);
+    }
+    return rendered.exitCode === 0 ? rendered.stdout : undefined;
+  });
+
+const checkRoutes = (
+  rec: CheckRecorder,
+  repoRoot: string,
+  desired: { readonly incomplete: boolean; readonly yaml: string }
+) =>
+  Effect.gen(function* checkRoutesProgram() {
+    rec.line("== exact Ingress Service backends and retired UI selectors ==");
+    if (desired.incomplete) {
+      rec.warn("unknown: desired route inventory is incomplete");
+      return;
+    }
+    const audit = yield* Effect.result(
+      Effect.try({
+        catch: () => "unknown: cannot parse desired route inventory",
+        try: () => prepareRebuildRouteAudit(desired.yaml),
+      })
+    );
+    if (Result.isFailure(audit)) {
+      rec.warn(audit.failure);
+      return;
+    }
+    for (const { key, scope, apps } of audit.success.policies) {
+      rec.warn(
+        `obsolete_policy_selector: ${key} (${scope})${apps.length > 0 ? `: ${apps.join(", ")}` : ""}`
+      );
+    }
+    const live = yield* runKubectl(
+      [
+        "get",
+        "ingresses,services,pods,endpointslices,statefulsets",
+        "-A",
+        "-o",
+        "json",
+      ],
+      repoRoot
+    );
+    if (live.exitCode !== 0) {
+      rec.warn("unknown: cannot list live route inventory");
+      return;
+    }
+    const routes = yield* Effect.result(
+      Effect.try({
+        catch: () => "unknown: cannot parse live route inventory",
+        try: () => audit.success.routes(live.stdout),
+      })
+    );
+    if (Result.isFailure(routes)) {
+      rec.warn(routes.failure);
+      return;
+    }
+    for (const { status, detail } of routes.success) {
+      rec.warn(`${status}: ${detail}`);
+    }
+    if (routes.success.length === 0 && audit.success.policies.length === 0) {
+      rec.ok("no exact backend or retired UI selector findings");
+    } else {
+      rec.line("  Review findings using docs/retired-routes-review-plan.md");
+    }
+  });
+
+interface UnreadyWorkload {
+  // Why a human step has to happen first; empty when nothing excuses it.
+  readonly awaits: string;
+  readonly label: string;
+  // Depends on a human step, so the manual phase confirms it even once the
+  // step looks done.
+  readonly manual: boolean;
+}
+
+const listWorkloads = (repoRoot: string) =>
+  Effect.gen(function* listWorkloadsProgram() {
     const wl = yield* runKubectl(
       [
         "get",
         "deployments,statefulsets",
         "-A",
         "-o",
-        'jsonpath={range .items[*]}{.kind}/{.metadata.namespace}/{.metadata.name} {.spec.replicas} {.status.readyReplicas}{"\\n"}{end}',
+        'jsonpath={range .items[*]}{.kind}/{.metadata.namespace}/{.metadata.name} {.spec.replicas} {.status.readyReplicas}|{.spec.template.spec.nodeSelector.kubernetes\\.io/hostname}{"\\n"}{end}',
       ],
       repoRoot
     );
-    if (wl.exitCode === 0) {
-      const rows = wl.stdout
-        .split(/\r?\n/u)
-        .map((r) => r.trim())
-        .filter((r) => r.length > 0);
-      const notReady: string[] = [];
-      for (const row of rows) {
-        const parts = row.split(/\s+/u);
-        if (parts.length < 2) {
-          continue;
-        }
-        const [name = "", wantRaw = "0", readyRaw = "0"] = parts;
-        const want = Number(wantRaw);
-        const ready = Number(readyRaw);
-        if (ready < want) {
-          notReady.push(`${name} (${ready}/${want})`);
-        }
+    if (wl.exitCode !== 0) {
+      return;
+    }
+    const rows = wl.stdout
+      .split(/\r?\n/u)
+      .map((r) => r.trim())
+      .filter((r) => r.length > 0);
+    const short = rows.flatMap((row) => {
+      const [counts = "", host = ""] = row.split("|");
+      const parts = counts.trim().split(/\s+/u);
+      const [name = "", wantRaw = "0", readyRaw = "0"] = parts;
+      return parts.length >= 2 && Number(readyRaw) < Number(wantRaw)
+        ? [{ host, label: `${name} (${Number(readyRaw)}/${wantRaw})`, name }]
+        : [];
+    });
+
+    let nodes: readonly string[] | undefined;
+    if (short.some(({ host }) => host.length > 0)) {
+      const res = yield* runKubectl(
+        [
+          "get",
+          "nodes",
+          "-o",
+          "jsonpath={.items[*].metadata.labels.kubernetes\\.io/hostname}",
+        ],
+        repoRoot
+      );
+      if (res.exitCode === 0) {
+        nodes = res.stdout.trim().split(/\s+/u);
       }
-      if (notReady.length > 0) {
-        for (const item of notReady) {
-          rec.bad(`${item} not ready`);
-        }
-      } else {
-        rec.ok(`every Deployment and StatefulSet is ready (${rows.length})`);
-      }
-    } else {
+    }
+
+    const notReady: readonly UnreadyWorkload[] = short.map(
+      ({ host, label, name }) => ({
+        awaits:
+          host.length > 0 && nodes !== undefined && !nodes.includes(host)
+            ? `node ${host} has not joined`
+            : (AWAITS_OPERATOR[name] ?? ""),
+        label,
+        manual: host.length > 0 || name in AWAITS_OPERATOR,
+      })
+    );
+    return { notReady, total: rows.length };
+  });
+
+const checkWorkloadsReady = (rec: CheckRecorder, repoRoot: string) =>
+  Effect.gen(function* checkWorkloadsReadyProgram() {
+    rec.line("== workloads ready ==");
+    const workloads = yield* listWorkloads(repoRoot);
+    if (workloads === undefined) {
       rec.bad("cannot list workloads");
+      return;
+    }
+    const { notReady, total } = workloads;
+    for (const { awaits, label } of notReady) {
+      if (awaits.length > 0) {
+        rec.warn(`${label} not ready: ${awaits}; fails the manual phase`);
+      } else {
+        rec.bad(`${label} not ready`);
+      }
+    }
+    if (notReady.length === 0) {
+      rec.ok(`every Deployment and StatefulSet is ready (${total})`);
+    }
+  });
+
+const checkDeferredWorkloads = (rec: CheckRecorder, repoRoot: string) =>
+  Effect.gen(function* checkDeferredWorkloadsProgram() {
+    rec.line("== workloads waiting on a human step ==");
+    const workloads = yield* listWorkloads(repoRoot);
+    if (workloads === undefined) {
+      rec.bad("cannot list workloads");
+      return;
+    }
+    const deferred = workloads.notReady.filter(({ manual }) => manual);
+    for (const { awaits, label } of deferred) {
+      rec.bad(`${label} not ready${awaits.length > 0 ? `: ${awaits}` : ""}`);
+    }
+    if (deferred.length === 0) {
+      rec.ok("none");
     }
   });
 
@@ -407,6 +583,8 @@ const checkImageAdmissionAndEso = (rec: CheckRecorder, repoRoot: string) =>
       const [obj = "", state = ""] = trimmed.split(/\s+/u);
       if (state === "True") {
         rec.ok(`${obj} Ready`);
+      } else if (obj === OPTIONAL_EXTERNAL_SECRET) {
+        rec.warn(`${obj} not Ready: optional (docs/secrets-inventory.md)`);
       } else {
         rec.bad(`${obj} not Ready (${state || "no status"})`);
       }
@@ -640,7 +818,8 @@ const checkManual = (rec: CheckRecorder, repoRoot: string) =>
 
 export const runRebuildCheck = (
   phase: RebuildPhase,
-  repoRoot: string
+  repoRoot: string,
+  scope: RebuildScope = "full"
 ): Effect.Effect<CliOutcome, HostOpsError, Process | HttpProbe | FileSystem> =>
   Effect.gen(function* runRebuildCheckProgram() {
     const kubeconfig = yield* Config.String("KUBECONFIG").pipe(
@@ -660,16 +839,38 @@ export const runRebuildCheck = (
     }
 
     const rec = makeRecorder();
+    if (phase === "nodes") {
+      yield* checkNodes(rec, repoRoot);
+    }
     if (phase === "cluster" || phase === "all") {
       yield* checkNodes(rec, repoRoot);
-      yield* checkNodeIp(rec, repoRoot);
+      const home = yield* runKubectl(["kustomize", "clusters/home"], repoRoot);
+      const homeYaml = home.exitCode === 0 ? home.stdout : "";
+      yield* checkNodeIp(rec, repoRoot, homeYaml);
       yield* checkManifestConformance(rec, repoRoot);
-      yield* checkOrphans(rec, repoRoot);
+      const nasRender =
+        scope === "full"
+          ? yield* checkNasBackupDrift(rec, repoRoot)
+          : undefined;
+      if (scope === "core") {
+        rec.warn(
+          "NAS backup and restore evidence not observed in core rebuild; see docs/runbook-nas-backup-recovery.md"
+        );
+      }
+      const desired = yield* renderDesired(
+        repoRoot,
+        homeYaml,
+        home.exitCode === 0,
+        nasRender
+      );
+      yield* checkOrphans(rec, repoRoot, desired);
+      yield* checkRoutes(rec, repoRoot, desired);
       yield* checkWorkloadsAndOperators(rec, repoRoot);
       yield* checkTailscaleExposure(rec, repoRoot);
     }
     if (phase === "manual" || phase === "all") {
       yield* checkManual(rec, repoRoot);
+      yield* checkDeferredWorkloads(rec, repoRoot);
     }
 
     rec.line("");

@@ -10,6 +10,7 @@ import { MachinesNav } from "../machines/machines-route.ts";
 import type { MachineSavedFilter } from "../machines/saved-filter-decode.ts";
 import { NamespacesNav } from "../namespaces/namespaces-route.ts";
 import { OverviewNav } from "../overview/overview-route.ts";
+import { PersonalNav } from "../personal/personal-route.ts";
 import { PhotosNav } from "../photos/photos-route.ts";
 import { PodsNav } from "../pods/pods-route.ts";
 import { ServicesNav } from "../services/services-route.ts";
@@ -30,10 +31,14 @@ const OverviewPage = Component.lazy("Overview", () =>
     (module) => module.OverviewPageLive
   )
 );
-const Gallery = Component.lazy("Gallery", () =>
-  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
-  import("../gallery/route.ts").then((module) => module.GalleryLive)
-);
+// Spelled out rather than imported so the build can drop the gallery chunk.
+const Gallery =
+  import.meta.env.DEV || import.meta.env.VITE_CONSOLE_GALLERY === "true"
+    ? Component.lazy("Gallery", () =>
+        // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+        import("../gallery/route.ts").then((module) => module.GalleryLive)
+      )
+    : undefined;
 const MachinesPage = Component.lazy("Machines", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../machines/machines-page.ts").then(
@@ -96,6 +101,23 @@ const Photos = Component.lazy("PhotosPage", () =>
   import("../photos/photos-page.ts").then((module) => module.PhotosPageLive)
 );
 
+const Personal = Component.lazy("PersonalPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../personal/personal-page.ts").then((module) => module.PersonalPage)
+);
+
+const PersonalTasks = Component.lazy("PersonalTasksPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../personal/tasks-page.ts").then((module) => module.PersonalTasksPage)
+);
+
+const PersonalTracker = Component.lazy("PersonalTrackerPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../personal/tracker-page.ts").then(
+    (module) => module.PersonalTrackerPage
+  )
+);
+
 const Training = Component.lazy("TrainingPage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../training/training-page.ts").then(
@@ -120,6 +142,14 @@ const machineList = (
 const uptimeChild = (route: AppRoute) =>
   route._tag === "Uptime" && Component.child(Uptime, { props: { route } });
 
+const personalChildren = (route: AppRoute) => ({
+  personal: route._tag === "Personal" && Component.child(Personal, {}),
+  personalTasks:
+    route._tag === "PersonalTasks" && Component.child(PersonalTasks, {}),
+  personalTracker:
+    route._tag === "PersonalTracker" && Component.child(PersonalTracker, {}),
+});
+
 const groupedChildren = (route: AppRoute) => ({
   activity:
     (route._tag === "Events" || route._tag === "Logs") &&
@@ -132,15 +162,21 @@ const groupedChildren = (route: AppRoute) => ({
   training: route._tag === "Training" && Component.child(Training, {}),
 });
 
+const galleryChild = (route: AppRoute) =>
+  Gallery !== undefined &&
+  route._tag === "Gallery" &&
+  Component.child(Gallery, {});
+
 // The conversation stays mounted independently of the panel route.
 export const childrenOf = (
   route: AppRoute,
   savedFilters: readonly MachineSavedFilter[]
 ) => ({
   ...groupedChildren(route),
+  ...personalChildren(route),
   ask: Component.child(AskPage, {}),
   detail: machineDetail(route),
-  gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
+  gallery: galleryChild(route),
   issues:
     route._tag === "Issues" &&
     Component.child(IssuesPage, { props: { route } }),
@@ -192,6 +228,7 @@ export const navEntries: readonly NavEntry[] = [
   { ...OverviewNav, href: () => AppRoute.Overview.href() },
   { ...UptimeNav, href: () => AppRoute.Uptime.href() },
   { ...PhotosNav, href: () => AppRoute.Photos.href() },
+  { ...PersonalNav, href: () => AppRoute.Personal.href() },
   {
     ...WorkloadsNav,
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),

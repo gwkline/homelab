@@ -4,7 +4,12 @@ import {
   observabilityBackup,
   observabilityFailover,
 } from "../../scripts/ci/observability-backup.ts";
-import { pvcBackupClaims, workVmDrillName } from "../nas-backup/pvc-backups.ts";
+import {
+  backupEvaluationMinutes,
+  backupSchedules,
+  photosBackupSchedules,
+  staleScheduleForMinutes,
+} from "./backup-schedules.ts";
 
 // renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics
 export const kubeStateMetricsImage =
@@ -20,24 +25,6 @@ export const vmAlertImage =
 
 const metricsUrl = "http://victoriametrics.agents.svc:8428";
 const backupAlertApp = { app: "backup-alerts" };
-const backupSchedules = [
-  ["database", "pg-backup", 36 * 3600],
-  ["database", "pg-restore-drill", 36 * 3600],
-  ["backup", "nas-backup", 8 * 86_400],
-  ["backup", "nas-restore-drill", 8 * 86_400],
-  ["backup", "nas-backup-verify", 35 * 86_400],
-  ["work", workVmDrillName, 36 * 3600],
-  ...Object.entries(pvcBackupClaims).flatMap(([namespace, claims]) => [
-    ...claims.map(
-      (claim) => [namespace, `pvc-backup-${claim}`, 36 * 3600] as const
-    ),
-    [namespace, "pvc-backup-verify", 8 * 86_400] as const,
-  ]),
-] as const;
-const photosBackupSchedules = [
-  ["photos", "photos-backup", 36 * 3600],
-  ["photos", "photos-restore-drill", 8 * 86_400],
-] as const;
 const backupNamespaces = [...new Set(backupSchedules.map(([ns]) => ns))].join(
   "|"
 );
@@ -64,19 +51,25 @@ const scheduleStale = (
     ? `(${overdue})
           and on (namespace, cronjob) (${activeSchedule(schedule)})`
     : `${overdue}
-          or absent(kube_cronjob_created${schedule})`;
+          or absent(kube_cronjob_created${schedule})
+          and on () (up{job="kube-state-metrics"} == 1)`;
   return `      - alert: BackupScheduleStale
         expr: >-
           ${expr}
-        for: 15m
+        for: ${staleScheduleForMinutes}m
         annotations:
           summary: "${namespace}/${cronjob} is ${optIn ? "overdue" : "missing or overdue"}"`;
 };
 
 const backupRules = `groups:
   - name: backup-resilience
-    interval: 1m
+    interval: ${backupEvaluationMinutes}m
     rules:
+      - alert: BackupMetricsSourceDown
+        expr: min(up{job="kube-state-metrics"}) != 1 or absent(up{job="kube-state-metrics"})
+        for: 0m
+        annotations:
+          summary: "Backup schedule metrics are unavailable"
 ${backupSchedules.map((schedule) => scheduleStale(schedule)).join("\n")}
 ${photosBackupSchedules.map((schedule) => scheduleStale(schedule, true)).join("\n")}
       - alert: LatestBackupJobFailed
@@ -126,7 +119,7 @@ export const manifests = {
             containers: [
               {
                 args: [
-                  "-rule=/rules/backup.yaml",
+                  "-rule=/rules/*/*.yaml",
                   "-configCheckInterval=1m",
                   `-datasource.url=${metricsUrl}`,
                   `-remoteRead.url=${metricsUrl}`,
@@ -148,13 +141,22 @@ export const manifests = {
                   runAsUser: 65_534,
                 },
                 volumeMounts: [
-                  { mountPath: "/rules", name: "rules", readOnly: true },
+                  { mountPath: "/rules/backup", name: "rules", readOnly: true },
+                  {
+                    mountPath: "/rules/email-triage",
+                    name: "email-triage-rules",
+                    readOnly: true,
+                  },
                 ],
               },
             ],
             securityContext: { seccompProfile: { type: "RuntimeDefault" } },
             volumes: [
               { configMap: { name: "backup-alert-rules" }, name: "rules" },
+              {
+                configMap: { name: "email-triage-alert-rules", optional: true },
+                name: "email-triage-rules",
+              },
             ],
           },
         },
@@ -390,6 +392,7 @@ export const manifests = {
                   },
                 },
               },
+              { podSelector: { matchLabels: { app: "work-ssd-headroom" } } },
             ],
             ports: [
               {
@@ -564,6 +567,10 @@ scrape_configs:
     static_configs:
       - targets: ["kube-state-metrics.agents.svc:8080"]
 
+  - job_name: email-triage-health
+    static_configs:
+      - targets: ["email-triage-health.agents.svc:9100"]
+
   # ESO's controller: ExternalSecret Ready conditions for alerting.
   - job_name: external-secrets
     static_configs:
@@ -638,6 +645,7 @@ scrape_configs:
                   "-storageDataPath=/var/lib/victoria-metrics",
                   "-retentionPeriod=30d",
                   "-promscrape.config=/etc/vm/promscrape.yml",
+                  "-promscrape.configCheckInterval=1m",
                   "-storage.minFreeDiskSpaceBytes=15GB",
                   "-snapshotsMaxAge=48h",
                 ],

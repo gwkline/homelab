@@ -36,6 +36,67 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
+## Machines fleet publisher
+
+After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.
+
+From the repo root in Bash with Node 24 and repo dependencies installed:
+
+```sh
+set -o pipefail
+fleet_dir=$(mktemp -d)
+cp deploy/console/base/fleet-publisher.yaml "$fleet_dir/fleet-publisher.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl kustomize clusters/home |
+  node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { parseAllDocuments } from "yaml";
+    const policies = parseAllDocuments(readFileSync(0, "utf8"))
+      .map((doc) => doc.toJS())
+      .filter((obj) => obj?.kind === "NetworkPolicy" &&
+        obj.metadata?.namespace === "agents" && obj.metadata?.name === "console-kube-api");
+    if (policies.length !== 1) process.exit(1);
+    console.log(JSON.stringify(policies[0]));
+  ' > "$fleet_dir/console-kube-api.json"
+```
+
+Stop if the render or selection fails. Pin the CronJob image in the staged `fleet-publisher.yaml` to the approved signed Console digest. Read back the existing objects without printing ConfigMap data, then diff exactly the files you intend to apply:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get --ignore-not-found -o name \
+  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl diff --server-side \
+  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
+```
+
+A diff exit status of 1 means changes were found. Stop on errors or unexpected drift; apply only after reviewing the diff:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side \
+  -f "$fleet_dir/console-kube-api.json" -f "$fleet_dir/fleet-publisher.yaml"
+```
+
+After applying, verify the publisher's access. The first three commands should return `yes`; the last three should return `no`:
+
+```sh
+publisher=system:serviceaccount:agents:console-fleet-snapshot-publisher
+KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i list nodes --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n kube-node-lease auth can-i list leases --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i patch configmap/console-fleet-snapshot --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl auth can-i list secrets --all-namespaces --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i create configmaps --as="$publisher"
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents auth can-i patch configmap/console-fleet-inventory --as="$publisher"
+```
+
+Optional declared inventory is a separate operator-owned ConfigMap; leave it absent if there are no declarations to publish. Wait for the scheduled Job to finish and check publication without printing the payload:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get cronjob console-fleet-snapshot-publisher
+KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get configmap console-fleet-snapshot -o json \
+  | jq -e '.data["fleet-snapshot.json"] | fromjson | {schemaVersion, generatedAt, maxAgeSeconds, hostCount: (.hosts | length)}'
+```
+
+Verify that `generatedAt` advances after the next run and both Console replicas read the optional volume after the deployer rolls the Deployment. To roll back, use a reviewed Git change to suspend the publisher and remove `CONSOLE_FLEET_SNAPSHOT_PATH` and its volume from the Console Deployment. Use the same pinned kubeconfig, readback, diff and scoped apply procedure for the reviewed CronJob change only, and let the deployer roll the Deployment. Revoke the publisher bindings once running Jobs have finished; the last ConfigMap can remain for inspection. The registered Machines watch does not depend on the publisher.
+
 ## Corrected examples
 
 Before rolling out from the PVC-backed version, export its existing `/model-feedback/console-feedback.jsonl` from a pod that still mounts it into the private training home. Keep the old claim until the export is verified; the new Console pods do not mount it.
@@ -45,10 +106,22 @@ Before rolling out from the PVC-backed version, export its existing `/model-feed
 ```sh
 umask 077
 set -o pipefail
-kubectl --kubeconfig "$HOME/kubeconfig-homelab" -n console-audit get configmaps \
+KUBECONFIG=~/kubeconfig-homelab kubectl -n console-audit get configmaps \
   -l homelab.gwkline.io/model-feedback=true -o json \
   | jq -r '.items | sort_by(.metadata.creationTimestamp, .metadata.name)[] | .data.example' \
   > "$EMAIL_CLASSIFIER_HOME/data/console-feedback-cluster.jsonl"
 ```
 
 Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PVC export followed by the cluster export into `$EMAIL_CLASSIFIER_HOME/data/console-feedback.jsonl`. The v4 trainer's `prep` step uses these examples for fitting, not validation or held-out datasets. For repeated identical examples the trainer keeps the last row.
+
+## Email Training activation
+
+Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, reconciliation, and role migrations from #971 before enabling. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET. It requires Node and accepts a single-host Postgres URL with optional `sslmode`.
+
+Release requires separate operator approval. Apply `training-releases.sql` as the database owner, grant the dedicated release role to the Console DB login, and supply the controller URL and release bearer token using the optional ConfigMap and `console-training-release` Secret. Without either setting the page is read-only for releases. `CONSOLE_TRAINING_HEALTH_URL` overrides the default classifier `/readyz` endpoint.
+
+The release URL is an externally provisioned controller, not the classifier gateway. It must accept authenticated POSTs with `expectedVersion` and `targetVersion`, deduplicate by `Idempotency-Key`, resolve only registered immutable email artifacts, return 409 on a version conflict, and serialize switches. A compensating request uses the original key with `-rollback`; it must fence any late original request and restore only the previous verified target, not overwrite an unrelated version. Require HTTPS for the controller outside a loopback synthetic test. Restrict its network policy and credentials to Console. Do not enable releases for a gateway that only supports readiness and prediction.
+
+If Console stops mid-release, the durable `requested` journal row prevents a new switch. When readiness reports the previous artifact, confirm rollback to that serving version in Training to retry fenced compensation and record `rolled-back` without starting a new switch. Otherwise, after confirming the original Console operation has stopped, use the journal's operation ID and from/to artifacts to coordinate a fenced compensating request with the controller operator. Do not clear an unresolved request.
+
+To disable releases, remove the controller URL/token and revoke the release role. To disable reads too, remove the enable flag and DB URL and revoke the reader login. Roll the Console pods after changing env-backed configuration. Manually apply the reviewed optional ConfigMap/ExternalSecrets and egress policy; image deployment alone does not provision them.

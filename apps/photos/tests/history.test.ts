@@ -13,10 +13,86 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { it as test, onTestFinished } from "@effect/vitest";
+import { Effect, Layer } from "effect";
 
+import {
+  HistoryLedger,
+  HistoryLedgerLive,
+  readHistory,
+  recordHistory,
+} from "../src/history.ts";
+import { ReportUnavailable } from "../src/report-command.ts";
 import { invokeFixtureCli } from "./fixtures.ts";
 
 const empty = { recent: [], last_pass: null };
+const observedAt = 1000;
+
+type Attempt = Parameters<typeof recordHistory>[1];
+
+const backup = (finished: bigint, fields: Partial<Attempt> = {}): Attempt => ({
+  confirmed: false,
+  destination: "local",
+  finished,
+  kind: "backup",
+  passed: false,
+  point: null,
+  started: null,
+  ...fields,
+});
+
+test.effect("validates attempts and stored rows outside the ledger layer", () =>
+  Effect.gen(function* checkHistory() {
+    const database = "/unused.db";
+    const written: unknown[] = [];
+    let rows: readonly unknown[] = [];
+    let available = true;
+    const ledger = Layer.succeed(HistoryLedger, {
+      append: (ledgerPath, attempt) =>
+        Effect.sync(() => {
+          written.push([ledgerPath, attempt]);
+        }),
+      initialize: () => Effect.die("unexpected initialization"),
+      read: (ledgerPath) =>
+        Effect.suspend(() => {
+          assert.equal(ledgerPath, database);
+          return available
+            ? Effect.succeed({
+                local: { backup: rows, drill: [] },
+                offsite: { backup: [], drill: [] },
+              })
+            : Effect.fail(new ReportUnavailable());
+        }),
+    });
+    const attempt = {
+      confirmed: false,
+      destination: "local",
+      finished: 10n,
+      kind: "backup",
+      passed: true,
+      point: 5n,
+      started: null,
+    } as const;
+    const record = (now: number) =>
+      recordHistory(database, attempt, now).pipe(Effect.provide(ledger));
+    assert.ok((yield* Effect.flip(record(9))) instanceof ReportUnavailable);
+    assert.deepEqual(written, []);
+    assert.deepEqual(yield* record(10), { status: "recorded" });
+    assert.deepEqual(written, [[database, attempt]]);
+
+    const read = readHistory(database, 10).pipe(Effect.provide(ledger));
+    assert.deepEqual((yield* read).local.backup, empty);
+    rows = [{ finished: 10n, passed: 1n, point: 5n, started: null }];
+    const event = { finished: 10, passed: true, point: 5 };
+    assert.deepEqual((yield* read).local.backup, {
+      last_pass: event,
+      recent: [event],
+    });
+    rows = [{ finished: 10n, passed: 1n, point: "private" }];
+    assert.ok((yield* Effect.flip(read)) instanceof ReportUnavailable);
+    available = false;
+    assert.ok((yield* Effect.flip(read)) instanceof ReportUnavailable);
+  })
+);
 
 const fixture = () => {
   const directory = mkdtempSync(path.join(tmpdir(), "photos-history-"));
@@ -34,11 +110,21 @@ const fixture = () => {
   };
   const python = (code: string) =>
     execFileSync("python3", ["-c", code, db], { encoding: "utf-8" });
-  return { db, invoke, command, python };
+  const run = <A>(effect: Effect.Effect<A, ReportUnavailable, HistoryLedger>) =>
+    Effect.runSync(effect.pipe(Effect.provide(HistoryLedgerLive)));
+  return {
+    command,
+    db,
+    init: () => run(HistoryLedger.use((ledger) => ledger.initialize(db))),
+    invoke,
+    python,
+    read: () => run(readHistory(db, observedAt)),
+    record: (attempt: Attempt) => run(recordHistory(db, attempt, observedAt)),
+  };
 };
 
 test("unavailable and empty histories are distinct", () => {
-  const { db, command } = fixture();
+  const { db, command, read } = fixture();
   assert.deepEqual(command(1, "summary"), { status: "unavailable" });
   assert.ok(!existsSync(db));
   assert.deepEqual(command(0, "init"), { status: "initialized" });
@@ -49,24 +135,27 @@ test("unavailable and empty histories are distinct", () => {
     drill: empty,
   });
   chmodSync(db, 0o644);
-  command(1, "summary");
+  assert.throws(read, ReportUnavailable);
   rmSync(db);
   writeFileSync(db, "private data", { mode: 0o600 });
-  command(1, "summary");
+  assert.throws(read, ReportUnavailable);
   rmSync(db);
   symlinkSync("missing", db);
-  command(1, "summary");
+  assert.throws(read, ReportUnavailable);
 });
 
 test("isolates destinations and retains the latest success beyond seven attempts", () => {
-  const { command } = fixture();
-  command(0, "init");
-  command(0, "backup", "local", "--finished", 10, "--point", 1, "--passed");
-  command(1, "backup", "local", "--finished", 10, "--failed");
-  for (let finished = 11; finished < 20; finished += 1) {
-    command(0, "backup", "local", "--finished", finished, "--failed");
+  const { command, init, read, record } = fixture();
+  init();
+  assert.deepEqual(
+    command(0, "backup", "local", "--finished", 10, "--point", 1, "--passed"),
+    { status: "recorded" }
+  );
+  assert.throws(() => record(backup(10n)), ReportUnavailable);
+  for (let finished = 11n; finished < 20n; finished += 1n) {
+    record(backup(finished));
   }
-  const { local, offsite } = command(0, "summary");
+  const { local, offsite } = read();
   assert.deepEqual(
     local.backup.recent.map((event: { finished: number }) => event.finished),
     [19, 18, 17, 16, 15, 14, 13]
@@ -81,8 +170,8 @@ test("isolates destinations and retains the latest success beyond seven attempts
 });
 
 test("requires all four explicit confirmations for a passed drill", () => {
-  const { command } = fixture();
-  command(0, "init");
+  const { command, init, read, record } = fixture();
+  init();
   const drill = [
     "drill",
     "offsite",
@@ -103,38 +192,37 @@ test("requires all four explicit confirmations for a passed drill", () => {
     );
   }
   command(0, ...drill, "--passed", ...checks);
-  command(
-    0,
-    "drill",
-    "offsite",
-    "--started",
-    100,
-    "--finished",
-    120,
-    "--failed"
+  record(
+    backup(120n, { destination: "offsite", kind: "drill", started: 100n })
   );
-  const { offsite } = command(0, "summary");
+  const { offsite } = read();
   assert.deepEqual(offsite.drill.last_pass, {
     finished: 80,
     passed: true,
     point: 10,
     seconds: 60,
   });
-  assert.equal(offsite.drill.recent[0].passed, false);
+  assert.equal(offsite.drill.recent[0]?.passed, false);
 });
 
 test("rejects invalid dates and distinguishes usage errors", () => {
-  const { command, invoke } = fixture();
-  command(0, "init");
-  command(1, "backup", "local", "--finished", 10, "--passed");
-  command(1, "backup", "local", "--point", 11, "--finished", 10, "--passed");
-  command(1, "backup", "local", "--finished", 10 ** 20, "--failed");
+  const { command, init, invoke, record } = fixture();
+  init();
+  for (const attempt of [
+    backup(10n, { passed: true }),
+    backup(10n, { passed: true, point: 11n }),
+    backup(10n ** 20n),
+    backup(9n, { kind: "drill", started: 10n }),
+  ]) {
+    assert.throws(() => record(attempt), ReportUnavailable);
+  }
   command(1, "backup", "local", "--finished", -10, "--failed");
-  command(1, "drill", "local", "--started", 10, "--finished", 9, "--failed");
   for (const args of [
     [],
     ["backup", "local", "--finished", "10"],
     ["backup", "local", "--finished", "10", "--passed", "--failed"],
+    ["backup", "local", "--finished", "10", "--failed=true"],
+    ["backup", "local", "--finished", "10", "--failed", "true"],
     ["backup", "local", "--finished", "private", "--failed"],
   ]) {
     const invalid = invoke(...args);
@@ -144,10 +232,21 @@ test("rejects invalid dates and distinguishes usage errors", () => {
     assert.doesNotMatch(invalid.stderr, /private/u);
   }
   assert.equal(invoke("--help").status, 0);
+  command(
+    0,
+    "backup",
+    "local",
+    "--finished",
+    "unused",
+    "--finished",
+    10,
+    "--failed",
+    "--failed"
+  );
 });
 
 test("reads and writes the old Python SQLite schema without conversion", () => {
-  const { db, command, python } = fixture();
+  const { db, init, python, read, record } = fixture();
   writeFileSync(db, "", { mode: 0o600 });
   const legacySchema = `CREATE TABLE attempts (
     destination TEXT NOT NULL,
@@ -162,15 +261,12 @@ test("reads and writes the old Python SQLite schema without conversion", () => {
     "import sqlite3, sys\nwith sqlite3.connect(sys.argv[1]) as db:\n";
   python(`${connection} db.execute("""${legacySchema}""")
  db.execute("INSERT INTO attempts VALUES ('local', 'backup', 100, 90, NULL, 1)")`);
-  assert.deepEqual(command(0, "summary").local.backup.last_pass, {
+  assert.deepEqual(read().local.backup.last_pass, {
     finished: 100,
     point: 90,
     passed: true,
   });
-  assert.deepEqual(
-    command(0, "backup", "local", "--finished", 110, "--failed"),
-    { status: "recorded" }
-  );
+  assert.deepEqual(record(backup(110n)), { status: "recorded" });
   assert.equal(
     python(
       `${connection} print(db.execute("SELECT sql FROM sqlite_schema WHERE name='attempts'").fetchone()[0])`
@@ -182,7 +278,7 @@ test("reads and writes the old Python SQLite schema without conversion", () => {
  db.execute("INSERT INTO attempts VALUES ('offsite', 'drill', 300, 250, 275, 1)")`),
     "('local', 'backup', 110, None, None, 0)\n"
   );
-  assert.deepEqual(command(0, "summary").offsite.drill.last_pass, {
+  assert.deepEqual(read().offsite.drill.last_pass, {
     finished: 300,
     point: 250,
     passed: true,
@@ -191,10 +287,10 @@ test("reads and writes the old Python SQLite schema without conversion", () => {
   python(
     `${connection} db.execute("UPDATE attempts SET started=275.5 WHERE finished=300")`
   );
-  assert.deepEqual(command(1, "summary"), { status: "unavailable" });
+  assert.throws(read, ReportUnavailable);
 
   rmSync(db);
-  command(0, "init");
+  init();
   assert.equal(
     python(
       `${connection} print(db.execute("SELECT sql FROM sqlite_schema WHERE name='attempts'").fetchone()[0])`

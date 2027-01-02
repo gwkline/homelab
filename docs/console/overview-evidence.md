@@ -1,0 +1,27 @@
+# Overview evidence
+
+One short-lived publisher runs every minute from the signed Console image. It observes the allowlisted sources below, validates the JSON against [`OverviewEvidence`](../../packages/api/src/overview-evidence.ts), then replaces the single `overview-evidence.json` key of `agents/console-overview-evidence` with a merge patch. Both Console replicas read the same optional, read-only ConfigMap directory mount. No Pod restart is needed for a new snapshot; the kubelet refreshes each mount asynchronously. The viewer and the Console server gain no Kubernetes action permissions.
+
+The shared evidence RPC omits the Photos dataset even when the publisher includes it in the snapshot. Confirmed owners see Photos recovery from the separate owner-only capacity route, which reads its own recovery evidence.
+
+| Source | What the publisher can show | What remains unknown |
+| --- | --- | --- |
+| Work T3 | One conservative shared SSD value from the two agreeing kubelet series; the oldest actual scrape time; configured 25 GiB build and 22 GiB server floors; pod-local ephemeral usage from the agent-1 kubelet statistics, the observed main container ephemeral storage limit, and retained Kubernetes eviction evidence, when available | Eviction reason telemetry does not identify whether storage caused the eviction. Claim sizes, writable-layer usage and node storage are not substitutes for pod-local usage. |
+| Deployment | Timestamp and outcome of the last recorded pass, eligible main HEAD when the pass records it as done, the last acknowledged Work T3 revision, and observed Work T3 deferral | The selected older eligible SHA is not in the pass record when HEAD is still pending. The tracked Work T3 rollout is not a fleet-wide revision. No manual-change inventory is available; an empty list does not establish that no manual changes exist. |
+| Backups | Last successful job per dataset, separately observed successful restore drills and their scope, and whether the expected schedules are missing, suspended, running their first seed, late or failed | No artifact inspection. A NAS file or Photos media sample is not a full application recovery. Work T3 requires all five claim schedules; its rotating repository check is not an application restore. Executor has no automated restore drill. |
+| Connectivity | Kubernetes node readiness through existing VictoriaMetrics telemetry | Route reachability and placement are not inferred from node availability; reuse the Services reachability evidence when [#985](https://github.com/gwkline/homelab/issues/985) provides it. |
+
+A source has its own observation time. Console marks live observations older than two minutes stale and no longer exposes stale free bytes as a build margin. A metrics scrape and an API check are not the same timestamp, and neither is a completion timestamp. File read failures retain last observations for diagnostics; a subsequent valid publication replaces them. Missing or inconsistent SSD samples yield no build margin. The actual Work guards are unchanged and remain authoritative.
+
+The publisher cannot read Secrets, logs, or the node proxy. It can read the agent-1 node and its kubelet statistics directly, with TLS verification and the name-scoped `nodes/stats` permission. It reads named CronJobs and lists Jobs in the relevant namespaces to match current owner UIDs and compare terminal outcomes. It does not inspect job payloads or publish private addresses, paths, credentials, identifiers or raw errors. NAS and Photos are installed separately; unavailable access there is reported on those datasets without hiding the others.
+
+## Operator rollout and readback
+
+After the signed Console image is published on main, apply the Console base's new ConfigMap, publisher ServiceAccount, namespace Roles and RoleBindings, agent-1 statistics ClusterRole and ClusterRoleBinding, CronJob, and NetworkPolicies. The deployer handles the Console Deployment; it does not apply these other kinds. In installations with NAS backups or the Photos pilot, apply the dedicated publisher Role and RoleBinding from `deploy/nas-backup/base/overview-evidence-rbac.yaml` or `deploy/photos/base/overview-evidence-rbac.yaml`, respectively. Apply the Photos grant separately: the dormant Photos kustomization does not include it. Do not activate Photos or change a backup schedule just to populate this report.
+
+- Check that the ConfigMap key is advancing and both Console replicas read the same snapshot after allowing for kubelet propagation. Check the timestamp, not only whether the publisher Job succeeded.
+- Compare SSD bytes and scrape time with the Work SSD alarm's VictoriaMetrics input. Confirm the 25/22 GiB thresholds, then compare the ephemeral limit and any retained eviction with Kubernetes. Do not start work to test it.
+- Compare the pass annotation and Work T3 synced revision against deployer and workload metadata, distinguishing eligibility, deferral and deployment.
+- Compare every backup and restore row with its schedule, current owner and Jobs in the [inventory](../backup-restore-inventory.md), including a pending NAS seed or verification and opt-in or suspended drills. A report does not prove an actual recovery.
+
+To roll back, suspend the publisher CronJob and roll Console back to the previous Deployment spec (or remove the evidence path and volume). Remove only the publisher resources and dedicated grants after the reader is disabled. The optional mount and evidence reader otherwise degrade without impacting Console startup.

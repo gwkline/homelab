@@ -1,0 +1,119 @@
+githubConfigUrl: https://github.com/gwkline/homelab
+githubConfigSecret: github-runner-token
+runnerScaleSetName: homelab-runner
+minRunners: 0
+maxRunners: 3
+
+controllerServiceAccount:
+  namespace: arc-systems
+  name: arc-controller
+
+listenerTemplate:
+  spec:
+    securityContext:
+      runAsNonRoot: true
+      seccompProfile:
+        type: RuntimeDefault
+    containers:
+      - name: listener
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+
+# Define DinD explicitly: ARC's built-in mode does not expose sidecar
+# resource settings. The restartable init container requires k3s 1.29+.
+template:
+  spec:
+    priorityClassName: homelab-batch
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    nodeSelector:
+      kubernetes.io/arch: amd64
+      kubernetes.io/os: linux
+    initContainers:
+      - name: init-dind-externals
+        image: ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
+        command:
+          ["cp", "-r", "/home/runner/externals/.", "/home/runner/tmpDir/"]
+        volumeMounts:
+          - name: dind-externals
+            mountPath: /home/runner/tmpDir
+      - name: dind
+        image: docker.io/library/docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
+        restartPolicy: Always
+        args: ["dockerd", "--host=unix:///var/run/docker.sock", "--group=123"]
+        securityContext:
+          privileged: true
+        startupProbe:
+          exec:
+            command: ["docker", "info"]
+          failureThreshold: 24
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+            ephemeral-storage: 4Gi
+          limits:
+            cpu: "4"
+            memory: 8Gi
+            ephemeral-storage: 14Gi
+        volumeMounts:
+          - name: work
+            mountPath: /home/runner/_work
+          - name: dind-sock
+            mountPath: /var/run
+          - name: dind-externals
+            mountPath: /home/runner/externals
+          - name: docker-data
+            mountPath: /var/lib/docker
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
+        # These CI prerequisites are preinstalled on ubuntu-latest, not ARC's image.
+        command:
+          - bash
+          - -ec
+          - |
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bsdextrautils gh python3-venv zstd
+            sudo rm -rf /var/lib/apt/lists/*
+            exec /home/runner/run.sh
+        env:
+          - name: DOCKER_HOST
+            value: unix:///var/run/docker.sock
+          - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+            value: "120"
+        resources:
+          requests:
+            cpu: "1"
+            memory: 2Gi
+            ephemeral-storage: 4Gi
+          limits:
+            cpu: "4"
+            memory: 8Gi
+            ephemeral-storage: 8Gi
+        volumeMounts:
+          - name: work
+            mountPath: /home/runner/_work
+          - name: dind-sock
+            mountPath: /var/run
+    volumes:
+      - name: work
+        emptyDir:
+          sizeLimit: 8Gi
+      - name: dind-sock
+        emptyDir: {}
+      - name: dind-externals
+        emptyDir: {}
+      - name: docker-data
+        emptyDir:
+          sizeLimit: 14Gi

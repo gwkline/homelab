@@ -7,6 +7,7 @@ import type {
   CronJobManifest,
   ManifestBundle,
 } from "../../scripts/ci/manifest-schema.ts";
+import { photosOverviewEvidenceAccess } from "../console/overview-evidence-manifests.ts";
 import { RESTIC_IMAGE } from "../nas-backup/manifests.ts";
 
 // renovate: datasource=docker depName=docker.io/valkey/valkey
@@ -16,6 +17,10 @@ export const valkeyImage =
 // renovate: datasource=docker depName=ghcr.io/immich-app/immich-server
 export const immichServerImage =
   "ghcr.io/immich-app/immich-server:v4.0.0@sha256:88829492f94adbfd74200408039fb0be870ebeff1c374976a55a8bfdc7f90ed0";
+
+// renovate: datasource=docker depName=ghcr.io/immich-app/immich-machine-learning
+export const immichMachineLearningImage =
+  "ghcr.io/immich-app/immich-machine-learning:v4.0.0-cuda@sha256:32c589803e46cfbc8bab0994e4974a6d3266e79abf65c4ae7394d5efd58128d8";
 
 // renovate: datasource=docker depName=ghcr.io/immich-app/postgres
 export const immichPostgresImage =
@@ -382,6 +387,16 @@ export const manifests = {
             ],
           },
           {
+            ports: [{ port: 3003, protocol: "TCP" }],
+            to: [
+              {
+                podSelector: {
+                  matchLabels: { app: "immich-machine-learning" },
+                },
+              },
+            ],
+          },
+          {
             ports: [
               {
                 port: 6379,
@@ -478,6 +493,32 @@ export const manifests = {
         policyTypes: ["Ingress"],
       },
     },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "server-to-machine-learning", namespace: "photos" },
+      spec: {
+        ingress: [
+          {
+            from: [{ podSelector: { matchLabels: { app: "immich-server" } } }],
+            ports: [{ port: 3003, protocol: "TCP" }],
+          },
+        ],
+        podSelector: { matchLabels: { app: "immich-machine-learning" } },
+        policyTypes: ["Ingress"],
+      },
+    },
+    // Models are fetched from Hugging Face on first use after each pod start.
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "machine-learning-models", namespace: "photos" },
+      spec: {
+        egress: [dnsEgress, publicHttps],
+        podSelector: { matchLabels: { app: "immich-machine-learning" } },
+        policyTypes: ["Egress"],
+      },
+    },
     ...[backupName, drillName].map(
       (name) =>
         ({
@@ -513,6 +554,7 @@ export const manifests = {
       },
     },
   ],
+  "overview-evidence-rbac.yaml": photosOverviewEvidenceAccess,
   "services.yaml": [
     {
       apiVersion: "v1",
@@ -577,6 +619,23 @@ export const manifests = {
         selector: {
           app: "immich-cache",
         },
+        type: "ClusterIP",
+      },
+    },
+    {
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: { name: "immich-machine-learning", namespace: "photos" },
+      spec: {
+        ports: [
+          {
+            name: "machine-learning",
+            port: 3003,
+            protocol: "TCP",
+            targetPort: 3003,
+          },
+        ],
+        selector: { app: "immich-machine-learning" },
         type: "ClusterIP",
       },
     },
@@ -979,6 +1038,68 @@ export const manifests = {
                 },
               },
             ],
+          },
+        },
+      },
+    },
+    {
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: {
+        labels: { "app.kubernetes.io/name": "immich-machine-learning" },
+        name: "immich-machine-learning",
+        namespace: "photos",
+      },
+      spec: {
+        replicas: 0,
+        selector: { matchLabels: { app: "immich-machine-learning" } },
+        strategy: { type: "Recreate" },
+        template: {
+          metadata: { labels: { app: "immich-machine-learning" } },
+          spec: {
+            automountServiceAccountToken: false,
+            containers: [
+              {
+                image: immichMachineLearningImage,
+                name: "immich-machine-learning",
+                ports: [{ containerPort: 3003, name: "ml" }],
+                readinessProbe: {
+                  periodSeconds: 10,
+                  tcpSocket: { port: 3003 },
+                },
+                resources: {
+                  limits: {
+                    cpu: "8",
+                    "ephemeral-storage": "10Gi",
+                    memory: "8Gi",
+                  },
+                  requests: {
+                    cpu: "500m",
+                    "ephemeral-storage": "2Gi",
+                    memory: "2Gi",
+                  },
+                },
+                securityContext: {
+                  allowPrivilegeEscalation: false,
+                  capabilities: { drop: ["ALL"] },
+                },
+                volumeMounts: [{ mountPath: "/cache", name: "models" }],
+              },
+            ],
+            enableServiceLinks: false,
+            // No device plugin: the image's NVIDIA_VISIBLE_DEVICES grants the GPU.
+            nodeSelector: { "kubernetes.io/hostname": "gkline-desktop" },
+            runtimeClassName: "nvidia",
+            securityContext: {
+              fsGroup: 1000,
+              fsGroupChangePolicy: "OnRootMismatch",
+              runAsGroup: 1000,
+              runAsNonRoot: true,
+              runAsUser: 1000,
+              seccompProfile: { type: "RuntimeDefault" },
+            },
+            terminationGracePeriodSeconds: 60,
+            volumes: [{ emptyDir: { sizeLimit: "8Gi" }, name: "models" }],
           },
         },
       },

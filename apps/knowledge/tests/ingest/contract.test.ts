@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { it } from "@effect/vitest";
+import { onTestFinished, vi } from "vitest";
 
 import { createApp } from "../../server/ingest/app.ts";
 import { baseConfig } from "../../server/ingest/config.ts";
@@ -70,7 +71,13 @@ it("readiness reports database down when the probe times out", async () => {
     logger: noopLogger,
     store: hungStore,
   });
-  const res = await app.request("/readyz");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const response = app.request("/readyz");
+  await vi.advanceTimersByTimeAsync(2000);
+  const res = await response;
   assert.equal(res.status, 503);
   const hung = await getJson(res);
   assert.deepEqual(hung["checks"], { database: "down" });
@@ -230,7 +237,7 @@ it("ingest/version enqueues a git-identity document version and dedupes replays"
   assert.equal(payload.externalId, "email/2026/2026-11-21.md");
   assert.equal(payload.source, "git");
   assert.equal(payload.format, "markdown");
-  assert.equal(payload.title, "2026-11-21.md");
+  assert.equal(payload.title, "Email digest — 2026-11-21");
   assert.equal(
     payload.documentId,
     documentIdFor("homelab-docs", "email/2026/2026-11-21.md")
@@ -370,6 +377,26 @@ it("ingest/version refuses unknown sources, namespace mismatches, and bad input"
   }
 });
 
+it("ingest/version refuses tooling paths", async () => {
+  const { app } = createHarness();
+  await app.request("/v1/ingest", {
+    body: JSON.stringify(makeIngestBody()),
+    headers: bearer(),
+    method: "POST",
+  });
+  const refused = await app.request("/v1/ingest/version", {
+    body: JSON.stringify({
+      content: "print('ingest')\n",
+      externalId: "tools/kb_ingest.py",
+      namespace: "homelab-docs",
+      sourceId: "homelab-docs",
+    }),
+    headers: bearer(),
+    method: "POST",
+  });
+  assert.equal(refused.status, 422);
+});
+
 it("openapi document lists /v1/ingest/version", async () => {
   const { app } = createHarness();
   const res = await app.request("/openapi.json");
@@ -377,4 +404,5 @@ it("openapi document lists /v1/ingest/version", async () => {
   const doc = await getJson(res);
   const paths = doc["paths"] as Record<string, unknown>;
   assert.ok(paths["/v1/ingest/version"] !== undefined);
+  assert.ok(paths["/v1/ingest/inventory"] !== undefined);
 });

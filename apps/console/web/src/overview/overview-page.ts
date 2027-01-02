@@ -2,12 +2,11 @@ import type { JobsWatch } from "@homelab/api/jobs";
 import type { MachinesWatch } from "@homelab/api/machines";
 import type { WorkloadsWatch } from "@homelab/api/workloads";
 import { PageLayout } from "@homelab/design/PageLayout";
-import { Layer } from "effect";
+import { DateTime, Layer, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
-import { readStream } from "../data/reading.ts";
-import type { Reading, EnvelopeLike } from "../data/reading.ts";
+import { readQuery, readStream } from "../data/reading.ts";
 import { JobsClientLive } from "../jobs/jobs-client.ts";
 import { WatchBatch } from "../jobs/jobs-queries.ts";
 import { MachineQueries } from "../machines/queries.ts";
@@ -16,48 +15,20 @@ import {
   WorkloadsClientLive,
 } from "../workloads/workloads-queries.ts";
 import { attentionPanel } from "./overview-attention.ts";
-import { healthOf, latestRuns } from "./overview-health.ts";
+import { overviewEvidencePanels } from "./overview-evidence-panels.ts";
+import { OverviewEvidenceQueries } from "./overview-evidence-query.ts";
+import { automationCoverage, healthOf } from "./overview-health.ts";
 import type { Finding } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
+import { reduceOverviewIncidents } from "./overview-incidents.ts";
 import { OverviewDef, OverviewMessage } from "./overview-page-def.ts";
 import { listHrefs, summaryPanel } from "./overview-summary.ts";
 import type { Source, SourceState } from "./overview-summary.ts";
 import { PhotosCapacity, photosPanel } from "./photos-capacity.ts";
-import type { PhotosReading } from "./photos-capacity.ts";
-import { recoveryFindings, recoveryPanel } from "./photos-recovery.ts";
+import { recoveryPanel } from "./photos-recovery.ts";
 import { photosService } from "./photos-service.ts";
 
 import "./overview.css";
-
-const sourceState = <A extends EnvelopeLike>(
-  reading: Reading<A>,
-  status: EnvelopeLike["status"] | undefined
-): SourceState => {
-  if (status === "permission-denied") {
-    return "denied";
-  }
-  // A denied or reconnecting sibling watch changes the envelope, not this source.
-  if (status === "live" && reading.state !== "down") {
-    return "live";
-  }
-  if (reading.asOf !== null) {
-    return "paused";
-  }
-  return reading.state === "down" ? "unavailable" : "waiting";
-};
-
-const diskFindings = (state: string | undefined): Finding[] =>
-  state === "pressure"
-    ? [
-        {
-          detail: "Less than 25% free · Pause imports",
-          href: "#photos-heading",
-          kind: "Photos",
-          name: "Media disk",
-          unknown: false,
-        },
-      ]
-    : [];
 
 // Retained data still counts what was last seen; its tile says it is old.
 const sourcesOf = (
@@ -71,6 +42,7 @@ const sourcesOf = (
     jobs: batch?.jobs ?? null,
     machines: watch?.machines ?? null,
   }).findings;
+  const automation = batch ? automationCoverage(batch) : undefined;
   const source = (
     label: Source["label"],
     kind: string,
@@ -102,82 +74,65 @@ const sourcesOf = (
       workloads?.deployments.filter((app) => app.desiredReplicas > 0).length,
       listHrefs.Apps
     ),
-    source(
-      "Automations",
-      "Automation",
-      states.automations,
-      batch ? latestRuns(batch.jobs).length : undefined,
-      listHrefs.Automations
-    ),
+    {
+      ...source(
+        "Automations",
+        "Automation",
+        states.automations,
+        automation?.observed,
+        listHrefs.Automations
+      ),
+      ...(automation && { automation }),
+    },
   ];
 };
 
-const observe = (
-  reading: Reading<MachinesWatch>,
-  workloadReading: Reading<WorkloadsWatch>,
-  batchReading: Reading<JobsWatch>,
-  photos: PhotosReading
-) => {
-  const watch = reading.data;
-  const workloads = workloadReading.data;
-  const batch = batchReading.data;
-  const states = {
-    apps: sourceState(workloadReading, workloads?.deploymentStatus),
-    automations: sourceState(batchReading, batch?.jobStatus),
-    machines: sourceState(reading, watch?.status),
-  };
-  const apps = states.apps === "live" ? (workloads?.deployments ?? null) : null;
-  const health = healthOf(
-    {
-      apps,
-      jobs: states.automations === "live" ? (batch?.jobs ?? null) : null,
-      machines: states.machines === "live" ? (watch?.machines ?? null) : null,
-    },
-    {
-      extra: [
-        ...diskFindings(photos?.state),
-        ...recoveryFindings(photos?.recovery),
-      ],
-      waiting: Object.entries(states)
-        .filter(([, state]) => state === "waiting")
-        .map(([name]) => name),
-    }
-  );
-  const sources = sourcesOf(states, watch, workloads, batch);
-  return { apps, health, sources, states, watch };
-};
-
 const Overview = OverviewDef.make({
-  init: () => ({ hover: null, version: 1 }),
+  init: () => ({ hover: null, photosDenied: false, version: 1 }),
   update: {
     Hovered: ($, { at, chart }) =>
       $.evolve({ hover: at === null ? null : { at, chart } }),
     Noop: ($) => $.model,
+    PhotosDenied: ($) => $.evolve({ photosDenied: true }),
   },
   view: (h, model) => {
-    const reading = readStream(h.queries.machines);
-    const workloadReading = readStream(h.queries.workloads);
-    const batchReading = readStream(h.queries.batch);
-    const photos = AsyncResult.isSuccess(h.queries.photos)
-      ? h.queries.photos.value
-      : null;
-    const { apps, health, sources, states, watch } = observe(
-      reading,
-      workloadReading,
-      batchReading,
-      photos
+    const machines = readStream(h.queries.machines);
+    const workloads = readStream(h.queries.workloads);
+    const batch = readStream(h.queries.batch);
+    const photos = model.photosDenied
+      ? ({ state: "denied" } as const)
+      : Option.getOrNull(AsyncResult.value(h.queries.photos));
+    const evidence = readQuery(h.queries.evidence);
+    const view = reduceOverviewIncidents(
+      { batch, machines, photos, workloads },
+      evidence.data,
+      DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      { evidenceDown: evidence.state === "down" }
     );
+    const sources = sourcesOf(
+      view.states,
+      machines.data,
+      workloads.data,
+      batch.data
+    );
+    const attention = attentionPanel(h, view);
     return PageLayout(h, {
-      // Fixed-size sections come first so live updates only grow the page
-      // below them.
       body: h.div.class("overview-section-stack").children(
+        view.actionableCount > 0 ? attention : null,
         summaryPanel(h, sources),
-        historyPanel(h, watch, states.machines, model.hover, (at, chart) =>
-          OverviewMessage.Hovered({ at, chart })
+        view.actionableCount === 0 ? attention : null,
+        overviewEvidencePanels(h, view),
+        historyPanel(
+          h,
+          machines.data,
+          view.states.machines,
+          model.hover,
+          (at, chart) => OverviewMessage.Hovered({ at, chart })
         ),
-        attentionPanel(h, health),
-        photosPanel(h, photos, photosService(apps)),
-        recoveryPanel(h, photos?.recovery)
+        photosPanel(h, photos, photosService(view.apps)),
+        photos && "recovery" in photos
+          ? recoveryPanel(h, photos.recovery)
+          : null
       ),
       layout: "dashboard",
       title: h.props.title,
@@ -189,6 +144,7 @@ export const OverviewPageLive = Overview.pipe(
   Component.provide(
     Layer.mergeAll(
       MachineQueries,
+      OverviewEvidenceQueries,
       PhotosCapacity.layer,
       WatchBatch.layer.pipe(Layer.provide(JobsClientLive)),
       WatchWorkloads.layer.pipe(Layer.provide(WorkloadsClientLive))

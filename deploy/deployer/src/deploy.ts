@@ -15,6 +15,13 @@ import { FileSystem } from "effect/FileSystem";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
+  hermesNamespace,
+  hermesStatefulSet,
+  isLegacyHermes,
+  parseHermesHold,
+  readHermesHoldAnnotation,
+} from "./hermes-hold.ts";
+import {
   check,
   command,
   deployerObjects,
@@ -22,6 +29,8 @@ import {
   ExitCode,
   fail,
   goodRolloutPatch,
+  isAnotherObject,
+  isRequestedObject,
   keepRevision,
   out,
   report,
@@ -31,8 +40,23 @@ import {
   spawn,
   stripNewlines,
 } from "./shared.ts";
-import { passState, remoteHead, skipPass, writePassState } from "./state.ts";
+import {
+  passState,
+  remoteHead,
+  skipPass,
+  stateKubeOptions,
+  writePassState,
+} from "./state.ts";
 import type { PassState } from "./state.ts";
+import {
+  claimWorkWindow,
+  isWorkQueue,
+  notWorkQueue,
+  readWorkQueue,
+  unchangedWork,
+  workNamespace,
+  workStatefulSet,
+} from "./work-gate.ts";
 
 const repo = "gwkline/homelab";
 const depth = 100;
@@ -167,28 +191,44 @@ const workflowState = (
   return latest.status === "completed" ? latest.conclusion : latest.status;
 };
 
+const readLiveWorkload = (namespace: string, workload: string, cwd: string) =>
+  command(
+    "kubectl",
+    ["-n", namespace, "get", "--ignore-not-found", workload, "-o", "json"],
+    { cwd }
+  ).pipe(Effect.flatMap((result) => check(result)));
+
 const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
   object: KubeObject,
-  cwd: string
+  cwd: string,
+  hermesLive?: string
 ) {
   if (object.kind !== "Deployment" && object.kind !== "StatefulSet") {
     return object;
   }
-  const live = yield* check(
-    yield* command(
-      "kubectl",
-      [
-        "-n",
-        object.metadata.namespace ?? "default",
-        "get",
-        "--ignore-not-found",
-        `${object.kind.toLowerCase()}/${object.metadata.name}`,
-        "-o",
-        "json",
-      ],
-      { cwd }
+  const live =
+    hermesLive !== undefined && isLegacyHermes(object)
+      ? hermesLive
+      : yield* readLiveWorkload(
+          object.metadata.namespace ?? "default",
+          `${object.kind.toLowerCase()}/${object.metadata.name}`,
+          cwd
+        );
+  const namespace = object.metadata.namespace ?? "default";
+  if (
+    live !== "" &&
+    !isRequestedObject(
+      live,
+      "apps/v1",
+      object.kind,
+      namespace,
+      object.metadata.name
     )
-  );
+  ) {
+    return yield* fail(
+      `Kubernetes returned a different workload than ${namespace}/${object.kind.toLowerCase()}/${object.metadata.name}; applying nothing`
+    );
+  }
   return keepRevision(object, live);
 });
 
@@ -229,6 +269,12 @@ const stalledDeployment = Schema.decodeUnknownEffect(
     })
   )
 );
+// The scheduler message when every node fails the selector, so the hostname a
+// workload is pinned to has not joined: a rebuild before the desktop enrolls.
+// A pinned node that exists but is full or tainted reads differently.
+const absentNodeMessage =
+  /^0\/(?<nodes>\d+) nodes are available: \k<nodes> node\(s\) didn't match Pod's node affinity\/selector\./u;
+
 const stalledStatefulSet = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -239,6 +285,15 @@ const stalledStatefulSet = Schema.decodeUnknownOption(
             Schema.Record(Schema.String, Schema.String)
           ),
         }),
+        template: Schema.optional(
+          Schema.Struct({
+            spec: Schema.Struct({
+              nodeSelector: Schema.optional(
+                Schema.Record(Schema.String, Schema.String)
+              ),
+            }),
+          })
+        ),
       }),
     })
   )
@@ -291,8 +346,8 @@ const evicted = ({ metadata, status }: StalledPod, now: number) =>
       reason === "DeletionByTaintManager"
   );
 
-const unschedulableReason = (pods: readonly StalledPod[]) => {
-  const reasons = pods
+const unschedulableMessages = (pods: readonly StalledPod[]) =>
+  pods
     .filter(({ status }) => status.phase === "Pending")
     .flatMap(({ status }) => status.conditions ?? [])
     .filter(
@@ -301,15 +356,18 @@ const unschedulableReason = (pods: readonly StalledPod[]) => {
         status === "False" &&
         reason === "Unschedulable"
     )
-    .map(({ message }) => deadNodeReason(message ?? ""));
-  return reasons.find((reason) => reason !== "") ?? "";
-};
+    .map(({ message }) => message ?? "");
+
+const unschedulableReason = (pods: readonly StalledPod[]) =>
+  unschedulableMessages(pods)
+    .map(deadNodeReason)
+    .find((reason) => reason !== "") ?? "";
 
 // A rollout the cluster itself has given up on cannot finish until a dead node
 // returns; waiting would just time out and fail the whole pass. That is a
 // Deployment past its progress deadline with pods that cannot be scheduled, or
 // a StatefulSet whose evicted pod is overdue for deletion because no kubelet
-// is left to confirm it. Returns the reason to skip with, or "" to keep waiting.
+// is left to confirm it, or whose pinned node is not in the cluster. Returns the reason to skip with, or "" to keep waiting.
 const skippedRolloutReason = Effect.fnUntraced(function* skippedRolloutReason(
   ns: string,
   snapshot: string,
@@ -351,8 +409,18 @@ const skippedRolloutReason = Effect.fnUntraced(function* skippedRolloutReason(
   }
   if (stateful._tag === "Some") {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    return listed.success.items.some((pod) => evicted(pod, now))
-      ? "pod stuck Terminating on an unreachable node"
+    if (listed.success.items.some((pod) => evicted(pod, now))) {
+      return "pod stuck Terminating on an unreachable node";
+    }
+    const host =
+      stateful.value.spec.template?.spec.nodeSelector?.[
+        "kubernetes.io/hostname"
+      ];
+    return host !== undefined &&
+      unschedulableMessages(listed.success.items).some((message) =>
+        absentNodeMessage.test(message)
+      )
+      ? `pinned node ${host} is not in the cluster`
       : "";
   }
   const deadNode = unschedulableReason(listed.success.items);
@@ -436,6 +504,13 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   const args = ["-n", ns];
   const get = ["-n", ns, "get", name, "-o", "json"];
   const identity = Effect.fnUntraced(function* identity(input: string) {
+    const [resource = "", workload = ""] = name.split("/");
+    const kind = resource === "deployment" ? "Deployment" : "StatefulSet";
+    if (!isRequestedObject(input, "apps/v1", kind, ns, workload)) {
+      return yield* fail(
+        `Kubernetes returned a different workload than ${ns}/${name}; not recording its rollout`
+      );
+    }
     const decoded = yield* Effect.result(workloadIdentity(input));
     if (decoded._tag === "Failure") {
       return yield* fail(`cannot read workload identity for ${ns}/${name}`);
@@ -498,15 +573,11 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   return false;
 });
 
-const applyBatch = Effect.fnUntraced(function* applyBatch(
+const pinnedManifests = Effect.fnUntraced(function* pinnedManifests(
   objects: readonly KubeObject[],
   candidates: readonly string[],
-  sha: string,
-  work: string,
-  cwd: string,
-  window?: Effect.Effect<boolean>
+  sha: string
 ) {
-  const fs = yield* FileSystem;
   const pins: Record<string, string> = {};
   for (const imageRepo of yield* deployerImageRepos(objects)) {
     const image = imageRepo.slice("ghcr.io/".length);
@@ -516,13 +587,27 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
     pins[imageRepo] = `${imageRepo}@${digest}`;
   }
 
-  const pinned = path.join(work, "pinned.json");
   const digests = yield* Schema.decodeEffect(ImageDigests)(pins);
-  const decorated = yield* deployerObjects(
+  return yield* deployerObjects(
     sha,
     yield* pinDeployerImages(objects, digests)
   );
-  const keepLive = (object: KubeObject) => withLiveRevision(object, cwd);
+});
+
+const applyBatch = Effect.fnUntraced(function* applyBatch(
+  objects: readonly KubeObject[],
+  candidates: readonly string[],
+  sha: string,
+  work: string,
+  cwd: string,
+  options: { window?: Effect.Effect<boolean>; hermesLive?: string } = {}
+) {
+  const { hermesLive, window } = options;
+  const fs = yield* FileSystem;
+  const pinned = path.join(work, "pinned.json");
+  const decorated = yield* pinnedManifests(objects, candidates, sha);
+  const keepLive = (object: KubeObject) =>
+    withLiveRevision(object, cwd, hermesLive);
   const manifests = yield* Effect.all(decorated.map(keepLive));
   yield* fs.writeFileString(
     pinned,
@@ -551,6 +636,174 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
     yield* out(`${short(sha)}: no changes\n`);
   }
   return workloads(manifests);
+});
+
+// An answer for another object must not decide whether Work needs approval.
+const checkWorkAnswers = Effect.fnUntraced(function* checkWorkAnswers(
+  answers: readonly { exitCode: number; stdout: string }[],
+  name: string
+) {
+  for (const answer of answers) {
+    if (
+      answer.exitCode === 0 &&
+      isAnotherObject(
+        answer.stdout,
+        "apps/v1",
+        "StatefulSet",
+        workNamespace,
+        name
+      )
+    ) {
+      return yield* fail(
+        `Kubernetes returned a different workload than ${workNamespace}/${workStatefulSet}; applying nothing to it`
+      );
+    }
+  }
+});
+
+const applyWork = Effect.fnUntraced(function* applyWork(
+  objects: readonly KubeObject[],
+  candidates: readonly string[],
+  sha: string,
+  work: string,
+  cwd: string,
+  pass: PassState
+) {
+  if (objects.length === 0) {
+    return [];
+  }
+  const manifests = yield* pinnedManifests(objects, candidates, sha);
+  const [manifest] = manifests;
+  if (
+    manifests.length !== 1 ||
+    !manifest ||
+    manifest.kind !== "StatefulSet" ||
+    manifest.metadata.namespace !== workNamespace ||
+    `statefulset/${manifest.metadata.name}` !== workStatefulSet
+  ) {
+    return yield* fail("unexpected manifest in the Work T3 deployer batch");
+  }
+  const live = yield* command(
+    "kubectl",
+    ["-n", workNamespace, "get", workStatefulSet, "-o", "json"],
+    { cwd }
+  );
+  // Compare server-defaulted templates, including admission and SSA pruning,
+  // rather than comparing the rendered YAML directly with a live template.
+  const projected = yield* command(
+    "kubectl",
+    [
+      "-n",
+      workNamespace,
+      "apply",
+      ...ssa,
+      "--dry-run=server",
+      "-f",
+      "-",
+      "-o",
+      "json",
+    ],
+    { cwd, stdin: yield* encodePinned(manifest) }
+  );
+  yield* checkWorkAnswers([live, projected], manifest.metadata.name);
+  const unchanged =
+    live.exitCode === 0 && projected.exitCode === 0
+      ? yield* unchangedWork(live.stdout, projected.stdout)
+      : undefined;
+  if (unchanged) {
+    // Do not apply or retire old field ownership without approval: retirement
+    // can prune fields that the projected alchemy apply still retains.
+    pass.workT3code = "reconciled";
+    return unchanged.revision
+      ? [
+          {
+            name: workStatefulSet,
+            ns: workNamespace,
+            revision: unchanged.revision,
+          },
+        ]
+      : [];
+  }
+
+  if (projected.exitCode !== 0) {
+    pass.workT3code = "deferred";
+    yield* out(
+      `deferring ${workNamespace}/${workStatefulSet}: server-side dry run failed\n`
+    );
+    return [];
+  }
+  const options = yield* stateKubeOptions(process.env);
+  const queue = yield* readWorkQueue(options);
+  if (queue.exitCode === 0 && !isWorkQueue(queue.stdout)) {
+    return yield* fail(notWorkQueue);
+  }
+  const approval =
+    queue.exitCode === 0
+      ? yield* claimWorkWindow(queue.stdout, options)
+      : undefined;
+  if (approval && !isWorkQueue(approval.queue)) {
+    return yield* fail(notWorkQueue);
+  }
+  if (
+    !approval ||
+    DateTime.toEpochMillis(yield* DateTime.now) >= approval.end
+  ) {
+    pass.workT3code = "deferred";
+    yield* out(
+      `deferring ${workNamespace}/${workStatefulSet}: pod template changed or could not be verified; no open, unused maintenance approval\n`
+    );
+    return [];
+  }
+
+  const reconcileBatch = yield* DeployerReconciler;
+  yield* reconcileBatch(manifests, work, "workT3code", false);
+  pass.workT3code = "reconciled";
+  yield* writePassState(pass);
+  return workloads(manifests);
+});
+
+const applyRegular = Effect.fnUntraced(function* applyRegular(
+  regular: readonly KubeObject[],
+  candidates: readonly string[],
+  sha: string,
+  work: string,
+  cwd: string,
+  pass: PassState
+) {
+  let hold: string | undefined;
+  let hermesLive: string | undefined;
+  if (regular.some(isLegacyHermes)) {
+    hermesLive = yield* readLiveWorkload(
+      hermesNamespace,
+      hermesStatefulSet,
+      cwd
+    );
+    if (hermesLive !== "") {
+      const annotation = yield* readHermesHoldAnnotation(hermesLive).pipe(
+        Effect.catch((error) =>
+          fail(`cannot verify legacy Hermes hold; applying nothing: ${error}`)
+        )
+      );
+      hold = parseHermesHold(annotation);
+    }
+  }
+  const batch = hold
+    ? regular.filter((object) => !isLegacyHermes(object))
+    : regular;
+  if (hold) {
+    yield* out(`holding ${hermesNamespace}/${hermesStatefulSet}: ${hold}\n`);
+    pass.legacyHermes = "held";
+  }
+  return batch.length === 0
+    ? []
+    : yield* applyBatch(
+        batch,
+        candidates,
+        sha,
+        work,
+        cwd,
+        hermesLive === undefined ? {} : { hermesLive }
+      );
 });
 
 const fullPass = (work: string, pass: PassState) =>
@@ -638,7 +891,9 @@ const fullPass = (work: string, pass: PassState) =>
       true
     );
 
-    const { regular, desktop } = yield* renderDeployerBatches(cwd).pipe(
+    const { regular, desktop, workT3code } = yield* renderDeployerBatches(
+      cwd
+    ).pipe(
       Effect.catchTag("KustomizeError", ({ exitCode, stderr }) =>
         err(stderr).pipe(Effect.andThen(Effect.fail(new ExitCode(exitCode))))
       )
@@ -647,10 +902,14 @@ const fullPass = (work: string, pass: PassState) =>
       .slice(index)
       .filter((commit) => green.has(commit))
       .map((commit) => `sha-${short(commit)}`);
-    const pending =
-      regular.length === 0
-        ? []
-        : yield* applyBatch(regular, candidates, sha, work, cwd);
+    const pending = yield* applyRegular(
+      regular,
+      candidates,
+      sha,
+      work,
+      cwd,
+      pass
+    );
     const desktopResult = yield* Effect.result(
       Effect.gen(function* deployDesktop() {
         if (desktop.length === 0) {
@@ -660,24 +919,36 @@ const fullPass = (work: string, pass: PassState) =>
           yield* deferDesktop;
           return [];
         }
-        return yield* applyBatch(
-          desktop,
-          candidates,
-          sha,
-          work,
-          cwd,
-          desktopWindowOpen
-        );
+        return yield* applyBatch(desktop, candidates, sha, work, cwd, {
+          window: desktopWindowOpen,
+        });
       })
     );
     if (desktopResult._tag === "Success") {
       pending.push(...desktopResult.success);
+    }
+    const workResult = yield* Effect.result(
+      applyWork(workT3code, candidates, sha, work, cwd, pass)
+    );
+    if (workResult._tag === "Success") {
+      pending.push(...workResult.success);
     }
 
     const results = yield* Effect.forEach(
       pending,
       ({ name, ns, revision }) =>
         syncWorkload(ns, name, revision, cwd).pipe(
+          Effect.tap((healthy) =>
+            Effect.sync(() => {
+              if (
+                healthy === true &&
+                ns === workNamespace &&
+                name === workStatefulSet
+              ) {
+                pass.workT3code = "healthy";
+              }
+            })
+          ),
           Effect.catch((error) =>
             error instanceof ExitCode
               ? Effect.succeed(false)
@@ -689,6 +960,9 @@ const fullPass = (work: string, pass: PassState) =>
     if (desktopResult._tag === "Failure") {
       return yield* Effect.fail(desktopResult.failure);
     }
+    if (workResult._tag === "Failure") {
+      return yield* Effect.fail(workResult.failure);
+    }
     if (results.includes(false)) {
       return yield* Effect.fail(new ExitCode(1));
     }
@@ -698,9 +972,9 @@ const fullPass = (work: string, pass: PassState) =>
 export const deployProgram = (work = "/tmp/deployer") =>
   Effect.gen(function* guardedDeploy() {
     const head = yield* remoteHead;
-    const { previous, rollback } = yield* passState;
+    const { previous, rollback, window } = yield* passState;
     const now = yield* DateTime.now;
-    if (previous && skipPass(previous, head, rollback, now)) {
+    if (previous && skipPass(previous, head, rollback, now, window)) {
       yield* out(
         `main @ ${short(head)}: last check ${previous.status}; not due again yet\n`
       );
@@ -711,12 +985,16 @@ export const deployProgram = (work = "/tmp/deployer") =>
     }
     const at = DateTime.formatIso(now);
     const pass: PassState = {
-      ...previous,
       checked: at,
       head,
+      ...(previous?.remaining === undefined
+        ? {}
+        : { remaining: previous.remaining }),
+      ...(previous?.reset === undefined ? {} : { reset: previous.reset }),
       rollback,
       seen: previous?.head === head ? previous.seen : at,
       status: "failed",
+      ...(window === undefined ? {} : { window }),
     };
     yield* writePassState(pass);
     yield* fullPass(work, pass).pipe(Effect.ensuring(writePassState(pass)));

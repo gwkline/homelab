@@ -2,6 +2,7 @@ import { KnowledgeSourceKind } from "@homelab/domain/knowledge";
 import { DateTime, Option, Schema } from "effect";
 
 import { GITHUB_REPO_PATTERN } from "./source-url.ts";
+import { BacklogItemSchema } from "./store.ts";
 
 export { DeleteSourceResultSchema as DeleteSourceResponseSchema } from "./store.ts";
 
@@ -158,6 +159,46 @@ export const IngestVersionRequestSchema = Schema.Struct({
   }),
 }).annotate({ description: "One inline document version." });
 export type IngestVersionRequest = typeof IngestVersionRequestSchema.Type;
+
+// A personal document for the backlog: no registration step, and the
+// namespace is fixed by the route rather than chosen by the caller.
+export const BacklogRequestSchema = Schema.Struct({
+  content: Schema.NonEmptyString.annotate({
+    description: "Full document text, UTF-8, under the pipeline's byte cap.",
+  }),
+  externalId: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(512)
+  ).annotate({
+    description:
+      "Stable name of the document inside the source (path or note slug); resubmitting it updates the same document.",
+  }),
+  sourceId: RecordId.annotate({
+    description:
+      "Where the item came from; registered as a personal file source on first use.",
+  }),
+}).annotate({ description: "One personal backlog submission." });
+
+export const IngestInventoryRequestSchema = Schema.Struct({
+  externalIds: Schema.Array(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))
+  ).check(Schema.isMaxLength(20_000)),
+  namespace: Namespace,
+  sourceId: RecordId,
+}).annotate({
+  description:
+    "The current path set of a file source. Documents missing from the list are tombstoned.",
+});
+export type IngestInventoryRequest = typeof IngestInventoryRequestSchema.Type;
+
+export const IngestInventoryResponseSchema = Schema.Struct({
+  kept: Schema.Natural,
+  tombstoned: Schema.Natural,
+});
+
+export const BacklogResponseSchema = Schema.Struct({
+  items: Schema.Array(BacklogItemSchema),
+}).annotate({ description: "Personal backlog items, newest first." });
 
 // Error envelope shared with server/retrieval/contract.ts; runId correlates
 // with the request log line.

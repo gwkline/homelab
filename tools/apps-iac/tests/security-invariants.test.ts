@@ -1,10 +1,8 @@
 import { fileURLToPath } from "node:url";
 
-import { NodeServices } from "@effect/platform-node";
 import { layer as nodeFileSystem } from "@effect/platform-node/NodeFileSystem";
 import { assert, expect, layer } from "@effect/vitest";
-import { ProcessLive } from "@homelab/process/live";
-import { Effect, FileSystem, Layer } from "effect";
+import { Effect, FileSystem } from "effect";
 
 import { fakeSpawner } from "../../bootstrap-iac/tests/fake-spawner.ts";
 import {
@@ -16,12 +14,8 @@ import {
 import { kustomize, objectId, parseObjects, repoRoot } from "../src/objects.ts";
 import type { KubeObject } from "../src/objects.ts";
 import { verify } from "../src/verify.ts";
-import { PrewarmedKustomizeCache } from "./kustomize-cache.ts";
+import { RenderFixtures as Live, renderOptions } from "./kustomize-cache.ts";
 
-const Live = PrewarmedKustomizeCache.pipe(
-  Layer.provide(ProcessLive),
-  Layer.provideMerge(NodeServices.layer)
-);
 const timeout = 60_000;
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -31,6 +25,20 @@ const list = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
 const entries = (value: unknown) => list(value).map(record);
 const spec = (object: KubeObject) => record(object.spec);
+
+const expectClaimAccess = (key: string, claim: KubeObject) => {
+  if (
+    key === "agents/email-triage-state" ||
+    key === "agents/email-triage-health"
+  ) {
+    expect(spec(claim), objectId(claim)).toMatchObject({
+      accessModes: ["ReadWriteMany"],
+      storageClassName: "email-triage-private",
+    });
+  } else {
+    expect(spec(claim).accessModes, objectId(claim)).toEqual(["ReadWriteOnce"]);
+  }
+};
 const namespaceLabel = "kubernetes.io/metadata.name";
 const selectNamespace = (namespace: string) => ({
   matchLabels: { [namespaceLabel]: namespace },
@@ -106,6 +114,7 @@ const privateRanges = [
   "100.64.0.0/10",
 ];
 const webhookPorts = new Map<string, readonly number[]>([
+  ["cert-manager/allow-webhook", [10_250]],
   ["cnpg-system/allow-webhook", [9443]],
   ["cosign-system/allow-webhook", [8443]],
   ["external-secrets/allow-webhook", [10_250]],
@@ -140,6 +149,7 @@ const podTemplate = (object: KubeObject): Record<string, unknown> | null => {
 
 const node = (hostname: string, controlPlane = false) => ({
   "kubernetes.io/hostname": hostname,
+  "kubernetes.io/os": "linux",
   ...(controlPlane && { "node-role.kubernetes.io/control-plane": "true" }),
 });
 const single = [node("gkline-desktop", true)];
@@ -178,8 +188,10 @@ const matches = (selector: unknown, labels: Record<string, unknown>) => {
 };
 const pinnedToDesktop = new Set([
   "apps:Deployment:agents:chat-model",
+  "apps:Deployment:photos:immich-machine-learning",
   "apps:StatefulSet:agents:t3code-desktop",
   "apps:StatefulSet:work:work-t3code-desktop",
+  "batch:CronJob:backup:knowledge-personal-publish",
   "batch:CronJob:backup:nas-backup",
 ]);
 const requestExceptions = new Set([
@@ -193,7 +205,7 @@ const photoClaims = new Set([
   "photos/photos-queue",
 ]);
 
-layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
+layer(Live, renderOptions)("Alchemy deploy invariants", (test) => {
   test.effect(
     "preserves scheduler placement, storage attachment and resource requests from one node to four",
     () =>
@@ -217,10 +229,8 @@ layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
             .filter(({ kind }) => kind === "PersistentVolume")
             .map((volume) => [volume.metadata.name, volume])
         );
-        for (const claim of claims.values()) {
-          expect(spec(claim).accessModes, objectId(claim)).toEqual([
-            "ReadWriteOnce",
-          ]);
+        for (const [key, claim] of claims) {
+          expectClaimAccess(key, claim);
           expect(
             record(record(spec(claim).resources).requests).storage,
             objectId(claim)
@@ -429,6 +439,7 @@ layer(Live, { timeout: "60 seconds" })("Alchemy deploy invariants", (test) => {
               "agents",
               "default",
               "external-secrets",
+              "cert-manager",
               "cnpg-system",
               "cosign-system",
               "tailscale",

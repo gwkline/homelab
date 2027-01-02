@@ -1,36 +1,26 @@
 import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Path, Stream } from "effect";
+import { Cause, Effect, Exit, FileSystem, Path, Stream } from "effect";
 import { ChildProcess } from "effect/process";
-import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import {
+  ChildProcessSpawner,
+  ExitCode,
+} from "effect/process/ChildProcessSpawner";
 import { assert } from "vitest";
 
-// Records every docker call; FAIL_ON makes the matching one fail.
+import { verifyRuntime } from "./runtime.ts";
+import type { RuntimeCommand } from "./runtime.ts";
+
 const FAKE_DOCKER = `#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
-case "$*" in *"$FAIL_ON"*) exit 1 ;; esac
-if [ -n "$PULL_FAILURE" ]; then
-  case "$*" in
-    "image inspect ghcr.io/immich-app/immich-server:"*) exit 1 ;;
-    "pull -q ghcr.io/immich-app/immich-server:"*)
-      case "$PULL_FAILURE" in
-        permanent)
-          echo "error from registry: manifest unknown" >&2
-          exit 1 ;;
-        transient-once)
-          if [ -f "$DOCKER_LOG.retried" ]; then exit 0; fi
-          touch "$DOCKER_LOG.retried" ;;
-      esac
-      echo "error from registry: retry-after: 414.967µs, allowed: 44000/minute" >&2
-      exit 1 ;;
-  esac
-fi
 case "$1" in
-  create) echo "created id$$" >> "$DOCKER_LOG"; echo "id$$" ;;
+  create)
+    test -n "$POSTGRES_PASSWORD" && test -n "$DB_PASSWORD" && test -n "$REDIS_PASSWORD" || exit 1
+    echo "created id$$" >> "$DOCKER_LOG"; echo "id$$" ;;
   inspect) echo true ;;
   exec)
     case "$*" in
-      *pg_dump*) if [ "$FAIL_ON" != empty-dump ]; then echo dump; fi ;;
+      *pg_dump*) echo dump ;;
       *pg_restore*) test "$(cat)" = dump ;;
       *-i*) cat >/dev/null ;;
     esac ;;
@@ -39,38 +29,150 @@ case "$1" in
 esac
 `;
 
-const verify = (failOn: string, pullFailure = "") =>
-  Effect.gen(function* runRuntime() {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const spawner = yield* ChildProcessSpawner;
-    const root = yield* fs.makeTempDirectoryScoped();
-    const log = `${root}/docker.log`;
-    yield* fs.writeFileString(`${root}/docker`, FAKE_DOCKER, { mode: 0o755 });
-    const handle = yield* spawner.spawn(
-      ChildProcess.make(
-        process.execPath,
-        [path.join(import.meta.dirname, "runtime.ts")],
-        {
-          env: {
-            DOCKER_LOG: log,
-            FAIL_ON: failOn,
-            PATH: `${root}:${process.env.PATH}`,
-            PHOTOS_PREFETCH_DIR: root,
-            PHOTOS_PULL_RETRY_BASE_MS: "10",
-            PULL_FAILURE: pullFailure,
-          },
-          extendEnv: true,
-        }
-      )
+const verifyCli = Effect.gen(function* verifyCli() {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner;
+  const root = yield* fs.makeTempDirectoryScoped();
+  const log = `${root}/docker.log`;
+  yield* fs.writeFileString(`${root}/docker`, FAKE_DOCKER, { mode: 0o755 });
+  const handle = yield* spawner.spawn(
+    ChildProcess.make(
+      process.execPath,
+      [path.join(import.meta.dirname, "runtime.ts")],
+      {
+        env: {
+          DOCKER_LOG: log,
+          PATH: `${root}:${process.env.PATH}`,
+          PHOTOS_PREFETCH_DIR: root,
+          PHOTOS_PULL_RETRY_BASE_MS: "10",
+        },
+        extendEnv: true,
+      }
+    )
+  );
+  const [output, code] = yield* Effect.all(
+    [handle.all.pipe(Stream.decodeText, Stream.mkString), handle.exitCode],
+    { concurrency: "unbounded" }
+  );
+  const calls = (yield* fs.readFileString(log)).trim().split("\n");
+  return { calls, code, output };
+});
+
+const immichPull = /^pull -q ghcr\.io\/immich-app\/immich-server:/u;
+const sharingCall = /^exec .* \/tmp\/sharing\.mjs /u;
+
+const verify = Effect.fnUntraced(function* verify(
+  failOn: string,
+  pullFailure = ""
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const prefetchDirectory = yield* fs.makeTempDirectoryScoped();
+  const calls: string[] = [];
+  const lines: string[] = [];
+  let containerCount = 0;
+  let pulls = 0;
+  const exchangeFiles = Effect.fnUntraced(function* exchangeFiles(
+    args: readonly string[],
+    { stdin, stdout }: Parameters<RuntimeCommand>[1]
+  ) {
+    const [command, source, destination] = args;
+    if (command === "cp" && source?.endsWith(":/tmp/expected.json")) {
+      assert.ok(destination);
+      yield* fs.writeFileString(destination, "{}");
+    }
+    if (typeof stdout === "object") {
+      let contents = "tar\n";
+      if (command === "exec" && args.includes("pg_dump")) {
+        contents = failOn === "empty-dump" ? "" : "dump\n";
+      }
+      yield* fs.writeFileString(stdout.file, contents);
+    }
+    if (stdin === undefined || typeof stdin === "string") {
+      return true;
+    }
+    const contents = yield* stdin.pipe(
+      Stream.decodeText,
+      Stream.mkString,
+      Effect.orDie
     );
-    const [output, code] = yield* Effect.all(
-      [handle.all.pipe(Stream.decodeText, Stream.mkString), handle.exitCode],
-      { concurrency: "unbounded" }
-    );
-    const calls = (yield* fs.readFileString(log)).trim().split("\n");
-    return { calls, code, output };
+    return !args.join(" ").includes("pg_restore") || contents === "dump\n";
   });
+  const execute: RuntimeCommand = (args, options) =>
+    Effect.gen(function* executeFixture() {
+      const result = (code = 0, output = "", error = "") => ({
+        code: ExitCode(code),
+        error,
+        output,
+      });
+      if (options.command === "bun") {
+        const outfile = args.indexOf("--outfile");
+        assert.notStrictEqual(outfile, -1);
+        const bundle = args.at(outfile + 1);
+        assert.ok(bundle);
+        yield* fs.writeFileString(bundle, "");
+        return result();
+      }
+      if (options.command !== undefined) {
+        return result();
+      }
+      const call = args.join(" ");
+      calls.push(call);
+      if (call.includes(failOn)) {
+        return result(1);
+      }
+      if (
+        pullFailure &&
+        call.startsWith("image inspect ghcr.io/immich-app/immich-server:")
+      ) {
+        return result(1);
+      }
+      if (
+        pullFailure &&
+        call.startsWith("pull -q ghcr.io/immich-app/immich-server:")
+      ) {
+        pulls += 1;
+        if (pullFailure === "permanent") {
+          return result(1, "", "error from registry: manifest unknown");
+        }
+        return pullFailure === "transient-once" && pulls > 1
+          ? result()
+          : result(
+              1,
+              "",
+              "error from registry: retry-after: 414.967µs, allowed: 44000/minute"
+            );
+      }
+      const [command] = args;
+      if (command === "create") {
+        containerCount += 1;
+        const id = `id${containerCount}`;
+        calls.push(`created ${id}`);
+        return result(0, id);
+      }
+      if (command === "inspect") {
+        return result(0, "true");
+      }
+      const exchanged = yield* exchangeFiles(args, options);
+      return result(exchanged ? 0 : 1);
+    });
+  const outcome = yield* verifyRuntime({
+    execute,
+    prefetchDirectory,
+    pullRetryBaseMs: 10,
+    writeOutput: (line) => {
+      lines.push(line);
+    },
+  }).pipe(Effect.scoped, Effect.exit);
+  if (Exit.isFailure(outcome)) {
+    lines.push(Cause.pretty(outcome.cause));
+  }
+  return {
+    calls,
+    code: Exit.isSuccess(outcome) ? 0 : 1,
+    output: lines.join(""),
+  };
+});
 
 const count = (calls: readonly string[], pattern: RegExp) =>
   calls.filter((call) => pattern.test(call)).length;
@@ -85,7 +187,21 @@ const assertCleanedUp = (calls: readonly string[]) => {
   assert.match(calls.at(-1) ?? "", /^network rm /u);
 };
 
-const immichPull = /^pull -q ghcr\.io\/immich-app\/immich-server:/u;
+it.live(
+  "runs the CLI against Docker on PATH with the stack arguments and environment",
+  () =>
+    Effect.gen(function* cliContract() {
+      const { calls, code, output } = yield* verifyCli;
+      assert.strictEqual(code, 0, output);
+      assert.match(
+        calls[0] ?? "",
+        /^network create --internal photos-[0-9a-f]{16}$/u
+      );
+      assert.match(output, /Fresh Photos stack verified/u);
+      assertCleanedUp(calls);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  30_000
+);
 
 it.live(
   "retries a transient image pull failure and runs the smoke test",
@@ -138,9 +254,22 @@ it.live(
       );
       assert.deepStrictEqual(
         calls
-          .filter((call) => call.includes("/tmp/smoke/sharing.ts"))
+          .filter((call) => sharingCall.test(call))
           .map((call) => call.split(" ").at(-1)),
         ["control", "restricted", "restored"]
+      );
+      assert.strictEqual(
+        count(calls, /^cp .*\/sharing\.mjs \S+:\/tmp\/sharing\.mjs$/u),
+        2
+      );
+      assert.strictEqual(count(calls, /node_modules\/effect/u), 0);
+      assert.strictEqual(
+        count(calls, /^cp .*\/tests\/geodata\/\. \S+:\/build\/geodata\/$/u),
+        2
+      );
+      assert.strictEqual(
+        count(calls, /^exec \S+ sh -c curl .*\/api\/server\/ping$/u),
+        3
       );
       assert.match(
         calls.find((call) => call.includes("pg_restore")) ?? "",
@@ -176,6 +305,19 @@ it.live(
   30_000
 );
 
+it.live(
+  "does not start sharing checks if the geodata fixture cannot be staged",
+  () =>
+    Effect.gen(function* geodataCopyFails() {
+      const { calls, code, output } = yield* verify("/build/geodata/");
+      assert.strictEqual(code, 1, output);
+      assert.match(output, /docker cp exited with code 1/u);
+      assert.strictEqual(count(calls, sharingCall), 0);
+      assertCleanedUp(calls);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  30_000
+);
+
 for (const [name, failOn] of [
   ["the restore command fails", "--jobs=2"],
   ["the database archive is empty", "empty-dump"],
@@ -188,7 +330,7 @@ for (const [name, failOn] of [
         assert.strictEqual(code, 1, output);
         assert.match(output, /docker exec exited with code 1/u);
         assert.strictEqual(
-          count(calls, /^exec .* \/tmp\/smoke\/sharing\.ts restored$/u),
+          count(calls, /^exec .* \/tmp\/sharing\.mjs restored$/u),
           0
         );
         assertCleanedUp(calls);

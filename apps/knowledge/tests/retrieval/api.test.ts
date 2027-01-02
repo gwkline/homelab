@@ -131,6 +131,74 @@ it("v1 routes reject missing or invalid bearer tokens", async () => {
   assert.equal(sources.status, 401, "the passthrough routes are guarded too");
 });
 
+it("namespaces searches several corpora and keeps single-namespace calls", async () => {
+  const store = new MemoryStore({
+    documents: [
+      ...documents(),
+      {
+        documentId: "doc-personal",
+        namespace: "personal",
+        source: {
+          kind: "file",
+          path: "notes/idea.md",
+          sourceId: "personal",
+          url: null,
+        },
+        title: "Idea",
+        versions: [
+          version({
+            chunks: [
+              {
+                anchors: [{ end: 24, start: 0, type: "offset" }],
+                chunkId: "chunk-personal-1",
+                tags: [],
+                text: "Restart the postgres primary from personal notes.",
+              },
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+  const app = createApp({
+    config: baseConfig(TOKEN),
+    logger: noopLogger,
+    store,
+  });
+  const single = await app.request("/v1/search", {
+    body: JSON.stringify({
+      namespace: "default",
+      query: "restart postgres primary",
+    }),
+    headers: bearer(),
+    method: "POST",
+  });
+  assert.equal(single.status, 200);
+  const singleBody = (await single.json()) as {
+    namespace: string;
+    results: { namespace: string }[];
+  };
+  assert.equal(singleBody.namespace, "default");
+  assert.ok(singleBody.results.every((hit) => hit.namespace === "default"));
+
+  const multi = await app.request("/v1/search", {
+    body: JSON.stringify({
+      namespaces: ["default", "personal"],
+      query: "restart postgres primary",
+      topK: 5,
+    }),
+    headers: bearer(),
+    method: "POST",
+  });
+  assert.equal(multi.status, 200);
+  const multiBody = (await multi.json()) as {
+    results: { namespace: string }[];
+  };
+  const seen = new Set(multiBody.results.map((hit) => hit.namespace));
+  assert.ok(seen.has("default"));
+  assert.ok(seen.has("personal"));
+});
+
 it("hybrid search returns cited, ranked results", async () => {
   const h = harness();
   const { status, body } = await search(h, {
@@ -490,4 +558,39 @@ it("the scoped token searches and reaches exactly the source management routes",
     method: "POST",
   });
   assert.equal(stranger.status, 401);
+});
+
+it("backlog passthrough forwards submissions and the list filter", async () => {
+  const seen: string[] = [];
+  const stub = createServer((req, res) => {
+    let raw = "";
+    req.setEncoding("utf-8");
+    req.on("data", (chunk) => {
+      raw += String(chunk);
+    });
+    req.on("end", () => {
+      seen.push(`${req.method} ${req.url} ${raw}`);
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ items: [] }));
+    });
+  });
+  await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  const { port } = stub.address() as AddressInfo;
+  const h = harness({ ingestBaseUrl: `http://127.0.0.1:${port}` });
+  try {
+    await h.app.request("/v1/backlog", {
+      body: '{"content":"x"}',
+      headers: bearer(),
+      method: "POST",
+    });
+    await h.app.request("/v1/backlog?status=dead", { headers: bearer() });
+    assert.deepEqual(seen, [
+      'POST /v1/backlog {"content":"x"}',
+      "GET /v1/backlog?status=dead ",
+    ]);
+  } finally {
+    await h.app.dispose();
+    stub.close();
+  }
 });

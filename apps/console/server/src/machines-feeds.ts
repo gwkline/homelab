@@ -13,7 +13,6 @@ import { podSummaryOf } from "@homelab/domain/pod";
 import type { ReconnectStatus } from "@homelab/k8s/reconnect";
 import { Stream } from "effect";
 
-import { nowIso } from "./dev-clock.ts";
 import { podsOnMachine } from "./machines-folds.ts";
 
 type Pod = Parameters<typeof podSummaryOf>[0];
@@ -71,12 +70,12 @@ export interface PodFeed {
 // A reconnect status becomes the envelope's facts: which state the
 // reader is looking at and when it began.
 export const statusFor = (
-  update: ReconnectStatus
+  update: ReconnectStatus,
+  since: string
 ): {
   readonly since: string;
   readonly status: WatchStatus;
 } => {
-  const since = nowIso();
   if (update._tag === "reconnecting") {
     return { since, status: "reconnecting" };
   }

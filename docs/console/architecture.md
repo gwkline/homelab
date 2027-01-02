@@ -20,7 +20,8 @@ packages/pg            →    effect only
 packages/config        →    effect only
 packages/process       →    effect only
 packages/telemetry     →    effect only
-apps/console/web       →    packages/design, packages/api, packages/domain
+apps/console/web       →    packages/design, packages/api, packages/domain,
+                            @homelab/personal-tasks/types, @homelab/personal-tracker/types
 apps/console/server    →    packages/api, packages/k8s, packages/victoriametrics,
                             packages/loki, packages/github, packages/telemetry
 apps/console/e2e       →    nothing (it drives a browser against a URL)
@@ -30,7 +31,7 @@ apps/knowledge-embedder →  packages/domain
 
 Hard rules the gate also checks:
 
-- `apps/console/web` never imports `apps/console/server` (or any `.server.` path); the two sides meet only in `packages/api`.
+- `apps/console/web` never imports `apps/console/server` (or any `.server.` path). The Personal screens reuse browser-safe record schemas from the two Personal `/types` exports without importing the server stores or executors.
 - No client package (`k8s`, `victoriametrics`, `loki`, `github`, `pg`) imports another client package. Compositions happen in apps.
 - `packages/design` never imports app code. It renders data it is handed; it fetches nothing.
 - `packages/domain` imports `effect` only. No schemas in any other package may be imported by it.
@@ -77,6 +78,28 @@ Ports live where the new code lives (`apps/knowledge`, `packages/*`). Shared dom
 - Fakes and fixtures live with their package, never in an app.
 - Entry points are `main.ts` (production), `dev.ts` (fixture mode); shared assembly in `server.ts` beside them.
 - Fixture mode serves an in-memory Immich library on `/photos`. Like the live route it answers only the Photos owner: set `CONSOLE_PHOTOS_OWNER=fixture`.
+
+## Photos owner setup
+
+The public Console deployment does not opt in to the Photos owner or Immich connection. After the [Photos pilot](../../deploy/photos/README.md) has been separately approved and provisioned, configure the `agents/console` Deployment through a private operator-managed overlay:
+
+- Set `CONSOLE_PHOTOS_OWNER` to the **Console account name** (the left side of `name=tailnet-login` in the `users` file), not the tailnet login or Immich username. The existing `console-auth/users` 1Password field supplies that file via the `console-auth` ExternalSecret and the read-only `CONSOLE_AUTH_DIR` mount. Keep both the name binding and login private; use a Secret reference rather than a literal in the public Deployment or a ConfigMap.
+- Set `CONSOLE_IMMICH_URL` to the Immich base URL, without `/api` (the server adds it). For an in-cluster connection, use the private Service at `http://immich-server.photos.svc.cluster.local:2283`. Supply `CONSOLE_IMMICH_API_KEY` via `secretKeyRef` from a 1Password-backed ExternalSecret in `agents`, following the [secrets inventory](../secrets-inventory.md). Use a dedicated key for the intended Immich user's library, scoped to the album, asset, and user operations the Console needs; do not use an admin-wide key. Leave the Photos-only secret store restricted to `photos`. The proxy sends the key server-side only.
+- Keep the Photos `default-deny` policy. Add a Console egress grant selecting `app: console` in `agents` and allowing TCP 2283 to `app: immich-server` in `photos`, and the matching Immich ingress grant selecting only those Console pods as its source. Use namespace and pod selectors together on each peer. Preserve Console's TCP and UDP 53 access to CoreDNS in [`console-kube-api`](../../deploy/console/base/networkpolicy.yaml) so it can resolve the service. Neither Photos grant allows access to database or cache pods. The [public Photos base](../../deploy/photos/base/networkpolicy.yaml) does not grant inbound access to Immich. Keep family access through Immich, not through Console.
+
+### Private preflight
+
+1. Before opting in, review the rendered private Deployment and NetworkPolicies locally. Confirm the secret references resolve to the intended entries and, in the private credential manager, check that the configured owner name appears exactly once in the `users` file and binds to the intended login. Check that the login does not map to another Console account. Do not print Secret data, the users file, or browser identity headers in a shared log. Environment changes require a reviewed Console rollout before the new values take effect.
+2. After an approved rollout, open Console through its trusted Tailscale ingress in the intended owner's browser session. Use the browser's Network panel to inspect the same-origin `/api/photos/capacity` request from Overview. A `403` with `{"state":"denied"}` is deliberately identical for missing owner configuration and unauthorized sessions. If the private binding checks out, verify the active Tailscale account, the ingress's identity forwarding and the same-origin request; do not spoof headers, use a bearer token, or weaken the gate. A `200` with `state: "unknown"` means the owner check passed but no valid disk reading is available. A stale reading is reported separately.
+3. Once capacity returns `200`, use the same browser session on `/photos` to inspect `/api/photos/immich/status`. `ready` confirms the proxy can reach Immich and read albums; `unconfigured` points to the URL/key wiring, `rejected` to key validity or permissions, and `unreachable` to the backend, DNS, network path or an invalid backend response. Check the Immich workload and the two network grants privately. Capacity reads local evidence, so a valid capacity response is not proof Immich is up.
+
+## Personal reminder inbox
+
+The inbox API is disabled by default. For an approved local rehearsal, set `CONSOLE_PERSONAL_OWNER` to the unique named Console user and `CONSOLE_PERSONAL_REMINDERS_ENABLED=true` in a trusted, same-origin Console setup. Unset the enable flag (or set it to `false`) to disable inbox reads and acknowledgments again. The assembled Console has an empty in-memory inbox and no event source, primary provider, or dispatcher; the delivery and restart rehearsals use synthetic events and an explicitly reloaded outbox snapshot in tests, not durable production records.
+
+## Manual travel page
+
+`/personal-travel.html` is off unless `CONSOLE_PERSONAL_OWNER` names one Console user; unset it to turn the page off again. The server only answers the access check. Trips, references and commitments live in the open tab and are lost on reload or close, so there is nothing to migrate or delete. The variable is not set in deployed values.
 
 ## Conventions the gates check
 

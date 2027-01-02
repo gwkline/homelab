@@ -20,6 +20,7 @@ import {
   setupGitAuth,
   syncRepos,
 } from "../workspace/src/workspace.ts";
+import type { AgentStateOperations } from "./agent-state-io.ts";
 import { agentStateRestore, agentStateSave } from "./agent-state.ts";
 
 export const DEFAULT_HOME_DIR = "/home/node";
@@ -159,7 +160,11 @@ interface RestoredState {
 
 const restoreState = (
   settings: InitSettings
-): Effect.Effect<RestoredState, InitError, FileSystem.FileSystem> =>
+): Effect.Effect<
+  RestoredState,
+  InitError,
+  FileSystem.FileSystem | AgentStateOperations
+> =>
   Effect.gen(function* restoreStateProgram() {
     const fs = yield* FileSystem.FileSystem;
     yield* removeSymlinkedShare(fs, settings.homeDir);
@@ -230,7 +235,7 @@ export const initialiseWorkspace = <R>(
 ): Effect.Effect<
   WorkspaceInit,
   InitError,
-  FileSystem.FileSystem | Path.Path | Process | R
+  FileSystem.FileSystem | Path.Path | Process | AgentStateOperations | R
 > =>
   Effect.gen(function* initialiseWorkspaceProgram() {
     const reader = yield* setupGhCli({
@@ -274,7 +279,11 @@ export const initialiseWorkspace = <R>(
 export const saveWorkspaceState = (
   settings: InitSettings,
   savesEnabled: boolean
-): Effect.Effect<SaveOutcome, never, FileSystem.FileSystem> =>
+): Effect.Effect<
+  SaveOutcome,
+  never,
+  FileSystem.FileSystem | AgentStateOperations
+> =>
   savesEnabled
     ? Effect.result(
         agentStateSave({

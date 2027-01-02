@@ -1,7 +1,15 @@
 import { resolveDeployerKubeconfig } from "@homelab/apps-iac/deployer";
 import { DateTime, Effect, Schema } from "effect";
 
-import { command, err } from "./shared.ts";
+import { command, err, fail } from "./shared.ts";
+import {
+  isAnotherQueue,
+  isWorkQueue,
+  notWorkQueue,
+  openWindow,
+  readWorkQueue,
+  windowAnnotation,
+} from "./work-gate.ts";
 
 // An annotation, not a data key: admission only lets the Console write the
 // queue while its data holds nothing but `request` and `outcome`.
@@ -12,11 +20,16 @@ const timeout = "--request-timeout=10s";
 const State = Schema.Struct({
   checked: Schema.String,
   head: Schema.String,
+  legacyHermes: Schema.optionalKey(Schema.Literal("held")),
   remaining: Schema.optionalKey(Schema.Finite),
   reset: Schema.optionalKey(Schema.Finite),
   rollback: Schema.String,
   seen: Schema.String,
   status: Schema.Literals(["done", "pending", "failed"]),
+  window: Schema.optionalKey(Schema.String),
+  workT3code: Schema.optionalKey(
+    Schema.Literals(["deferred", "reconciled", "healthy"])
+  ),
 });
 export type PassState = {
   -readonly [Key in keyof typeof State.Type]: (typeof State.Type)[Key];
@@ -69,20 +82,16 @@ export const stateKubeOptions = (
 
 export const passState = Effect.gen(function* readPassState() {
   const options = yield* stateKubeOptions(process.env);
-  const { exitCode, stdout } = yield* command(
-    "kubectl",
-    [
-      ...configMap,
-      "get",
-      "configmap",
-      "deployer-rollback",
-      "-o",
-      "json",
-      timeout,
-    ],
-    options
-  );
+  const { exitCode, stdout } = yield* readWorkQueue(options);
   const queue = exitCode === 0 ? decodeQueue(stdout) : undefined;
+  // The last pass and the desktop window come from this object, so another
+  // object's answer must not decide whether or what this pass applies.
+  if (
+    exitCode === 0 &&
+    (isAnotherQueue(stdout) || (queue?._tag === "Some" && !isWorkQueue(stdout)))
+  ) {
+    return yield* fail(notWorkQueue);
+  }
   const value = queue?._tag === "Some" ? queue.value : undefined;
   const previous = Schema.decodeUnknownOption(StateJson)(
     value?.metadata.annotations?.[annotation]
@@ -90,6 +99,7 @@ export const passState = Effect.gen(function* readPassState() {
   return {
     previous: previous._tag === "Some" ? previous.value : undefined,
     rollback: value?.data?.outcome ?? "",
+    window: value?.metadata.annotations?.[windowAnnotation],
   };
 });
 
@@ -140,12 +150,23 @@ export const skipPass = (
   previous: PassState,
   head: string,
   rollback: string,
-  now: DateTime.Utc
+  now: DateTime.Utc,
+  window?: string
 ) => {
-  if (head === "" || rollback !== previous.rollback) {
+  if (
+    head === "" ||
+    rollback !== previous.rollback ||
+    window !== previous.window
+  ) {
     return false;
   }
   const millis = DateTime.toEpochMillis(now);
+  if (
+    openWindow(window, millis) &&
+    !openWindow(window, Date.parse(previous.checked))
+  ) {
+    return false;
+  }
   const since = (time: string) => (millis - Date.parse(time)) / 1000;
   const low =
     (previous.remaining ?? Number.POSITIVE_INFINITY) <= reservedCalls &&
