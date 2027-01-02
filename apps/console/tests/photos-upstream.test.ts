@@ -92,7 +92,9 @@ it.effect("shows the library to a key that may not read its user", () =>
     assert.include(yield* body(status), '"state":"ready"');
     const list = yield* request(`${api}/assets`);
     assert.strictEqual(list.status, 200);
-    assert.include(yield* body(list), '"owned":true');
+    const assets = yield* body(list);
+    assert.include(assets, '"owned":true');
+    assert.include(assets, '"thumbhash":null');
     const albums = yield* request(`${api}/albums`);
     assert.strictEqual(yield* body(albums), '{"albums":[],"state":"ready"}');
   })
