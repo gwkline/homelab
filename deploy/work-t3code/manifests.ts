@@ -4,6 +4,7 @@ import {
   kustomization,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { coreIngressAnnotations } from "../tailscale/manifests.ts";
 
 const t3codeImage = "ghcr.io/gwkline/homelab/t3code:latest";
 
@@ -124,10 +125,7 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "work-t3code-0",
         namespace: "work",
       },

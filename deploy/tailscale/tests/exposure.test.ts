@@ -96,6 +96,17 @@ const buildGoldenFixtures = (): {
   const invalid: readonly { readonly doc: K8sObject; readonly name: string }[] =
     [
       {
+        doc: mutate(consoleIngress, (d) => {
+          if (d.metadata?.annotations) {
+            d.metadata.annotations["tailscale.com/proxy-class"] =
+              "homelab-core-standalone";
+            d.metadata.annotations["tailscale.com/proxy-group"] =
+              "homelab-ingress";
+          }
+        }),
+        name: "ingress with both a standalone class and a proxy group",
+      },
+      {
         doc: mutate(photos, (d) => {
           if (d.metadata) {
             (d.metadata as Record<string, unknown>).namespace = "agents";

@@ -6,6 +6,28 @@ import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
 const namespace = "tailscale";
 
+const coreProxyClass = "homelab-core-standalone";
+export const ingressProxyGroup = "homelab-ingress";
+export const proxyClassAnnotation = "tailscale.com/proxy-class";
+export const proxyGroupAnnotation = "tailscale.com/proxy-group";
+
+export const coreIngressAnnotations = {
+  [proxyClassAnnotation]: coreProxyClass,
+  "tailscale.com/tags": "tag:k8s-operator",
+};
+
+export const consoleIngressProxyLabels = (profile: "standalone" | "ha") =>
+  profile === "ha"
+    ? {
+        "tailscale.com/parent-resource": ingressProxyGroup,
+        "tailscale.com/parent-resource-type": "proxygroup",
+      }
+    : {
+        "tailscale.com/parent-resource": "console",
+        "tailscale.com/parent-resource-ns": "agents",
+        "tailscale.com/parent-resource-type": "ingress",
+      };
+
 export const manifests = {
   "kustomization.yaml": [
     kustomization({

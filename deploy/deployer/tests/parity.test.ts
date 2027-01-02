@@ -460,6 +460,7 @@ for (const [scenario, skipped, reason] of [
             );
           } else {
             assert.equal(status, 1, stderr);
+            assert.doesNotMatch(stdout, /continuing without the rollout wait/u);
             assert.match(
               trace,
               /"rollout","status","(?:deployment|statefulset)\/app"/u
