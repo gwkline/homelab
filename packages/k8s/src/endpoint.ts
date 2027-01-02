@@ -1,4 +1,4 @@
-import { Config, Effect, FileSystem } from "effect";
+import { Config, Effect, Exit, FileSystem, Scope } from "effect";
 import { HttpClientRequest } from "effect/http";
 
 import { kubernetesError } from "./errors.ts";
@@ -124,5 +124,16 @@ export const apiRequest = (connected: Connected, path: string) =>
         ? request
         : HttpClientRequest.bearerToken(connected.token)(request)
   );
+
+// For an answer that outlives the call, such as a watch: a request made through
+// `HttpClient.withScope` is aborted as soon as this fails, not whenever the
+// garbage collector reaches the unread body.
+export const releasedOnFailure = <A, E, R>(opening: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const own = yield* Scope.fork(yield* Effect.scope);
+    return yield* Scope.provide(opening, own).pipe(
+      Effect.onError((cause) => Scope.close(own, Exit.failCause(cause)))
+    );
+  });
 
 export type { Endpoint };

@@ -1,8 +1,11 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { ExternalSecretsRpcs } from "@homelab/api/external-secrets";
-import type { ExternalSecretsWatch } from "@homelab/api/external-secrets";
+import type {
+  CredentialSync,
+  ExternalSecretsWatch,
+} from "@homelab/api/external-secrets";
 import type { WatchStatus } from "@homelab/api/live";
-import { isPermanent } from "@homelab/k8s/errors";
+import { isPermanent, statusAfter } from "@homelab/k8s/errors";
 import type { KubernetesError, ResourceEvent } from "@homelab/k8s/errors";
 import {
   clusterSecretStoreSpec,
@@ -26,6 +29,8 @@ import { FetchHttpClient } from "effect/http";
 import type { HttpClient, HttpRouter } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
+import { applySecretEvent } from "./external-secret-rows.ts";
+
 const initial = {
   lastUpdatedAt: null,
   rows: [],
@@ -37,18 +42,6 @@ const rbacBackoff = Schedule.exponential("1 second").pipe(
     Effect.succeed(Duration.min(duration, Duration.seconds(30)))
   )
 );
-
-const apply = <A>(
-  rows: readonly A[],
-  event: ResourceEvent<A>,
-  key: (row: A) => string
-) => {
-  if (event.type === "SYNC") {
-    return event.values;
-  }
-  const kept = rows.filter((row) => key(row) !== key(event.value));
-  return event.type === "DELETED" ? kept : [...kept, event.value];
-};
 
 export class ExternalSecretsState extends Context.Service<
   ExternalSecretsState,
@@ -70,7 +63,10 @@ export class ExternalSecretsState extends Context.Service<
       const watch = <K extends keyof ExternalSecretsWatch>(
         source: K,
         spec: KindSpec<ExternalSecretsWatch[K]["rows"][number]>,
-        key: (row: ExternalSecretsWatch[K]["rows"][number]) => string
+        apply: (
+          rows: ExternalSecretsWatch[K]["rows"],
+          event: ResourceEvent<ExternalSecretsWatch[K]["rows"][number]>
+        ) => ExternalSecretsWatch[K]["rows"]
       ) => {
         const update = (
           f: (
@@ -103,8 +99,8 @@ export class ExternalSecretsState extends Context.Service<
               Effect.map(DateTime.now, (now) => ({
                 ...current,
                 lastUpdatedAt: DateTime.formatIso(now),
-                rows: apply(current.rows, event, key),
-                status: "live",
+                rows: apply(current.rows, event),
+                status: statusAfter(event, current.status),
               }))
             )
           ),
@@ -118,20 +114,42 @@ export class ExternalSecretsState extends Context.Service<
           Effect.forkScoped
         );
       };
-      yield* watch(
-        "secrets",
-        externalSecretSpec,
-        (row) => `${row.namespace}/${row.name}`
+      yield* watch("secrets", externalSecretSpec, applySecretEvent);
+      // Polled, so every event is a whole snapshot.
+      yield* watch("stores", clusterSecretStoreSpec, (rows, event) =>
+        event.type === "SYNC" ? event.values : rows
       );
-      yield* watch("stores", clusterSecretStoreSpec, (row) => row.name);
       return ExternalSecretsState.of({ changes: Stream.fromPubSub(bus) });
     })
   );
 }
 
-const handlers = ExternalSecretsRpcs.toLayerHandler(
-  "WatchExternalSecrets",
-  Effect.map(ExternalSecretsState, (state) => () => state.changes)
+export const credentialSyncOf = ({
+  secrets: { lastUpdatedAt, rows, status },
+}: ExternalSecretsWatch): CredentialSync => {
+  const failing = rows.filter((row) => row.condition === "failed");
+  return {
+    failing: failing.length,
+    lastSuccessAt:
+      failing
+        .flatMap((row) => (row.lastSync ? [row.lastSync] : []))
+        .toSorted()
+        .at(-1) ?? null,
+    lastUpdatedAt,
+    observed: rows.length,
+    reasons: [...Map.groupBy(failing, (row) => row.reason)].map(
+      ([reason, group]) => ({ count: group.length, reason })
+    ),
+    status,
+    unknown: rows.filter((row) => row.condition === "unknown").length,
+  };
+};
+
+const handlers = ExternalSecretsRpcs.toLayer(
+  Effect.map(ExternalSecretsState, (state) => ({
+    WatchCredentialSync: () => state.changes.pipe(Stream.map(credentialSyncOf)),
+    WatchExternalSecrets: () => state.changes,
+  }))
 );
 
 type Boundary = Layer.Layer<

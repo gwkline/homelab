@@ -8,10 +8,11 @@ import {
 // file is the one place in the package allowed to touch JSON.parse and
 // sync schema decodes; everything downstream receives typed values or
 // typed failures.
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema, Predicate } from "effect";
 
 import type { KubernetesError } from "./errors.ts";
 import { kubernetesError } from "./errors.ts";
+import { ResourceVersion, usableVersion } from "./resource-version.ts";
 
 // A node as the API sends it, reduced to what Console reads. Everything
 // the API sometimes omits is optional and defaulted after the decode, so a
@@ -86,20 +87,30 @@ const PodJson = Schema.Struct({
 });
 
 // The list answer: the resourceVersion a watch resumes from, and the raw
-// items to decode and fold.
+// items to decode and fold. Without a usable one the list has failed.
 export const ListJson = Schema.Struct({
   items: Schema.Array(Schema.Unknown),
-  metadata: Schema.Struct({
-    resourceVersion: Schema.optional(Schema.String),
-  }),
+  metadata: Schema.Struct({ resourceVersion: ResourceVersion }),
 });
 
-// One NDJSON line off a watch stream: a live event, or the ERROR envelope
-// the API sends (resourceVersion expired) before closing.
+// One NDJSON line off a watch stream: a live event, a bookmark (one of
+// which ends the initial events), or the ERROR envelope the API sends
+// (resourceVersion expired) before closing.
 export const WatchLineJson = Schema.Union([
   Schema.Struct({
     object: Schema.Unknown,
     type: Schema.Literals(["ADDED", "MODIFIED", "DELETED"]),
+  }),
+  Schema.Struct({
+    object: Schema.Struct({
+      metadata: Schema.Struct({
+        annotations: Schema.optional(
+          Schema.Record(Schema.String, Schema.String)
+        ),
+        resourceVersion: Schema.optional(Schema.String),
+      }),
+    }),
+    type: Schema.Literals(["BOOKMARK"]),
   }),
   Schema.Struct({
     object: Schema.Struct({
@@ -110,6 +121,38 @@ export const WatchLineJson = Schema.Union([
   }),
 ]);
 export type WatchLine = typeof WatchLineJson.Type;
+
+// What identifies a watched object, whatever its kind. Each field is read on
+// its own: one bad field must not hide what the others say.
+const RefJson = Schema.Struct({
+  metadata: Schema.Record(Schema.String, Schema.Unknown),
+});
+export interface ObjectRef {
+  readonly name?: string | undefined;
+  readonly namespace?: string | undefined;
+  readonly uid?: string | undefined;
+}
+
+const refOption = Schema.decodeUnknownOption(RefJson);
+
+const textOf = (value: unknown): string | undefined =>
+  Predicate.isString(value) ? value : undefined;
+
+export const objectRef = (object: unknown): ObjectRef =>
+  Option.match(refOption(object), {
+    onNone: () => ({}),
+    onSome: ({ metadata }) => ({
+      name: textOf(metadata["name"]),
+      namespace: textOf(metadata["namespace"]),
+      uid: textOf(metadata["uid"]),
+    }),
+  });
+
+export const versionOf = (object: unknown) =>
+  Option.match(refOption(object), {
+    onNone: (): ResourceVersion | undefined => undefined,
+    onSome: ({ metadata }) => usableVersion(metadata["resourceVersion"]),
+  });
 
 const NODE_ROLE = /^node-role\.kubernetes\.io\/(?<role>\S+)$/u;
 

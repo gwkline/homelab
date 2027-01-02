@@ -2,7 +2,7 @@
 // tests drive: real HTTP, real sockets, scripted list and watch answers.
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import type { Server } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -12,6 +12,7 @@ import { ConfigProvider, Effect, Layer, Queue } from "effect";
 import type { Scope } from "effect";
 import { FetchHttpClient } from "effect/http";
 
+import { initialLines } from "./watch-list.ts";
 import { KubernetesWireLive } from "./wire-reconnect.ts";
 
 interface ScriptedList {
@@ -28,41 +29,115 @@ export interface FakeApi {
   readonly lists: ScriptedList[];
   // Scripted watch line groups, one per connection; the last repeats.
   readonly watches: (readonly string[])[];
+  // Statuses that refuse watch connections; empty accepts them.
+  readonly watchRefusals: number[];
   readonly connections: number[];
 }
+
+const answerWatch = (
+  res: ServerResponse,
+  {
+    lines,
+    list,
+    refusals,
+  }: {
+    lines: readonly string[];
+    list: ScriptedList | undefined;
+    refusals: readonly number[];
+  }
+) => {
+  const [refusal] = refusals;
+  res.writeHead(refusal ?? 200, { "content-type": "application/json" });
+  // A group that opens on an error or closes empty never got as far as
+  // the initial events.
+  const [first] = lines;
+  const fails = first === "" || first === GONE_LINE;
+  if (refusal === undefined && list !== undefined && !fails) {
+    for (const line of initialLines(list.body)) {
+      res.write(`${line}\n`);
+    }
+  }
+  for (const line of lines) {
+    res.write(`${line}\n`);
+  }
+  // A quiet watch stays open; [""] is one that closes without an event.
+  if (lines.length > 0 || refusals.length > 0) {
+    res.end();
+    return;
+  }
+  res.flushHeaders();
+};
+
+const isPlainWatch = (url: string) =>
+  url.includes("watch=true") && !url.includes("sendInitialEvents=true");
+
+// A plain watch says nothing unless the group is one no watch survives.
+const answerPlainWatch = (
+  res: ServerResponse,
+  group: readonly string[],
+  refusals: readonly number[]
+) => {
+  const [refusal] = refusals;
+  const [opening] = group;
+  res.writeHead(refusal ?? 200, { "content-type": "application/json" });
+  if (refusal !== undefined) {
+    res.end();
+  } else if (opening === "" || opening === GONE_LINE) {
+    res.end(group.map((line) => `${line}\n`).join(""));
+  } else {
+    res.flushHeaders();
+  }
+};
 
 export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
   Effect.suspend(() => {
     const tokens: string[] = [];
     const lists: ScriptedList[] = [];
     const watches: (readonly string[])[] = [];
+    const watchRefusals: number[] = [];
     const connections: number[] = [];
     let connection = 0;
+    let listedAt = 0;
 
     const server: Server = createServer((req, res) => {
       const url = req.url ?? "";
+      if (isPlainWatch(url)) {
+        answerPlainWatch(
+          res,
+          watches[Math.min(listedAt + 1, watches.length - 1)] ?? [],
+          watchRefusals
+        );
+        return;
+      }
+      if (!url.includes("watch=true")) {
+        listedAt = connection;
+      }
       connections.push(connection);
       tokens.push(req.headers.authorization ?? "");
       const at = connection;
-      connection += 1;
+      const watching = url.includes("watch=true");
+      // An attempt takes two of the script's slots: its rows, which the list
+      // and the watch's initial events both send, then its live lines.
+      // A polled kind has no watch, so its lists are its attempts.
+      connection += watching ? 2 : Number(url.includes("clustersecretstores"));
+      const list = lists[Math.min(at, lists.length - 1)];
+      const [refusal] = watchRefusals;
 
-      if (!url.includes("watch=true")) {
-        const scripted = lists[Math.min(at, lists.length - 1)];
-        if (scripted === undefined) {
+      if (!watching || (refusal === undefined && list?.status !== 200)) {
+        if (list === undefined) {
           res.writeHead(500).end("{}");
           return;
         }
-        res.writeHead(scripted.status, { "content-type": "application/json" });
-        res.end(scripted.body);
+        res.writeHead(list.status, { "content-type": "application/json" });
+        res.end(list.body);
         return;
       }
 
-      const lines = watches[Math.min(at, watches.length - 1)] ?? [];
-      res.writeHead(200, { "content-type": "application/json" });
-      for (const line of lines) {
-        res.write(`${line}\n`);
-      }
-      res.end();
+      answerWatch(res, {
+        lines: watches[Math.min(at + 1, watches.length - 1)] ?? [],
+        list,
+        refusals: watchRefusals,
+      });
     });
 
     return Effect.acquireRelease(
@@ -79,11 +154,16 @@ export const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
               resolve({
                 port,
                 close: Effect.promise(
-                  () => new Promise<void>((done) => server.close(() => done()))
+                  () =>
+                    new Promise<void>((done) => {
+                      server.close(() => done());
+                      server.closeAllConnections();
+                    })
                 ),
                 tokens,
                 lists,
                 watches,
+                watchRefusals,
                 connections,
               });
             });

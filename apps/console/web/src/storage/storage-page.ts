@@ -2,6 +2,7 @@ import { PageLayout } from "@homelab/design/PageLayout";
 import { Command, Component, Router } from "effect/ui";
 
 import { readQuery, readStream } from "../data/reading.ts";
+import type { Reading } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { BackupStatusPanel } from "./backup-status.ts";
 import { StorageQueries } from "./queries.ts";
@@ -13,9 +14,7 @@ import { VolumeMap } from "./volume-map.ts";
 
 import "./storage.css";
 
-const transportOf = (
-  state: "connecting" | "denied" | "down" | "live" | "reconnecting"
-) => {
+const transportOf = (state: Reading<unknown>["state"]) => {
   if (state === "connecting") {
     return "connecting" as const;
   }

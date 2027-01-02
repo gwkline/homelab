@@ -18,7 +18,7 @@
   gap: var(--s2);
 }
 .issue-reasons button,
-.issues-row {
+:is(.issues-row, .credential-row) {
   display: grid;
   align-items: center;
   gap: var(--s2);
@@ -48,14 +48,14 @@
 .issues-list li + li {
   border-top: var(--hairline) solid var(--border);
 }
-.issues-row {
+:is(.issues-row, .credential-row) {
   width: 100%;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
 }
 .issue-name {
   gap: var(--s1);
 }
-.issues-row::after {
+:is(.issues-row, .credential-row)::after {
   content: "";
   width: 0.4rem;
   height: 0.4rem;
@@ -133,10 +133,10 @@
   .issue-reasons strong {
     text-align: end;
   }
-  .issues-row {
+  :is(.issues-row, .credential-row) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .issues-row::after {
+  :is(.issues-row, .credential-row)::after {
     grid-column: 2;
     grid-row: 1/3;
   }

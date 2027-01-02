@@ -20,7 +20,7 @@ import { StatusBadge } from "../statusbadge/index.ts";
 const ABSENT = "—";
 
 // The freshness indicator keeps its word and status maps private, so the
-// tile speaks the same five words here. The words are the contract — a
+// tile speaks the same words here. The words are the contract — a
 // tile's colour only reinforces one of them.
 const STATE_WORD: Readonly<Record<FreshnessState, string>> = {
   absent: "no data",
@@ -28,6 +28,7 @@ const STATE_WORD: Readonly<Record<FreshnessState, string>> = {
   live: "live",
   reconnecting: "reconnecting",
   stale: "stale",
+  unconfirmed: "not confirmed live",
 };
 
 const STATE_STATUS: Readonly<Record<FreshnessState, StatusKind>> = {
@@ -36,6 +37,7 @@ const STATE_STATUS: Readonly<Record<FreshnessState, StatusKind>> = {
   live: "ok",
   reconnecting: "warn",
   stale: "warn",
+  unconfirmed: "info",
 };
 
 export interface StatTileOptions {

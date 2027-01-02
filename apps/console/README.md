@@ -1,5 +1,13 @@
 # Console
 
+## When a feed reads "Not confirmed live"
+
+Each watched feed lists first and shows those rows at once. It reads live only once a watch vouches for them: the API server's WatchList end marker with a `resourceVersion` where it sends one, otherwise a line from an ordinary watch opened at the list's version that is a bookmark with a `resourceVersion`, an add or change that names its object in full (namespace where it has one, name and `uid`) with a `resourceVersion`, or a delete naming in full an object in that list. Any other line may change what is shown but confirms nothing. Waiting never counts, because a watch that opened can still answer with an error. A `resourceVersion` is usable only if it is text that is not blank and can be sent in a URL; any other counts as absent. A list without a usable one has failed: nothing in it is shown or counted, no watch is opened from it, and a watched feed is left to its WatchList. ClusterSecretStores are polled rather than watched, and their list is held to the same rule.
+
+On a server without WatchList, a quiet feed therefore stays unconfirmed until its first bookmark or qualifying change. k3s sends a bookmark about once a minute; Kubernetes does not promise any. A server that sends neither a marker nor a qualifying line keeps the feed unconfirmed: rows and changes still show, but never as live, and Console lists again about every ten minutes. Meanwhile pages say "Not confirmed live", Issues never reads all clear for credential sync, and pod logs and actions that need a live feed stay unavailable.
+
+Failing and unknown rows that an earlier confirmed reading held stay on screen while the feed is unconfirmed, with no age limit: only a confirmed reading or proof about that object removes them.
+
 ## Machines fleet publisher
 
 Machines keeps its live Kubernetes watch for registered-node readiness. A separate, read-only-to-the-cluster publisher runs the Console image in `CONSOLE_FLEET_PUBLISHER_ONLY` mode every five minutes. It reads registered nodes and contact times, assigned work and its CPU and memory requests, service backends, routes, and bound volumes. It validates a version `"1"` [Machines snapshot](../../packages/domain/src/machine-fleet.ts) before replacing the single data key in `agents/console-fleet-snapshot`. The Console server reads that file from a read-only volume via `CONSOLE_FLEET_SNAPSHOT_PATH`; it gains no API permissions.

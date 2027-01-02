@@ -11,6 +11,7 @@ import { BrowserRouter, BrowserHost } from "effect/ui/html";
 
 import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
+import { CredentialSyncQueries } from "./credentials/credential-sync-queries.ts";
 import { RpcWebSocketConstructor } from "./data/rpc-websocket.ts";
 import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
 import { WatchMachinesLayer } from "./machines/watch-machines.ts";
@@ -57,7 +58,7 @@ const mount = (
       BrowserRouter.layer({ routes: AppRoute }),
       // Shell and route queries share one client and the same watch entries.
       Layer.provideMerge(
-        Layer.mergeAll(WatchMachinesLayer, PodsQueries),
+        Layer.mergeAll(WatchMachinesLayer, PodsQueries, CredentialSyncQueries),
         MachinesClient.layer.pipe(Layer.provide(Transport))
       ),
       Query.layer().pipe(

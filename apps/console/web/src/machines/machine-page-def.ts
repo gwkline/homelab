@@ -69,8 +69,8 @@ export const MachinePageDef = Html.component({
 // The envelope's own watch status in the freshness vocabulary's
 // words — the same mapping every page speaks.
 export const sourceOf = (status: WatchStatus): FreshnessSource => {
-  if (status === "reconnecting") {
-    return "reconnecting";
+  if (status === "reconnecting" || status === "unconfirmed") {
+    return status;
   }
   if (status === "permission-denied") {
     return "denied";

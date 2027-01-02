@@ -10,7 +10,6 @@ import { podSummaryOf } from "@homelab/domain/pod";
 import { kubernetesError } from "@homelab/k8s/errors";
 import type { NodeEvent, PodEvent } from "@homelab/k8s/errors";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
-import type { ReconnectStatus } from "@homelab/k8s/reconnect";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import { Context, Effect, Layer, PubSub, Ref, Stream } from "effect";
 
@@ -20,7 +19,8 @@ import {
   allPodFeedToWatch,
   dedupePodEnvelopes,
   machineFeedToWatch,
-  statusFor,
+  confirmStatus,
+  statusPublisher,
 } from "./machines-feeds.ts";
 import { foldMachines, foldPods, podsOnMachine } from "./machines-folds.ts";
 import { podDetailChangesOf, readPodDetailOf } from "./machines-pod-detail.ts";
@@ -42,14 +42,13 @@ export class MachinesState extends Context.Service<
         new Map()
       );
       const podsRef = yield* Ref.make<ReadonlyMap<string, Pod>>(new Map());
-      const nodeStatusRef = yield* Ref.make<{
-        readonly since: string | null;
-        readonly status: MachinesWatch["status"];
-      }>({ since: null, status: "live" });
+      const nodeStatusRef = yield* Ref.make<
+        Pick<MachineFeed, "since" | "status">
+      >({ since: null, status: "reconnecting" });
       const podStatusRef = yield* Ref.make<{
         readonly since: string | null;
         readonly status: MachinesWatch["status"];
-      }>({ since: null, status: "live" });
+      }>({ since: null, status: "reconnecting" });
       const nodeUpdateRef = yield* Ref.make<string | null>(null);
       const podUpdateRef = yield* Ref.make<string | null>(null);
       const usageRef = yield* Ref.make<readonly MachineUsage[]>([]);
@@ -102,26 +101,24 @@ export class MachinesState extends Context.Service<
         });
       });
 
-      const onStatus =
-        (ref: typeof nodeStatusRef, publish: Effect.Effect<void>) =>
-        (update: ReconnectStatus) =>
-          Effect.gen(function* () {
-            yield* Ref.set(ref, statusFor(update, yield* nowIso));
-            yield* publish;
-          });
-      const onNodeStatus = onStatus(nodeStatusRef, publishMachines);
-      const onPodStatus = onStatus(podStatusRef, publishPods);
+      const onNodeStatus = statusPublisher(
+        nodeStatusRef,
+        publishMachines,
+        nowIso
+      );
+      const onPodStatus = statusPublisher(podStatusRef, publishPods, nowIso);
 
       const drainNodes = kubernetes.watchNodes({ onStatus: onNodeStatus }).pipe(
         Stream.mapAccum(
           (): ReadonlyMap<string, Machine> => new Map(),
           (state, event: NodeEvent) => {
             const next = foldMachines(state, event);
-            return [next, [next] as const] as const;
+            return [next, [[next, event] as const] as const] as const;
           }
         ),
-        Stream.mapEffect((state) =>
+        Stream.mapEffect(([state, event]) =>
           Effect.gen(function* () {
+            yield* confirmStatus(nodeStatusRef, event, yield* nowIso);
             yield* Ref.set(machinesRef, state);
             yield* Ref.set(nodeUpdateRef, yield* nowIso);
             yield* publishMachines;
@@ -139,11 +136,12 @@ export class MachinesState extends Context.Service<
           (): ReadonlyMap<string, Pod> => new Map(),
           (state, event: PodEvent) => {
             const next = foldPods(state, event);
-            return [next, [next] as const] as const;
+            return [next, [[next, event] as const] as const] as const;
           }
         ),
-        Stream.mapEffect((state) =>
+        Stream.mapEffect(([state, event]) =>
           Effect.gen(function* () {
+            yield* confirmStatus(podStatusRef, event, yield* nowIso);
             yield* Ref.set(podsRef, state);
             yield* Ref.set(podUpdateRef, yield* nowIso);
             yield* publishPods;

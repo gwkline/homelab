@@ -2,7 +2,6 @@
 // boundary, the registration the generic watch reads, and the wire events
 // (add, modify, delete, and a fresh SYNC after an expired resourceVersion)
 // with a malformed object skipped and logged instead of ending the watch.
-import { createServer } from "node:http";
 import type { Server } from "node:http";
 
 import { NodeFileSystem } from "@effect/platform-node";
@@ -17,6 +16,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { assert } from "vitest";
 
 import { daemonSetSpec, decodeDaemonSet } from "../src/kinds/daemonset.ts";
+import { createHoldingServer, initialLines } from "./watch-list.ts";
 import { watchWireKind } from "./wire-reconnect.ts";
 
 // One list body and the watch lines that follow it, indexed by the attempt
@@ -34,15 +34,14 @@ const startFakeApi = (): Effect.Effect<FakeApi, never, Scope.Scope> =>
     const lists: string[] = [];
     const watches: (readonly string[])[] = [];
     let attempt = -1;
-    const server: Server = createServer((request, response) => {
-      const listing = !(request.url ?? "").includes("watch=true");
-      if (listing) {
-        attempt += 1;
-      }
-      // A list is one body; a watch is one NDJSON line per event.
-      const lines = listing
-        ? [lists[Math.min(attempt, lists.length - 1)] ?? "{}"]
-        : (watches[Math.min(attempt, watches.length - 1)] ?? []);
+    const server: Server = createHoldingServer((request, response) => {
+      // The script is per watch; the list ahead of one does not advance it.
+      attempt += Number(request.url?.includes("watch=true"));
+      const list = lists[Math.min(attempt, lists.length - 1)] ?? "{}";
+      const lines = [
+        ...initialLines(list),
+        ...(watches[Math.min(attempt, watches.length - 1)] ?? []),
+      ];
       response.writeHead(200, { "content-type": "application/json" });
       response.end(lines.map((line) => `${line}\n`).join(""));
     });
@@ -125,8 +124,8 @@ const watchLine = (
 // An object that is not a DaemonSet: the watch must skip it and keep going.
 const MALFORMED = watchLine("ADDED", { metadata: {}, spec: {} });
 
-// The API's resourceVersion-expired envelope: the watch reconnects and the
-// next attempt re-lists, so the fold gets a fresh SYNC.
+// The expired-resourceVersion envelope: the next attempt re-lists and SYNCs.
+const DELIVERED = watchLine("MODIFIED", daemonSetJson("kube-proxy", 5));
 const GONE = JSON.stringify({
   type: "ERROR",
   object: { code: 410, message: "gone" },
@@ -262,7 +261,7 @@ it.live("an expired resourceVersion re-lists and emits a fresh SYNC", () =>
     api.lists.push(
       listBody([daemonSetJson("kube-proxy", 5), { metadata: {} }], "1")
     );
-    api.watches.push([GONE]);
+    api.watches.push([DELIVERED, GONE]);
     // The reconnect re-lists: a second DaemonSet has now been created.
     api.lists.push(
       listBody(
@@ -270,7 +269,7 @@ it.live("an expired resourceVersion re-lists and emits a fresh SYNC", () =>
         "2"
       )
     );
-    api.watches.push([]);
+    api.watches.push([DELIVERED]);
 
     const client = yield* HttpClient.HttpClient;
     const fs = yield* FileSystem.FileSystem;

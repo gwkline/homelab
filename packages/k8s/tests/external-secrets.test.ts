@@ -39,7 +39,7 @@ it.effect(
       assert.deepEqual(decoded, {
         ...metadata,
         condition: "failed",
-        lastSync: "2026-12-01T00:00:00Z",
+        lastSync: "2026-12-01T00:00:00.000Z",
         reason: "SecretSyncedError",
         refreshInterval: "40m",
         refreshPolicy: "Periodic",

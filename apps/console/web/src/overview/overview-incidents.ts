@@ -4,6 +4,11 @@ import type {
   OverviewRouteEvidence,
 } from "@homelab/api/overview-evidence";
 
+import {
+  controllerSummaryOf,
+  credentialIncidentOf,
+  credentialSyncId,
+} from "../credentials/credential-sync.ts";
 import { AppRoute } from "../registry/routes.ts";
 import {
   evidenceSources,
@@ -186,6 +191,31 @@ const evidenceIncidents = (
   return incidents;
 };
 
+// One incident however many resources fail: they are not separate app outages.
+const credentialIncidents = (
+  { credentials }: OverviewReadings,
+  apps: Parameters<typeof controllerSummaryOf>[0]
+): OverviewIncident[] => {
+  const incident = credentialIncidentOf(credentials);
+  if (!incident) {
+    return [];
+  }
+  return [
+    {
+      detail: [
+        ...(incident.live ? [] : ["Last known"]),
+        incident.summary,
+        controllerSummaryOf(apps),
+      ].join(" · "),
+      href: AppRoute.Issues.href({ search: { selected: credentialSyncId } }),
+      kind: "Credentials",
+      lastSeenAt: incident.data.lastUpdatedAt,
+      name: incident.title,
+      severity: incident.confirmed ? "warning" : "unknown",
+    },
+  ];
+};
+
 const liveIncident = ({ unknown, ...finding }: Finding): OverviewIncident => ({
   ...finding,
   severity: unknown ? "unknown" : "failure",
@@ -216,7 +246,9 @@ export const reduceOverviewIncidents = (
     connectivity?.collapsedNodes
   );
   const models = overviewEvidenceModels(evidence, nowMs, live);
+  const credentials = credentialIncidents(readings, apps);
   const incidents = [
+    ...credentials,
     ...(connectivity?.incidents ?? []),
     ...health.findings.map(liveIncident),
     ...evidenceIncidents(models, live),
@@ -237,7 +269,7 @@ export const reduceOverviewIncidents = (
     ({ state }) => state !== "live" && state !== "waiting"
   );
   const noActionTitle =
-    anyUnknown && incidents.length === 0
+    credentials.length > 0 || (anyUnknown && incidents.length === 0)
       ? "Some status is unknown"
       : health.title;
   return {

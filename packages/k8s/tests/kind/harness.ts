@@ -11,6 +11,7 @@ import { assert } from "vitest";
 import { Kubernetes } from "../../src/kubernetes.ts";
 import { KubernetesLive } from "../../src/live.ts";
 import type { KindSpec } from "../../src/registry.ts";
+import { confirmed } from "../confirmed.ts";
 import { startKindApi } from "./api-server.ts";
 
 const session = (port: number) =>
@@ -40,7 +41,7 @@ const walkKind = <A>(spec: KindSpec<A>, item: unknown) =>
     const api = yield* startKindApi(new Map([[spec.path, [item]]]));
     const kubernetes = yield* Effect.provide(Kubernetes, session(api.port));
     const collected = yield* Stream.runCollect(
-      Stream.take(kubernetes.watchKind(spec), 3)
+      Stream.take(confirmed(kubernetes.watchKind(spec)), 3)
     );
     const [sync, modified, deleted] = [...collected];
     if (sync === undefined || sync.type !== "SYNC") {

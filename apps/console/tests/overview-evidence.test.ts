@@ -18,6 +18,7 @@ import {
   OverviewEvidenceSource,
 } from "../server/src/overview-evidence-rpc.ts";
 import { reduceOverviewIncidents } from "../web/src/overview/overview-incidents.ts";
+import { syncedCredentials } from "./overview-credentials.fixture.ts";
 
 const readEvidence = OverviewEvidenceSource.use(({ read }) => read);
 const evidencePath = "/fixture/overview.json";
@@ -34,6 +35,7 @@ const withConfig = (path?: string) =>
 const waiting = { asOf: null, data: null, state: "connecting" } as const;
 const readings = {
   batch: waiting,
+  credentials: syncedCredentials,
   machines: waiting,
   photos: null,
   workloads: waiting,

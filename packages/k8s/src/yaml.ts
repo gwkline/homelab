@@ -164,6 +164,7 @@ export const objectYaml = (
   KubernetesError,
   HttpClient.HttpClient | FileSystem.FileSystem
 > =>
+  // Scoped, so a refused answer's unread body is aborted with it.
   Effect.gen(function* () {
     const spec = kindFor(ref.kind);
     if (spec === null) {
@@ -177,18 +178,20 @@ export const objectYaml = (
       )
     );
     const connected = yield* connect(endpoint);
-    const response = yield* client.execute(apiRequest(connected, path)).pipe(
-      Effect.mapError(() =>
-        kubernetesError("list", `cannot reach the API server reading ${path}`)
-      ),
-      Effect.timeoutOption(REQUEST_TIMEOUT),
-      Effect.flatMap((result) =>
-        result._tag === "None"
-          ? Effect.fail(kubernetesError("list", `timed out reading ${path}`))
-          : Effect.succeed(result.value)
-      ),
-      Effect.flatMap((answer) => checkedStatus(answer, path))
-    );
+    const response = yield* HttpClient.withScope(client)
+      .execute(apiRequest(connected, path))
+      .pipe(
+        Effect.mapError(() =>
+          kubernetesError("list", `cannot reach the API server reading ${path}`)
+        ),
+        Effect.timeoutOption(REQUEST_TIMEOUT),
+        Effect.flatMap((result) =>
+          result._tag === "None"
+            ? Effect.fail(kubernetesError("list", `timed out reading ${path}`))
+            : Effect.succeed(result.value)
+        ),
+        Effect.flatMap((answer) => checkedStatus(answer, path))
+      );
     const object = yield* HttpClientResponse.schemaBodyJson(ObjectJson)(
       response
     ).pipe(
@@ -197,4 +200,4 @@ export const objectYaml = (
       )
     );
     return yamlFor(object);
-  });
+  }).pipe(Effect.scoped);

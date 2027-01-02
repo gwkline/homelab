@@ -121,6 +121,7 @@ export const decodeNode = (
   );
 
 export const nodeKind: KindSpec<Node> = {
+  clusterScoped: true,
   decode: decodeNode,
   name: "nodes",
   path: "/api/v1/nodes",

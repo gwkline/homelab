@@ -4,11 +4,12 @@
 // the suite names the endpoint it talks to and never reads an ambient
 // kubeconfig, the same guard scenarios.ts applies to the kind cluster it
 // walks.
-import { createServer } from "node:http";
 import type { Server, ServerResponse } from "node:http";
 
 import { Effect } from "effect";
 import type { Scope } from "effect";
+
+import { createHoldingServer, initialLines } from "../watch-list.ts";
 
 export interface KindApi {
   readonly close: Effect.Effect<null>;
@@ -44,7 +45,7 @@ export const startKindApi = (
 ): Effect.Effect<KindApi, never, Scope.Scope> =>
   Effect.suspend(() => {
     const requests: string[] = [];
-    const server: Server = createServer((request, response) => {
+    const server: Server = createHoldingServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://fixture");
       requests.push(`${url.pathname}${url.search}`);
       const items = itemsByPath.get(url.pathname);
@@ -54,7 +55,10 @@ export const startKindApi = (
       }
       if (url.searchParams.get("watch") === "true") {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(watchLines(items));
+        const initial = initialLines(
+          JSON.stringify({ items, metadata: { resourceVersion: "1" } })
+        );
+        response.end(`${initial.join("\n")}\n${watchLines(items)}`);
         return;
       }
       respond(response, 200, {

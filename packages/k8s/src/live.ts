@@ -20,6 +20,7 @@ import { watchKind } from "./watch-kind.ts";
 // The two registered kinds. Decoding is the API object to the domain
 // projection; each kind's file is its decoder and its fixture.
 const nodeSpec: KindSpec<Machine> = {
+  clusterScoped: true,
   decode: (json) => Effect.map(decodeNodeJson(json), machineFromNodeJson),
   name: "nodes",
   path: "/api/v1/nodes",

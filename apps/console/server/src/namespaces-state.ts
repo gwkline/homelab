@@ -1,6 +1,6 @@
 import type { WatchStatus } from "@homelab/api/live";
 import type { NamespacesWatch } from "@homelab/api/namespaces";
-import { isPermanent } from "@homelab/k8s/errors";
+import { isPermanent, statusAfter } from "@homelab/k8s/errors";
 import type { ResourceEvent } from "@homelab/k8s/errors";
 import { namespaceSpec } from "@homelab/k8s/kinds/namespace";
 import { Kubernetes } from "@homelab/k8s/kubernetes";
@@ -68,7 +68,7 @@ export class NamespacesState extends Context.Service<
             const next: NamespacesWatch = {
               lastUpdatedAt: DateTime.formatIso(yield* DateTime.now),
               namespaces: rows,
-              status: "live",
+              status: statusAfter(event, current.status),
             };
             yield* PubSub.publish(bus, next);
             return next;

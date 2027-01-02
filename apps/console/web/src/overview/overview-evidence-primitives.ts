@@ -23,6 +23,7 @@ export const statusCopy = {
   paused: "Updates paused",
   stale: "Out of date",
   unavailable: "Unavailable",
+  unconfirmed: "Not confirmed live",
   waiting: "Waiting for updates",
 } as const;
 
@@ -40,6 +41,9 @@ export const evidenceNotice = <M>(
         .class("evidence-muted")
         .children(
           statusCopy[source.state],
-          source.lastGoodAt && " · Showing last known evidence"
+          source.lastGoodAt &&
+            (source.state === "unconfirmed"
+              ? " · Showing the latest data received"
+              : " · Showing last known evidence")
         );
 };

@@ -16,8 +16,12 @@ export const stateText = (
   if (value === "live") {
     return "";
   }
-  const state =
-    value === "permission-denied" ? "access denied" : "updates paused";
+  let state = "updates paused";
+  if (value === "permission-denied") {
+    state = "access denied";
+  } else if (value === "unconfirmed") {
+    state = "not confirmed live";
+  }
   return `${name} data · ${state}${lastUpdatedAt ? ` · Last observation ${localTimestamp(lastUpdatedAt)}` : ""}`;
 };
 

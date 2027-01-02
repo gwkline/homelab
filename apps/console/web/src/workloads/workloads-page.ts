@@ -35,20 +35,28 @@ const statusSummaryOf = (
   };
   const warnings = Object.entries(sources)
     .filter(([, source]) => source !== "live")
-    .map(([key, source]) =>
-      source === "permission-denied"
-        ? `No access to ${names[key]} data`
-        : `Waiting for ${names[key]} updates`
-    );
+    .map(([key, source]) => {
+      if (source === "permission-denied") {
+        return `No access to ${names[key]} data`;
+      }
+      return source === "unconfirmed"
+        ? `${names[key]} data not confirmed live`
+        : `Waiting for ${names[key]} updates`;
+    });
   if (transportDown || status === "reconnecting") {
     warnings.push("Updates paused");
   }
   if (!warnings.length && status === "permission-denied") {
     warnings.push("Access denied");
   }
-  return warnings.length
-    ? [...warnings, "Showing last known data"].join(" · ")
-    : "";
+  if (!warnings.length) {
+    return "";
+  }
+  const showing =
+    !transportDown && status === "unconfirmed"
+      ? "Showing the latest data received"
+      : "Showing last known data";
+  return [...warnings, showing].join(" · ");
 };
 
 const WorkloadsPage = Page.make({

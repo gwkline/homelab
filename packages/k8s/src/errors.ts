@@ -7,10 +7,34 @@ import { Data } from "effect";
 // connection gap cannot survive the reconnect. ADDED/MODIFIED/DELETED then
 // carry single live objects.
 export type ResourceEvent<A> =
-  | { readonly type: "SYNC"; readonly values: readonly A[] }
+  // `unconfirmed` rows are shown, but no watch has yet vouched for them.
+  | {
+      readonly type: "SYNC";
+      readonly values: readonly A[];
+      readonly unconfirmed?: true;
+    }
   | { readonly type: "ADDED"; readonly value: A }
   | { readonly type: "MODIFIED"; readonly value: A }
   | { readonly type: "DELETED"; readonly value: A };
+
+export const isUnconfirmed = (event: ResourceEvent<unknown>): boolean =>
+  event.type === "SYNC" && event.unconfirmed === true;
+
+// What a feed's status becomes on an event: only a confirmed reading makes it
+// live, a change leaves it as it was, and unconfirmed rows do not paper over a
+// refused watch.
+export const statusAfter = (
+  event: ResourceEvent<unknown>,
+  current: "live" | "permission-denied" | "reconnecting" | "unconfirmed"
+) => {
+  if (event.type !== "SYNC") {
+    return current;
+  }
+  if (!isUnconfirmed(event)) {
+    return "live";
+  }
+  return current === "permission-denied" ? current : "unconfirmed";
+};
 
 export type NodeEvent = ResourceEvent<Machine>;
 export type PodEvent = ResourceEvent<Pod>;
@@ -31,6 +55,6 @@ export const kubernetesError = (
   status = 0
 ): KubernetesError => new KubernetesError({ kind, message, status });
 
-// Permission refusals never get better on retry; Console must say so.
+// Permission refusals need someone to act; Console must say so.
 export const isPermanent = (error: KubernetesError): boolean =>
   error.status === 401 || error.status === 403;

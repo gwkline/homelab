@@ -97,6 +97,7 @@ export const decodeNamespaceJson = (
 // generic watch machinery lives in watch-kind.ts and is shared by every
 // kind.
 export const namespaceSpec: KindSpec<Namespace> = {
+  clusterScoped: true,
   decode: decodeNamespaceJson,
   name: "namespaces",
   path: "/api/v1/namespaces",

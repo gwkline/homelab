@@ -201,11 +201,19 @@ export const lastChangeOf = (machine: Machine, asOf: string | null): string => {
 
 export const streamLabelOf = (
   watch: MachinesWatch,
-  transport: "live" | "reconnecting" | "down" | "denied" | "connecting"
+  transport:
+    | "live"
+    | "reconnecting"
+    | "unconfirmed"
+    | "down"
+    | "denied"
+    | "connecting"
 ): string => {
   let state = "Disconnected";
   if (transport === "live") {
     state = "Live";
+  } else if (transport === "unconfirmed") {
+    state = "Not confirmed live";
   } else if (transport === "reconnecting") {
     state = "Reconnecting";
   } else if (transport === "denied") {

@@ -22,6 +22,9 @@ const statusOf = (
   if (reading.state === "live") {
     return { data: "ok", word: "Live" };
   }
+  if (reading.state === "unconfirmed") {
+    return { data: "info", word: "Not confirmed live" };
+  }
   if (reading.state === "reconnecting") {
     return { data: "warn", word: "Reconnecting" };
   }
@@ -57,7 +60,10 @@ export const ShellStatusbar = Html.component({
     const reading = readStream(h.queries.machines);
     const status = statusOf(reading);
     const asOf = clockOf(reading.asOf);
-    const timeLabel = reading.state === "live" ? "Updated" : "Last known";
+    const timeLabel =
+      reading.state === "live" || reading.state === "unconfirmed"
+        ? "Updated"
+        : "Last known";
     const timestamp = asOf === null ? null : `${timeLabel} ${asOf}`;
     return h.div
       .attrs({ "aria-label": "Machine feed status", role: "group" })

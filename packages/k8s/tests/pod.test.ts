@@ -1,5 +1,3 @@
-import { createServer } from "node:http";
-
 import { NodeFileSystem } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { Effect, Exit, FileSystem, Layer, Logger, Stream } from "effect";
@@ -11,6 +9,7 @@ import type { Endpoint } from "../src/endpoint.ts";
 import { decodePod, podSpec } from "../src/kinds/pod.ts";
 import { kindFor, registeredKinds } from "../src/registry.ts";
 import { fullPod } from "./pod-fixtures.ts";
+import { createHoldingServer, initialLines } from "./watch-list.ts";
 import { watchWireKind } from "./wire-reconnect.ts";
 
 it.effect("a full pod decodes every domain field honestly", () =>
@@ -168,18 +167,18 @@ const startFixtureApi = (
   watches: readonly (readonly string[])[]
 ): Effect.Effect<number, never, Scope.Scope> =>
   Effect.suspend(() => {
-    let listAt = 0;
-    let watchAt = 0;
-    const server = createServer((request, response) => {
-      const watching = (request.url ?? "").includes("watch=true");
-      const lines = watching
-        ? (watches[Math.min(watchAt, watches.length - 1)] ?? [])
-        : [lists[Math.min(listAt, lists.length - 1)] ?? "{}"];
-      if (watching) {
-        watchAt += 1;
-      } else {
-        listAt += 1;
+    let attempt = 0;
+    const server = createHoldingServer((request, response) => {
+      if (!(request.url ?? "").includes("sendInitialEvents=true")) {
+        response.writeHead(400).end("{}");
+        return;
       }
+      const list = lists[Math.min(attempt, lists.length - 1)] ?? "{}";
+      const lines = [
+        ...initialLines(list),
+        ...(watches[Math.min(attempt, watches.length - 1)] ?? []),
+      ];
+      attempt += 1;
       response.writeHead(200, { "content-type": "application/json" });
       response.end(`${lines.join("\n")}\n`);
     });
@@ -224,7 +223,7 @@ it.live(
             watchLine("MODIFIED", panel),
             watchLine("DELETED", worker),
           ],
-          [],
+          [watchLine("ADDED", panel)],
         ]
       );
       const endpoint: Endpoint = {

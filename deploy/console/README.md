@@ -116,6 +116,19 @@ Do not enable for an organization that has work or mixed sources. Verify that th
 
 This change adds no egress rule. If the operator environment requires one, limit it to the Executor Service/backend on its API port; do not grant public egress or access to a work instance. To roll back, disable the adapter, remove its credential from Console and revoke the dedicated credential.
 
+## Credential sync incident
+
+Overview and Issues count ExternalSecret Ready conditions from the Console's existing read-only watch. One incident covers every failing resource; it is not a count of broken applications, and a ready sync controller does not clear it. Stale, denied or unreported evidence is never shown as recovered.
+
+After rollout, compare the incident's failing and observed counts with the Ready conditions. The command prints counts only:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get externalsecrets.external-secrets.io -A -o json \
+  | jq '[.items[] | ([.status.conditions[]? | select(.type == "Ready") | .status][0] // "Unknown")] | group_by(.) | map({ready: .[0], count: length})'
+```
+
+`False` matches failing, `Unknown` matches status not reported, and the total matches observed. With no `False` or `Unknown` and a live watch, the incident is gone.
+
 ## Machines fleet publisher
 
 After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.

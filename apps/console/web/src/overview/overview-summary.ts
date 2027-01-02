@@ -9,6 +9,7 @@ export type SourceState =
   | "live"
   | "paused"
   | "unavailable"
+  | "unconfirmed"
   | "waiting";
 
 export interface Source {
@@ -25,6 +26,7 @@ const gapCopy: Record<Exclude<SourceState, "live">, string> = {
   denied: "No access",
   paused: "Updates paused · last known",
   unavailable: "Updates unavailable",
+  unconfirmed: "Not confirmed live",
   waiting: "Waiting for updates",
 };
 
@@ -53,7 +55,10 @@ const scheduleDetail = (unobserved: number | null) => {
 const tile = <M>(h: Html.H<M>, source: Source) => {
   const { automation, findings, label, listHref, state, total } = source;
   const [first] = findings;
-  const shown = state === "live" || state === "paused" ? total : null;
+  const shown =
+    state === "live" || state === "paused" || state === "unconfirmed"
+      ? total
+      : null;
   let value = "—";
   if (shown !== null) {
     value = shown

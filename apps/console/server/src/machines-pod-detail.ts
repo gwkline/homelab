@@ -26,8 +26,12 @@ export const readPodDetailOf =
       ([pods, podStatus, lastUpdatedAt]) => {
         const pod = pods.get(podKey({ name, namespace }));
         let availability: PodDetailWatch["availability"];
+        // Nothing has been heard from the watch yet, good or bad.
+        const starting = podStatus.since === null && lastUpdatedAt === null;
         if (pod !== undefined) {
           availability = "found";
+        } else if (starting) {
+          availability = "loading";
         } else if (podStatus.status !== "live") {
           availability = "unavailable";
         } else if (lastUpdatedAt === null) {

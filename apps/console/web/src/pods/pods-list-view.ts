@@ -67,6 +67,9 @@ const freshnessText = (status: PodsWatch["status"]): string => {
   if (status === "live") {
     return "Live";
   }
+  if (status === "unconfirmed") {
+    return "Not confirmed live · showing the latest pods received";
+  }
   if (status === "reconnecting") {
     return "Reconnecting · showing last observed pods";
   }
