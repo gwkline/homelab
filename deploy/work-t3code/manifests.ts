@@ -1,3 +1,4 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import {
   externalSecret,
   kustomization,
@@ -283,6 +284,7 @@ export const manifests = {
             containers: [
               {
                 env: [
+                  agentBoard("work-t3code"),
                   {
                     name: "WORK_RESOURCE_GUARD",
                     value: "1",

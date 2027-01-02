@@ -18,6 +18,7 @@ resources:
   - action-admission.yaml
   - fleet-publisher.yaml
   - overview-evidence.yaml
+  - board.yaml
 
 components:
   - ../../components/labels

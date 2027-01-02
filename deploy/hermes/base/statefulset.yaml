@@ -20,6 +20,8 @@ spec:
       automountServiceAccountToken: true
       containers:
         - env:
+            - name: BOARD_URL
+              value: http://console-board.agents.svc:8901/api/board
             - name: API_SERVER_HOST
               value: 0.0.0.0
             - name: API_SERVER_KEY
