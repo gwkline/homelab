@@ -1,3 +1,4 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import {
   dnsEgress,
   externalSecret,
@@ -377,6 +378,7 @@ software-development/poteto-mode
             containers: [
               {
                 env: [
+                  agentBoard("t3code"),
                   {
                     name: "GITHUB_TOKEN_FILE",
                     value: "/secrets/token",

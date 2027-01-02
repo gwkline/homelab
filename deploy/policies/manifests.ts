@@ -535,6 +535,7 @@ export const manifests = {
                 "cliproxyapi-work",
                 "cloudbeaver",
                 "console-actions",
+                "console-board",
                 "console-fleet-snapshot-publisher",
                 "console-overview-evidence",
                 "console-overview-evidence-publisher",
