@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hermes-desktop-activation
+  namespace: hermes-desktop
+immutable: true
+data:
+  cutover_id: desktop-7783afd

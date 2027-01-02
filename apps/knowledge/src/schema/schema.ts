@@ -109,6 +109,8 @@ export const KnowledgeMigrationNameSchema = Schema.Literals([
   "retag-fake-embeddings",
   "drop-finished-job-content",
   "document-version-commit",
+  "document-version-commit-from-url",
+  "tombstone-personal-tooling",
 ]);
 export type KnowledgeMigrationName = typeof KnowledgeMigrationNameSchema.Type;
 

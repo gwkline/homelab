@@ -4,6 +4,18 @@ Gavin or Homelabby owns the live checks and any approved changes below. Run from
 
 **Do not run `kubectl apply -k deploy/nas-backup/base`. It renders 21 CronJobs, 19 of whose enabled schedules were absent from live at the audit, including unrelated PVC schedules. Do not enable those schedules as part of NAS recovery.**
 
+## Initialize only a known-empty NAS repository
+
+The NAS backup Job intentionally does not run `restic init`. A first backup attempt against an uninitialized NAS repository exits 1 and logs `NAS backup failed (restic exit 10)`. Restic exit 10 is not proof that the repository is empty.
+
+The NAS backup Job targets `b2:gwkline-homelab-nas:/restic-nas`. Its credential references are `backblaze-b2/key_id`, `backblaze-b2/secret_key`, and `restic-nas/password`.
+
+Verify in B2 that the exact `restic-nas/` prefix in `gwkline-homelab-nas` contains zero objects. Stop if you find any object, the listing is incomplete, or access fails.
+
+Separate operator approval is required for the one-time `restic init` before the first backup Job. Once the target is confirmed empty and initialization is approved, run `restic init` from a trusted operator session configured for that repository and those credential references. Verify readability with `restic snapshots` before starting the separately approved first backup Job.
+
+Skip initialization for an existing, readable repository. If a repository expected to be initialized returns an unexpected error, or if you cannot confirm that a new target is empty, stop and investigate. Do not run `restic init` as a recovery action.
+
 ## Check the running seed and the saved snapshot separately
 
 ```sh
@@ -42,6 +54,20 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n backup get externalsecret nas-backup-
 ```
 
 In the B2 console, confirm the account and intended bucket are available, the scoped application key is authorized, and account caps or billing are not blocking writes. In the trusted session, confirm repository authentication and readability with `restic snapshots`. Treat an authentication, throttling or repository error as a blocker, not a reason to reinitialize the repository, rotate credentials or force an ExternalSecret refresh.
+
+## Assess a retention lock without changing the repository
+
+The backup logs `NAS snapshot saved` before running retention. If `restic forget` fails, the Job fails with `PodFailurePolicy` and container exit code `42`. This keeps the existing failed-Job health signal without starting another backup Pod for that failure. A backup command failure instead uses the existing retry budget. Neither outcome initializes the repository or removes locks.
+
+Privately compare the backup's log timestamps and the saved snapshot, then use `restic list locks` and `restic cat lock <lock-id>` in the trusted repository session to inspect lock metadata. Compare its timestamp, hostname, and process ID with the backup, verify/prune, drill, and any off-cluster clients. Do not infer staleness from age alone. If a holder is active, wait; if ownership is uncertain, the repository is unreadable, or the lock outlives all known holders, stop and escalate to Gavin. Do not bypass or clear a lock or run prune as part of assessment.
+
+If the saved snapshot is acceptable, do not reseed or retry the combined backup just to clear the Job failure. Any manual retention action needs separate approval after the holder is accounted for, all other repository clients have stopped, and the existing retention policy has been confirmed. Keep the failure visible until the operator records the outcome; verify recoverability separately with the sample drill.
+
+## Upgrade or roll back only the NAS backup Job template
+
+In an approved quiet window, wait for all existing backup Jobs and Pods to finish. From the rendered base, take only the `backup/nas-backup` CronJob's restic container script and `spec.jobTemplate.spec.podFailurePolicy`. Capture the live script and the presence and value of the policy before changing them. Use a server-side dry run of a patch targeting only that CronJob and review that the API retains the `FailJob` rule for exit code `42` on the `restic` container. Stop if the dry run rejects or drops the policy, or if the diff includes schedules, deadlines, upload cap, retention settings, credentials, or any other CronJob. Apply the two changes together with approval; they affect only future Jobs.
+
+Read back both fields and observe the next approved backup. If the template is rejected or a Job behaves unexpectedly, stop and review the snapshot and Job evidence first. In a quiet window, use the same scoped dry-run and approval process to restore the previous script (omitting any automatic `restic init`) and policy together; explicitly remove the policy if it was previously absent. The older retry behavior can repeat the backup on retention failure, so do not resume that template while a lock is unresolved. Do not delete Jobs or change unrelated schedules as part of rollback.
 
 ## Reconcile only approved drift
 

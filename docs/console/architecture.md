@@ -20,7 +20,8 @@ packages/pg            →    effect only
 packages/config        →    effect only
 packages/process       →    effect only
 packages/telemetry     →    effect only
-apps/console/web       →    packages/design, packages/api, packages/domain
+apps/console/web       →    packages/design, packages/api, packages/domain,
+                            @homelab/personal-tasks/types, @homelab/personal-tracker/types
 apps/console/server    →    packages/api, packages/k8s, packages/victoriametrics,
                             packages/loki, packages/github, packages/telemetry
 apps/console/e2e       →    nothing (it drives a browser against a URL)
@@ -30,7 +31,7 @@ apps/knowledge-embedder →  packages/domain
 
 Hard rules the gate also checks:
 
-- `apps/console/web` never imports `apps/console/server` (or any `.server.` path); the two sides meet only in `packages/api`.
+- `apps/console/web` never imports `apps/console/server` (or any `.server.` path). The Personal screens reuse browser-safe record schemas from the two Personal `/types` exports without importing the server stores or executors.
 - No client package (`k8s`, `victoriametrics`, `loki`, `github`, `pg`) imports another client package. Compositions happen in apps.
 - `packages/design` never imports app code. It renders data it is handed; it fetches nothing.
 - `packages/domain` imports `effect` only. No schemas in any other package may be imported by it.
