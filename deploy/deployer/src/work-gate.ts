@@ -2,7 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 
 import { DateTime, Effect, Schema } from "effect";
 
-import { command, rolloutTemplate } from "./shared.ts";
+import {
+  command,
+  isAnotherObject,
+  isRequestedObject,
+  rolloutTemplate,
+} from "./shared.ts";
 
 export const workNamespace = "work";
 export const workStatefulSet = "statefulset/work-t3code";
@@ -43,6 +48,13 @@ const decodeQueue = Schema.decodeUnknownOption(
   )
 );
 
+export const notWorkQueue =
+  "Kubernetes returned something other than the rollback queue; changing nothing more";
+export const isWorkQueue = (input: string) =>
+  isRequestedObject(input, "v1", "ConfigMap", "agents", "deployer-rollback");
+export const isAnotherQueue = (input: string) =>
+  isAnotherObject(input, "v1", "ConfigMap", "agents", "deployer-rollback");
+
 const utcMillis = (iso: string) => {
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/u.test(iso)) {
     return Number.NaN;
@@ -74,6 +86,7 @@ export const openWindow = (raw: string | undefined, now: number) => {
 const decodeWork = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
+      apiVersion: Schema.Literal("apps/v1"),
       kind: Schema.Literal("StatefulSet"),
       metadata: Schema.Struct({
         annotations: Schema.optionalKey(

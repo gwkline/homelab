@@ -29,6 +29,8 @@ import {
   ExitCode,
   fail,
   goodRolloutPatch,
+  isAnotherObject,
+  isRequestedObject,
   keepRevision,
   out,
   report,
@@ -48,6 +50,8 @@ import {
 import type { PassState } from "./state.ts";
 import {
   claimWorkWindow,
+  isWorkQueue,
+  notWorkQueue,
   readWorkQueue,
   unchangedWork,
   workNamespace,
@@ -314,6 +318,21 @@ const withLiveRevision = Effect.fnUntraced(function* withLiveRevision(
           `${object.kind.toLowerCase()}/${object.metadata.name}`,
           cwd
         );
+  const namespace = object.metadata.namespace ?? "default";
+  if (
+    live !== "" &&
+    !isRequestedObject(
+      live,
+      "apps/v1",
+      object.kind,
+      namespace,
+      object.metadata.name
+    )
+  ) {
+    return yield* fail(
+      `Kubernetes returned a different workload than ${namespace}/${object.kind.toLowerCase()}/${object.metadata.name}; applying nothing`
+    );
+  }
   return keepRevision(object, live);
 });
 
@@ -648,6 +667,13 @@ const syncWorkload = Effect.fnUntraced(function* syncWorkload(
   const args = ["-n", ns];
   const get = ["-n", ns, "get", name, "-o", "json"];
   const identity = Effect.fnUntraced(function* identity(input: string) {
+    const [resource = "", workload = ""] = name.split("/");
+    const kind = resource === "deployment" ? "Deployment" : "StatefulSet";
+    if (!isRequestedObject(input, "apps/v1", kind, ns, workload)) {
+      return yield* fail(
+        `Kubernetes returned a different workload than ${ns}/${name}; not recording its rollout`
+      );
+    }
     const decoded = yield* Effect.result(workloadIdentity(input));
     if (decoded._tag === "Failure") {
       return yield* fail(`cannot read workload identity for ${ns}/${name}`);
@@ -786,6 +812,29 @@ const applyBatch = Effect.fnUntraced(function* applyBatch(
   return workloads(manifests);
 });
 
+// An answer for another object must not decide whether Work needs approval.
+const checkWorkAnswers = Effect.fnUntraced(function* checkWorkAnswers(
+  answers: readonly { exitCode: number; stdout: string }[],
+  name: string
+) {
+  for (const answer of answers) {
+    if (
+      answer.exitCode === 0 &&
+      isAnotherObject(
+        answer.stdout,
+        "apps/v1",
+        "StatefulSet",
+        workNamespace,
+        name
+      )
+    ) {
+      return yield* fail(
+        `Kubernetes returned a different workload than ${workNamespace}/${workStatefulSet}; applying nothing to it`
+      );
+    }
+  }
+});
+
 const applyWork = Effect.fnUntraced(function* applyWork(
   objects: readonly KubeObject[],
   source: ImageSource,
@@ -830,6 +879,7 @@ const applyWork = Effect.fnUntraced(function* applyWork(
     ],
     { cwd, stdin: yield* encodePinned(manifest) }
   );
+  yield* checkWorkAnswers([live, projected], manifest.metadata.name);
   const unchanged =
     live.exitCode === 0 && projected.exitCode === 0
       ? yield* unchangedWork(live.stdout, projected.stdout)
@@ -858,10 +908,16 @@ const applyWork = Effect.fnUntraced(function* applyWork(
   }
   const options = yield* stateKubeOptions(process.env);
   const queue = yield* readWorkQueue(options);
+  if (queue.exitCode === 0 && !isWorkQueue(queue.stdout)) {
+    return yield* fail(notWorkQueue);
+  }
   const approval =
     queue.exitCode === 0
       ? yield* claimWorkWindow(queue.stdout, options)
       : undefined;
+  if (approval && !isWorkQueue(approval.queue)) {
+    return yield* fail(notWorkQueue);
+  }
   if (
     !approval ||
     DateTime.toEpochMillis(yield* DateTime.now) >= approval.end
@@ -898,8 +954,8 @@ const applyRegular = Effect.fnUntraced(function* applyRegular(
     );
     if (hermesLive !== "") {
       const annotation = yield* readHermesHoldAnnotation(hermesLive).pipe(
-        Effect.catch(() =>
-          fail("cannot verify legacy Hermes hold; applying nothing")
+        Effect.catch((error) =>
+          fail(`cannot verify legacy Hermes hold; applying nothing: ${error}`)
         )
       );
       hold = parseHermesHold(annotation);

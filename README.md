@@ -40,7 +40,7 @@ Long-lived credentials live in 1Password, and External Secrets syncs them into t
 Source security model reviewed on 2026-12-25. Last read-only live-cluster verification: 2026-11-13; the HA ingress change was reviewed offline.
 
 - **Pod Security:** every namespace has an enforce level. `agents`, `sandbox`, `work`, `database` and `default` enforce `restricted`. The operator namespaces `external-secrets`, `cnpg-system` and `cosign-system` enforce `baseline`. Only `kube-system` and `tailscale` use the `privileged` profile; the latter is reserved for the Tailscale operator and its proxies.
-- **Exposure:** Console and apps use [Tailscale HA Ingress](deploy/tailscale/README.md); the shared ProxyGroup requires kernel-mode proxies. The standalone Photos trial keeps its own proxy and tag. App backends are ClusterIP Services, not LoadBalancers or NodePorts.
+- **Exposure:** Console and apps use [Tailscale HA Ingress](deploy/tailscale/README.md); the shared ProxyGroup requires kernel-mode proxies. The standalone Photos trial keeps its own proxy and tag. The two CLIProxyAPI hubs each use a standalone proxy with the operator tag. App backends are ClusterIP Services, not LoadBalancers or NodePorts.
 - **Network policy:**
   - Ingress is default-deny in every namespace that runs pods except `kube-system` and `tailscale`, whose proxies take direct WireGuard from tailnet peers. Each workload admits only its named callers.
   - Egress from `sandbox` and `work` is public-internet only: no Kubernetes API, LAN, tailnet or cloud metadata. `agents` allows DNS, in-cluster services and the public internet, and workloads holding credentials for internal targets get a narrower allowlist ([docs/egress-policy.md](docs/egress-policy.md)).

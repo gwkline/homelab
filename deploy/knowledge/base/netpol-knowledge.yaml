@@ -103,6 +103,12 @@ spec:
         - podSelector:
             matchLabels:
               app: knowledge-reconcile
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: backup
+          podSelector:
+            matchLabels:
+              app: knowledge-personal-publish
       ports:
         - port: 3100
           protocol: TCP

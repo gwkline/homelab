@@ -43,6 +43,10 @@ const capacityPanel = <M>(h: Html.H<M>, view: OverviewIncidents) => {
               h.dd.children(measure(data.buildMarginBytes))
             ),
             h.div.children(
+              h.dt.children("SSD sample time"),
+              h.dd.children(checkedAt(h, data.observedAt))
+            ),
+            h.div.children(
               h.dt.children("Server threshold"),
               h.dd.children(measure(data.serverThresholdBytes))
             ),
@@ -54,6 +58,13 @@ const capacityPanel = <M>(h: Html.H<M>, view: OverviewIncidents) => {
             )
           )
       : h.p.class("evidence-muted").children("No capacity evidence received."),
+    data && data.sharedSsdAvailableBytes === null
+      ? h.p
+          .class("evidence-muted")
+          .children(
+            "No current shared SSD reading. Build capacity cannot be confirmed."
+          )
+      : null,
     data?.lastEvictionCause
       ? h.p
           .class("evidence-eviction")
@@ -97,12 +108,15 @@ const deployPanel = <M>(h: Html.H<M>, view: OverviewIncidents) => {
           : null
       ),
     evidenceNotice(h, view, "deploy"),
+    deploy?.state === "partial"
+      ? h.p.class("evidence-muted").children("Incomplete deploy evidence.")
+      : null,
     deploy
       ? h.dl
           .class("evidence-metrics")
           .children(
             h.div.children(
-              h.dt.children("Deployed revision"),
+              h.dt.children("Deployed Work T3 revision"),
               h.dd.children(
                 deploy.deployedRevision
                   ? h.code.children(deploy.deployedRevision)
@@ -169,6 +183,13 @@ const deployPanel = <M>(h: Html.H<M>, view: OverviewIncidents) => {
   );
 };
 
+const observationLabel = (id: string, state: keyof typeof statusCopy) => {
+  if (state !== "live") {
+    return "Last known at ";
+  }
+  return id === "work-t3" ? "Sampled " : "Last checked ";
+};
+
 const provenancePanel = <M>(h: Html.H<M>, view: OverviewIncidents) =>
   panel(h, "overview-provenance").children(
     h.div
@@ -193,7 +214,7 @@ const provenancePanel = <M>(h: Html.H<M>, view: OverviewIncidents) =>
                 ? h.span
                     .class("evidence-muted")
                     .children(
-                      state === "live" ? "Last checked " : "Last known at ",
+                      observationLabel(id, state),
                       checkedAt(h, lastGoodAt)
                     )
                 : null

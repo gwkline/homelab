@@ -80,8 +80,9 @@ it.effect(
 
       assert.deepEqual(built.params, [
         "wireless headphones",
-        "homelab-docs",
+        ["homelab-docs"],
         5,
+        [],
       ]);
       assert.ok(
         built.text.includes(
@@ -94,7 +95,9 @@ it.effect(
         "keyword channel must search the shared chunks table"
       );
       assert.ok(
-        built.text.includes('WHERE "namespace" = $2'),
+        built.text.includes(
+          'WHERE (cardinality($2::text[]) = 0 OR "namespace" = ANY($2))'
+        ),
         "namespace filter must be a bind parameter"
       );
       assert.ok(
@@ -118,7 +121,12 @@ it.effect(
   () =>
     Effect.gen(function* build() {
       const built = yield* buildBm25SearchQuery("retirement savings");
-      assert.deepEqual(built.params, ["retirement savings", "default", 10]);
+      assert.deepEqual(built.params, [
+        "retirement savings",
+        ["default"],
+        10,
+        [],
+      ]);
       assert.ok(built.text.includes(`'${BM25_INDEX_NAME}'`));
       assert.ok(built.text.includes('AND "valid_to" IS NULL'));
     })
@@ -301,11 +309,9 @@ it.effect(
       assert.equal(select?.text, built.text);
       // The driver encodes the numeric limit in binary, so only the text
       // parameters are readable through the fake's wire protocol.
-      assert.deepEqual(select?.parameters.slice(0, 2), [
-        "network error",
-        "default",
-      ]);
-      assert.equal(select?.parameters.length, 3);
+      assert.equal(select?.parameters[0], "network error");
+      assert.equal(select?.parameters[1], '{"default"}');
+      assert.equal(select?.parameters.length, 4);
       assert.ok(select?.text.includes("<@> to_bm25query("));
       assert.ok(select?.text.includes("ORDER BY"));
       assert.ok(select?.text.includes("LIMIT $3"));

@@ -22,7 +22,7 @@ Database pods prefer different nodes; each pooler has two replicas with soft hos
 
 **Install cert-manager and the Barman Cloud plugin before applying the PITR-enabled Postgres base (including via `clusters/home`).** Follow the [PITR activation steps](../../docs/runbook-postgres-pitr.md#before-enabling) for the staged rollout.
 
-Part of `clusters/home`. The deployer does not apply the Postgres base or Knowledge's ExternalSecret. From the merged revision, apply Postgres first and wait for the instances and poolers before switching Knowledge:
+Part of `clusters/home`. The deployer does not apply the Postgres base. From the merged revision, apply Postgres first and wait for the instances and poolers before switching Knowledge:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/postgres/base
@@ -31,9 +31,9 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n database rollout status deploy/pg-pri
 KUBECONFIG=~/kubeconfig-homelab kubectl -n database rollout status deploy/pg-primary-pooler-ro
 ```
 
-For the [#1074 credential-only rollout](../eso/README.md#1074-credential-only-rollout), defer `agents/knowledge-db`: the live `pg-primary-rw` template must not be replaced by the Git `pg-primary-pooler-rw` template. A separately approved interval-only patch must preserve the live template and the rest of the spec.
+Knowledge connects to `pg-primary-rw` until the poolers are installed. The deployer applies `agents/knowledge-db` on merge, so do not merge the `pg-primary-pooler-rw` address before the cutover below.
 
-For a separately approved pooler cutover, require the RW Pooler rollout and Service endpoints to be ready, Knowledge network access to be in place, and a successful authenticated SQL connectivity check through the RW Service from the Knowledge workload network context without exposing credentials. Only then apply the reviewed Knowledge ExternalSecret, not the entire multi-object YAML. Wait for a fresh successful sync before running `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents rollout restart deploy/knowledge-ingest deploy/knowledge-retrieval` so both reload the URL. Check both rollouts and run the [Knowledge search check](../knowledge/README.md#verify). For cutover rollback, restore the prior Knowledge ExternalSecret spec and repeat the sync and restart; the direct primary endpoint remains allowed.
+For a separately approved pooler cutover, require the RW Pooler rollout and Service endpoints to be ready, Knowledge network access to be in place, and a successful authenticated SQL connectivity check through the RW Service from the Knowledge workload network context without exposing credentials. Only then merge the Knowledge ExternalSecret that names the pooler. Wait for a fresh successful sync before running `KUBECONFIG=~/kubeconfig-homelab kubectl -n agents rollout restart deploy/knowledge-ingest deploy/knowledge-retrieval` so both reload the URL. Check both rollouts and run the [Knowledge search check](../knowledge/README.md#verify). For cutover rollback, restore the prior Knowledge ExternalSecret spec and repeat the sync and restart; the direct primary endpoint remains allowed.
 
 ## Upgrade the operand and extensions
 
@@ -82,7 +82,7 @@ The dump PVC is node-local and is not an off-node backup. Keep these logical dum
 
 - Database `knowledge`, owned by the non-superuser login role `knowledge_owner`. A new app gets its own database and `<app>_owner` role, with no cross-grants. Superuser access is disabled; extensions are installed declaratively via the `Database` resources.
 - The `database` namespace is default-deny. Instances admit manager traffic from CNPG and database peers, and SQL from the poolers, database peers and backup job. Knowledge can still reach the direct primary for rollback. Poolers admit SQL from Knowledge and metrics from the operator; they need Kubernetes API access to watch their configuration.
-- Knowledge connects to `pg-primary-pooler-rw.database.svc:5432`. The `pg-primary-pooler-ro.database.svc:5432` endpoint needs a healthy replica and may return stale reads; it is not used by Knowledge. Both poolers use transaction mode and support protocol prepared statements. They ignore the client's `statement_timeout` startup parameter; Postgres enforces a five-second default per statement instead. The ingest migration transaction can override it with `SET LOCAL statement_timeout = 0`.
+- Knowledge connects directly to `pg-primary-rw.database.svc:5432`, and moves to `pg-primary-pooler-rw.database.svc:5432` after the [cutover](#apply). The `pg-primary-pooler-ro.database.svc:5432` endpoint needs a healthy replica and may return stale reads; it is not used by Knowledge. Both poolers use transaction mode and support protocol prepared statements. They ignore the client's `statement_timeout` startup parameter; Postgres enforces a five-second default per statement instead. The ingest migration transaction can override it with `SET LOCAL statement_timeout = 0`.
 - The logical backup still connects directly to `pg-primary-rw.database.svc:5432` with TLS `verify-full` and Secret `pg-primary-ca`. Poolers use the cluster certificate by default; don't assume that certificate covers the pooler DNS names.
 
 ## Node drains

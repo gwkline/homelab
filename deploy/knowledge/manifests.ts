@@ -620,7 +620,7 @@ export const manifests = {
           template: {
             data: {
               databaseUrl:
-                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-pooler-rw.database.svc:5432/knowledge",
+                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-rw.database.svc:5432/knowledge",
               password: "{{ .password | trim }}",
               username: "{{ .username | trim }}",
             },
@@ -945,6 +945,16 @@ export const manifests = {
                 },
               },
               { podSelector: { matchLabels: { app: "knowledge-reconcile" } } },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "backup",
+                  },
+                },
+                podSelector: {
+                  matchLabels: { app: "knowledge-personal-publish" },
+                },
+              },
             ],
             ports: [
               {

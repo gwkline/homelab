@@ -1,7 +1,9 @@
 import type { MachinesWatch } from "@homelab/api/machines";
 import { KeyValueGrid } from "@homelab/design/KeyValueGrid";
 import type { Machine } from "@homelab/domain/machine";
+import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
+import { AppRoute } from "../registry/routes.ts";
 import {
   availabilityOf,
   drainingOf,
@@ -24,6 +26,13 @@ const enrollments = {
   unregistered: "Unregistered",
 };
 
+const unmeasured = (gpu: MachineFleetHost["compute"]["gpu"] | undefined) =>
+  gpu !== undefined &&
+  gpu.model === null &&
+  [gpu.installed, gpu.allocatableDevices, gpu.availableVramBytes].every(
+    (value) => value === "unknown"
+  );
+
 export const MachineFleetDetails = MachinePageDef.fragment(
   (h, machine: Machine, watch: MachinesWatch, expanded: boolean) => {
     const { notice, snapshot } = fleetEvidenceOf(h.queries.fleet);
@@ -40,11 +49,22 @@ export const MachineFleetDetails = MachinePageDef.fragment(
           .class("panel-header")
           .children(h.h2.class("panel-title").children("Fleet role & compute")),
         h.div.class("panel-body").children(
-          FleetNotice(h, notice),
+          FleetNotice(
+            h,
+            notice,
+            AppRoute.Machine.href({ params: { name: h.props.machine } })
+          ),
           h.div.class("machine-fleet-grid").children(
             KeyValueGrid(h, {
               facts: [
-                { term: "Declared role", value: fleetRole(host?.declaredRole) },
+                ...(host === undefined || host.declaredRole === "unknown"
+                  ? []
+                  : [
+                      {
+                        term: "Declared role",
+                        value: fleetRole(host.declaredRole),
+                      },
+                    ]),
                 {
                   term: "Actual role",
                   value:
@@ -94,15 +114,17 @@ export const MachineFleetDetails = MachinePageDef.fragment(
                 label: "Compute headroom",
               }),
               h.h3.children("GPU"),
-              KeyValueGrid(h, {
-                facts: [
-                  { term: "GPU status", value: gpu.installed },
-                  { term: "GPU model", value: gpu.model },
-                  { term: "Allocatable GPU devices", value: gpu.devices },
-                  { term: "Available VRAM", value: gpu.vram },
-                ],
-                label: "GPU",
-              })
+              unmeasured(host?.compute.gpu)
+                ? h.p.class("muted").children("Not measured")
+                : KeyValueGrid(h, {
+                    facts: [
+                      { term: "GPU status", value: gpu.installed },
+                      { term: "GPU model", value: gpu.model },
+                      { term: "Allocatable GPU devices", value: gpu.devices },
+                      { term: "Available VRAM", value: gpu.vram },
+                    ],
+                    label: "GPU",
+                  })
             )
           ),
           h.details.class("machine-fleet-storage").children(

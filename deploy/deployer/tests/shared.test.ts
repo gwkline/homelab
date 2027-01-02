@@ -10,6 +10,8 @@ import {
   confirmedRollbackPatch,
   deployerObjects,
   goodRolloutPatch,
+  isAnotherObject,
+  isRequestedObject,
   keepRevision,
   revisionOf,
   rollbackManifest,
@@ -366,3 +368,97 @@ test("a rebuilt image at the same commit is recorded again", () =>
       );
     })
   ));
+
+// One rule for every identity check: a field that is present with anything but
+// the exact requested value makes the answer another object, whichever other
+// fields are missing. Only a field that is left out is unreadable.
+const identityStates = [
+  "match",
+  "absent",
+  "differ",
+  "miscased",
+  "null",
+  "number",
+] as const;
+for (const apiVersion of identityStates) {
+  for (const kind of identityStates) {
+    for (const namespace of identityStates) {
+      for (const name of identityStates) {
+        const states = [apiVersion, kind, namespace, name];
+        test(`identity of an answer with apiVersion ${apiVersion}, kind ${kind}, namespace ${namespace}, name ${name}`, () => {
+          const field = (state: string, value: string) => {
+            if (state === "match") {
+              return value;
+            }
+            if (state === "differ") {
+              return `${value}-other`;
+            }
+            if (state === "miscased") {
+              return value.toUpperCase();
+            }
+            if (state === "number") {
+              return 7;
+            }
+            return state === "null" ? null : undefined;
+          };
+          const answer = stringify({
+            apiVersion: field(apiVersion, "apps/v1"),
+            kind: field(kind, "StatefulSet"),
+            metadata: {
+              name: field(name, "app"),
+              namespace: field(namespace, "agents"),
+            },
+          });
+          const request = ["apps/v1", "StatefulSet", "agents", "app"] as const;
+          assert.equal(
+            isRequestedObject(answer, ...request),
+            states.every((state) => state === "match")
+          );
+          assert.equal(
+            isAnotherObject(answer, ...request),
+            states.some((state) => state !== "match" && state !== "absent")
+          );
+        });
+      }
+    }
+  }
+}
+
+test("a kind in another casing is another object", () => {
+  for (const kind of ["statefulset", "STATEFULSET", "Statefulset", ""]) {
+    const answer = stringify({
+      apiVersion: "apps/v1",
+      kind,
+      metadata: { name: "app", namespace: "agents" },
+    });
+    assert.equal(
+      isRequestedObject(answer, "apps/v1", "StatefulSet", "agents", "app"),
+      false
+    );
+    assert.equal(
+      isAnotherObject(answer, "apps/v1", "StatefulSet", "agents", "app"),
+      true
+    );
+  }
+});
+
+test("an answer with no identity field is neither requested nor another object", () => {
+  for (const answer of [
+    "",
+    "{",
+    "[]",
+    "7",
+    "{}",
+    '{"metadata":"app"}',
+    '{"metadata":null}',
+  ]) {
+    assert.equal(
+      isRequestedObject(answer, "apps/v1", "StatefulSet", "agents", "app"),
+      false
+    );
+    assert.equal(
+      isAnotherObject(answer, "apps/v1", "StatefulSet", "agents", "app"),
+      false
+    );
+  }
+});

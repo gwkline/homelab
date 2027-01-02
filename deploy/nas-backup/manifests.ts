@@ -16,6 +16,7 @@ const namespace = "backup";
 const app = { app: name };
 const b2Secret = "nas-backup-b2";
 const resticSecret = "nas-backup-restic";
+const retentionFailureExit = 42;
 
 const storedSecret = (
   secret: string,
@@ -90,6 +91,20 @@ const resticJob = (
         spec: {
           activeDeadlineSeconds: deadline,
           backoffLimit: 2,
+          ...(job === name && {
+            podFailurePolicy: {
+              rules: [
+                {
+                  action: "FailJob",
+                  onExitCodes: {
+                    containerName: "restic",
+                    operator: "In",
+                    values: [retentionFailureExit],
+                  },
+                } as const,
+              ],
+            },
+          }),
           template: {
             metadata: { labels: app },
             spec: {
@@ -161,11 +176,17 @@ export const manifests = {
       "30 3 * * 1",
       [
         "set -eu",
-        "restic init 2>/dev/null || true",
         "# 4000 KiB/s ~= 32 Mbps: seeds in ~17h without saturating the",
         "# home uplink that remote sessions also ride.",
-        "restic backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1",
-        "restic forget --keep-within 90d --verbose=1",
+        "restic backup /nas --exclude /nas/lost+found --limit-upload 4000 --verbose=1 || {",
+        '  echo "NAS backup failed (restic exit $?)" >&2',
+        "  exit 1",
+        "}",
+        'echo "NAS snapshot saved"',
+        "restic forget --keep-within 90d --verbose=1 || {",
+        '  echo "NAS snapshot saved, but retention failed (restic exit $?)" >&2',
+        `  exit ${retentionFailureExit}`,
+        "}",
       ],
       { deadline: 86_400, mountNas: true }
     ),
@@ -206,7 +227,6 @@ export const manifests = {
         { includeSelectors: false, pairs: { "app.kubernetes.io/name": name } },
       ],
       resources: [
-        "namespace.yaml",
         "externalsecret.yaml",
         "netpol.yaml",
         "jobs.yaml",
@@ -214,17 +234,6 @@ export const manifests = {
         "overview-evidence-rbac.yaml",
       ],
     }),
-  ],
-  // hostPath volumes are forbidden under baseline and restricted PSA.
-  "namespace.yaml": [
-    {
-      apiVersion: "v1",
-      kind: "Namespace",
-      metadata: {
-        labels: { "pod-security.kubernetes.io/enforce": "privileged" },
-        name: namespace,
-      },
-    },
   ],
   "netpol.yaml": [
     {
