@@ -17,7 +17,7 @@ import {
 import { attentionPanel } from "./overview-attention.ts";
 import { overviewEvidencePanels } from "./overview-evidence-panels.ts";
 import { OverviewEvidenceQueries } from "./overview-evidence-query.ts";
-import { healthOf, latestRuns } from "./overview-health.ts";
+import { automationCoverage, healthOf } from "./overview-health.ts";
 import type { Finding } from "./overview-health.ts";
 import { historyPanel } from "./overview-history-panel.ts";
 import { reduceOverviewIncidents } from "./overview-incidents.ts";
@@ -42,6 +42,7 @@ const sourcesOf = (
     jobs: batch?.jobs ?? null,
     machines: watch?.machines ?? null,
   }).findings;
+  const automation = batch ? automationCoverage(batch) : undefined;
   const source = (
     label: Source["label"],
     kind: string,
@@ -73,13 +74,16 @@ const sourcesOf = (
       workloads?.deployments.filter((app) => app.desiredReplicas > 0).length,
       listHrefs.Apps
     ),
-    source(
-      "Automations",
-      "Automation",
-      states.automations,
-      batch ? latestRuns(batch.jobs).length : undefined,
-      listHrefs.Automations
-    ),
+    {
+      ...source(
+        "Automations",
+        "Automation",
+        states.automations,
+        automation?.observed,
+        listHrefs.Automations
+      ),
+      ...(automation && { automation }),
+    },
   ];
 };
 
