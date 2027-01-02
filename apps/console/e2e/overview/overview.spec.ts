@@ -229,7 +229,11 @@ test("machine capacity disclosures and chart ranges work at desktop and mobile w
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.goto(`${console.url}/machines`);
   const table = page.getByRole("table", { name: "Machines in this cluster" });
-  await expect(table.getByRole("row", { name: /server/u })).toBeVisible();
+  await expect(
+    table
+      .getByRole("row")
+      .filter({ has: page.getByRole("link", { exact: true, name: "server" }) })
+  ).toBeVisible();
   await expect(table.getByRole("button", { name: "Capacity" })).toHaveCount(0);
 
   await page.setViewportSize({ height: 900, width: 320 });
