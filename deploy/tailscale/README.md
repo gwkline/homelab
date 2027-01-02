@@ -123,7 +123,7 @@ Use an Ingress and ClusterIP backend, not a LoadBalancer or NodePort.
 
 Moving an existing hostname from a LoadBalancer Service to an Ingress: switch the Service to ClusterIP first and wait for its `ts-<name>-*` proxy to disappear (the operator deletes the old device), then create the Ingress. Otherwise the new device registers as `<name>-1`.
 
-HA proxy pods carry `tailscale.com/parent-resource=homelab-ingress` and `tailscale.com/parent-resource-type=proxygroup`. Console's NetworkPolicy requires both labels and the `tailscale` namespace.
+HA proxy pods carry `tailscale.com/parent-resource=homelab-ingress` and `tailscale.com/parent-resource-type=proxygroup`. Console's NetworkPolicy admits pods in the `tailscale` namespace that carry both labels, or Console's own standalone proxy, which serves it while the ProxyGroup is not installed.
 
 ## Tailnet DNS suffix
 

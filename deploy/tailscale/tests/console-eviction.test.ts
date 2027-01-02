@@ -187,6 +187,18 @@ it.live(
               },
               podSelector: { matchLabels: PROXY_LABELS },
             },
+            {
+              namespaceSelector: {
+                matchLabels: { "kubernetes.io/metadata.name": "tailscale" },
+              },
+              podSelector: {
+                matchLabels: {
+                  "tailscale.com/parent-resource": "console",
+                  "tailscale.com/parent-resource-ns": "agents",
+                  "tailscale.com/parent-resource-type": "ingress",
+                },
+              },
+            },
           ],
           ports: [{ port: 8788, protocol: "TCP" }],
         },
