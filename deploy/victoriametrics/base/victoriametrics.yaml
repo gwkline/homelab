@@ -48,6 +48,10 @@ data:
         static_configs:
           - targets: ["kube-state-metrics.agents.svc:8080"]
 
+      - job_name: email-triage-health
+        static_configs:
+          - targets: ["email-triage-health.agents.svc:9100"]
+
       # ESO's controller: ExternalSecret Ready conditions for alerting.
       - job_name: external-secrets
         static_configs:
@@ -115,6 +119,7 @@ spec:
             - -storageDataPath=/var/lib/victoria-metrics
             - -retentionPeriod=30d
             - -promscrape.config=/etc/vm/promscrape.yml
+            - -promscrape.configCheckInterval=1m
             # Read-only below this much free space on the node disk. Must stay
             # above the kubelet's nodefs eviction threshold (10% of the disk,
             # bootstrap/k3s-config.yaml), so VM stops writing before the node

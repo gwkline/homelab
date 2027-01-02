@@ -1,0 +1,2 @@
+# One reviewed file per line: default <path> or homelab <path>.
+# Paths are relative to the selected profile; directories are not recursive entries.

@@ -179,7 +179,12 @@ const corpus = (): MemoryDocumentInput[] => [
 ];
 
 const options = (overrides: Partial<SearchOptions> = {}): SearchOptions => ({
-  filters: { includeSuperseded: false, sourceIds: [], tags: [] },
+  filters: {
+    includeSuperseded: false,
+    pathPrefixes: [],
+    sourceIds: [],
+    tags: [],
+  },
   limitPerChannel: 10,
   namespace: "default",
   query: "",
@@ -207,7 +212,12 @@ it("includeSuperseded re-admits superseded chunks, never deleted ones", async ()
   const store = new MemoryStore({ documents: corpus() });
   const result = await store.search(
     options({
-      filters: { includeSuperseded: true, sourceIds: [], tags: [] },
+      filters: {
+        includeSuperseded: true,
+        pathPrefixes: [],
+        sourceIds: [],
+        tags: [],
+      },
       query: "postgres",
     })
   );
@@ -224,7 +234,12 @@ it("tag and source filters are conjunctive", async () => {
 
   const tagged = await store.search(
     options({
-      filters: { includeSuperseded: false, sourceIds: [], tags: ["ops"] },
+      filters: {
+        includeSuperseded: false,
+        pathPrefixes: [],
+        sourceIds: [],
+        tags: ["ops"],
+      },
       query: "postgres",
     })
   );
@@ -234,6 +249,7 @@ it("tag and source filters are conjunctive", async () => {
     options({
       filters: {
         includeSuperseded: false,
+        pathPrefixes: [],
         sourceIds: [],
         tags: ["ops", "net"],
       },
@@ -244,11 +260,32 @@ it("tag and source filters are conjunctive", async () => {
 
   const sourced = await store.search(
     options({
-      filters: { includeSuperseded: true, sourceIds: ["src-b"], tags: [] },
+      filters: {
+        includeSuperseded: true,
+        pathPrefixes: [],
+        sourceIds: ["src-b"],
+        tags: [],
+      },
       query: "postgres",
     })
   );
   assert.deepEqual(ids(sourced.bm25), ["chunk-b1"]);
+});
+
+it("pathPrefixes keep only matching document paths", async () => {
+  const store = new MemoryStore({ documents: corpus() });
+  const result = await store.search(
+    options({
+      filters: {
+        includeSuperseded: false,
+        pathPrefixes: ["docs"],
+        sourceIds: [],
+        tags: [],
+      },
+      query: "postgres",
+    })
+  );
+  assert.deepEqual(ids(result.bm25), ["chunk-a1"]);
 });
 
 it("bm25 orders by score, breaks ties by chunk id, and honours the window", async () => {
@@ -357,7 +394,12 @@ it("a chunk without anchors cannot be constructed", () => {
 
 it("the search boundary refuses impossible options", () => {
   const base = {
-    filters: { includeSuperseded: false, sourceIds: [], tags: [] },
+    filters: {
+      includeSuperseded: false,
+      pathPrefixes: [],
+      sourceIds: [],
+      tags: [],
+    },
     limitPerChannel: 1,
     namespace: "default",
     query: "postgres",

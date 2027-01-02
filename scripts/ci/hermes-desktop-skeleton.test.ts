@@ -64,7 +64,8 @@ interface InitTemplate {
       {
         readonly args: readonly [string];
         readonly env: readonly {
-          readonly valueFrom: {
+          readonly name: string;
+          readonly valueFrom?: {
             readonly secretKeyRef: {
               readonly key: string;
               readonly name: string;
@@ -83,10 +84,50 @@ it("stops before bootstrap on an absent or substitute mount", () => {
     throw new Error("Missing desktop pod template");
   }
   const [{ args, env }] = template.spec.initContainers;
-  expect(env).toHaveLength(11);
-  for (const {
-    valueFrom: { secretKeyRef },
-  } of env) {
+  expect(env).toHaveLength(15);
+  for (const profile of ["default", "homelab"]) {
+    for (const key of [
+      "DISCORD_BOT_TOKEN",
+      "DISCORD_ALLOWED_USERS",
+      ...(profile === "default" ? ["DISCORD_HOME_CHANNEL"] : []),
+      "OPENCODE_GO_API_KEY",
+    ]) {
+      expect(env).toContainEqual({
+        name: `${profile.toUpperCase()}_${key}`,
+        valueFrom: {
+          secretKeyRef: {
+            key,
+            name:
+              key === "OPENCODE_GO_API_KEY"
+                ? "hermes-opencode-go"
+                : `hermes-discord-${profile}`,
+            optional: false,
+          },
+        },
+      });
+    }
+  }
+  expect(env.filter((entry) => entry.name.includes("PHOTON"))).toStrictEqual([
+    { name: "PHOTON_PROFILE", value: "default" },
+    ...[
+      "PHOTON_PROJECT_ID",
+      "PHOTON_PROJECT_SECRET",
+      "PHOTON_ALLOWED_USERS",
+      "PHOTON_HOME_CHANNEL",
+    ].map((key) => ({
+      name: `DEFAULT_${key}`,
+      valueFrom: {
+        secretKeyRef: { key, name: "hermes-photon", optional: false },
+      },
+    })),
+  ]);
+  for (const binding of env.filter(
+    ({ name: key }) => key !== "PHOTON_PROFILE"
+  )) {
+    const secretKeyRef = binding.valueFrom?.secretKeyRef;
+    if (!secretKeyRef) {
+      throw new Error(`Missing Secret reference for ${binding.name}`);
+    }
     if (secretKeyRef.name === "hermes-console-api") {
       expect(secretKeyRef).toMatchObject({ key: "token", optional: true });
       expect(
@@ -107,6 +148,7 @@ it("stops before bootstrap on an absent or substitute mount", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "hermes-mount-"));
   const guard = args[0]
     .replaceAll("/volume", "./volume")
+    .replace("python /bootstrap/check-rehearsal.py", "true")
     .replace(
       "exec python /bootstrap/profile-env.py /profile-env",
       "echo bootstrap"
@@ -195,6 +237,15 @@ it("renders one pinned gateway, guarded storage, probes and a required Webapp cr
                     },
                   },
                 },
+                ...["USERNAME", "PASSWORD_HASH", "SECRET"].map((key) => ({
+                  name: `HERMES_DASHBOARD_BASIC_AUTH_${key}`,
+                  valueFrom: {
+                    secretKeyRef: {
+                      key: `HERMES_DASHBOARD_BASIC_AUTH_${key}`,
+                      name: "hermes-browser-auth",
+                    },
+                  },
+                })),
               ]),
               image,
               livenessProbe: {
@@ -359,42 +410,139 @@ it("does not include the desktop namespace or workload in the active home render
   ).toStrictEqual([]);
 });
 
-it("writes only scoped fixture credentials and rejects malformed values without echoing them", () => {
-  const output = mkdtempSync(path.join(tmpdir(), "hermes-profile-env-"));
-  const run = (env: NodeJS.ProcessEnv) =>
-    spawnSync("python3", [path.join(root, trial, "profile-env.py"), output], {
-      encoding: "utf-8",
-      env: { PATH: process.env.PATH, ...env },
-    });
-  const read = (profile: string) =>
-    readFileSync(path.join(output, profile), "utf-8");
-  try {
-    const empty = run({});
-    expect(empty.status).toBe(0);
-    expect(read("default")).toBe("");
-    expect(read("homelab")).toBe("");
-
-    const scoped = run({
-      DEFAULT_GITHUB_TOKEN: "fixture-default",
-      HOMELAB_GITHUB_TOKEN: "fixture-homelab",
-      HOMELAB_PHOTON_PROJECT_ID: "fixture-photon",
-    });
-    expect(scoped.status).toBe(0);
-    expect(read("default")).toBe(
-      "GITHUB_TOKEN='fixture-default'\nGH_TOKEN='fixture-default'\n"
-    );
-    expect(read("homelab").trimEnd().split("\n").toSorted()).toStrictEqual([
-      "GH_TOKEN='fixture-homelab'",
-      "GITHUB_TOKEN='fixture-homelab'",
-      "PHOTON_PROJECT_ID='fixture-photon'",
-    ]);
-
-    const invalid = run({ DEFAULT_GITHUB_TOKEN: "not\nsingle-line" });
-    expect(invalid.status).toBe(1);
-    expect(invalid.stderr).toBe(
-      "Invalid value format for default/GITHUB_TOKEN\n"
-    );
-  } finally {
-    rmSync(output, { force: true, recursive: true });
+it("does not publish the Photon sidecar port in the trial", () => {
+  for (const { kind, spec } of resources) {
+    if (["Deployment", "Service", "Ingress", "NetworkPolicy"].includes(kind)) {
+      expect(JSON.stringify(spec)).not.toMatch(/\b8789\b/u);
+    }
   }
+  expect(JSON.stringify(resource("Deployment", name))).not.toMatch(
+    /"hostNetwork":true/u
+  );
 });
+
+const discord = {
+  DEFAULT_DISCORD_ALLOWED_USERS: "123",
+  DEFAULT_DISCORD_BOT_TOKEN: "fixture-first",
+  DEFAULT_DISCORD_HOME_CHANNEL: "456",
+  HOMELAB_DISCORD_ALLOWED_USERS: "789",
+  HOMELAB_DISCORD_BOT_TOKEN: "fixture-second",
+};
+const photonCredentials = {
+  DEFAULT_PHOTON_PROJECT_ID: "fixture-photon",
+  DEFAULT_PHOTON_PROJECT_SECRET: "fixture-photon-secret",
+};
+const photonAllowlist = {
+  DEFAULT_PHOTON_ALLOWED_USERS: "fixture-allowed-user",
+};
+
+it.each<[string, NodeJS.ProcessEnv, string]>([
+  ["missing Discord", {}, "Missing scoped Discord credentials"],
+  [
+    "invalid user",
+    { ...discord, DEFAULT_DISCORD_ALLOWED_USERS: "*" },
+    "Missing scoped Discord credentials",
+  ],
+  [
+    "same bot",
+    {
+      ...discord,
+      HOMELAB_DISCORD_BOT_TOKEN: discord.DEFAULT_DISCORD_BOT_TOKEN,
+    },
+    "Discord identity collision",
+  ],
+  ["missing Photon", discord, "Default profile bindings incomplete"],
+  [
+    "missing Photon home",
+    { ...discord, ...photonCredentials, ...photonAllowlist },
+    "Default profile bindings incomplete",
+  ],
+  [
+    "missing Discord home",
+    {
+      ...discord,
+      DEFAULT_DISCORD_HOME_CHANNEL: undefined,
+      ...photonCredentials,
+      ...photonAllowlist,
+      DEFAULT_PHOTON_HOME_CHANNEL: "fixture-home",
+    },
+    "Default profile bindings incomplete",
+  ],
+  [
+    "unknown profile",
+    { PHOTON_PROFILE: "fixture-not-a-profile" },
+    "PHOTON_PROFILE must be default or homelab",
+  ],
+  [
+    "wrong profile",
+    { ...photonCredentials, ...photonAllowlist, PHOTON_PROFILE: "homelab" },
+    "Photon settings must match PHOTON_PROFILE",
+  ],
+  [
+    "duplicate receiving profiles",
+    {
+      ...photonCredentials,
+      ...photonAllowlist,
+      HOMELAB_PHOTON_ALLOWED_USERS: "fixture-other-user",
+    },
+    "Photon settings must not be supplied for both profiles",
+  ],
+  [
+    "absent allowlist",
+    photonCredentials,
+    "Photon requires PHOTON_ALLOWED_USERS",
+  ],
+  [
+    "blank allowlist",
+    { ...photonCredentials, DEFAULT_PHOTON_ALLOWED_USERS: " " },
+    "Invalid value format for default/PHOTON_ALLOWED_USERS",
+  ],
+  [
+    "missing project secret",
+    { ...photonAllowlist, DEFAULT_PHOTON_PROJECT_ID: "fixture-photon" },
+    "Photon requires both project credentials",
+  ],
+  [
+    "missing project ID",
+    {
+      ...photonAllowlist,
+      DEFAULT_PHOTON_PROJECT_SECRET: "fixture-photon-secret",
+    },
+    "Photon requires both project credentials",
+  ],
+])(
+  "rejects %s before writing either profile and permits a corrected retry",
+  (_case, env, error) => {
+    const output = mkdtempSync(path.join(tmpdir(), "hermes-profile-env-"));
+    const run = (input: NodeJS.ProcessEnv) =>
+      spawnSync("python3", [path.join(root, trial, "profile-env.py"), output], {
+        encoding: "utf-8",
+        env: { PATH: process.env.PATH, ...input },
+      });
+    const read = (profile: string) =>
+      readFileSync(path.join(output, profile), "utf-8");
+    try {
+      expect(run(env)).toMatchObject({
+        status: 1,
+        stderr: `${error}\n`,
+        stdout: "",
+      });
+      expect(() => read("default")).toThrow(/ENOENT/u);
+      expect(() => read("homelab")).toThrow(/ENOENT/u);
+
+      expect(
+        run({
+          ...discord,
+          ...photonCredentials,
+          ...photonAllowlist,
+          DEFAULT_PHOTON_HOME_CHANNEL: "fixture-home",
+        })
+      ).toMatchObject({ status: 0, stderr: "", stdout: "" });
+      expect(read("default")).toContain("PHOTON_HOME_CHANNEL='fixture-home'");
+      expect(read("homelab")).toContain("DISCORD_BOT_TOKEN='fixture-second'");
+      expect(read("homelab")).not.toContain("PHOTON_");
+    } finally {
+      rmSync(output, { force: true, recursive: true });
+    }
+  }
+);

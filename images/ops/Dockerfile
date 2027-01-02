@@ -33,6 +33,25 @@ RUN case "$TARGETARCH" in \
     done; \
     exit "$status"
 
+# Temporary alternate commands for the seven-target rollout. Never replace
+# the default commands in the build stage or fetch source at build time.
+FROM build AS hermes-hold
+ARG TARGETARCH
+COPY images/ops/hermes-hold/ /hold/
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) target=bun-linux-x64-musl ;; \
+      arm64) target=bun-linux-arm64-musl ;; \
+      *) exit 1 ;; \
+    esac; \
+    for f in /hold/deploy/deployer/src/*.ts.snapshot /hold/tools/apps-iac/src/*.ts.snapshot; do \
+      rel="${f#/hold/}"; cp "$f" "${rel%.snapshot}"; \
+    done; \
+    sha256sum -c /hold/SHA256SUMS; \
+    mv /out /standard; mkdir /out; \
+    bun images/ops/compile-deploy.mjs "$target"; \
+    bun build --compile --target="$target" deploy/deployer/src/rollback.ts --outfile=/out/rollback
+
 # Utility image: the deployer CronJob and one-off Jobs (tools/new-job/src/main.ts,
 # tools/egress-smoke). Shell tools, kubectl, and node/npm for the probe
 # and repo commands those Jobs run; no compilers, browsers or agent CLIs.
@@ -45,6 +64,7 @@ RUN --mount=type=bind,from=build,source=/out/fetch-pinned,target=/tmp/fetch-pinn
 
 COPY --from=build /out/run-job /usr/local/bin/run-job
 COPY --from=build /out/deploy /out/rollback /usr/local/lib/deployer/
+COPY --from=hermes-hold /out/deploy /out/rollback /usr/local/lib/hermes-hold/
 
 # uid 1000, the runAsUser of every pod that runs this image. Its home is /tmp,
 # the one writable path those pods mount (git config, kubectl's cache).
