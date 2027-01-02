@@ -45,6 +45,7 @@ spec:
           - loki-backup
           - t3code
           - victoriametrics-backup
+          - work-ssd-headroom
           - write-like-gavin
       - key: homelab.gwkline.io/ssd-headroom-managed
         operator: NotIn

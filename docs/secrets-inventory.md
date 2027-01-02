@@ -29,7 +29,7 @@ Leave the nine live exceptions in place. Absence from Git says nothing about use
 | `sandbox/knowledge-api-token` | No matching sandbox definition. Do not substitute the agents object; confirm ownership and consumers separately. |
 | Three live Photos ExternalSecrets | Separate store; excluded from this rollout. See [Photos credentials](#photos-credentials). |
 
-Separately, `agents/knowledge-db` is deferred: Git renders `pg-primary-pooler-rw` but live uses `pg-primary-rw`. Preserve the live template. An interval-only change against the live spec requires separate approval; the Git template can only be applied following the [pooler readiness and connectivity gate](../deploy/postgres/README.md#apply).
+`agents/knowledge-db` uses `pg-primary-rw` in Git and live. Change it to `pg-primary-pooler-rw` only after the [pooler readiness and connectivity gate](../deploy/postgres/README.md#apply): the poolers are not installed, and the deployer applies this object on merge.
 
 ## Photos credentials
 

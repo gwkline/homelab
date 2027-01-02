@@ -1938,6 +1938,20 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   },
                 },
               },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "tailscale",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    "tailscale.com/parent-resource": "console",
+                    "tailscale.com/parent-resource-ns": "agents",
+                    "tailscale.com/parent-resource-type": "ingress",
+                  },
+                },
+              },
             ],
             ports: [
               {
