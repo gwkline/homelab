@@ -1,0 +1,165 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cliproxyapi-tools
+  namespace: agents
+data:
+  claude-personal: |
+    #!/bin/sh
+    set -eu
+    key=$(cat /opt/cliproxyapi/personal/token)
+    test -n "$key"
+    export ANTHROPIC_BASE_URL="http://cliproxyapi-personal.agents.svc.cluster.local:8317"
+    export ANTHROPIC_AUTH_TOKEN="$key"
+    unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+    exec /usr/local/bin/claude "$@"
+  codex-personal: |
+    #!/bin/sh
+    set -eu
+    key=$(cat /opt/cliproxyapi/personal/token)
+    test -n "$key"
+    export CLIPROXY_API_KEY="$key"
+    set -- -c 'model_provider="cliproxy"' "$@"
+    set -- -c 'model_providers.cliproxy.name="CLIProxyAPI"' "$@"
+    set -- -c 'model_providers.cliproxy.base_url="http://cliproxyapi-personal.agents.svc.cluster.local:8317/v1"' "$@"
+    set -- -c 'model_providers.cliproxy.wire_api="responses"' "$@"
+    set -- -c 'model_providers.cliproxy.env_key="CLIPROXY_API_KEY"' "$@"
+    set -- -c 'model_providers.cliproxy.requires_openai_auth=false' "$@"
+    set -- -c 'model_providers.cliproxy.supports_websockets=true' "$@"
+    exec /usr/local/bin/codex "$@"
+  claude-work: >
+    #!/bin/sh
+
+    set -eu
+
+    key=$(cat /opt/cliproxyapi/work/token)
+
+    test -n "$key"
+
+    export ANTHROPIC_BASE_URL="http://cliproxyapi-work.agents.svc.cluster.local:8317"
+
+    export ANTHROPIC_AUTH_TOKEN="$key"
+
+    unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+
+    exec /usr/local/bin/claude "$@"
+  codex-work: |
+    #!/bin/sh
+    set -eu
+    key=$(cat /opt/cliproxyapi/work/token)
+    test -n "$key"
+    export CLIPROXY_API_KEY="$key"
+    set -- -c 'model_provider="cliproxy"' "$@"
+    set -- -c 'model_providers.cliproxy.name="CLIProxyAPI"' "$@"
+    set -- -c 'model_providers.cliproxy.base_url="http://cliproxyapi-work.agents.svc.cluster.local:8317/v1"' "$@"
+    set -- -c 'model_providers.cliproxy.wire_api="responses"' "$@"
+    set -- -c 'model_providers.cliproxy.env_key="CLIPROXY_API_KEY"' "$@"
+    set -- -c 'model_providers.cliproxy.requires_openai_auth=false' "$@"
+    set -- -c 'model_providers.cliproxy.supports_websockets=true' "$@"
+    exec /usr/local/bin/codex "$@"
+  t3-providers.mjs: >
+    #!/usr/bin/env node
+
+    // Adds the hub providers to this machine's T3 settings. Existing entries win.
+
+    // T3 watches the file, so a running server picks them up without a restart.
+
+    import {
+
+    copyFileSync,
+
+    readFileSync,
+
+    renameSync,
+
+    statSync,
+
+    writeFileSync,
+
+    } from "node:fs";
+
+    import { homedir } from "node:os";
+
+    import path from "node:path";
+
+
+    const home = process.env.T3CODE_HOME || path.join(homedir(), ".t3");
+
+    const file = path.join(home, "userdata", "settings.json");
+
+    const provider = (driver, displayName, launcher, config = {}) => ({
+
+    config: { ...config, binaryPath: `/opt/cliproxyapi/bin/${launcher}` },
+
+    displayName,
+
+    driver,
+
+    enabled: true,
+
+    });
+
+    // T3 calls this "Use existing CLI": our launcher, not a Codex that T3 signs in.
+
+    const existing = { setupMode: "existing" };
+
+    const hubProviders = {
+
+    claude_hub_personal: provider(
+
+    "claudeAgent",
+
+    "Claude Personal (hub)",
+
+    "claude-personal"
+
+    ),
+
+    claude_hub_work: provider("claudeAgent", "Claude Work (hub)", "claude-work"),
+
+    codex_hub_personal: provider(
+
+    "codex",
+
+    "Codex Personal (hub)",
+
+    "codex-personal",
+
+    existing
+
+    ),
+
+    codex_hub_work: provider("codex", "Codex Work (hub)", "codex-work", existing),
+
+    };
+
+
+    const settings = JSON.parse(readFileSync(file, "utf-8"));
+
+    const current = settings.providerInstances ?? {};
+
+    const added = Object.keys(hubProviders).filter(
+
+    (id) => !Object.hasOwn(current, id)
+
+    );
+
+    if (added.length > 0) {
+
+    settings.providerInstances = { ...hubProviders, ...current };
+
+    copyFileSync(file, `${file}.before-hub`);
+
+    const next = `${file}.hub-tmp`;
+
+    writeFileSync(next, `${JSON.stringify(settings, null, 2)}\n`, {
+
+    mode: statSync(file).mode,
+
+    });
+
+    renameSync(next, file);
+
+    }
+
+    console.log(added.length > 0 ? `added ${added.join(", ")}` : "already set up");

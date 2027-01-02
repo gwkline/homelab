@@ -41,6 +41,19 @@ it("checkKustomizeLayout validates bases, components, and approved trials", () =
     ["deploy/console/trial/kustomization.yaml", "resources: []\n"],
     ["deploy/console/trial/photos/kustomization.yaml", "resources: []\n"],
     ["deploy/hermes/trial/desktop/kustomization.yaml", "resources: []\n"],
+    ["deploy/hermes/trial/protected-api/kustomization.yaml", "resources: []\n"],
+    [
+      "deploy/hermes/trial/desktop-activated/kustomization.yaml",
+      "resources: [../desktop]\n",
+    ],
+    [
+      "deploy/hermes/trial/desktop-backup-b2/kustomization.yaml",
+      "resources: [backup-b2.yaml, restore-drill-b2.yaml]\n",
+    ],
+    [
+      "deploy/hermes/trial/desktop-standalone-ingress/kustomization.yaml",
+      "resources: [../desktop]\n",
+    ],
     ["deploy/victoriametrics/notify/kustomization.yaml", "resources: []\n"],
     ["deploy/hermes/trial/other/kustomization.yaml", "resources: []\n"],
     ["deploy/other/overlay/kustomization.yaml", "resources: []\n"],

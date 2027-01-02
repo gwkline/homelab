@@ -245,7 +245,7 @@ export const reduceOverviewIncidents = (
     readings,
     connectivity?.collapsedNodes
   );
-  const models = overviewEvidenceModels(evidence, nowMs);
+  const models = overviewEvidenceModels(evidence, nowMs, live);
   const credentials = credentialIncidents(readings, apps);
   const incidents = [
     ...credentials,

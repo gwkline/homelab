@@ -65,7 +65,11 @@ export const readStream = <A extends EnvelopeLike, E>(
   result: AsyncResult.AsyncResult<A, E>
 ): Reading<A> => {
   if (AsyncResult.isSuccess(result)) {
-    return fromEnvelope(result.value);
+    const reading = fromEnvelope(result.value);
+    // A dropped connection keeps the last value and marks it waiting.
+    return result.waiting && reading.state === "live"
+      ? { ...reading, state: "reconnecting" }
+      : reading;
   }
   if (AsyncResult.isFailure(result)) {
     const previous = Option.getOrNull(result.previousSuccess);

@@ -1,0 +1,149 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cliproxyapi-personal
+  namespace: agents
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cliproxyapi-personal
+  template:
+    metadata:
+      labels:
+        app: cliproxyapi-personal
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - args:
+            - umask 077; cp /config/config.yaml /tmp/config.yaml; exec /CLIProxyAPI/CLIProxyAPI -config /tmp/config.yaml
+          command:
+            - /bin/sh
+            - -ec
+          env:
+            - name: HOME
+              value: /tmp
+          image: docker.io/eceasy/cli-proxy-api:v8.2.0@sha256:00fd104c159bf7b83825dce2256a39121eecc407088df3819a332b92a86562db
+          name: cliproxyapi-personal
+          ports:
+            - containerPort: 8317
+              name: http
+          readinessProbe:
+            periodSeconds: 5
+            tcpSocket:
+              port: http
+          resources:
+            limits:
+              memory: 1Gi
+              ephemeral-storage: 1Gi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 100Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - mountPath: /config
+              name: config
+              readOnly: true
+            - mountPath: /state
+              name: state
+            - mountPath: /tmp
+              name: tmp
+          workingDir: /tmp
+      securityContext:
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: config
+          secret:
+            secretName: cliproxyapi-personal
+        - name: state
+          persistentVolumeClaim:
+            claimName: cliproxyapi-personal
+        - emptyDir: {}
+          name: tmp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cliproxyapi-work
+  namespace: agents
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cliproxyapi-work
+  template:
+    metadata:
+      labels:
+        app: cliproxyapi-work
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - args:
+            - umask 077; cp /config/config.yaml /tmp/config.yaml; exec /CLIProxyAPI/CLIProxyAPI -config /tmp/config.yaml
+          command:
+            - /bin/sh
+            - -ec
+          env:
+            - name: HOME
+              value: /tmp
+          image: docker.io/eceasy/cli-proxy-api:v8.2.0@sha256:00fd104c159bf7b83825dce2256a39121eecc407088df3819a332b92a86562db
+          name: cliproxyapi-work
+          ports:
+            - containerPort: 8317
+              name: http
+          readinessProbe:
+            periodSeconds: 5
+            tcpSocket:
+              port: http
+          resources:
+            limits:
+              memory: 1Gi
+              ephemeral-storage: 1Gi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 100Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+          volumeMounts:
+            - mountPath: /config
+              name: config
+              readOnly: true
+            - mountPath: /state
+              name: state
+            - mountPath: /tmp
+              name: tmp
+          workingDir: /tmp
+      securityContext:
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: config
+          secret:
+            secretName: cliproxyapi-work
+        - name: state
+          persistentVolumeClaim:
+            claimName: cliproxyapi-work
+        - emptyDir: {}
+          name: tmp

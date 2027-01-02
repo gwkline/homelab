@@ -96,7 +96,7 @@ After replacing OAuth credentials, sync the ExternalSecret (`KUBECONFIG=~/kubeco
 
 ## How exposure works
 
-Console and the app Ingresses use the same ProxyGroup in front of their respective ClusterIP Services. Each Ingress creates a distinct Tailscale Service. The proxy terminates HTTPS and forwards requests (including WebSockets). The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
+Console and the app Ingresses use the same ProxyGroup in front of their respective ClusterIP Services. The two [CLIProxyAPI hubs](../cliproxyapi/README.md) are the exception: each uses a standalone proxy, so neither depends on the ProxyGroup being installed. Each Ingress in the group creates a distinct Tailscale Service. The proxy terminates HTTPS and forwards requests (including WebSockets). The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -123,7 +123,7 @@ Use an Ingress and ClusterIP backend, not a LoadBalancer or NodePort.
 
 Moving an existing hostname from a LoadBalancer Service to an Ingress: switch the Service to ClusterIP first and wait for its `ts-<name>-*` proxy to disappear (the operator deletes the old device), then create the Ingress. Otherwise the new device registers as `<name>-1`.
 
-HA proxy pods carry `tailscale.com/parent-resource=homelab-ingress` and `tailscale.com/parent-resource-type=proxygroup`. Console's NetworkPolicy requires both labels and the `tailscale` namespace.
+HA proxy pods carry `tailscale.com/parent-resource=homelab-ingress` and `tailscale.com/parent-resource-type=proxygroup`. Console's NetworkPolicy admits pods in the `tailscale` namespace that carry both labels, or Console's own standalone proxy, which serves it while the ProxyGroup is not installed.
 
 ## Tailnet DNS suffix
 

@@ -141,7 +141,7 @@ const openRecoverySearch = afterScheduledFocus(focusPaletteInput, () =>
 
 const StandalonePage = AppDef.fragment((h, route: StandaloneRoute) =>
   h.children[standalonePages[route._tag]]({
-    fallback: (state) => lazyFallback(h, state),
+    fallback: (state) => lazyFallback(h, state, AppRoute.print(route)),
   })
 );
 
@@ -248,12 +248,17 @@ const AppNoDeps = AppDef.make({
       ),
 });
 const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
+  const fallback = (state: { readonly _tag: string }) =>
+    lazyFallback(h, state, AppRoute.print(model.route));
   if (model.route._tag === "Overview") {
-    return h.children.overview({ fallback: (state) => lazyFallback(h, state) });
+    return h.children.overview({ fallback });
   }
   if (model.route._tag === "Machine") {
     return h.children.detail({
-      fallback: () => h.p.attr("role", "status").children("Opening machine…"),
+      fallback: (state) =>
+        state._tag === "Failure"
+          ? fallback(state)
+          : h.p.attr("role", "status").children("Opening machine…"),
     });
   }
   if (model.route._tag === "Gallery" && !galleryEnabled) {
@@ -263,7 +268,7 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     return StandalonePage(h, model.route);
   }
   if (model.route._tag.startsWith("Job")) {
-    return h.children.jobs({ fallback: (state) => lazyFallback(h, state) });
+    return h.children.jobs({ fallback });
   }
   if (isPodRoute(model.route)) {
     return h.children.pods({
@@ -271,14 +276,10 @@ const pageFor = AppDef.fragment((h, model: { route: AppRoute }) => {
     });
   }
   if (model.route._tag.startsWith("Namespace")) {
-    return h.children.ns({
-      fallback: (state) => lazyFallback(h, state),
-    });
+    return h.children.ns({ fallback });
   }
   if (model.route._tag === "Services" || model.route._tag === "Service") {
-    return h.children.services({
-      fallback: (state) => lazyFallback(h, state),
-    });
+    return h.children.services({ fallback });
   }
   if (model.route._tag === "NotFound") {
     return MissingPage(h, openRecoverySearch);

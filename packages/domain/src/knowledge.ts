@@ -240,6 +240,8 @@ export const KnowledgeSource = Schema.Struct({
   ref: Schema.NullOr(Schema.String),
   repo: Schema.NullOr(Schema.String),
   sourceId: KnowledgeRecordId,
+  /** True when lastSyncAt is missing or older than the kind's freshness budget. */
+  stale: Schema.optionalKey(Schema.Boolean),
   url: Schema.NullOr(Schema.String),
 });
 export type KnowledgeSource = typeof KnowledgeSource.Type;

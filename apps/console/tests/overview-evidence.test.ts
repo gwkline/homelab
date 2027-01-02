@@ -156,6 +156,9 @@ it.effect(
         )
       );
       assert.isNull(snapshot.deploy.deployedRevision);
+      const view = reduceOverviewIncidents(readings, snapshot, 0);
+      expect(view.capacity?.buildMarginBytes).toBeNull();
+      expect(view.deploy?.state).toBe("unavailable");
     }).pipe(
       Effect.provide(
         OverviewEvidenceLive.pipe(
@@ -211,6 +214,9 @@ it.effect(
           "suspended-template"
         );
         const view = reduceOverviewIncidents(readings, partial, 3_600_000_000);
+        expect(view.capacity?.buildMarginBytes).toBe(20.5 * 1024 ** 3);
+        expect(view.deploy?.nextStep).toBe(fixture.deploy.nextStep);
+        expect(view.deploy?.lastPassAt).not.toBe(view.deploy?.observedAt);
         expect(view.freshness).toEqual(
           expect.arrayContaining([
             expect.objectContaining({ id: "backups", state: "denied" }),
