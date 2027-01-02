@@ -79,14 +79,12 @@ const tokenCaller = Effect.fnUntraced(function* (
   return caller;
 });
 
-const userCaller = (authDir: string, login: string) =>
-  Effect.map(
-    readPairs(path.join(authDir, "users")),
-    (pairs) =>
-      pairs.find(
-        ({ credential }) => credential.toLowerCase() === login.toLowerCase()
-      )?.name ?? null
-  );
+const readUsers = (authDir: string) => readPairs(path.join(authDir, "users"));
+
+const userName = (users: ReturnType<typeof parsePairs>, login: string) =>
+  users.find(
+    ({ credential }) => credential.toLowerCase() === login.toLowerCase()
+  )?.name ?? null;
 
 // The Origin header's host, null when it names none.
 const hostOf = (origin: string): string | null => {
@@ -173,7 +171,7 @@ export const callerFrom = Effect.fnUntraced(function* (
         reason: "browser requests must come from the console page",
       });
     }
-    const name = yield* userCaller(auth.authDir, login);
+    const name = userName(yield* readUsers(auth.authDir), login);
     if (name === null) {
       return yield* new Unauthorized({
         reason: "this login may not use the console",
@@ -190,7 +188,7 @@ export const callerFrom = Effect.fnUntraced(function* (
 // identity check runs on the HTTP upgrade request before any RPC frame is
 // accepted. It deliberately accepts only a Tailscale login from the
 // dedicated ingress, never a caller claim carried in an RPC message.
-export const tailnetCallerFrom = Effect.fnUntraced(function* (
+export const tailnetIdentityFrom = Effect.fnUntraced(function* (
   auth: CallerAuth,
   headers: HeadersModule.Headers
 ) {
@@ -210,14 +208,25 @@ export const tailnetCallerFrom = Effect.fnUntraced(function* (
       reason: "browser requests must come from the console page",
     });
   }
-  const name = yield* userCaller(auth.authDir, login);
+  const users = yield* readUsers(auth.authDir);
+  const name = userName(users, login);
   if (name === null) {
     return yield* new Unauthorized({
       reason: "this login may not use the console",
     });
   }
-  return Caller.of({ name });
+  return {
+    name,
+    uniqueName:
+      auth.authDir.trim() !== "" &&
+      users.filter((user) => user.name === name).length === 1,
+  };
 });
+
+export const tailnetCallerFrom = (
+  ...args: Parameters<typeof tailnetIdentityFrom>
+) =>
+  Effect.map(tailnetIdentityFrom(...args), ({ name }) => Caller.of({ name }));
 
 // An allowlisted Console user is not necessarily the Photos owner.
 const isNamedOwner = (
@@ -228,24 +237,9 @@ const isNamedOwner = (
   Effect.suspend(() =>
     auth.authDir.trim() === "" || owner.trim() === ""
       ? new Unauthorized({ reason: "owner access is not configured" })
-      : tailnetCallerFrom(auth, headers)
+      : tailnetIdentityFrom(auth, headers)
   ).pipe(
-    Effect.flatMap(({ name }) => {
-      if (name !== owner) {
-        return Effect.succeed(false);
-      }
-      return Effect.map(
-        readPairs(path.join(auth.authDir, "users")),
-        (pairs) => {
-          const matches = pairs.filter((pair) => pair.name === owner);
-          return (
-            matches.length === 1 &&
-            matches[0]?.credential.toLowerCase() ===
-              headers["tailscale-user-login"]?.toLowerCase()
-          );
-        }
-      );
-    }),
+    Effect.map(({ name, uniqueName }) => name === owner && uniqueName),
     Effect.catchTag("Unauthorized", () => Effect.succeed(false))
   );
 

@@ -14,9 +14,16 @@ import {
 import { EmailLabel } from "./email-label.ts";
 import { EmailFeedback, FeedbackResult } from "./models.ts";
 import { TrainedModel } from "./training.ts";
+import { WakeRequest, WakeStatus, WakeTargetAlias } from "./wake-on-lan.ts";
 
 export { ActionError } from "./action-error.ts";
 export { ActionTarget, ConsoleAction, maxStorageGi } from "./console-action.ts";
+export {
+  WakePhase,
+  WakeRequest,
+  WakeStatus,
+  WakeTargetAlias,
+} from "./wake-on-lan.ts";
 
 export const DeployerApp = Schema.Struct({
   kind: Controller,
@@ -147,6 +154,7 @@ const ResourceAuditEntry = Schema.Struct({
     "SuspendSchedule",
     "SyncKnowledgeSource",
     "TriggerBackup",
+    "WakeMachine",
   ]),
   actor: Schema.String,
   at: Schema.String,
@@ -228,6 +236,20 @@ export const CanExecuteActionsRpc = Rpc.make("CanExecuteActions", {
 }).middleware(ActionCaller);
 
 export const ActionRpcs = RpcGroup.make(
+  Rpc.make("WakeMachine", {
+    error: ActionError,
+    payload: WakeRequest,
+    success: WakeStatus,
+  })
+    .annotate(Rpc.ParseOptions, { onExcessProperty: "error" })
+    .middleware(ActionCaller),
+  Rpc.make("GetWakeStatus", {
+    error: ActionError,
+    payload: Schema.Struct({ alias: WakeTargetAlias }),
+    success: Schema.NullOr(WakeStatus),
+  })
+    .annotate(Rpc.ParseOptions, { onExcessProperty: "error" })
+    .middleware(ActionCaller),
   Rpc.make("ExecuteAction", {
     error: ActionError,
     payload: ConsoleAction,

@@ -59,6 +59,7 @@ const handlers = (audit: readonly AuditEntry[]) =>
         GetBackupStatus: unavailable,
         GetDeployerStatus: unavailable,
         GetPvcStatus: unavailable,
+        GetWakeStatus: () => Effect.succeed(null),
         ListActionAudit: () => Effect.sync(() => audit.slice(0, 100)),
         ListHermesRuns: () => Effect.sync(() => runs),
         StartHermesTask: ({ confirmation, task }) =>
@@ -93,6 +94,7 @@ const handlers = (audit: readonly AuditEntry[]) =>
             ].slice(0, 10);
             return id;
           }),
+        WakeMachine: unavailable,
       };
     })
   );

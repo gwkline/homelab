@@ -4,6 +4,7 @@ import { HttpClientRequest } from "effect/http";
 
 import { actionFailure } from "./action-kube-transport.ts";
 import type { kubeTransport } from "./action-kube-transport.ts";
+import { isWakeOwner, wakeOwner } from "./wol-owner.ts";
 
 type Transport = Effect.Success<typeof kubeTransport>;
 const path = "/api/v1/namespaces/console-audit/configmaps";
@@ -34,7 +35,10 @@ export const appendActionAudit = (send: Transport, entry: AuditEntry) =>
     Effect.mapError(() => actionFailure("audit-unavailable"))
   );
 
-export const listActionAudit = Effect.fnUntraced(function* (send: Transport) {
+export const listActionAudit = Effect.fnUntraced(function* (
+  send: Transport,
+  includeWake = true
+) {
   const entries: AuditEntry[] = [];
   let cursor = "";
   do {
@@ -50,8 +54,19 @@ export const listActionAudit = Effect.fnUntraced(function* (send: Transport) {
       Effect.flatMap(Schema.decodeUnknownEffect(List)),
       Effect.mapError(() => actionFailure("audit-unavailable"))
     );
-    entries.push(...page.items.map((item) => item.data.entry));
+    entries.push(
+      ...page.items
+        .map((item) => item.data.entry)
+        .filter((entry) => includeWake || entry.action !== "WakeMachine")
+    );
     cursor = page.metadata.continue ?? "";
   } while (cursor !== "");
   return entries.toSorted((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
+});
+
+export const listCallerActionAudit = Effect.fnUntraced(function* (
+  send: Transport
+) {
+  const owner = yield* wakeOwner.pipe(Effect.orElseSucceed(() => ""));
+  return yield* listActionAudit(send, yield* isWakeOwner(owner));
 });

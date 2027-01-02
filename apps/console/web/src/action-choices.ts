@@ -29,6 +29,7 @@ export const actionLabels = {
   SuspendSchedule: "Suspend schedule",
   SyncKnowledgeSource: "Sync Knowledge source",
   TriggerBackup: "Trigger backup now",
+  WakeMachine: "Wake machine",
 } satisfies Record<AuditEntry["action"], string>;
 
 interface Observation {

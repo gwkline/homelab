@@ -13,6 +13,7 @@ import { publishFromKubernetes } from "./fleet-publication.ts";
 import { runOverviewEvidencePublisher } from "./overview-evidence-publisher.ts";
 import { OverviewEvidenceLive } from "./overview-evidence-rpc.ts";
 import { consoleServer } from "./server.ts";
+import { runWolSender } from "./wol-sender.ts";
 
 // The production stack: the live boundaries, the telemetry that traces
 // every request through them to the cluster's collector when
@@ -22,6 +23,12 @@ import { consoleServer } from "./server.ts";
 // connections gracefully.
 NodeRuntime.runMain(
   Effect.gen(function* () {
+    const wolSender = yield* Config.Boolean("CONSOLE_WOL_SENDER_ONLY").pipe(
+      Config.withDefault(false)
+    );
+    if (wolSender) {
+      return yield* runWolSender;
+    }
     const publishOverview = yield* Config.Boolean(
       "CONSOLE_OVERVIEW_PUBLISH_ONLY"
     ).pipe(Config.withDefault(false));
