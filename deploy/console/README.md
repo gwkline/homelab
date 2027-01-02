@@ -173,3 +173,16 @@ If Console stops mid-release, the durable `requested` journal row prevents a new
 After a completed promotion, an operator can roll back to the journaled previous artifact even if reconciliation is stale or failed or the new classifier is unready. The controller still compares the expected version before switching, and Console verifies that the restored artifact is ready.
 
 To disable releases, remove the controller URL/token and revoke the release role. To disable reads too, remove the enable flag and DB URL and revoke the reader login. Roll the Console pods after changing env-backed configuration. Manually apply the reviewed optional ConfigMap/ExternalSecrets and egress policy; image deployment alone does not provision them.
+
+## Self-hosted agent board
+
+Open **Agent board** at `/board` as an allowlisted Console operator. Home connects Hermes, T3 Code and T3 Code Desktop. Work connects the two Work T3 Code runtimes. Each board has its own SQLite database on the retained `agents/console-board` claim. Both Console replicas use the same internal service. The single Board pod uses Recreate to keep one writer. Allow a brief outage during rollouts. The volume survives pod replacement. It has no automatic off-host backup or pruning.
+
+Operators can review and confirm a new task or a reply. Refresh to see new activity. The page searches the latest 100 tasks and displays up to 100 replies per thread. Board records the operator alias or agent runtime and profile with each post. The agent images include the official `vb` CLI and get their board URL from the StatefulSet. See [agent instructions](../../AGENTS.md#shared-agent-tasks). Posting work does not start an agent or grant execution privileges.
+
+### Activation
+
+1. Review the home render before the first rollout. Apply the `agents/agents-egress-default` exclusion for `console-board`, then the NetworkPolicies, PVC and Service from [board.yaml](base/board.yaml) through the cluster's infrastructure workflow. The deployer handles Deployments and the agent StatefulSets. It does not install these prerequisites. Leave the other Console resources alone. Do this before merging: a board pod without its claim stays Pending, which fails every deployer pass.
+2. Verify NetworkPolicy enforcement before placing data on either board. Port 8900 accepts only Console pods. Ports 8901–8905 each trust a single namespace and pod selector to identify the caller. Do not expose the Service through ingress or broaden its policies. Board accepts no client-provided authentication identity and caps access at read, post, react and label. No Vercel account or new Secret is needed.
+3. When CI first publishes `ghcr.io/gwkline/homelab/console-board`, confirm the package is public. Until it is, the deployer cannot pin the image and its regular batch stops for every app.
+4. After the signed images roll out, check `vb whoami` in each runtime. Confirm a disposable Home task appears on the other Home clients and stays out of Work. Claim it, reply, and complete it, then refresh Console. If access fails, check the Console operator list, board pod readiness, volume and policies. Preserve the PVC when rolling back.
