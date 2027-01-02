@@ -10,6 +10,7 @@ import type { Html } from "effect/ui/html";
 
 import { instanceStatus, needsAttention } from "../pods/instance-status.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { ConnectionFailure } from "./connection-failure.ts";
 import type { PodSort } from "./machine-page-def.ts";
 import {
   MachineMessage,
@@ -53,10 +54,18 @@ export const Pods = MachinePageDef.fragment(
   ) =>
     AsyncResult.match(h.queries.pods, {
       onFailure: () =>
-        h.p.attr("role", "alert").children("Instances unavailable."),
+        ConnectionFailure(
+          h,
+          "Instances unavailable.",
+          AppRoute.Machine.href({ params: { name: h.props.machine } })
+        ),
       onInitial: () =>
         h.p.attr("role", "status").children("Loading instances…"),
       onSuccess: ({ value }) => {
+        const status =
+          value.status === "live" && h.queries.pods.waiting
+            ? "reconnecting"
+            : value.status;
         const affected = value.pods.filter(needsAttention);
         const visible = attentionOnly ? affected : value.pods;
         return h.section
@@ -92,11 +101,11 @@ export const Pods = MachinePageDef.fragment(
             h.div.class("panel-body").children(
               // The page header already states the fold's status; this
               // line appears only when the PODS watch itself degrades.
-              value.status === "live" ? null : freshnessWord(h, value.status),
+              status === "live" ? null : freshnessWord(h, status),
               visible.length === 0
                 ? h.p
                     .attr("role", "status")
-                    .children(emptyText(value.status === "live", attentionOnly))
+                    .children(emptyText(status === "live", attentionOnly))
                 : h.div.class("machine-pod-groups").children(
                     ...[...new Set(visible.map((pod) => pod.namespace))]
                       .toSorted()

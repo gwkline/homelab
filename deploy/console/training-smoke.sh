@@ -36,6 +36,7 @@ process.exit(result.status ?? 1);
 SELECT data->>'currentVersion'
 FROM model_reconciliation_runs
 WHERE task_id = 'email-classifier' AND mode = 'live'
+  AND source_scope = 'dedicated-personal'
 ORDER BY completed_at DESC, run_id DESC LIMIT 1;
 SQL
 )"; then

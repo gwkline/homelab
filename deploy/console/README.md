@@ -36,6 +36,33 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
+## Reachability collector
+
+Uptime shows two separate things: replica readiness from kube-state-metrics, and whether each route answered an end-to-end check from a tailnet machine. Until a collector runs, every route reads "never checked"; results older than 10 minutes read "out of date".
+
+The checks and their paths are fixed in [`packages/api/src/reachability.ts`](../../packages/api/src/reachability.ts). The collector makes unauthenticated GETs (no model call of its own; `chat-inference` reads `/healthz/models`, which runs a one-token completion on the self-hosted backends), validates TLS, follows no redirects, and reports only check ID, outcome and latency to Console. Console stores them in VictoriaMetrics, so no new manifest, Secret or NetworkPolicy is needed. A new result appears after VictoriaMetrics' query delay (30 seconds by default).
+
+Run it on an always-on machine that is signed in to the tailnet as a user listed in Console's `users` file (tagged devices send no login, so their reports get 403). It needs this repo and Node 24:
+
+```sh
+bun install --frozen-lockfile
+mkdir -p ~/.config/homelab
+cp apps/console/collector/config.example.json ~/.config/homelab/reachability.json
+# Replace <tailnet> with your tailnet name. Remove checks you do not want.
+REACHABILITY_CONFIG=~/.config/homelab/reachability.json \
+  npm --prefix apps/console run probe:reachability
+```
+
+It prints one line per check and exits non-zero if the report is refused. Schedule it every two minutes, for example with cron (use the absolute path to `node`):
+
+```cron
+*/2 * * * * cd $HOME/homelab && REACHABILITY_CONFIG=$HOME/.config/homelab/reachability.json /usr/local/bin/node apps/console/collector/main.ts >/dev/null
+```
+
+Keep the filled-in config out of git. If every check fails to connect, the run reports the vantage as offline rather than each service as down.
+
+After the collector's first run, open Uptime and confirm: a sleeping desktop reads "Backend not ready" on its T3 route, Work T3 reads "Reachable", a broken route over a ready pod reads "Failing", and retired services appear only under "Show history".
+
 ## Executor integration health (off by default)
 
 Console → Personal → Executor integrations is an owner-only, on-demand view of the self-hosted Executor v2 inventory. It reads stored link and check evidence; it never runs tools, refreshes provider credentials, or starts a reconnect. “Credentials expired or rejected” means Executor reports a current credentials rejection, not that Console knows the expiry time. The last successful check timestamp is the time Console read all three endpoints, not a provider check time. Retained results after an outage are per Console replica and lost on restart.
@@ -135,12 +162,14 @@ Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PV
 
 ## Email Training activation
 
-Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, reconciliation, and role migrations from #971 before enabling. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET. It requires Node and accepts a single-host Postgres URL with optional `sslmode`.
+Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, provenance-aware reconciliation, and role migrations from #971 before enabling. Console reads only live `dedicated-personal` aggregates and reads audit attempts from the same source as the selected run. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET. It requires Node and accepts a single-host Postgres URL with optional `sslmode`.
 
 Release requires separate operator approval. Apply `training-releases.sql` as the database owner, grant the dedicated release role to the Console DB login, and supply the controller URL and release bearer token using the optional ConfigMap and `console-training-release` Secret. Without either setting the page is read-only for releases. `CONSOLE_TRAINING_HEALTH_URL` overrides the default classifier `/readyz` endpoint.
 
 The release URL is an externally provisioned controller, not the classifier gateway. It must accept authenticated POSTs with `expectedVersion` and `targetVersion`, deduplicate by `Idempotency-Key`, resolve only registered immutable email artifacts, return 409 on a version conflict, and serialize switches. A compensating request uses the original key with `-rollback`; it must fence any late original request and restore only the previous verified target, not overwrite an unrelated version. Require HTTPS for the controller outside a loopback synthetic test. Restrict its network policy and credentials to Console. Do not enable releases for a gateway that only supports readiness and prediction.
 
 If Console stops mid-release, the durable `requested` journal row prevents a new switch. When readiness reports the previous artifact, confirm rollback to that serving version in Training to retry fenced compensation and record `rolled-back` without starting a new switch. Otherwise, after confirming the original Console operation has stopped, use the journal's operation ID and from/to artifacts to coordinate a fenced compensating request with the controller operator. Do not clear an unresolved request.
+
+After a completed promotion, an operator can roll back to the journaled previous artifact even if reconciliation is stale or failed or the new classifier is unready. The controller still compares the expected version before switching, and Console verifies that the restored artifact is ready.
 
 To disable releases, remove the controller URL/token and revoke the release role. To disable reads too, remove the enable flag and DB URL and revoke the reader login. Roll the Console pods after changing env-backed configuration. Manually apply the reviewed optional ConfigMap/ExternalSecrets and egress policy; image deployment alone does not provision them.

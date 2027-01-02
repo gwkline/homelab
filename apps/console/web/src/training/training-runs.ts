@@ -20,6 +20,10 @@ import type { H, State } from "./training-state.ts";
 import { Table } from "./training-table.ts";
 
 type Available = Extract<TrainingData, { _tag: "available" }>;
+interface ReleaseControls {
+  readonly allowed: boolean;
+  readonly stale: boolean;
+}
 
 const gateBadges = {
   failed: ["warn", "Failed eval gate"],
@@ -37,13 +41,18 @@ const comparison = (data: Available, model: State) => {
   return { candidate, others, release, runs, serving };
 };
 
-const Runs = (h: H, runs: readonly TrainingRun[], servingId?: string) =>
+const Runs = (
+  h: H,
+  runs: readonly TrainingRun[],
+  servingId: string | undefined,
+  servingLabel: string
+) =>
   Table(
     h,
     "Model runs",
     ["Run", "Started", "Dataset", "State", "Eval gate"],
     runs.map((run) => [
-      run.id === servingId ? `${run.version} (serving)` : run.version,
+      run.id === servingId ? `${run.version} (${servingLabel})` : run.version,
       localTimestamp(run.startedAt),
       run.dataset,
       run.state,
@@ -63,33 +72,65 @@ const changeFor = (
   runId,
 });
 
-const promotionDisabled = (
-  data: Available,
-  model: State,
-  candidate: TrainingRun
-) =>
-  model.releaseBusy ||
-  data.releaseBlockedReason !== undefined ||
+const promotionDisabled = (data: Available, candidate: TrainingRun) =>
   data.promotionBlockedReason !== undefined ||
   candidate.gate !== "passed" ||
   candidate.state !== "completed";
 
-const Release = (h: H, data: Available, model: State, allowed: boolean) => {
+const releaseDisabled = (data: Available, model: State, stale: boolean) =>
+  stale || model.releaseBusy || data.releaseBlockedReason !== undefined;
+
+const releaseLabel = (release: ModelRelease | undefined, stale: boolean) => {
+  if (stale) {
+    return "last known";
+  }
+  return release?.servingVerified === false ? "last journaled" : "serving";
+};
+
+const servingNotice = (
+  model: State["model"],
+  version: string,
+  verified: boolean,
+  stale: boolean
+) => {
+  if (stale) {
+    const label = verified
+      ? "Last known serving version"
+      : "Last journaled release";
+    return `${label}: ${version} (stale — connection lost).`;
+  }
+  return verified
+    ? `${modelNames[model]} is serving ${version}.`
+    : `The serving version is unverified. Last journaled release: ${version}.`;
+};
+
+const Release = (
+  h: H,
+  data: Available,
+  model: State,
+  { allowed, stale }: ReleaseControls
+) => {
   const { candidate, release, runs, serving } = comparison(data, model);
   const previous = runs.find((run) => run.id === release?.previousRunId);
   const previousId = release?.previousRunId;
+  const disabled = releaseDisabled(data, model, stale);
   return h.section.attrs({ "aria-labelledby": "training-release" }).children(
     h.h2.attrs({ id: "training-release" }).children("Release"),
     h.p.children(
       serving
-        ? `${modelNames[model.model]} is serving ${serving.version}.`
+        ? servingNotice(
+            model.model,
+            serving.version,
+            release?.servingVerified !== false,
+            stale
+          )
         : "The serving version is unknown."
     ),
     allowed && release
       ? h.div.class("training-actions").children(
           candidate &&
             Button(h, {
-              disabled: promotionDisabled(data, model, candidate),
+              disabled: disabled || promotionDisabled(data, candidate),
               label: `Promote ${candidate.version}`,
               onClick: Messages.Review({
                 change: changeFor("promote", release, candidate.id),
@@ -98,8 +139,7 @@ const Release = (h: H, data: Available, model: State, allowed: boolean) => {
             }),
           previousId &&
             Button(h, {
-              disabled:
-                model.releaseBusy || data.releaseBlockedReason !== undefined,
+              disabled,
               label: `Roll back to ${previous?.version ?? previousId}`,
               onClick: Messages.Review({
                 change: changeFor("rollback", release, previousId),
@@ -147,15 +187,18 @@ export const TrainingRuns = (
   h: H,
   data: Available,
   model: State,
-  allowed: boolean
+  controls: ReleaseControls
 ) => {
-  const { candidate, others, runs, serving } = comparison(data, model);
+  const { candidate, others, release, runs, serving } = comparison(data, model);
+  const servingLabel = releaseLabel(release, controls.stale);
+  const compareLabel =
+    servingLabel === "serving" ? servingLabel : `${servingLabel} release`;
   if (data.snapshot) {
     return h.div
       .class("training-stack")
       .children(
         AggregateComparison(h, data.snapshot),
-        Release(h, data, { ...model, model: "email-classifier" }, allowed)
+        Release(h, data, { ...model, model: "email-classifier" }, controls)
       );
   }
   return h.div.class("training-stack").children(
@@ -172,7 +215,7 @@ export const TrainingRuns = (
       candidate &&
         Choice(h, {
           choices: others.map((run) => [run.id, run.version]),
-          label: "Compare with serving",
+          label: `Compare with ${compareLabel}`,
           onPick: (id) => Messages.RunPicked({ id }),
           value: candidate.id,
         }),
@@ -183,7 +226,7 @@ export const TrainingRuns = (
           gateBadges[candidate.gate][1]
         )
     ),
-    Runs(h, runs, serving?.id),
+    Runs(h, runs, serving?.id, servingLabel),
     serving && candidate
       ? [
           Scorecard(h, serving, candidate),
@@ -191,6 +234,6 @@ export const TrainingRuns = (
           Diffs(h, data, serving, candidate),
         ]
       : h.p.children("There is no second run to compare."),
-    Release(h, data, model, allowed)
+    Release(h, data, model, controls)
   );
 };

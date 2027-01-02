@@ -7,7 +7,7 @@ import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 
 import type { Reading } from "../data/reading.ts";
-import { FleetNotice } from "./fleet-evidence.ts";
+import { FleetNotice, offlineSummary } from "./fleet-evidence.ts";
 import type { FleetEvidence } from "./fleet-evidence.ts";
 import { MachinesNarrowList } from "./machines-list-narrow.ts";
 import { MachinesWideTable } from "./machines-list-wide.ts";
@@ -22,7 +22,7 @@ import {
   tableStateOf,
   streamLabelOf,
 } from "./machines-page-def.ts";
-import { MachinesSummary, PendingEnrollment } from "./machines-summary.ts";
+import { MachinesSummary, OutsideCluster } from "./machines-summary.ts";
 
 export { clusterUsage } from "./machines-summary.ts";
 
@@ -43,6 +43,15 @@ const inventoryOf = (fleet: FleetEvidence) =>
     ? undefined
     : new Map(fleet.snapshot.hosts.map((host) => [host.id, host]));
 
+const offlineColumn = (
+  inventory: ReturnType<typeof inventoryOf>,
+  hosts: Parameters<typeof offlineSummary>[1],
+  { data, state }: Reading<MachinesWatch>
+) => {
+  const live = state === "live" ? (data?.machines ?? null) : null;
+  return (name: string) => offlineSummary(inventory?.get(name), hosts, live);
+};
+
 export const listBodyFragment = MachinesPageDef.fragment(
   (
     h,
@@ -57,6 +66,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
       readonly pageSize: string | undefined;
       readonly capacity: "cpu" | "memory" | "disk" | undefined;
       readonly readiness: "ready" | "not-ready" | undefined;
+      readonly retryHref: string;
       readonly role: string | undefined;
       readonly unhealthy: boolean;
     }
@@ -98,6 +108,8 @@ export const listBodyFragment = MachinesPageDef.fragment(
     const pageSize = pageSizeOf(view.pageSize);
     const currentPage = currentPageOf(view.page, rows.length, pageSize);
     const canonicalPage = pageUrlValue(currentPage);
+    const hosts = fleet.snapshot?.hosts ?? [];
+    const offline = offlineColumn(inventory, hosts, reading);
     const emptyState =
       watch.lastUpdatedAt === null
         ? null
@@ -108,11 +120,11 @@ export const listBodyFragment = MachinesPageDef.fragment(
             );
 
     return h.div.class("page-body").children(
-      FleetNotice(h, fleet.notice),
+      FleetNotice(h, fleet.notice, view.retryHref),
       watch.lastUpdatedAt === null
         ? null
         : MachinesSummary(h, watch, usage, issues),
-      PendingEnrollment(h, fleet.snapshot?.hosts ?? [], watch.machines),
+      OutsideCluster(h, hosts, watch.machines),
       TableStates(h, {
         loading: { columns: 4, label: "Loading machines" },
         state: tableStateOf(reading),
@@ -152,6 +164,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
               filter: view.filter,
               inventory,
               issues,
+              offline,
               pageSize,
               rows,
               usage,
@@ -161,6 +174,7 @@ export const listBodyFragment = MachinesPageDef.fragment(
               dir: view.dir,
               inventory,
               issues,
+              offline,
               rows,
               sort: view.sort,
               usage,
