@@ -39,12 +39,7 @@ export const startConsole = (
   options: {
     fleetSnapshotPath?: string;
     hermesAgents?: boolean;
-    training?: {
-      CONSOLE_TRAINING_DATABASE_URL?: string | undefined;
-      CONSOLE_TRAINING_HEALTH_URL: string;
-      CONSOLE_TRAINING_RELEASE_TOKEN: string | undefined;
-      CONSOLE_TRAINING_RELEASE_URL: string | undefined;
-    };
+    training?: Record<`CONSOLE_TRAINING_${string}`, string | undefined>;
   } = {}
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
