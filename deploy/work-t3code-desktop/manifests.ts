@@ -1,3 +1,4 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
@@ -139,6 +140,7 @@ export const manifests = {
             containers: [
               {
                 env: [
+                  agentBoard("work-t3code-desktop"),
                   {
                     name: "DOCKER_VM_HOST",
                     valueFrom: {

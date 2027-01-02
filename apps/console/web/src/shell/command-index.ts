@@ -16,6 +16,7 @@ let previousCommands: readonly PaletteCommand[] | undefined;
 
 const collectionRouteOfCommand: Record<string, () => AppRoute> = {
   "route:ask": () => AppRoute.Ask({}),
+  "route:board": () => AppRoute.Board({}),
   "route:events": () => AppRoute.Events({}),
   "route:gallery": () => AppRoute.Gallery({}),
   "route:hermes": () => AppRoute.Hermes({}),
@@ -77,6 +78,12 @@ export const commandListOf = (
       keywords: ["slo", "availability", "status"],
       section: "Navigate",
       title: "Uptime",
+    },
+    {
+      id: "route:board",
+      keywords: ["agents", "tasks", "hermes", "t3code", "vercel"],
+      section: "Navigate",
+      title: "Agent board",
     },
     {
       id: "route:ask",
