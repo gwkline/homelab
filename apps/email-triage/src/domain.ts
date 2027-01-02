@@ -17,6 +17,7 @@ export const GmailMessage = Schema.Struct({
   labelIds: Schema.Array(Schema.String),
   snippet: Schema.String,
   subject: Schema.String,
+  threadId: Schema.optionalKey(Schema.String),
 });
 export type GmailMessage = typeof GmailMessage.Type;
 
@@ -38,8 +39,10 @@ export const PredictionRow = Schema.Struct({
   model_version: Schema.optionalKey(Schema.NullOr(Schema.String)),
   predicted: Schema.optionalKey(Schema.NullOr(Schema.String)),
   probabilities: Schema.optionalKey(Schema.NullOr(Probabilities)),
+  skipped: Schema.optionalKey(Schema.Boolean),
   snippet: Schema.optionalKey(Schema.String),
   subject: Schema.optionalKey(Schema.String),
+  threadId: Schema.optionalKey(Schema.String),
 });
 export type PredictionRow = typeof PredictionRow.Type;
 
