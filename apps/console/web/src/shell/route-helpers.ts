@@ -12,6 +12,8 @@ export const standalonePages = {
   Logs: "activity",
   Machines: "list",
   Personal: "personal",
+  PersonalTasks: "personalTasks",
+  PersonalTracker: "personalTracker",
   Photos: "photos",
   Storage: "storage",
   T3Code: "apps",
