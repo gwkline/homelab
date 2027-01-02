@@ -1,5 +1,5 @@
 // The one place that holds the Immich API key and talks to Immich.
-import { Config, Context, Effect, Layer, Redacted } from "effect";
+import { Config, Context, Effect, Layer, Redacted, Stream } from "effect";
 import type { Schema } from "effect";
 import {
   FetchHttpClient,
@@ -8,6 +8,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
+import { Me } from "./immich-decode.ts";
 import { ImmichFailure } from "./immich-failure.ts";
 
 export interface ImmichConnection {
@@ -72,9 +73,18 @@ export const send = (
     .pipe(
       Effect.timeout("10 seconds"),
       Effect.mapError(() => new ImmichFailure({ state: "unreachable" })),
-      Effect.filterOrFail(
+      // Opening the unread body of a refused answer and closing it at once
+      // aborts the request, so its connection comes back now.
+      Effect.filterOrElse(
         (response) => response.status >= 200 && response.status < 300,
-        (response) => new ImmichFailure({ state: failureOf(response.status) })
+        (response) =>
+          Effect.scoped(Stream.toPull(response.stream)).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ImmichFailure({ state: failureOf(response.status) })
+              )
+            )
+          )
       )
     );
 
@@ -89,5 +99,15 @@ export const readJson = <S extends Schema.Top>(
         Effect.timeout("10 seconds"),
         Effect.mapError(() => new ImmichFailure({ state: "unreachable" }))
       )
+    )
+  );
+
+// Null when the key lacks `user.read`: ownership is then unknown, and Immich
+// itself still refuses a change to someone else's photo.
+export const me = (immich: ImmichConnection) =>
+  readJson(immich, HttpClientRequest.get("/users/me"), Me).pipe(
+    Effect.catchIf(
+      (failure) => failure.state === "rejected",
+      () => Effect.succeed(null)
     )
   );

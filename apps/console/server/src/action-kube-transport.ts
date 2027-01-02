@@ -5,6 +5,8 @@ import { connect, resolveEndpoint } from "@homelab/k8s/endpoint";
 import { Effect, FileSystem, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
+import { discardBody } from "./upstream-body.ts";
+
 type Code = typeof ActionError.Type.code;
 export const actionFailure = (code: Code) => ActionError.make({ code });
 
@@ -38,6 +40,7 @@ export const kubeTransport = Effect.gen(function* () {
       if (response.status >= 200 && response.status < 300) {
         return response;
       }
+      yield* discardBody(response);
       switch (response.status) {
         case 403: {
           return yield* actionFailure("forbidden");
