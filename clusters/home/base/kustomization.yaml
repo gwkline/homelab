@@ -15,6 +15,7 @@ resources:
   - ../../../deploy/tailscale/base
   - ../../../deploy/postgres/base
   - ../../../deploy/t3code/base
+  - ../../../deploy/cliproxyapi/base
   - ../../../deploy/t3code-desktop/base
   - ../../../deploy/hermes/base
   - ../../../deploy/panel-storage/base

@@ -1,0 +1,24 @@
+# Token from `claude setup-token`, shared by t3code and t3code-desktop. Their
+# HOME is an emptyDir, so an in-pod login would not survive a restart.
+# 1Password item: claude-oauth/token.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: claude-oauth
+  namespace: agents
+spec:
+  refreshInterval: 24h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    name: claude-oauth
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        token: "{{ .token | trim }}"
+  data:
+    - secretKey: token
+      remoteRef:
+        key: claude-oauth/token

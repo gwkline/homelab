@@ -60,6 +60,9 @@ export const manifests = {
     workloadNamespace("work", signatureVerification),
     workloadNamespace("database"),
     workloadNamespace("email-agent", signatureVerification),
+    // hostPath is forbidden under baseline and restricted PSA. nas-backup and
+    // the personal Knowledge publisher both mount NAS paths in this namespace.
+    namespace("backup", "privileged"),
   ],
   "system-namespaces.yaml": [
     namespace("default", "restricted", auditAndWarn),

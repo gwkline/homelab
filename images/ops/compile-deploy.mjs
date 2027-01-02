@@ -13,7 +13,11 @@ const deferRuntimeResolution = (source) =>
 
 const buildConfig = (target, loadRuntime) => ({
   compile: { outfile: "/out/deploy", target },
+  // Sigil's terminal DevTools are not part of the deployer. Bun resolves the
+  // guarded dynamic import even when the guard is disabled at build time.
+  define: { "process.env.SIGIL_DEV": '"false"' },
   entrypoints: ["deploy/deployer/src/deploy.ts"],
+  external: ["react-devtools-core"],
   plugins: [
     {
       name: "defer-alchemy-container-runtime-resolution",
@@ -65,6 +69,9 @@ export const compileDeploy = Effect.fnUntraced(
       try: () => runBuild(config),
     });
     if (!result.success) {
+      for (const log of result.logs) {
+        yield* Console.error(log);
+      }
       return yield* compileError(
         new AggregateError(result.logs, "Bun build reported errors")
       );
