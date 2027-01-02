@@ -206,6 +206,7 @@ it.live(
       const { scopeForPaths } = yield* loadWorkspaceScope(repo);
       for (const base of [
         "chat-model",
+        "cliproxyapi",
         "deployer",
         "email-classifier",
         "email-triage",

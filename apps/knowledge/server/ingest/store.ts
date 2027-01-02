@@ -339,6 +339,15 @@ export interface IngestStore {
     namespace?: string
   ) => Promise<DeleteSourceResult>;
   listSources: (namespace?: string) => Promise<SourceStatus[]>;
+  /**
+   * Tombstone live documents of a file source whose external ids are absent
+   * from `externalIds`. GitHub sources use git sync for deletes instead.
+   */
+  applySourceInventory: (
+    sourceId: string,
+    namespace: string,
+    externalIds: readonly string[]
+  ) => Promise<{ kept: number; tombstoned: number }>;
   /** Personal backlog items, newest first. */
   listBacklog: (filter: BacklogFilter) => Promise<BacklogItem[]>;
   /**
