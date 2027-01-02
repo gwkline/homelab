@@ -16,6 +16,7 @@ import { actionProxy } from "./action-proxy.ts";
 import { AskModelLive } from "./ask/model.ts";
 import { askRoutes } from "./ask/rpc.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
+import { boardRoutes } from "./board-route.ts";
 import { consoleRpc, uptimeRoutes } from "./console-rpc.ts";
 import { executorHealthRoutes } from "./executor/route.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
@@ -153,6 +154,7 @@ const consoleLayer = (
         Layer.provide(NodeFileSystem.layer)
       )
     ),
+    boardRoutes,
     toolRoutes.pipe(Layer.provide(inference)),
     personalRoutes(),
     personalRecordRoutes,
@@ -231,10 +233,8 @@ export const consoleServer = (
           )
         ),
         NodeHttpServer.layerServer(createServer, {
-          // WebSockets get a close frame (1001) and stragglers are
-          // ended after the wait; the default 20 seconds is longer
-          // than a browser client needs to notice and reconnect
-          // elsewhere.
+          // WebSockets get a close frame (1001); browsers reconnect
+          // elsewhere well before the default 20 seconds.
           gracefulShutdownTimeout: "10 seconds",
           port: listenPort,
         })
