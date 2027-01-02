@@ -179,6 +179,23 @@ export const BacklogRequestSchema = Schema.Struct({
   }),
 }).annotate({ description: "One personal backlog submission." });
 
+export const IngestInventoryRequestSchema = Schema.Struct({
+  externalIds: Schema.Array(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))
+  ).check(Schema.isMaxLength(20_000)),
+  namespace: Namespace,
+  sourceId: RecordId,
+}).annotate({
+  description:
+    "The current path set of a file source. Documents missing from the list are tombstoned.",
+});
+export type IngestInventoryRequest = typeof IngestInventoryRequestSchema.Type;
+
+export const IngestInventoryResponseSchema = Schema.Struct({
+  kept: Schema.Natural,
+  tombstoned: Schema.Natural,
+});
+
 export const BacklogResponseSchema = Schema.Struct({
   items: Schema.Array(BacklogItemSchema),
 }).annotate({ description: "Personal backlog items, newest first." });

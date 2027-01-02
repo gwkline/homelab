@@ -123,7 +123,7 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
   );
 });
 
-it("excludes MCP token directories at every depth on both migration copies", () => {
+it("excludes all MCP token entries at every depth on both migration copies", () => {
   const runbook = readFileSync(
     path.join(root, "docs/runbook-hermes-desktop-cutover.md"),
     "utf-8"
@@ -131,7 +131,7 @@ it("excludes MCP token directories at every depth on both migration copies", () 
   const commands = [...runbook.matchAll(/\brsync -a [^\n`]+/gu)];
   expect(commands).toHaveLength(2);
   for (const [command] of commands) {
-    expect(command).toContain("--exclude='mcp-tokens/'");
+    expect(command).toContain("--exclude='mcp-tokens'");
   }
 });
 

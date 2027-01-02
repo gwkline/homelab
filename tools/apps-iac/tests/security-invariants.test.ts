@@ -25,6 +25,20 @@ const list = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
 const entries = (value: unknown) => list(value).map(record);
 const spec = (object: KubeObject) => record(object.spec);
+
+const expectClaimAccess = (key: string, claim: KubeObject) => {
+  if (
+    key === "agents/email-triage-state" ||
+    key === "agents/email-triage-health"
+  ) {
+    expect(spec(claim), objectId(claim)).toMatchObject({
+      accessModes: ["ReadWriteMany"],
+      storageClassName: "email-triage-private",
+    });
+  } else {
+    expect(spec(claim).accessModes, objectId(claim)).toEqual(["ReadWriteOnce"]);
+  }
+};
 const namespaceLabel = "kubernetes.io/metadata.name";
 const selectNamespace = (namespace: string) => ({
   matchLabels: { [namespaceLabel]: namespace },
@@ -174,8 +188,10 @@ const matches = (selector: unknown, labels: Record<string, unknown>) => {
 };
 const pinnedToDesktop = new Set([
   "apps:Deployment:agents:chat-model",
+  "apps:Deployment:photos:immich-machine-learning",
   "apps:StatefulSet:agents:t3code-desktop",
   "apps:StatefulSet:work:work-t3code-desktop",
+  "batch:CronJob:backup:knowledge-personal-publish",
   "batch:CronJob:backup:nas-backup",
 ]);
 const requestExceptions = new Set([
@@ -213,10 +229,8 @@ layer(Live, renderOptions)("Alchemy deploy invariants", (test) => {
             .filter(({ kind }) => kind === "PersistentVolume")
             .map((volume) => [volume.metadata.name, volume])
         );
-        for (const claim of claims.values()) {
-          expect(spec(claim).accessModes, objectId(claim)).toEqual([
-            "ReadWriteOnce",
-          ]);
+        for (const [key, claim] of claims) {
+          expectClaimAccess(key, claim);
           expect(
             record(record(spec(claim).resources).requests).storage,
             objectId(claim)

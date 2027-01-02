@@ -2,34 +2,6 @@
 # one file because kube-router filters after DNAT. Keep each policy's first
 # rule as [Service IP, server 1, server 2, server 3, LAN VIP]. Kustomize replaces
 # the loopback placeholders with the LAN addresses from clusters/home/node.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: headlamp-kube-api
-  namespace: agents
-  labels:
-    homelab.gwkline.io/kube-api-egress: "true"
-spec:
-  podSelector:
-    matchLabels:
-      app: headlamp
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - ipBlock:
-            cidr: 10.43.0.1/32
-        - ipBlock:
-            cidr: 127.0.0.2/32
-        - ipBlock:
-            cidr: 127.0.0.3/32
-        - ipBlock:
-            cidr: 127.0.0.4/32
-        - ipBlock:
-            cidr: 127.0.0.5/32
-      ports:
-        - { protocol: TCP, port: 443 }
-        - { protocol: TCP, port: 6443 }
----
 # CNPG instance manager.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -78,6 +50,7 @@ spec:
           - kube-state-metrics
           - console
           - victoriametrics
+          - work-ssd-headroom
   policyTypes: [Egress]
   egress:
     - to:
@@ -129,11 +102,14 @@ metadata:
   name: t3code-kube-api
   namespace: agents
   labels:
+    homelab.gwkline.io/desktop-bootstrap: "true"
     homelab.gwkline.io/kube-api-egress: "true"
 spec:
   podSelector:
-    matchLabels:
-      app: t3code
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [t3code, t3code-desktop]
   policyTypes: [Egress]
   egress:
     - to:

@@ -46,12 +46,16 @@ export const parseRebuildArgs = (
   return Effect.succeed({ phase: phase ?? "all", scope: scope ?? "full" });
 };
 
-export const extractHeadlampNodeIps = (
+export const extractApiEgressNodeIps = (
   renderedYaml: string
 ): readonly string[] => {
   const policy = renderedYaml
     .split(/^---\s*$/mu)
-    .find((doc) => /^\s*name: headlamp-kube-api\s*$/mu.test(doc));
+    .find(
+      (doc) =>
+        /^kind: NetworkPolicy$/mu.test(doc) &&
+        /^ {4}homelab\.gwkline\.io\/kube-api-egress: "true"$/mu.test(doc)
+    );
   return [...(policy?.matchAll(/^\s*cidr: (?<ip>[\d.]+)\/32\s*$/gmu) ?? [])]
     .slice(1)
     .map((match) => match.groups?.ip ?? "");

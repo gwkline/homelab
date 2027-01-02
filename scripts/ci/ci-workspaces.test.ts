@@ -22,7 +22,7 @@ import {
   runWorkspaceGate,
   selectE2eChecks,
 } from "./ci-workspaces.ts";
-import { typescriptFixtureSuites } from "./lanes.ts";
+import { fixtureLanes, typescriptFixtureSuites } from "./lanes.ts";
 
 const repo = path.join(import.meta.dirname, "../..");
 const forbidden = () => Effect.die("unexpected subprocess");
@@ -206,6 +206,7 @@ it.live(
       const { scopeForPaths } = yield* loadWorkspaceScope(repo);
       for (const base of [
         "chat-model",
+        "cliproxyapi",
         "deployer",
         "email-classifier",
         "email-triage",
@@ -272,6 +273,43 @@ it.live(
         yield* resolveBaseCommit(main, () => Effect.succeed("not JSON"))
       ).toBe(null);
     }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.live("workspace base validates a prefetched SHA without calling gh", () =>
+  Effect.gen(function* verify() {
+    const sha = "a".repeat(40);
+    const head = "b".repeat(40);
+    const env = {
+      CI_PREFETCHED_LAST_GREEN_SHA: sha,
+      GITHUB_EVENT_NAME: "push",
+      GITHUB_REF: "refs/heads/main",
+    };
+    const calls: string[][] = [];
+    const git = (command: string, args: string[]) => {
+      if (command !== "git") {
+        return forbidden();
+      }
+      calls.push(args);
+      return Effect.succeed(args[0] === "rev-parse" ? `${head}\n` : "");
+    };
+    expect(yield* resolveBaseCommit(env, git)).toBe(sha);
+    expect(calls).toStrictEqual([
+      ["rev-parse", "HEAD"],
+      ["merge-base", "--is-ancestor", sha, "HEAD"],
+    ]);
+    expect(
+      yield* resolveBaseCommit(
+        { ...env, CI_PREFETCHED_LAST_GREEN_SHA: "" },
+        forbidden
+      )
+    ).toBe(null);
+    expect(
+      yield* resolveBaseCommit(
+        { ...env, CI_PREFETCHED_LAST_GREEN_SHA: "invalid" },
+        forbidden
+      )
+    ).toBe(null);
+  }).pipe(Effect.provide(NodeServices.layer))
 );
 
 const allE2e = [
@@ -599,6 +637,56 @@ it.live(
   }
 );
 
+it.each([
+  ["true", '["apps/photos"]', 0, ""],
+  ["false", '["apps/photos"]', 0, "test --workspace apps/photos\n"],
+  [undefined, '["apps/photos"]', 0, "test --workspace apps/photos\n"],
+  [
+    "true",
+    '["apps/photos","tools/t3code"]',
+    7,
+    "test --workspace tools/t3code\n",
+  ],
+] as const)(
+  "scoped unit tests dispatch Photos with CI_PHOTOS=%s and workspaces %s",
+  { timeout: 30_000 },
+  (photos, selection, exitCode, stdout) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "ci-workspaces-photos-"));
+    onTestFinished(() => rmSync(cwd, { force: true, recursive: true }));
+    writeFileSync(
+      path.join(cwd, "npm"),
+      '#!/bin/sh\nprintf "%s\\n" "$*"\nexit "$TEST_EXIT"\n',
+      { mode: 0o755 }
+    );
+
+    const child = spawnSync(
+      process.execPath,
+      [path.join(import.meta.dirname, "ci-workspaces.ts"), "test"],
+      {
+        cwd,
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          CI_PHOTOS: photos,
+          CI_WORKSPACES: selection,
+          PATH: cwd,
+          TEST_EXIT: String(exitCode),
+        },
+      }
+    );
+    expect(child.status).toBe(exitCode);
+    expect(child.stdout).toBe(stdout);
+    if (photos === "true") {
+      const lanes = fixtureLanes["photos-fixtures"];
+      expect(
+        lanes
+          .flatMap(({ commands }) => commands)
+          .filter((command) => command.includes("apps/photos"))
+      ).toStrictEqual([["npm", "test", "-w", "apps/photos"]]);
+    }
+  }
+);
+
 it.each([0, 7])(
   "workspace full tests run npm test without sharding (exit %i)",
   { timeout: 30_000 },
@@ -625,6 +713,7 @@ it.each([0, 7])(
         encoding: "utf-8",
         env: {
           ...process.env,
+          CI_PHOTOS: "true",
           CI_WORKSPACES: "all",
           PATH: cwd,
           TEST_EXIT: String(exitCode),

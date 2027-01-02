@@ -7,12 +7,14 @@ import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 import type { Scalar } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
+import { manifests as cliproxyapi } from "../../deploy/cliproxyapi/manifests.ts";
 import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
 import { manifests as coredns } from "../../deploy/coredns/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
 import { manifests as emailTriage } from "../../deploy/email-triage/manifests.ts";
 import { manifests as executor } from "../../deploy/executor/manifests.ts";
+import { manifests as githubRunners } from "../../deploy/github-runners/manifests.ts";
 import { manifests as githubTokens } from "../../deploy/github-tokens/manifests.ts";
 import { manifests as hermes } from "../../deploy/hermes/manifests.ts";
 import { manifests as imagePolicy } from "../../deploy/image-policy/manifests.ts";
@@ -24,6 +26,7 @@ import { manifests as namespaces } from "../../deploy/namespaces/manifests.ts";
 import { manifests as nasBackup } from "../../deploy/nas-backup/manifests.ts";
 import { manifests as operatorPolicies } from "../../deploy/operator-policies/manifests.ts";
 import { manifests as panelStorage } from "../../deploy/panel-storage/manifests.ts";
+import { manifests as personalKnowledge } from "../../deploy/personal-knowledge/manifests.ts";
 import { manifests as photos } from "../../deploy/photos/manifests.ts";
 import {
   canaryNodeImage,
@@ -47,12 +50,14 @@ import type { ManifestBundle } from "./manifest-schema.ts";
 
 export const bases = {
   "chat-model": chatModel,
+  cliproxyapi,
   console: consoleManifests,
   coredns,
   deployer,
   "email-classifier": emailClassifier,
   "email-triage": emailTriage,
   executor,
+  "github-runners": githubRunners,
   "github-tokens": githubTokens,
   hermes,
   "image-policy": imagePolicy,
@@ -64,6 +69,7 @@ export const bases = {
   "nas-backup": nasBackup,
   "operator-policies": operatorPolicies,
   "panel-storage": panelStorage,
+  "personal-knowledge": personalKnowledge,
   photos,
   policies,
   postgres,

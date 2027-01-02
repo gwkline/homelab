@@ -114,66 +114,6 @@ export const manifests = {
         labels: {
           "homelab.gwkline.io/kube-api-egress": "true",
         },
-        name: "headlamp-kube-api",
-        namespace: "agents",
-      },
-      spec: {
-        egress: [
-          {
-            ports: [
-              {
-                port: 443,
-                protocol: "TCP",
-              },
-              {
-                port: 6443,
-                protocol: "TCP",
-              },
-            ],
-            to: [
-              {
-                ipBlock: {
-                  cidr: "10.43.0.1/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.2/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.3/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.4/32",
-                },
-              },
-              {
-                ipBlock: {
-                  cidr: "127.0.0.5/32",
-                },
-              },
-            ],
-          },
-        ],
-        podSelector: {
-          matchLabels: {
-            app: "headlamp",
-          },
-        },
-        policyTypes: ["Egress"],
-      },
-    },
-    {
-      apiVersion: "networking.k8s.io/v1",
-      kind: "NetworkPolicy",
-      metadata: {
-        labels: {
-          "homelab.gwkline.io/kube-api-egress": "true",
-        },
         name: "pg-primary-kube-api",
         namespace: "database",
       },
@@ -290,6 +230,7 @@ export const manifests = {
                 "kube-state-metrics",
                 "console",
                 "victoriametrics",
+                "work-ssd-headroom",
               ],
             },
           ],
@@ -362,6 +303,7 @@ export const manifests = {
       kind: "NetworkPolicy",
       metadata: {
         labels: {
+          "homelab.gwkline.io/desktop-bootstrap": "true",
           "homelab.gwkline.io/kube-api-egress": "true",
         },
         name: "t3code-kube-api",
@@ -410,9 +352,13 @@ export const manifests = {
           },
         ],
         podSelector: {
-          matchLabels: {
-            app: "t3code",
-          },
+          matchExpressions: [
+            {
+              key: "app",
+              operator: "In",
+              values: ["t3code", "t3code-desktop"],
+            },
+          ],
         },
         policyTypes: ["Egress"],
       },
@@ -516,6 +462,7 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
       metadata: {
+        labels: { "homelab.gwkline.io/desktop-bootstrap": "true" },
         name: "agents-egress-default",
         namespace: "agents",
       },
@@ -584,8 +531,12 @@ export const manifests = {
               key: "app",
               operator: "NotIn",
               values: [
+                "cliproxyapi-personal",
+                "cliproxyapi-work",
                 "cloudbeaver",
                 "console-actions",
+                "email-triage",
+                "email-triage-health",
                 "executor",
                 "executor-backup",
                 "grafana",
@@ -597,11 +548,17 @@ export const manifests = {
                 "loki-backup",
                 "t3code",
                 "victoriametrics-backup",
+                "work-ssd-headroom",
                 "write-like-gavin",
               ],
             },
             {
               key: "homelab.gwkline.io/ssd-headroom-managed",
+              operator: "NotIn",
+              values: ["true"],
+            },
+            {
+              key: "homelab.gwkline.io/backup-alert-delivery",
               operator: "NotIn",
               values: ["true"],
             },
