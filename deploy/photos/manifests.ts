@@ -20,7 +20,7 @@ export const immichServerImage =
 
 // renovate: datasource=docker depName=ghcr.io/immich-app/immich-machine-learning
 export const immichMachineLearningImage =
-  "ghcr.io/immich-app/immich-machine-learning:v4.0.0@sha256:bf48002b2d1a0e0a63fd4c9d9f43e554fc92c3f488bcf11952f3efe33fb5ca87";
+  "ghcr.io/immich-app/immich-machine-learning:v4.0.0-cuda@sha256:32c589803e46cfbc8bab0994e4974a6d3266e79abf65c4ae7394d5efd58128d8";
 
 // renovate: datasource=docker depName=ghcr.io/immich-app/postgres
 export const immichPostgresImage =
@@ -1087,6 +1087,9 @@ export const manifests = {
               },
             ],
             enableServiceLinks: false,
+            // No device plugin: the image's NVIDIA_VISIBLE_DEVICES grants the GPU.
+            nodeSelector: { "kubernetes.io/hostname": "gkline-desktop" },
+            runtimeClassName: "nvidia",
             securityContext: {
               fsGroup: 1000,
               fsGroupChangePolicy: "OnRootMismatch",

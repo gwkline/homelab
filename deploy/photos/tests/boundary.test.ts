@@ -491,6 +491,7 @@ it("keeps workloads dormant, pinned, restricted and tied to their private storag
       assert.property(asRecord(mounted("/cache").emptyDir), "sizeLimit");
       assert.lengthOf(pod.volumes, 1);
       assert.notProperty(container, "env");
+      assert.include(asRecord(pod), { runtimeClassName: "nvidia" });
     } else {
       assert.equal(claim("/data"), "photos-queue");
       assert.equal(
@@ -538,8 +539,8 @@ const assertOnlyDependencyGrants = (base: readonly Resource[]) => {
   };
   const dependencies = [
     "immich-db",
-    "immich-cache",
     "immich-machine-learning",
+    "immich-cache",
   ] as const;
   const tcp = (app: (typeof dependencies)[number]) => [
     { protocol: "TCP", port: ports[app] },

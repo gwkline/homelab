@@ -188,6 +188,7 @@ const matches = (selector: unknown, labels: Record<string, unknown>) => {
 };
 const pinnedToDesktop = new Set([
   "apps:Deployment:agents:chat-model",
+  "apps:Deployment:photos:immich-machine-learning",
   "apps:StatefulSet:agents:t3code-desktop",
   "apps:StatefulSet:work:work-t3code-desktop",
   "batch:CronJob:backup:knowledge-personal-publish",
