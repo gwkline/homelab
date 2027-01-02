@@ -91,6 +91,7 @@ export type ChunkRecord = typeof ChunkRecordSchema.Type;
 
 export const SearchFiltersSchema = Schema.Struct({
   includeSuperseded: Schema.Boolean,
+  pathPrefixes: Schema.Array(Schema.NonEmptyString),
   sourceIds: Schema.Array(Schema.NonEmptyString),
   tags: Schema.Array(Schema.NonEmptyString),
 });
@@ -102,6 +103,7 @@ export const SearchOptionsSchema = Schema.Struct({
   filters: SearchFiltersSchema,
   limitPerChannel: Schema.Int.check(Schema.isGreaterThan(0)),
   namespace: Schema.String,
+  namespaces: Schema.optionalKey(Schema.Array(Schema.String)),
   query: Schema.String,
   queryEmbedding: ChunkEmbeddingSchema,
 });
@@ -160,6 +162,11 @@ export interface RetrievalStore {
   /** False when no real embedding model is configured: every search is BM25. */
   vectorSearch?: boolean;
   embeddingReport?: () => Promise<EmbeddingReport>;
+  /** Registered sources whose last successful job is older than the freshness budget. */
+  sourceStalenessReport?: () => Promise<{
+    readonly stale: number;
+    readonly sources: number;
+  }>;
   /** Readiness: throws when the backing database cannot serve searches. */
   ping?: () => Promise<void>;
 }

@@ -206,7 +206,6 @@ export const manifests = {
         { includeSelectors: false, pairs: { "app.kubernetes.io/name": name } },
       ],
       resources: [
-        "namespace.yaml",
         "externalsecret.yaml",
         "netpol.yaml",
         "jobs.yaml",
@@ -214,17 +213,6 @@ export const manifests = {
         "overview-evidence-rbac.yaml",
       ],
     }),
-  ],
-  // hostPath volumes are forbidden under baseline and restricted PSA.
-  "namespace.yaml": [
-    {
-      apiVersion: "v1",
-      kind: "Namespace",
-      metadata: {
-        labels: { "pod-security.kubernetes.io/enforce": "privileged" },
-        name: namespace,
-      },
-    },
   ],
   "netpol.yaml": [
     {
