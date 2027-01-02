@@ -5,6 +5,7 @@ import {
   tailnetIngress,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { coreIngressAnnotations } from "../tailscale/manifests.ts";
 
 // renovate: datasource=docker depName=python
 export const pythonImage =
@@ -235,7 +236,9 @@ export const manifests = {
       },
     },
   ],
-  "ingress.yaml": [tailnetIngress("email-classifier", "email-agent")],
+  "ingress.yaml": [
+    tailnetIngress("email-classifier", "email-agent", coreIngressAnnotations),
+  ],
   "kustomization.yaml": [
     kustomization({
       configMapGenerator: [
