@@ -54,8 +54,9 @@ replacements:
         options:
           delimiter: /
           index: 0
-  # The Overview publisher reads pod storage from the kubelet on server 1
-  # only, so its placeholder resolves to that one address.
+  # The Overview publisher reads pod storage from the kubelet on agent-1 only.
+  # agent-1 is server 1 (docs/runbook-server-cluster.md), so its address is
+  # data.ip; the staging helper stops if the live node address differs.
   - source:
       kind: ConfigMap
       name: homelab-node
