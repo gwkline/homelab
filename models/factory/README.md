@@ -3,9 +3,114 @@
 This workspace contains the private training and evaluation contract for `gavin-voice`, `email-classifier`, and `gavin-review`. Its defaults do not contact any mail service, registry, database, or worker.
 
 - **Specs and rollout:** `taskSpecs` declares data sources, labeling, hardware, frozen holdouts and rolling thresholds. Supply scored holdouts and reconciled samples to `advanceRollout`; the first artifact has no incumbent, while subsequent candidates compare against their promoted parent on matching recent subjects. Gate thresholds apply to confidence lower bounds, not point estimates. The Postgres artifact store records private namespace, immutable lineage and stage; persist each approved transition with `saveTransition` and retry evaluation if the compare-and-set reports a conflict. Holdout locations identify private inputs; they do not provision datasets or upload weights.
-- **Outcome flywheel:** Apply `migrations/001_model_factory_outcomes.sql` to an authorized Postgres database, then provide `PostgresOutcomeStore` with the repo's `@homelab/pg` layer. `ingestTriageLog` accepts the scored JSONL from email-triage; provide an `InboxHistory` adapter and call `reconcileTriage` periodically over the desired prediction lookback. The adapter must reconstruct history as of each prediction's deadline and return no observation when history is incomplete. Automated/unknown archives do not become training labels. Older scored logs lack many respond probabilities; threshold reports count missing scores rather than treating them as zero. Start a new data backfill if changing the outcome horizon for already persisted outcomes. `exportDpo` reads edited drafts and returns private JSONL; never log or publish those pairs.
+- **Outcome flywheel:** Apply `migrations/001_model_factory_outcomes.sql` and `migrations/002_model_factory_email_reconciliation.sql` to an authorized Postgres database, then provide `PostgresOutcomeStore` and `PostgresReconciliationStateStore` with `@homelab/pg`. `ingestTriageLog` accepts the scored JSONL from `apps/email-triage`; `GmailInboxHistoryLive` (`src/gmail-history.ts`) provides a strictly read-only `InboxHistory` adapter over `OAuthReadOnlyMailTransport` (GET-only). Reconstructs events within each prediction horizon from paginated history; stale history, coverage gaps, incomplete pagination, or unprovable archive actors resolve to unknown rather than guessing from current labels. Automated/unknown archives never become training labels or user approvals. Explicit manual corrections (`model_outcome_corrections`) take precedence with provenance and idempotency. `exportDpo` reads edited drafts and returns private JSONL; never log or publish those pairs.
+- **Shadow evaluation and Console contract:** `evaluateEmailShadow` (`src/shadow-eval.ts`) compares the current promoted artifact and a registered shadow/canary candidate on identical private eligible rows using local-only inference (`assertLocalInferenceUrl` rejects non-local hosts). It enforces frozen holdouts, paired baseline bounds, leakage rejection, and sample minimums. `AggregateReadStore` (`src/aggregate-contract.ts`, `PostgresAggregateReadStore`) exposes the sanitized `EmailAggregateSnapshot` for Console (`#972`) with last completed run, versions, gates, lineage, freshness, and audit — no raw mail, message IDs, sender domains, OAuth tokens, or invented loss curves (`lossAvailable: false`).
+
+Operator-supplied run IDs and registry-supplied artifact IDs (including parent IDs) and model versions are syntax-constrained free identifiers. Operators and registry writers must not derive these identifiers from mail content.
 
 Rollout counts only reconciled outcomes linked to the candidate artifact and exposed during the current stage. Imported historical triage logs without artifact IDs remain usable for drift reporting, not rollout.
+
+## Email Reconciliation Operations
+
+### 1. Migrations and Restricted DB Roles
+
+Migration 002 applies to a database that has no reconciliation objects, and replays as a no-op on the schema it installed. It refuses any other existing or partial reconciliation schema before changing objects or consuming sequence values. Do not edit the schema marker on the publication sequence to bypass this check. The role migration resets and re-grants privileges only on the model factory's own relations, so a replay keeps the grant `deploy/console/training-releases.sql` gives the Console reader on its release journal.
+
+Apply migrations in order as the database owner (no live changes are run during development):
+
+```sh
+psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f models/factory/migrations/001_model_factory_outcomes.sql
+psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f models/factory/migrations/002_model_factory_email_reconciliation.sql
+psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f models/factory/migrations/002_model_factory_roles.sql
+```
+
+Provision two separate login roles from 1Password / External Secrets (never commit credentials):
+
+- `model_factory_reconciler`: granted to the reconciliation job user (`SELECT/INSERT/UPDATE/DELETE` on model factory operational tables only; no DDL or superuser).
+- `model_factory_console_reader`: granted to Console's read-only user (`SELECT` only on `model_reconciliation_runs`, `model_reconciliation_audit`, and `model_artifacts_public`; explicitly denied private `model_predictions`, `model_outcomes`, `model_draft_edits`, and `model_outcome_corrections`).
+
+### 2. Source-Provenance Admission (#993 Integration Hold) & Deterministic Opt-In Invocation
+
+**Integration hold (#993):** Do not connect a shared account or historical mixed-scope corpus, and do not activate reconciliation based on post-retrieval filtering. Every invocation (dry-run, live, or direct `makeGmailInboxHistory` call) enforces `admitDedicatedPersonalSource` (`src/source-provenance.ts`) **before** any file read, enumeration, Gmail fetch, or log import:
+
+- Requires an explicit opaque non-identifying `sourceId` (`--source-id` / `MODEL_FACTORY_SOURCE_ID`), `scope="dedicated-personal"` (`--source-scope`), `corpusKind="dedicated-personal-log"` (`--source-corpus`), `isolationStatus="verified-isolated"` (`--source-isolation`), and operator attestation (`--source-established-by`, `--source-established-at`).
+- Missing, ambiguous (`unknown`), `shared-account`, `mixed-corpus` / `historical-mixed-corpus`, `post-retrieval-only`, or `unverified` provenance fails immediately with `SourceProvenanceError` and zero fetches or imports.
+- Aggregate runs and audit entries are isolated by `(task_id, source_id)` with `source_scope = 'dedicated-personal'` enforced at both schema and SQL `CHECK` constraint level.
+
+Default invocation is local no-network dry-run:
+
+```sh
+npm --prefix models/factory run reconcile:email -- \
+  --dry-run --print-json \
+  --source-id personal-mail-v1 \
+  --source-scope dedicated-personal \
+  --source-corpus dedicated-personal-log \
+  --source-isolation verified-isolated \
+  --source-established-by operator \
+  --source-established-at 1700000000000
+```
+
+Live execution requires explicit opt-in (`--live` and `MODEL_FACTORY_OPT_IN=true`), `DATABASE_URL` using the `model_factory_reconciler` login, and read-only Gmail OAuth credentials (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_START_HISTORY_ID`) for a dedicated personal-only mailbox injected via environment/1Password. Existing triage (`apps/email-triage`) and suspended cluster triage remain unchanged.
+
+### 3. Bounded Owner-Run Read-Only Smoke Test
+
+To verify against a bounded private slice after applying migrations:
+
+1. Run a dry-run first against a small local JSONL slice:
+   ```sh
+   npm --prefix models/factory run reconcile:email -- --dry-run --input /path/to/private/predictions.jsonl --batch-size 10 --print-json
+   ```
+   Confirm `lossAvailable: false`, zero raw mail/message IDs/sender domains in JSON output, and zero DB writes.
+2. Run one bounded live pass with explicit opt-in (`--batch-size 10 --horizon-days 7 --run-id smoke-1`), then immediately rerun with the exact same input (`--batch-size 10 --horizon-days 7 --run-id smoke-2`).
+3. Verify the immediate rerun reports `imported=0`, adds zero duplicate rows in `model_predictions` / `model_outcomes`, and publishes a fresh sanitized row in `model_reconciliation_runs` readable by `model_factory_console_reader`.
+
+`AggregateReadStore` reports evidence as `fresh` only when it passes both the timestamp-ordered and the publication-ordered check. Console's Training page reads the same tables with the timestamp-ordered check alone ([deploy/console/README.md](../../deploy/console/README.md#email-training-activation)), so the publication-ordered cases below block a reader of `AggregateReadStore` and not yet a Console release. Publication order can keep evidence stale even when the timestamp-ordered check passes:
+
+- A failure published after a successful run still blocks if the clock moved backward.
+- A failure at the successful run's exact cutoff still blocks even if the timestamp check's audit ID tie-break picks the success.
+- A newly published historical rerun whose cutoff is older than 36 hours supersedes fresh evidence.
+- A future-dated skipped or failed audit blocks until a successful live run has a cutoff strictly later than the audit, which means waiting for the clock to pass that timestamp.
+
+Clear these blocks by publishing a new successful live reconciliation with a fresh, non-future cutoff strictly later than the blocking evidence.
+
+The live writer refuses run cutoffs and audit timestamps more than **5 minutes** ahead of the database clock. A refusal publishes neither a run nor an audit and does not advance the publication sequence. The tolerance is not a release grace period: the readers still reject future cutoffs.
+
+An existing far-future record written before this bound can still block release. A timestamp-ranked live run can keep blocking even after a normal run supersedes it in publication order. A live failed or skipped-overlap audit can keep blocking as long as its timestamp is at or after the successful cutoff. To find those records, inspect the future live runs and blocking audits (timestamps are epoch milliseconds):
+
+```sql
+SELECT run_id, source_id, completed_at, published_seq
+FROM model_reconciliation_runs
+WHERE task_id = 'email-classifier' AND mode = 'live'
+  AND completed_at > floor(extract(epoch FROM clock_timestamp()) * 1000)
+ORDER BY completed_at DESC, run_id DESC;
+
+SELECT run_id, source_id, at, status, published_seq
+FROM model_reconciliation_audit
+WHERE task_id = 'email-classifier' AND mode = 'live' AND status <> 'succeeded'
+  AND at > floor(extract(epoch FROM clock_timestamp()) * 1000)
+ORDER BY at DESC, id DESC;
+```
+
+If the clock cannot reasonably pass the blocking timestamp (or no later cutoff is representable), the recovery is the [destructive reset below](#4-reset-reconciliation-or-retire-it), followed by a fresh live reconciliation. The writer bound does not repair previously published evidence.
+
+### 4. Reset reconciliation or retire it
+
+1. Disable/stop invoking `reconcile:email` (set `MODEL_FACTORY_OPT_IN=false` or remove the scheduled trigger).
+2. Revoke role grants if retiring access:
+   ```sql
+   REVOKE model_factory_reconciler FROM <reconciler_user>;
+   REVOKE model_factory_console_reader FROM <console_reader_user>;
+   ```
+3. For a reset, take the experimental writers offline, resolve any pending Console release recovery, confirm the target database and schema, and back up anything that must be kept. With explicit operator approval, run the following as the database owner. It destroys the experimental reconciliation evidence, cursors, leases, and operator corrections, but does not touch migration 001 tables:
+   ```sql
+   BEGIN;
+   DROP VIEW IF EXISTS model_artifacts_public;
+   DROP TABLE IF EXISTS model_reconciliation_audit, model_reconciliation_runs,
+     model_outcome_corrections, model_reconciliation_locks, model_reconciliation_cursors;
+   DROP SEQUENCE IF EXISTS model_reconciliation_runs_published_seq;
+   COMMIT;
+   ```
+4. To resume reconciliation, reapply migration 002 and its role grants using the commands above. Before restarting writers, verify that Console shows no reconciliation evidence and a new release request returns `stale-evidence` without checking serving health. Reset never creates fresh evidence; only a new live publication can do that.
 
 Offline tests: `npx vitest run --project @homelab/model-factory`.
 

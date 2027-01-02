@@ -4,11 +4,22 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./aggregate-contract": "./src/aggregate-contract.ts",
+    "./email-reconciliation": "./src/email-reconciliation.ts",
+    "./eval": "./src/eval.ts",
+    "./gmail-history": "./src/gmail-history.ts",
     "./promote": "./src/promote.ts",
+    "./reconcile": "./src/reconcile.ts",
+    "./reconciliation-store": "./src/reconciliation-store.ts",
+    "./records": "./src/records.ts",
+    "./shadow-eval": "./src/shadow-eval.ts",
+    "./source-provenance": "./src/source-provenance.ts",
+    "./specs": "./src/specs.ts",
     "./store": "./src/store.ts",
     "./tasks": "./src/tasks.ts"
   },
   "scripts": {
+    "reconcile:email": "node --experimental-strip-types src/cli.ts",
     "smoke:worker": "node --experimental-strip-types src/smoke-cli.ts",
     "paired-compare": "node --experimental-strip-types src/paired-compare-cli.ts",
     "gate-v2": "node --experimental-strip-types src/gate-v2-cli.ts",
