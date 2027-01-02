@@ -23,6 +23,7 @@ import { askRoutes } from "./ask/rpc.ts";
 import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
 import { consoleRpc, uptimeRpc } from "./console-rpc.ts";
+import { executorHealthRoutes } from "./executor/route.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { externalSecretsRpc } from "./feeds/external-secrets.ts";
 import { jobsRpc } from "./feeds/jobs/jobs-rpc.ts";
@@ -141,9 +142,7 @@ const foldDependencies = (
 // metrics boundary and the stream serialization. The union is fine
 // here — the Request-marker restriction applies only to
 // provideRequest on the health routes.
-// The output union stays inferred: providing it to the RPC layer is
-// what closes that layer's requirements, and an annotation that erases
-// the outputs would silently leave them unprovided.
+// Keep the output union inferred so providing it closes the RPC requirements.
 const stateDependencies = (
   fold: Layer.Layer<MachinesState, Config.ConfigError | KubernetesError>,
   metrics: Layer.Layer<
@@ -215,6 +214,7 @@ const consoleLayer = (
     personalRoutes(),
     personalRecordRoutes,
     personalReminderInboxRoutes,
+    executorHealthRoutes(),
     modelsRpcLayer(inference)
   ).pipe(
     HttpRouter.provideRequest(NodeFileSystem.layer),
