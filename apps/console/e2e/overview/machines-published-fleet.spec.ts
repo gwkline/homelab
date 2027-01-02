@@ -34,7 +34,7 @@ for (const width of [390, 1280]) {
       false,
       "available",
       false,
-      path
+      { fleetSnapshotPath: path }
     );
     // slop: the Playwright child-process adapter must close on assertion failure.
     try {

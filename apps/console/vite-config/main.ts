@@ -50,6 +50,7 @@ export const makeViteConfig = (): UserConfig => ({
   server: {
     // The console server owns /rpc; vite proxies it during development.
     proxy: {
+      "/api/hermes-agents": { target: "http://localhost:8788" },
       "/api/personal": { target: "http://localhost:8788" },
       "/api/personal-travel": { target: "http://localhost:8788" },
       "/api/photos": { target: "http://localhost:8788" },

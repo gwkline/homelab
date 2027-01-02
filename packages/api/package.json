@@ -15,6 +15,7 @@
     "./events": "./src/events.ts",
     "./executor-health": "./src/executor-health.ts",
     "./external-secrets": "./src/external-secrets.ts",
+    "./hermes-agent": "./src/hermes-agent.ts",
     "./live": "./src/live.ts",
     "./local-disk": "./src/local-disk.ts",
     "./log-search": "./src/log-search.ts",

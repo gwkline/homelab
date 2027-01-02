@@ -1,108 +1,37 @@
-import type { AskModelsResult, AskResult } from "@homelab/api/ask";
 import { maxAskText } from "@homelab/api/ask";
-import { Button } from "@homelab/design/Button";
+import { maxAgentText, Profile } from "@homelab/api/hermes-agent";
+import type { Conversation } from "@homelab/api/hermes-agent";
 import { PageHeader } from "@homelab/design/PageHeader";
-import { Effect, Schema, Stream } from "effect";
-import { Command, Component, Mount } from "effect/ui";
+import { Layer, Option, Schema } from "effect";
+import { FetchHttpClient } from "effect/http";
+import { Command, Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { ActionControls } from "../action-controls.ts";
-import type { Reading } from "../data/reading.ts";
 import { readQuery } from "../data/reading.ts";
+import { readAgentChoice, SaveAgentChoice } from "./agent-choice.ts";
+import { AgentHistory } from "./agent-history.ts";
+import { AgentProfiles } from "./agent-profiles.ts";
+import { SendToAgent } from "./agent-send.ts";
 import {
-  AskAvailability,
-  modelInventory,
-  selectedStatus,
-} from "./ask-availability.ts";
+  AgentState,
+  changeAgentDraft,
+  finishSend,
+  initialAgentState,
+  parseProfile,
+  prepareSend,
+  resolveRejectedDraft,
+  selectedAgent,
+} from "./agent-state.ts";
+import { agentView } from "./agent-view.ts";
+import { modelInventory } from "./ask-availability.ts";
 import { AskHomelab, AskServices } from "./ask-command.ts";
-import { AskComposer, messages } from "./ask-composer.ts";
+import { ChatPicker, messages, modelKey } from "./ask-composer.ts";
+import { localView, LocalModel } from "./ask-local-view.ts";
 import { AskModelStatus } from "./ask-model-status.ts";
 import { AskModels } from "./ask-models.ts";
-import { AskThread, exchange } from "./ask-thread.ts";
 
 import "./ask.css";
-
-const prompts = [
-  "What needs attention right now?",
-  "Find runbooks for backup recovery",
-  "Which apps have recent errors or restarts?",
-  "How much storage and memory is free?",
-];
-
-const followQuestion = Mount.make(
-  "FollowChatQuestion",
-  { args: { count: Schema.Finite } },
-  (node: HTMLElement, _args, changes) =>
-    changes.pipe(
-      Stream.filter(({ count }) => count > 0),
-      Stream.runForEach(() =>
-        Effect.sync(() => {
-          const latest = node.querySelector(".ask-exchange:last-child");
-          const scroll = node.parentElement;
-          if (latest && scroll) {
-            scroll.scrollTop +=
-              latest.getBoundingClientRect().top -
-              scroll.getBoundingClientRect().top;
-          }
-        })
-      ),
-      Effect.as(Component.noop)
-    )
-);
-
-const configurationStatus = (unconfigured: boolean, down: boolean) => {
-  if (unconfigured) {
-    return "Ask is off because no chat model is configured.";
-  }
-  return down
-    ? "Ask couldn’t check the chat model configuration."
-    : "Checking whether Ask is configured…";
-};
-
-const modelStatus = (inventory: Reading<AskModelsResult>) => {
-  if (inventory.state === "down") {
-    return "Couldn’t load chat models.";
-  }
-  return inventory.data === null
-    ? "Loading chat models…"
-    : "No chat models are available.";
-};
-
-const isUnconfigured = (
-  result: AskResult | null | undefined,
-  status: string | null
-) => result?._tag === "unconfigured" || status === "unconfigured";
-
-const sendDisabled = (
-  pending: AskResult | null | undefined,
-  available: boolean,
-  draft: string
-) => pending === null || !available || draft.trim() === "";
-
-const unavailableComposer = (
-  h: Html.H<typeof messages.Type>,
-  unconfigured: boolean,
-  down: boolean
-) =>
-  h.div
-    .class("ask-footer")
-    .children(
-      h.p
-        .attr("role", "status")
-        .children(configurationStatus(unconfigured, down)),
-      (unconfigured || down) &&
-        h.p
-          .class("ask-help")
-          .children(
-            "Go directly to ",
-            h.a.attr("href", "/issues").children("Issues"),
-            ", ",
-            h.a.attr("href", "/logs").children("Live logs"),
-            ", or ",
-            h.a.attr("href", "/knowledge").children("Knowledge search"),
-            "."
-          )
-    );
 
 const Page = Html.component({
   children: ({ model }) => {
@@ -118,21 +47,86 @@ const Page = Html.component({
   },
   message: messages,
   model: Schema.Struct({
-    draft: Schema.String,
-    exchanges: Schema.Array(exchange),
-    expanded: Schema.Boolean,
-    selection: Schema.NullOr(Schema.String),
+    agentSelection: Schema.NullOr(Profile),
+    agents: Schema.Struct({ default: AgentState, homelab: AgentState }),
+    ...LocalModel.fields,
   }),
   name: "AskHomelab",
   queries: {
+    agentHistory: {
+      args: ({ model }) => {
+        const profile = model.agentSelection;
+        const sessionId = profile && model.agents[profile].sessionId;
+        return {
+          session: profile && sessionId ? { profile, sessionId } : null,
+        };
+      },
+      query: AgentHistory,
+    },
+    agentProfiles: { args: () => ({}), query: AgentProfiles },
     models: { args: () => ({}), query: AskModels },
     status: { args: () => ({}), query: AskModelStatus },
   },
 }).make({
-  init: () => ({ draft: "", exchanges: [], expanded: true, selection: null }),
+  init: () => ({
+    agentSelection: Option.getOrNull(parseProfile(readAgentChoice())),
+    agents: {
+      default: initialAgentState(readAgentChoice("default")),
+      homelab: initialAgentState(readAgentChoice("homelab")),
+    },
+    draft: "",
+    exchanges: [],
+    expanded: true,
+    selection: null,
+  }),
   update: {
-    DraftChanged: ($, { value }) =>
-      $.evolve({ draft: value.slice(0, maxAskText) }),
+    AgentFinished: ($, { profile, requestId, result }) => {
+      const state = $.model.agents[profile];
+      const next = finishSend(state, requestId, result);
+      const changed = $.evolve({
+        agents: { ...$.model.agents, [profile]: next },
+      });
+      return next !== state &&
+        next.sessionId &&
+        next.sessionId !== state.sessionId
+        ? changed.run(
+            SaveAgentChoice.make({ slot: profile, value: next.sessionId }).pipe(
+              Command.asNoop
+            )
+          )
+        : changed;
+    },
+    AgentSend: ($, { profile, retry }) => {
+      if (profile !== $.model.agentSelection) {
+        return $.model;
+      }
+      const state = $.model.agents[profile];
+      const next = prepareSend(state, profile, retry, () =>
+        crypto.randomUUID()
+      );
+      if (next === state || next.pending === null) {
+        return $.model;
+      }
+      const { input } = next.pending;
+      const finished = (result: Conversation | number) =>
+        messages.AgentFinished({ profile, requestId: input.requestId, result });
+      return $.evolve({ agents: { ...$.model.agents, [profile]: next } }).run(
+        SendToAgent.make(input).pipe(
+          Command.match({ onFailure: finished, onSuccess: finished })
+        )
+      );
+    },
+    DraftChanged: ($, { profile, value }) => {
+      const draft = value.slice(0, profile ? maxAgentText : maxAskText);
+      return profile
+        ? $.evolve({
+            agents: {
+              ...$.model.agents,
+              [profile]: changeAgentDraft($.model.agents[profile], draft),
+            },
+          })
+        : $.evolve({ draft });
+    },
     Finished: ($, { result }) => {
       const last = $.model.exchanges.at(-1);
       return last?.result === null
@@ -141,7 +135,22 @@ const Page = Html.component({
           })
         : $.model;
     },
-    ModelPicked: ($, { value }) => $.evolve({ selection: value }),
+    ModelPicked: ($, { value }) => {
+      const profile = Option.getOrNull(parseProfile(value));
+      return $.evolve({
+        agentSelection: profile,
+        selection: profile ? $.model.selection : value,
+      }).run(
+        SaveAgentChoice.make({ value: profile ?? "" }).pipe(Command.asNoop)
+      );
+    },
+    RejectedDraftResolved: ($, { profile, restore }) =>
+      $.evolve({
+        agents: {
+          ...$.model.agents,
+          [profile]: resolveRejectedDraft($.model.agents[profile], restore),
+        },
+      }),
     Submit: ($, { model, prompt, retry, source }) => {
       const { draft, exchanges } = $.model;
       const last = exchanges.at(-1);
@@ -187,103 +196,62 @@ const Page = Html.component({
     ToggleExpanded: ($) => $.evolve({ expanded: !$.model.expanded }),
   },
   view: (h, model) => {
-    const last = model.exchanges.at(-1)?.result;
-    const status = readQuery(h.queries.status);
-    const unconfigured = isUnconfigured(last, status.data);
-    const configured = status.data === "configured" && !unconfigured;
     const inventory = readQuery(h.queries.models);
     const { models, selected } = modelInventory(inventory, model.selection);
-    const statusLabel = selectedStatus(
-      selected?.source,
-      selected?.label,
-      inventory
+    const agents = readQuery(h.queries.agentProfiles);
+    const agent = selectedAgent(model.agentSelection, agents.data);
+    const profiles = agents.data === "denied" ? [] : agents.data;
+    const profile = profiles?.find((entry) => entry.profile === agent);
+    const picker = ChatPicker(
+      h,
+      models,
+      agent ?? (selected && modelKey(selected)) ?? "local",
+      profiles ?? [],
+      agents.state === "live",
+      profile ? null : agent
     );
-    const available = selected !== undefined;
-    const submit = (retry: boolean, prompt?: string) =>
-      messages.Submit({
-        model: selected?.id,
-        prompt,
-        retry,
-        source: selected?.source,
-      });
-    const target =
-      last?._tag === "answered" ? last.proposal?.target : undefined;
-    const starters =
-      selected?.source === "voice"
-        ? [
-            "Write a quick thank-you note.",
-            "Help me reply to a dinner invitation.",
-          ]
-        : prompts;
-    return h.div.class("ask-page").children(
-      h.div.children(
-        PageHeader(h, {
-          status:
-            statusLabel &&
-            h.span
-              .attr("role", "status")
-              .class("ask-mac-status")
-              .children(statusLabel),
-          title: "Chat",
-        }),
-        AskAvailability(h, inventory, selected?.source)
-      ),
-      h.div.class("ask-scroll").children(
-        configured &&
-          model.exchanges.length === 0 &&
-          h.section.class("ask-starters").children(
-            h.h2.children("What’s on your mind?"),
-            h.div.class("ask-prompts").children(
-              starters.map((prompt) =>
-                Button(h, {
-                  disabled: !available,
-                  label: prompt,
-                  onClick: submit(false, prompt),
-                  size: "sm",
-                  variant: "secondary",
-                })
-              )
-            )
-          ),
-        h.div
-          .onMount(followQuestion({ count: model.exchanges.length }))
-          .children(AskThread(h, model.exchanges)),
-        target
-          ? h.div
-              .class("ask-action")
-              .children(
-                h.p.children(
-                  `Suggested action for ${target.namespace}/${target.name}. Nothing has changed.`
-                ),
-                h.children.action()
-              )
-          : null
-      ),
-      configured
-        ? h.div.class("ask-footer").children(
-            !available &&
-              h.p.attr("role", "status").children(modelStatus(inventory)),
-            last?._tag === "unavailable" &&
-              h.div.children(
-                Button(h, {
-                  disabled: !available,
-                  label: "Retry last question",
-                  onClick: submit(true),
-                  variant: "secondary",
-                })
-              ),
-            AskComposer(h, {
-              disabled: sendDisabled(last, available, model.draft),
-              draft: model.draft,
-              expanded: model.expanded,
-              models,
-              selected,
-              submit: submit(false),
-            })
+    if (agent) {
+      return profiles
+        ? agentView(
+            h,
+            agent,
+            model.agents[agent],
+            readQuery(h.queries.agentHistory),
+            picker,
+            profile ? agents.state === "live" && profile.available : null,
+            model.expanded
           )
-        : unavailableComposer(h, unconfigured, status.state === "down")
+        : h.div
+            .class("ask-page")
+            .children(
+              PageHeader(h, { title: "Chat" }),
+              h.p
+                .attr("role", "status")
+                .children(
+                  agents.state === "down"
+                    ? "Can’t check chat availability."
+                    : "Checking chat availability…"
+                )
+            );
+    }
+    return localView(
+      h,
+      model,
+      inventory,
+      readQuery(h.queries.status),
+      picker,
+      Boolean(profiles?.length),
+      () => h.children.action()
     );
   },
 });
 
-export const AskPageLive = Component.provide(Page, [AskServices]);
+export const AskPageLive = Component.provide(Page, [
+  AskServices,
+  Layer.mergeAll(
+    AgentProfiles.layer,
+    AgentHistory.layer,
+    SendToAgent.layer
+  ).pipe(Layer.provide(FetchHttpClient.layer)),
+  SaveAgentChoice.layer,
+]);

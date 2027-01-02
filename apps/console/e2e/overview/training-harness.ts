@@ -21,7 +21,7 @@ type Control = (command: FixtureCommand) => Promise<void>;
 
 export const withConsole = async (
   run: (console: ConsoleServer) => Promise<void>,
-  training?: Parameters<typeof startConsole>[13]
+  training?: NonNullable<Parameters<typeof startConsole>[12]>["training"]
 ) => {
   const console = await startConsole(
     false,
@@ -36,8 +36,7 @@ export const withConsole = async (
     false,
     "available",
     false,
-    undefined,
-    training
+    training === undefined ? {} : { training }
   );
   // slop: always close the fixture child process.
   try {
