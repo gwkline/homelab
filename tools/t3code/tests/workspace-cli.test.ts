@@ -80,6 +80,7 @@ it("keeps the executable Git askpass helper out of persistent scratch", async ()
         ),
         Effect.provide([
           NodeServices.layer,
+          AgentStateIOLive,
           makeProcessFake(makeProcessScript()),
         ])
       )
