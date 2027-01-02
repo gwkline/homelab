@@ -20,7 +20,7 @@ export interface ReviewRecord {
   readonly context: string;
   readonly created_at: string;
   readonly file_path: string;
-  readonly kind: "inline_comment" | "pr_review";
+  readonly kind: "inline_comment" | "pr_review" | "pr_conversation";
   readonly pr_title: string;
   readonly repo: string;
   readonly source_id: string;
@@ -41,6 +41,9 @@ const MAX_BODY_CHARS = 2400;
 
 const TRIVIAL_APPROVAL_RE =
   /^(?:lgtm|looks good(?: to me)?|ship it|approved|nice(?: work| catch|!)??|thanks(?:!)?|thank you(?:!)?|\+1|👍|✅|🚀)[\s.!]*$/iu;
+
+const REVIEW_ADMIN_RE =
+  /^(?:commenting to clear (?:this )?from (?:my |the )?(?:pr )?(?:review )?queue|(?:one|two|a few|few) (?:small |minor )?(?:requests?|nits?|comments?|questions?)[,.! ]+(?:(?:but |otherwise )+)?lgtm)[\s.!]*$/iu;
 
 const BOT_LOGIN_RE = /\[bot\]$|^dependabot|^renovate|^github-actions/iu;
 
@@ -69,7 +72,7 @@ export const isSubstantiveReview = (body: string) => {
   if ([...cleaned].length < MIN_BODY_CHARS) {
     return false;
   }
-  if (TRIVIAL_APPROVAL_RE.test(cleaned)) {
+  if (TRIVIAL_APPROVAL_RE.test(cleaned) || REVIEW_ADMIN_RE.test(cleaned)) {
     return false;
   }
   return true;
@@ -120,7 +123,8 @@ export const parseTopLevelReview = (
   repo: string,
   author: string,
   pr: PrSummary,
-  raw: unknown
+  raw: unknown,
+  kind: "pr_review" | "pr_conversation" = "pr_review"
 ): ReviewRecord | undefined => {
   if (!isRecord(raw)) {
     return undefined;
@@ -138,7 +142,7 @@ export const parseTopLevelReview = (
   }
   const sourceId =
     strip(stringField(raw, "html_url")) ||
-    `${repo}#pull-${pr.number}-review-${String(raw["id"] ?? "")}`;
+    `${repo}#pull-${pr.number}-${kind === "pr_review" ? "review" : "conversation"}-${String(raw["id"] ?? "")}`;
   const contextParts = [
     `PR #${pr.number}: ${strip(pr.title)}`,
     ...(strip(pr.body) ? [strip(pr.body)] : []),
@@ -147,9 +151,11 @@ export const parseTopLevelReview = (
     body: truncateChars(body, MAX_BODY_CHARS),
     channel: "review",
     context: truncateChars(contextParts.join("\n\n"), MAX_DIFF_CHARS),
-    created_at: strip(stringField(raw, "submitted_at")),
+    created_at: strip(
+      stringField(raw, kind === "pr_review" ? "submitted_at" : "created_at")
+    ),
     file_path: "",
-    kind: "pr_review",
+    kind,
     pr_title: strip(pr.title),
     repo,
     source_id: sourceId,
@@ -167,7 +173,7 @@ const parseGhPages = (stdout: string): unknown[] => {
   );
 };
 
-const runGhJson = (endpoint: string) =>
+const runGhJson = (endpoint: string, paginate = true) =>
   Effect.try({
     catch: (error) =>
       new GhCommandError({
@@ -176,7 +182,7 @@ const runGhJson = (endpoint: string) =>
     try: () => {
       const result = spawnSync(
         "gh",
-        ["api", "--paginate", "--slurp", endpoint],
+        ["api", ...(paginate ? ["--paginate", "--slurp"] : []), endpoint],
         {
           encoding: "utf-8",
           maxBuffer: 64 * 1024 * 1024,
@@ -198,39 +204,64 @@ export const extractReviewsForRepo = Effect.fnUntraced(
     maxPrs: number
   ) {
     const records: ReviewRecord[] = [];
-    const inlineRaw = yield* runGhJson(
-      `repos/${repo}/pulls/comments?per_page=100`
-    );
-    for (const item of inlineRaw) {
-      const parsed = parseInlineComment(repo, author, item);
-      if (parsed) {
-        records.push(parsed);
+    // Slurping a large repository's history can exceed the gh output buffer.
+    for (let page = 1; ; page += 1) {
+      const comments = yield* runGhJson(
+        `repos/${repo}/pulls/comments?per_page=100&page=${page}`,
+        false
+      );
+      for (const item of comments) {
+        const parsed = parseInlineComment(repo, author, item);
+        if (parsed) {
+          records.push(parsed);
+        }
+      }
+      if (comments.length < 100) {
+        break;
       }
     }
 
-    const pullsRaw = yield* runGhJson(
-      `repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100`
-    );
     const pulls: PrSummary[] = [];
-    for (const item of pullsRaw) {
-      if (pulls.length >= maxPrs) {
+    for (let page = 1; pulls.length < maxPrs; page += 1) {
+      const items = yield* runGhJson(
+        `repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
+        false
+      );
+      for (const item of items) {
+        if (pulls.length >= maxPrs) {
+          break;
+        }
+        if (!isRecord(item) || typeof item["number"] !== "number") {
+          continue;
+        }
+        pulls.push({
+          body: stringField(item, "body"),
+          number: item["number"],
+          title: stringField(item, "title"),
+        });
+      }
+      if (items.length < 100) {
         break;
       }
-      if (!isRecord(item)) {
-        continue;
-      }
-      const { number } = item;
-      if (typeof number !== "number") {
-        continue;
-      }
-      pulls.push({
-        body: stringField(item, "body"),
-        number,
-        title: stringField(item, "title"),
-      });
     }
 
     for (const pr of pulls) {
+      // GitHub exposes PR discussions through the issue comments endpoint.
+      const conversation = yield* runGhJson(
+        `repos/${repo}/issues/${pr.number}/comments?per_page=100`
+      );
+      for (const item of conversation) {
+        const parsed = parseTopLevelReview(
+          repo,
+          author,
+          pr,
+          item,
+          "pr_conversation"
+        );
+        if (parsed) {
+          records.push(parsed);
+        }
+      }
       const reviewsRaw = yield* runGhJson(
         `repos/${repo}/pulls/${pr.number}/reviews?per_page=100`
       );
@@ -282,7 +313,7 @@ if (isEntrypoint(process.argv[1], import.meta.filename)) {
     extractAllReviews()
   ).pipe(
     Command.withDescription(
-      "Extract Gavin's GitHub PR inline comments and top-level reviews via gh."
+      "Extract Gavin's GitHub PR inline comments, conversations and top-level reviews via gh."
     )
   );
   NodeRuntime.runMain(

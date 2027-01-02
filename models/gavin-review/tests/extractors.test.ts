@@ -33,6 +33,13 @@ afterEach(() => {
 test("isSubstantiveReview filters trivial approvals and keeps concrete engineering feedback", () => {
   expect(isSubstantiveReview("LGTM")).toBe(false);
   expect(isSubstantiveReview("looks good to me!")).toBe(false);
+  expect(isSubstantiveReview("One small request, otherwise LGTM")).toBe(false);
+  expect(isSubstantiveReview("Commenting to clear from my review queue")).toBe(
+    false
+  );
+  expect(isSubstantiveReview("LGTM, but can we test the fallback path?")).toBe(
+    true
+  );
   expect(isSubstantiveReview("too short")).toBe(false);
   expect(
     isSubstantiveReview(
@@ -98,6 +105,34 @@ test("parseTopLevelReview formats PR title and body as review context", () => {
   expect(record?.kind).toBe("pr_review");
   expect(record?.state).toBe("CHANGES_REQUESTED");
   expect(record?.context).toContain("PR #99: Add email triage classifier");
+});
+
+test("PR conversations use the comment timestamp and a distinct source ID", () => {
+  const pr = { body: "Adds a cache.", number: 7, title: "Cache reads" };
+  const parse = (login: string, body: string) =>
+    parseTopLevelReview(
+      "org/repo",
+      "author",
+      pr,
+      {
+        body,
+        created_at: "2024-04-01T00:00:00Z",
+        id: 42,
+        user: { login },
+      },
+      "pr_conversation"
+    );
+  const feedback = "How do we invalidate this cache on writes?";
+  expect(parse("author", feedback)).toMatchObject({
+    body: feedback,
+    context: "PR #7: Cache reads\n\nAdds a cache.",
+    created_at: "2024-04-01T00:00:00Z",
+    kind: "pr_conversation",
+    source_id: "org/repo#pull-7-conversation-42",
+  });
+  expect(parse("author", "LGTM")).toBeUndefined();
+  expect(parse("other", feedback)).toBeUndefined();
+  expect(parse("ci[bot]", feedback)).toBeUndefined();
 });
 
 test("parseAdrMarkdown extracts title, context, and decisions from homelab ADR format", () => {
