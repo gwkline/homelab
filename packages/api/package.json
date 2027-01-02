@@ -7,6 +7,7 @@
     "./actions": "./src/actions.ts",
     "./action-policy": "./src/action-policy.ts",
     "./ask": "./src/ask.ts",
+    "./board": "./src/board.ts",
     "./change": "./src/change.ts",
     "./console": "./src/console.ts",
     "./console-action": "./src/console-action.ts",

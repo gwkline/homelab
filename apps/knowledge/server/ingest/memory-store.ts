@@ -13,6 +13,7 @@ import {
 import type {
   BacklogFilter,
   BacklogItem,
+  BacklogMetrics,
   ClaimedJob,
   ClaimRequest,
   DeleteSourceResult,
@@ -326,6 +327,43 @@ export const createMemoryIngestStore = (
     },
 
     backend: "memory",
+
+    backlogMetrics(): Promise<BacklogMetrics> {
+      let depth = 0;
+      let lastSuccessSeconds: number | null = null;
+      let oldestOutstandingSeconds: number | null = null;
+      for (const row of jobs.values()) {
+        if (
+          row.payload.kind !== "document-version" ||
+          row.namespace !== PERSONAL_NAMESPACE
+        ) {
+          continue;
+        }
+        if (
+          row.status === "pending" ||
+          row.status === "running" ||
+          row.status === "retryable"
+        ) {
+          depth += 1;
+          const enqueued = row.enqueuedAt.getTime() / 1000;
+          oldestOutstandingSeconds = Math.min(
+            oldestOutstandingSeconds ?? enqueued,
+            enqueued
+          );
+        } else if (row.status === "succeeded" && row.finishedAt !== null) {
+          const finished = row.finishedAt.getTime() / 1000;
+          lastSuccessSeconds = Math.max(
+            lastSuccessSeconds ?? finished,
+            finished
+          );
+        }
+      }
+      return Promise.resolve({
+        depth,
+        lastSuccessSeconds,
+        oldestOutstandingSeconds,
+      });
+    },
 
     claim(request: ClaimRequest): Promise<ClaimedJob[]> {
       const decoded = decodeClaimRequest(request);

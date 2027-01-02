@@ -387,7 +387,10 @@ const IngestGroup = HttpApiGroup.make("ingestion").add(
     }
   ),
   HttpApiEndpoint.get("health", "/healthz", { success: Liveness }),
-  HttpApiEndpoint.get("readiness", "/readyz", { success: Readiness })
+  HttpApiEndpoint.get("readiness", "/readyz", { success: Readiness }),
+  HttpApiEndpoint.get("metrics", "/metrics", {
+    success: Schema.String.pipe(HttpApiSchema.asText()),
+  })
 );
 
 const IngestApi = HttpApi.make("knowledge-ingest").add(IngestGroup);
@@ -723,6 +726,29 @@ export const ingestRoutes = (deps: AppDeps) => {
       )
       .handle("health", () => Effect.succeed(liveness))
       .handle("readiness", () => readyResponse(store))
+      .handleRaw("metrics", () =>
+        Effect.tryPromise(() => store.backlogMetrics()).pipe(
+          Effect.match({
+            onFailure: () =>
+              HttpServerResponse.text("backlog metrics unavailable\n", {
+                status: 503,
+              }),
+            onSuccess: (metrics) =>
+              HttpServerResponse.text(
+                [
+                  "# TYPE knowledge_backlog_depth gauge",
+                  `knowledge_backlog_depth ${metrics.depth}`,
+                  "# TYPE knowledge_backlog_oldest_outstanding_timestamp_seconds gauge",
+                  `knowledge_backlog_oldest_outstanding_timestamp_seconds ${metrics.oldestOutstandingSeconds ?? 0}`,
+                  "# TYPE knowledge_backlog_last_success_timestamp_seconds gauge",
+                  `knowledge_backlog_last_success_timestamp_seconds ${metrics.lastSuccessSeconds ?? 0}`,
+                  "",
+                ].join("\n"),
+                { contentType: "text/plain; version=0.0.4; charset=utf-8" }
+              ),
+          })
+        )
+      )
   );
 
   return Layer.mergeAll(
