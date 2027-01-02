@@ -11,6 +11,9 @@ export const manifests = {
   "claude-oauth.yaml": [
     externalSecret("work-claude-oauth", "work", "work-claude-oauth", ["token"]),
   ],
+  "cursor-api-key.yaml": [
+    externalSecret("work-cursor-api-key", "work", "work-cursor", ["token"]),
+  ],
   "depot-token.yaml": [
     externalSecret("work-depot-token", "work", "work-depot-token", ["token"]),
   ],
@@ -28,6 +31,7 @@ export const manifests = {
         "t3state-pvc.yaml",
         "ssd-storage.yaml",
         "claude-oauth.yaml",
+        "cursor-api-key.yaml",
         "depot-token.yaml",
         "netpol.yaml",
         "service.yaml",
