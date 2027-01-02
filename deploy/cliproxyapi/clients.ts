@@ -13,15 +13,21 @@ export ANTHROPIC_AUTH_TOKEN="$key"
 unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
 exec /usr/local/bin/claude "$@"
 `,
-    [`codex-${profile}`]: String.raw`${clientSetup}export CLIPROXY_API_KEY="$key"
-exec /usr/local/bin/codex \
-  -c 'model_provider="cliproxy"' \
-  -c 'model_providers.cliproxy.name="CLIProxyAPI"' \
-  -c 'model_providers.cliproxy.base_url="${hub}/v1"' \
-  -c 'model_providers.cliproxy.wire_api="responses"' \
-  -c 'model_providers.cliproxy.env_key="CLIPROXY_API_KEY"' \
-  -c 'model_providers.cliproxy.requires_openai_auth=false' \
-  -c 'model_providers.cliproxy.supports_websockets=true' "$@"
+    // No indented or continued lines: kustomize and our YAML writer disagree on
+    // how those fold, which would detach the options from the command.
+    [`codex-${profile}`]: `${clientSetup}export CLIPROXY_API_KEY="$key"
+${[
+  'model_provider="cliproxy"',
+  'model_providers.cliproxy.name="CLIProxyAPI"',
+  `model_providers.cliproxy.base_url="${hub}/v1"`,
+  'model_providers.cliproxy.wire_api="responses"',
+  'model_providers.cliproxy.env_key="CLIPROXY_API_KEY"',
+  "model_providers.cliproxy.requires_openai_auth=false",
+  "model_providers.cliproxy.supports_websockets=true",
+]
+  .map((option) => `set -- -c '${option}' "$@"`)
+  .join("\n")}
+exec /usr/local/bin/codex "$@"
 `,
   };
 };

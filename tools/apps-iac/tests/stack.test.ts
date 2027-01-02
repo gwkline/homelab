@@ -8,6 +8,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
 import { ConfigProvider, Effect, Schema } from "effect";
 
+import { hubTools } from "../../../deploy/cliproxyapi/clients.ts";
 import { onlyKindsConfig } from "../src/config.ts";
 import { deployerTargets, isDeployerTarget } from "../src/deployer-boundary.ts";
 import { renderDeployerBatches } from "../src/deployer.ts";
@@ -492,6 +493,10 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
         const { desktop, regular, workT3code } = yield* renderDeployerBatches(
           fileURLToPath(repoRoot)
         );
+        // The launchers are shell scripts, so the rendered text must be exact.
+        expect(
+          regular.find(({ metadata }) => metadata.name === "cliproxyapi-tools")
+        ).toHaveProperty("data", hubTools);
         expect(desktop.map(({ metadata }) => metadata.name).toSorted()).toEqual(
           [
             "allow-tailscale-to-t3code-desktop",
