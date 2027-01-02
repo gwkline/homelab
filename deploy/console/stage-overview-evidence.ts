@@ -88,12 +88,15 @@ export const stage = (render: string, image: string, agentIp: string) => {
       "Stage from the home render with resolved /32 API destinations"
     );
   }
-  if (policy.getIn(kubeletPeer) !== "127.0.0.6/32") {
+  // The live address is an independent check on the one git resolves, so a
+  // stale clusters/home/node cannot stage a peer the publisher never reaches.
+  if (policy.getIn(kubeletPeer) !== `${agentIp}/32`) {
     throw new Error(
-      "Expected the designated /32 kubelet placeholder before substitution"
+      "AGENT_1_IP is not the /32 kubelet destination in the home render (see data.ip in clusters/home/node/node.yaml)"
     );
   }
   const normalized = policy.clone();
+  normalized.setIn(kubeletPeer, "127.0.0.6/32");
   for (const [index, host] of [
     "127.0.0.2",
     "127.0.0.3",
@@ -112,7 +115,6 @@ export const stage = (render: string, image: string, agentIp: string) => {
   ) {
     throw new Error("Overview publisher egress differs from the scoped policy");
   }
-  policy.setIn(kubeletPeer, `${agentIp}/32`);
 
   const job = select(docs, {
     kind: "CronJob",

@@ -186,6 +186,8 @@ export const overviewEvidenceManifests = [
         },
         {
           ports: [{ port: 10_250, protocol: "TCP" }],
+          // Fails closed until clusters/home/node/api-egress writes the
+          // server 1 address here.
           to: [{ ipBlock: { cidr: "127.0.0.6/32" } }],
         },
       ],

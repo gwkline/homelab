@@ -54,3 +54,19 @@ replacements:
         options:
           delimiter: /
           index: 0
+  # The Overview publisher reads pod storage from the kubelet on server 1
+  # only, so its placeholder resolves to that one address.
+  - source:
+      kind: ConfigMap
+      name: homelab-node
+      fieldPath: data.ip
+    targets:
+      - select:
+          kind: NetworkPolicy
+          name: console-overview-evidence
+          namespace: agents
+        fieldPaths:
+          - spec.egress.3.to.0.ipBlock.cidr
+        options:
+          delimiter: /
+          index: 0

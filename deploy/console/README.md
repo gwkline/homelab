@@ -47,7 +47,7 @@ KUBECONFIG=~/kubeconfig-homelab kubectl get node agent-1 \
   -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'
 ```
 
-Set `AGENT_1_IP` to that address without a prefix and `CONSOLE_IMAGE` to the signed digest reference. Render offline, stage into a private temporary directory, and stop if staging fails. The helper replaces only the reserved kubelet placeholder with one `/32` and rejects unresolved API peers, placeholder digests and tagged images.
+Set `AGENT_1_IP` to that address without a prefix and `CONSOLE_IMAGE` to the signed digest reference. Render offline, stage into a private temporary directory, and stop if staging fails. The home overlay resolves the publisher's kubelet destination to the server 1 address in [`clusters/home/node/node.yaml`](../../clusters/home/node/node.yaml), so an ordinary home render carries the same `/32`. The helper stops unless that `/32` is the live address in `AGENT_1_IP`, and rejects unresolved API peers, placeholder digests and tagged images. Only the signed image digest is specific to the staged copy.
 
 ```sh
 set -o pipefail

@@ -48,8 +48,10 @@ interface Resource {
 
 const publisher = "console-overview-evidence";
 const fleet = "console-fleet-snapshot-publisher";
-const placeholder = "127.0.0.6/32";
-const agentIp = "192.168.254.17";
+const node = YAML.parse(
+  readFileSync("clusters/home/node/node.yaml", "utf-8")
+) as { readonly data: Readonly<Record<string, string>> };
+const agentIp = node.data.ip ?? "";
 const image =
   "ghcr.io/gwkline/homelab/console@sha256:02cde497e74fd362b4ad369df5f9a6b3ebbc4fa33298ea9f9209ab76e1cde50d";
 let render: string;
@@ -103,18 +105,13 @@ it("selects only dedicated Overview egress and preserves unrelated baseline gran
     publisher,
   ]);
   const rules = selected.flatMap((doc) => doc.spec?.egress ?? []);
-  const source = YAML.parse(
-    readFileSync("clusters/home/node/node.yaml", "utf-8")
-  ) as {
-    readonly data: Readonly<Record<string, string>>;
-  };
   const api = ["ip", "server-2", "server-3", "api-vip"].map(
-    (key) => `${source.data[key]}/32`
+    (key) => `${node.data[key]}/32`
   );
   expect(api.every((cidr) => cidr.startsWith("192.168."))).toBe(true);
   expect(
     rules.map(({ to }) => to.flatMap((peer) => peer.ipBlock?.cidr ?? []))
-  ).toStrictEqual([["10.43.0.1/32", ...api], [], [], [placeholder]]);
+  ).toStrictEqual([["10.43.0.1/32", ...api], [], [], [`${agentIp}/32`]]);
   expect(
     rules.map(({ ports }) => ports?.map(({ port }) => port))
   ).toStrictEqual([[443, 6443], [53, 53], [8428], [10_250]]);
@@ -214,16 +211,34 @@ it("rejects empty inputs, tags, placeholder digests and incorrect host addresses
     [image, "127.0.0.1"],
     [image, "192.0.2.1"],
     [image, "192.168.0.0/16"],
+    // A LAN address other than the one git resolves for server 1.
+    [image, agentIp.replace(/\d+$/u, (octet) => String(255 - Number(octet)))],
   ]) {
     expect(() => stage(homeRender, ref ?? "", ip ?? "")).toThrow();
   }
 });
 
 it("rejects absent, unresolved or widened home policies", () => {
+  const widened = YAML.parseAllDocuments(render);
+  widened
+    .find(
+      (doc) =>
+        doc.get("kind") === "NetworkPolicy" &&
+        doc.getIn(["metadata", "name"]) === publisher
+    )
+    ?.setIn(
+      ["spec", "egress", 3, "to", 0, "ipBlock", "cidr"],
+      "192.168.0.0/16"
+    );
   for (const invalid of [
     "",
-    render.replace(placeholder, "192.168.0.0/16"),
+    widened.map((doc) => doc.toString()).join("---\n"),
     readFileSync("deploy/console/base/overview-evidence.yaml", "utf-8"),
+    execFileSync("kubectl", ["kustomize", "deploy/console/base"], {
+      encoding: "utf-8",
+      env: { ...process.env, KUBECONFIG: "/dev/null" },
+      maxBuffer: 16 * 1024 * 1024,
+    }),
   ]) {
     expect(() => stage(invalid, image, agentIp)).toThrow();
   }
