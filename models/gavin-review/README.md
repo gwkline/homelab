@@ -17,7 +17,7 @@ models/gavin-review/
 ├── scripts/
 │   ├── setup_env.sh                   ← uv venv (Python 3.12, mlx-lm) + 4-bit base model download
 │   ├── corpus-io.ts                   ← shared $GAVIN_REVIEW_LOCAL path + UTF-8/JSONL helpers
-│   ├── extract-reviews.ts             ← GitHub PR inline comments + top-level reviews via gh
+│   ├── extract-reviews.ts             ← GitHub PR inline comments, conversation comments and top-level reviews via gh
 │   ├── extract-git.ts                 ← local git ADRs + substantive commits
 │   ├── build-corpus.ts                ← clean/dedupe → train/valid/frozen holdout + stats
 │   ├── leak-check.ts                  ← pre-train twin-leak + holdout sha256 gate
@@ -39,7 +39,7 @@ Everything heavy or personal is written to `$GAVIN_REVIEW_LOCAL` (default `/User
 
 | Channel | Source | Conditioning | Notes |
 | --- | --- | --- | --- |
-| `review` | GitHub PR inline comments + top-level reviews via `gh` (`GAVIN_REVIEW_REPOS`) | File path + diff hunk (or PR title/body) | Drops one-word approvals ("LGTM", "+1"), bots, and trivial replies |
+| `review` | GitHub PR inline comments, conversation comments and top-level reviews via `gh` (`GAVIN_REVIEW_REPOS`) | File path + diff hunk (or PR title/body) | Drops one-word approvals ("LGTM", "+1"), bots, and trivial replies |
 | `adr` | `docs/adr/*.md` across local checkouts (`GAVIN_REVIEW_REPO_DIRS`) | ADR title + Context section | Targets the Decisions / rationale section |
 | `commit` | Substantive commits by Gavin (`git log`) | Commit subject + diff stat/snippet | Drops merges, version bumps, and empty-body commits |
 
@@ -94,6 +94,7 @@ Environment overrides:
 
 - `GAVIN_REVIEW_LOCAL` — local data/weights root (default `/Users/gkline/git-dev/gavin-review-local`)
 - `GAVIN_REVIEW_REPOS` — comma-separated GitHub `owner/repo` list for `gh` extraction (default `gwkline/homelab,gwkline/personal-site`)
+- `GAVIN_REVIEW_MAX_PRS` — number of most recently updated PRs per repo to inspect for conversation comments and review summaries (default 100). Inline comments are collected across the repo.
 - `GAVIN_REVIEW_AUTHOR` — GitHub login for PR review extraction (default `gwkline`)
 - `GAVIN_REVIEW_REPO_DIRS` — comma-separated local checkout directories for ADR + commit extraction (default `$HOME/git-dev/homelab,$HOME/git-dev/personal-site`)
 - `GAVIN_REVIEW_GIT_AUTHORS` — comma-separated git author filters (default `Gavin,gwkline`)
