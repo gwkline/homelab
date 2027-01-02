@@ -45,7 +45,8 @@ export const writeTrainingArtifacts = (completedAt: number) =>
 export const publishTrainingRun = (
   completedAt: number,
   at: number,
-  matchedEligibleCount: number
+  matchedEligibleCount: number,
+  runId = "test-run"
 ) => {
   const { candidate, current } = trainingArtifacts(completedAt);
   const side = (lineage: typeof current | typeof candidate) => ({
@@ -84,7 +85,7 @@ export const publishTrainingRun = (
     outcomes: testOutcomes,
     privatePath: "/private/synthetic",
     rollingGates: [{ ...gate, kind: "rolling" }],
-    runId: "test-run",
+    runId,
     schemaVersion: 1,
     shadowComparison: {
       blockReasons: [],

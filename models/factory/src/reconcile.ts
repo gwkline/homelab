@@ -5,6 +5,7 @@ import { hourMs } from "./eval.ts";
 import type { EvaluationSample } from "./eval.ts";
 import { TriageLabelSchema } from "./records.ts";
 import type { Outcome, Prediction, TimeRange, TriageLabel } from "./records.ts";
+import type { SourceId } from "./source-provenance.ts";
 import { EpochMs, NonEmpty, Probability } from "./specs.ts";
 import { OutcomeStore } from "./store.ts";
 
@@ -25,38 +26,59 @@ const decodeLogRow = Schema.decodeUnknownEffect(Schema.fromJsonString(logRow));
 const triagePredictionId = (
   messageId: string,
   predictedAt: number,
-  modelVersion: string | null
+  modelVersion: string | null,
+  sourceId: SourceId | undefined
 ): string =>
-  JSON.stringify(["email-classifier", messageId, predictedAt, modelVersion]);
+  JSON.stringify(
+    sourceId === undefined
+      ? ["email-classifier", messageId, predictedAt, modelVersion]
+      : ["email-classifier", sourceId, messageId, predictedAt, modelVersion]
+  );
 const senderDomain = (from: string): string | null =>
   /@(?<domain>[\w-]+(?:\.[\w-]+)*)(?:\s*>\s*|\s*)$/u
     .exec(from)
     ?.groups?.domain?.toLowerCase() ?? null;
 
-export const ingestTriageLog = Effect.fn("ModelFactory.ingestTriageLog")(
-  function* ingestTriageLog(jsonl: string) {
-    const store = yield* OutcomeStore;
-    const rows = yield* Effect.forEach(
-      jsonl.split(/\r?\n/u).filter((line) => line.trim() !== ""),
-      (line) => decodeLogRow(line)
-    );
-    let inserted = 0;
-    for (const row of rows) {
-      if (row.auto_archive === true) {
-        continue;
-      }
+export const parseTriageLog = (jsonl: string) =>
+  Effect.forEach(
+    jsonl.split(/\r?\n/u).filter((line) => line.trim() !== ""),
+    (line) => decodeLogRow(line)
+  );
+
+export const triageLogPredictions = (
+  rows: readonly (typeof logRow.Type)[],
+  sourceId: SourceId | undefined
+): readonly Prediction[] =>
+  rows
+    .filter((row) => row.auto_archive !== true)
+    .map((row) => {
       const predictedAt = DateTime.toEpochMillis(row.ts);
-      const fresh = yield* store.recordPrediction({
+      return {
         artifactId: null,
-        id: triagePredictionId(row.message_id, predictedAt, row.model_version),
+        id: triagePredictionId(
+          row.message_id,
+          predictedAt,
+          row.model_version,
+          sourceId
+        ),
         messageId: row.message_id,
         modelVersion: row.model_version === "" ? null : row.model_version,
         predicted: row.predicted,
         predictedAt,
         respondScore: row.p_respond ?? null,
         senderDomain: senderDomain(row.from),
+        ...(sourceId === undefined ? {} : { sourceId }),
         taskId: "email-classifier",
-      });
+      };
+    });
+
+export const ingestTriageLog = Effect.fn("ModelFactory.ingestTriageLog")(
+  function* ingestTriageLog(jsonl: string, sourceId?: SourceId) {
+    const store = yield* OutcomeStore;
+    const rows = yield* parseTriageLog(jsonl);
+    let inserted = 0;
+    for (const prediction of triageLogPredictions(rows, sourceId)) {
+      const fresh = yield* store.recordPrediction(prediction);
       inserted += Number(fresh);
     }
     return inserted;
@@ -102,7 +124,7 @@ export class InboxHistory extends Context.Service<
 export const newestTriagePredictions = (
   predictions: readonly Prediction[]
 ): readonly Prediction[] => {
-  const byArtifactAndMessage = new Map<string, Prediction>();
+  const bySourceArtifactAndMessage = new Map<string, Prediction>();
   for (const prediction of predictions) {
     if (
       prediction.taskId !== "email-classifier" ||
@@ -110,18 +132,22 @@ export const newestTriagePredictions = (
     ) {
       continue;
     }
-    const key = JSON.stringify([prediction.artifactId, prediction.messageId]);
-    const existing = byArtifactAndMessage.get(key);
+    const key = JSON.stringify([
+      prediction.sourceId ?? null,
+      prediction.artifactId,
+      prediction.messageId,
+    ]);
+    const existing = bySourceArtifactAndMessage.get(key);
     if (
       existing === undefined ||
       prediction.predictedAt > existing.predictedAt ||
       (prediction.predictedAt === existing.predictedAt &&
         prediction.id > existing.id)
     ) {
-      byArtifactAndMessage.set(key, prediction);
+      bySourceArtifactAndMessage.set(key, prediction);
     }
   }
-  return [...byArtifactAndMessage.values()].toSorted(
+  return [...bySourceArtifactAndMessage.values()].toSorted(
     (a, b) => a.predictedAt - b.predictedAt || a.id.localeCompare(b.id)
   );
 };
@@ -285,8 +311,56 @@ const ReconcileOptions = Schema.Struct({
   )
 );
 
-export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
-  function* reconcileTriage(input: typeof ReconcileOptions.Type) {
+const collapseSourceCopies = (
+  resolved: readonly ResolvedPrediction[],
+  pending: readonly Prediction[]
+) => {
+  const key = (prediction: Prediction) =>
+    JSON.stringify([prediction.artifactId, prediction.messageId]);
+  const legacyGroups = new Set(
+    [...resolved.map(({ prediction }) => prediction), ...pending]
+      .filter(({ sourceId }) => sourceId === undefined)
+      .map(key)
+  );
+  const eligible = (prediction: Prediction, group: string) =>
+    prediction.sourceId === undefined || !legacyGroups.has(group);
+  const winners = new Map<string, ResolvedPrediction>();
+  for (const row of resolved) {
+    const group = key(row.prediction);
+    const prior = winners.get(group);
+    if (
+      eligible(row.prediction, group) &&
+      (prior === undefined || row.prediction.id > prior.prediction.id)
+    ) {
+      winners.set(group, row);
+    }
+  }
+  const unresolved = new Map<string, Prediction>();
+  for (const prediction of pending) {
+    const group = key(prediction);
+    if (!eligible(prediction, group) || winners.has(group)) {
+      continue;
+    }
+    const prior = unresolved.get(group);
+    if (prior === undefined || prediction.id > prior.id) {
+      unresolved.set(group, prediction);
+    }
+  }
+  return {
+    pending: pending.filter(
+      (prediction) => unresolved.get(key(prediction)) === prediction
+    ),
+    resolved: resolved.filter(
+      (row) => winners.get(key(row.prediction)) === row
+    ),
+  };
+};
+
+const collectTriageReconciliation = Effect.fn("ModelFactory.reconcileTriage")(
+  function* collectTriageReconciliation(
+    input: typeof ReconcileOptions.Type,
+    stageWrites: boolean
+  ) {
     const { from, asOf, windowDays, thresholds } =
       yield* Schema.decodeUnknownEffect(ReconcileOptions)(input);
     const store = yield* OutcomeStore;
@@ -295,16 +369,25 @@ export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
     const predictions = newestTriagePredictions(
       yield* store.listPredictions("email-classifier", range)
     );
+    const allOutcomes = yield* store.listOutcomes(
+      "email-classifier",
+      range,
+      Number.MAX_SAFE_INTEGER
+    );
+    const persistedIds = new Set(
+      allOutcomes.map(({ predictionId }) => predictionId)
+    );
     const known = new Map(
-      (yield* store.listOutcomes("email-classifier", range, asOf)).map(
-        (outcome) => [outcome.predictionId, outcome]
-      )
+      allOutcomes
+        .filter((outcome) => outcome.observedAt <= asOf)
+        .map((outcome) => [outcome.predictionId, outcome])
     );
     const resolved: ResolvedPrediction[] = [];
     const pending: Prediction[] = [];
+    const stagedOutcomes: Outcome[] = [];
     for (const prediction of predictions) {
       let outcome: Outcome | undefined = known.get(prediction.id);
-      if (outcome === undefined) {
+      if (outcome === undefined && !persistedIds.has(prediction.id)) {
         const through = prediction.predictedAt + windowDays * 24 * hourMs;
         const window = { from: prediction.predictedAt, through };
         if (through <= asOf) {
@@ -316,7 +399,10 @@ export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
               observedAt: through,
               predictionId: prediction.id,
             };
-            if (yield* store.recordOutcome(record)) {
+            if (stageWrites) {
+              stagedOutcomes.push(record);
+              outcome = record;
+            } else if (yield* store.recordOutcome(record)) {
               outcome = record;
             } else {
               const persisted = yield* store.listOutcomes(
@@ -344,6 +430,24 @@ export const reconcileTriage = Effect.fn("ModelFactory.reconcileTriage")(
         });
       }
     }
-    return { pending, resolved, ...triageDrift(resolved, thresholds) };
+    const report = stageWrites
+      ? { pending, resolved }
+      : collapseSourceCopies(resolved, pending);
+    return {
+      report: { ...report, ...triageDrift(report.resolved, thresholds) },
+      stagedOutcomes,
+    };
   }
 );
+
+export const stageTriageReconciliation = (
+  input: typeof ReconcileOptions.Type
+) =>
+  collectTriageReconciliation(input, true).pipe(
+    Effect.map(({ report, stagedOutcomes }) => ({ ...report, stagedOutcomes }))
+  );
+
+export const reconcileTriage = (input: typeof ReconcileOptions.Type) =>
+  collectTriageReconciliation(input, false).pipe(
+    Effect.map(({ report }) => report)
+  );

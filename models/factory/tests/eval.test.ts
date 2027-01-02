@@ -221,6 +221,33 @@ describe("artifact rollout", () => {
     expect(validateLineage(spec, artifact, null)).toBe(false);
   });
 
+  it.each(["person@example.test", "custom-metric"])(
+    "rejects unregistered metric key %s rather than carrying it into a promotion",
+    (key) => {
+      const assessedAt =
+        artifact.stageStartedAt + spec.rollout.canary.minHours * hourMs;
+      const dirty = {
+        ...artifact,
+        metrics: { [key]: 1 },
+        stage: "canary" as const,
+      };
+      const result = advanceRollout(spec, dirty, "promote", {
+        now: assessedAt,
+        incumbent: { artifact: baseline },
+        aggregate: {
+          assessedAt,
+          baselinePassed: true,
+          frozenPassed: true,
+          matchedEligibleCount: 120,
+          promotionEligible: true,
+          rollingPassed: true,
+        },
+      });
+      expect(result).toEqual(Result.fail("invalid-metrics"));
+      expect(Schema.is(ArtifactRecordSchema)(dirty)).toBe(false);
+    }
+  );
+
   it("advances only through shadow, canary and promote with fresh stage evidence, and supports rollback", () => {
     const canary = Result.getOrThrow(
       advanceRollout(spec, artifact, "canary", evidence)

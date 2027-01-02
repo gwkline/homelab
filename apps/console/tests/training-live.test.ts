@@ -9,6 +9,7 @@ import { ConfigProvider, Effect, Redacted } from "effect";
 import { expect, it } from "vitest";
 
 import { TrainingSourceLive } from "../server/src/training-live.ts";
+import { servingAdapter } from "../server/src/training-serving.ts";
 import { TrainingSource } from "../server/src/training-source.ts";
 import {
   candidateStage,
@@ -26,6 +27,7 @@ import {
   writeTrainingArtifacts,
 } from "./support/training-run.ts";
 import { syntheticServing } from "./support/training-serving.ts";
+
 // slop: Vitest entry explicitly opts into a disposable database.
 const database = process.env.CONSOLE_TRAINING_TEST_DATABASE_URL;
 it("defaults to no training source", async () => {
@@ -38,6 +40,28 @@ it("defaults to no training source", async () => {
   );
   // slop: Vitest is the program entry point.
   expect(await Effect.runPromise(read)).toEqual({ _tag: "unconfigured" });
+});
+
+it("accepts build metadata versions in serving health checks", async () => {
+  const serving = syntheticServing();
+  serving.version = "v1.2.3+build.7";
+  const { server } = serving;
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  // slop: the test owns the synthetic Node listener and always closes it.
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      expect.fail("Synthetic serving listener unavailable");
+    }
+    const adapter = servingAdapter(
+      new URL(`http://127.0.0.1:${address.port}/readyz`)
+    );
+    // slop: Vitest is the program entry point.
+    expect(await Effect.runPromise(adapter.readHealth)).toBe("v1.2.3+build.7");
+  } finally {
+    server.close();
+  }
 });
 
 it.skipIf(!database)(

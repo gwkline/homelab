@@ -21,13 +21,27 @@ const StageSchema = Schema.Literals([
   "promote",
   "rollback",
 ]);
+const ArtifactMetricKey = Schema.Literals([
+  "respond-recall",
+  "rubric-score",
+  "draft-accepted",
+]);
+const isArtifactMetricKey = Schema.is(ArtifactMetricKey);
+const ArtifactMetrics = Schema.Record(NonEmpty, Probability).check(
+  Schema.makeFilter(
+    (metrics) =>
+      Object.keys(metrics).every(isArtifactMetricKey) ||
+      "Artifact metrics must use registered factory metric keys"
+  )
+);
+const isArtifactMetrics = Schema.is(ArtifactMetrics);
 
 export const ArtifactRecordSchema = Schema.Struct({
   artifactId: NonEmpty,
   createdAt: EpochMs,
   datasetDigest: Digest,
   gitSha: GitSha,
-  metrics: Schema.Record(NonEmpty, Probability),
+  metrics: ArtifactMetrics,
   modelVersion: NonEmpty,
   parentArtifactId: Schema.NullOr(NonEmpty),
   registryNamespace: NonEmpty,
@@ -87,6 +101,7 @@ export interface AggregateRolloutEvidence {
 type RolloutFailure =
   | "invalid-transition"
   | "invalid-lineage"
+  | "invalid-metrics"
   | "stage-window"
   | "stage-samples"
   | "frozen-gates"
@@ -107,6 +122,9 @@ export const advanceRollout = (
   }
   if (!validateLineage(spec, artifact, incumbent?.artifact ?? null)) {
     return Result.fail("invalid-lineage");
+  }
+  if (!isArtifactMetrics(artifact.metrics)) {
+    return Result.fail("invalid-metrics");
   }
   if (to === "rollback" && from !== "rollback") {
     return Result.succeed({ ...artifact, stage: to, stageStartedAt: now });
@@ -199,6 +217,9 @@ export const advanceRollout = (
       interval === null ? [] : [[metric, interval.estimate]]
     )
   );
+  if (!isArtifactMetrics(metrics)) {
+    return Result.fail("invalid-metrics");
+  }
   return Result.succeed({
     ...artifact,
     metrics,

@@ -39,7 +39,7 @@ const toRun = (
 });
 
 // slop: the layer builds both the read snapshot and independently guarded releases.
-const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
+export const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
   Layer.effect(
     TrainingSource,
     // slop: complete snapshot and database error classification share one service.
@@ -52,17 +52,11 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         unknown
       > {
         const now = yield* Clock.currentTimeMillis;
-        const { audit, freshness, run } = yield* readTrainingAggregate(
-          sql,
-          now
-        );
-        if (
-          audit &&
-          audit.at >= (run?.completedAt ?? 0) &&
-          audit.status !== "succeeded"
-        ) {
+        const { publicationBlocker, freshness, futureOnly, run } =
+          yield* readTrainingAggregate(sql, now);
+        if (publicationBlocker !== null) {
           return {
-            _tag: audit.status === "failed" ? "failed" : "pending",
+            _tag: publicationBlocker === "failed" ? "failed" : "skipped",
             freshness,
           };
         }
@@ -99,7 +93,9 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         }
         let releaseBlockedReason: string | undefined;
         if (freshness.status === "stale" && !recoverable) {
-          releaseBlockedReason = "Reconciliation evidence is stale.";
+          releaseBlockedReason = futureOnly
+            ? "Reconciliation evidence is dated in the future."
+            : "Reconciliation evidence is stale.";
         } else if (!serving?.releaseConfigured) {
           releaseBlockedReason = "Release controller is not configured.";
         } else if (pending && !recoverable) {

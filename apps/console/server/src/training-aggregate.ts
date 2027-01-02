@@ -5,60 +5,53 @@ import {
   TrainingOutcomes,
   TrainingShadowComparison,
 } from "@homelab/api/training";
+import {
+  AggregateGateResultSchema,
+  AggregateLineageSchema,
+  AggregatePairedBaselineSchema,
+  AggregateShadowComparisonSchema,
+  AggregateShadowModelSummarySchema,
+  EmailAggregateRunRecordSchema,
+  mainAuditBlocksReconciliation,
+  mainReconciliationFields,
+  mainReconciliationJoins,
+  publicationReconciliationBlocker,
+  ReconciliationAuditBlocker,
+  reconciliationFreshness,
+  RECONCILIATION_STALE_AFTER_MS,
+} from "@homelab/model-factory/aggregate-contract";
 import type { Postgres } from "@homelab/pg/postgres";
 import { Effect, Schema } from "effect";
 
-const PublicId = Schema.String.check(Schema.isPattern(/^[\w][\w.-]{0,127}$/u));
-const Digest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/u));
 const Lineage = Schema.Struct({
   ...TrainingLineage.fields,
-  artifactId: PublicId,
-  datasetDigest: Digest,
-  gitSha: Schema.String.check(
-    Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u)
-  ),
-  modelVersion: PublicId,
-  parentArtifactId: Schema.NullOr(PublicId),
-  registryNamespace: Schema.Literal("personal-models/email-classifier"),
-  specDigest: Digest,
+  ...AggregateLineageSchema.fields,
 });
 const Side = Schema.Struct({
   ...TrainingShadowComparison.fields.current.fields,
-  artifactId: PublicId,
+  artifactId: AggregateShadowModelSummarySchema.fields.artifactId,
   lineage: Lineage,
-  modelVersion: PublicId,
+  modelVersion: AggregateShadowModelSummarySchema.fields.modelVersion,
 });
 const Gate = TrainingGate.mapFields((fields) => ({
   ...fields,
-  metric: Schema.Literal("respond-recall"),
+  metric: AggregateGateResultSchema.fields.metric,
 }));
 const Comparison = TrainingShadowComparison.mapFields((fields) => ({
   ...fields,
-  blockReasons: Schema.Array(
-    Schema.Literals([
-      "baseline",
-      "frozen-gates",
-      "invalid-lineage",
-      "invalid-transition",
-      "leakage-detected",
-      "rolling-gates",
-      "stage-samples",
-      "stage-window",
-      "unmatched-predictions",
-    ])
-  ),
+  blockReasons: AggregateShadowComparisonSchema.fields.blockReasons,
   candidate: Side,
   current: Side,
   pairedBaseline: Schema.Struct({
     ...fields.pairedBaseline.fields,
-    metric: Schema.Literal("respond-recall"),
+    metric: AggregatePairedBaselineSchema.fields.metric,
   }),
 }));
 const Run = Schema.Struct({
-  candidateVersion: Schema.NullOr(PublicId),
+  candidateVersion: EmailAggregateRunRecordSchema.fields.candidateVersion,
   completedAt: Schema.Natural,
   coverage: TrainingCoverage,
-  currentVersion: Schema.NullOr(PublicId),
+  currentVersion: EmailAggregateRunRecordSchema.fields.currentVersion,
   frozenGates: Schema.Array(Gate),
   horizonDays: Schema.Int.check(Schema.isBetween({ maximum: 365, minimum: 1 })),
   lineage: Schema.Struct({
@@ -70,7 +63,7 @@ const Run = Schema.Struct({
   mode: Schema.Literal("live"),
   outcomes: TrainingOutcomes,
   rollingGates: Schema.Array(Gate),
-  runId: PublicId,
+  runId: EmailAggregateRunRecordSchema.fields.runId,
   schemaVersion: Schema.Literal(1),
   shadowComparison: Schema.NullOr(Comparison),
   taskId: Schema.Literal("email-classifier"),
@@ -81,50 +74,60 @@ export type AggregateLineage = typeof Lineage.Type;
 const rows = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
-      data: Schema.fromJsonString(Run),
+      ...mainReconciliationFields,
+      data: Schema.NullOr(Schema.fromJsonString(Run)),
+      publication_blocker: Schema.NullOr(ReconciliationAuditBlocker),
     })
   )
 );
-const audits = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      at: Schema.FiniteFromString,
-      status: Schema.Literals(["succeeded", "failed", "skipped-overlap"]),
-    })
-  )
-);
-const staleAfterMs = 36 * 60 * 60 * 1000;
 
 export const readTrainingAggregate = Effect.fnUntraced(function* (
   sql: Postgres["Service"]["sql"],
   now: number
 ) {
-  const latest = yield* sql`SELECT r.data::text AS data
-    FROM model_reconciliation_runs r
-    WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
-    ORDER BY r.completed_at DESC, r.run_id DESC LIMIT 1`.pipe(
-    Effect.flatMap(rows)
-  );
-  const auditRows = yield* sql`SELECT at::text AS at, status
-    FROM model_reconciliation_audit
-    WHERE task_id = 'email-classifier' AND mode = 'live'
-    ORDER BY at DESC, id DESC LIMIT 1`.pipe(Effect.flatMap(audits));
-  const run = latest[0]?.data ?? null;
-  const [audit] = auditRows;
+  const [latest] = yield* sql`SELECT r.data::text AS data,
+    mr.completed_at::text AS main_completed_at, ma.at::text AS main_audit_at, ma.status AS main_audit_status,
+    CASE WHEN r.data IS NULL THEN NULLIF(a.status, 'succeeded')
+      ELSE ${publicationReconciliationBlocker(sql)} END AS publication_blocker
+    FROM (VALUES (1)) AS anchor(n)
+    LEFT JOIN LATERAL (
+      SELECT r.data, r.task_id, r.source_scope, r.completed_at, r.published_seq
+      FROM model_reconciliation_runs r
+      WHERE r.task_id = 'email-classifier' AND r.mode = 'live'
+      ORDER BY r.published_seq DESC, r.completed_at DESC, r.run_id COLLATE "C" DESC LIMIT 1
+    ) r ON true
+    LEFT JOIN LATERAL (
+      SELECT status
+      FROM model_reconciliation_audit
+      WHERE task_id = 'email-classifier' AND mode = 'live'
+      ORDER BY published_seq DESC, at DESC, id DESC LIMIT 1
+    ) a ON true
+    ${mainReconciliationJoins(sql)}`.pipe(Effect.flatMap(rows));
+  const run = latest?.data ?? null;
+  const publicationBlocker = latest?.publication_blocker ?? null;
   const completed = run?.completedAt ?? null;
-  const freshnessStatus = (): "empty" | "fresh" | "stale" => {
-    if (completed === null) {
-      return "empty";
-    }
-    return completed > now || now - completed > staleAfterMs
-      ? "stale"
-      : "fresh";
-  };
+  const mainCompleted = latest?.main_completed_at ?? null;
   const freshness = {
     horizonDays: run?.horizonDays ?? 7,
     lastCompletedRunAt: completed,
-    staleAfterMs,
-    status: freshnessStatus(),
+    staleAfterMs: RECONCILIATION_STALE_AFTER_MS,
+    status: reconciliationFreshness(
+      completed,
+      publicationBlocker !== null,
+      latest,
+      now
+    ),
   };
-  return { audit, freshness, run };
+  const futureOnly =
+    completed !== null &&
+    mainCompleted !== null &&
+    Math.max(completed, mainCompleted) > now &&
+    now - Math.min(completed, mainCompleted) <= RECONCILIATION_STALE_AFTER_MS &&
+    publicationBlocker === null &&
+    !mainAuditBlocksReconciliation(
+      mainCompleted,
+      latest?.main_audit_at ?? null,
+      latest?.main_audit_status
+    );
+  return { freshness, futureOnly, publicationBlocker, run };
 });
