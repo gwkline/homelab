@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 
 import { it } from "@effect/vitest";
 
-import { reconcileGithubSources } from "../../server/ingest/reconcile.ts";
+import {
+  reconcileFailureReason,
+  reconcileGithubSources,
+} from "../../server/ingest/reconcile.ts";
 
 const start = Date.parse("2026-11-01T00:00:00Z");
 const source = {
@@ -122,4 +125,66 @@ it("an empty registered corpus has no failed or stale sources", async () => {
   assert.equal(summary.ok, true);
   assert.deepEqual(summary.results, []);
   assert.deepEqual(requests, ["GET /v1/sources"]);
+});
+
+const refused = () =>
+  Object.assign(new TypeError("Unable to connect"), { code: "ECONNREFUSED" });
+
+it("a refused first connection is retried until the ingest service answers", async () => {
+  const { client, requests } = fixture("succeeded");
+  let refusals = 2;
+  const fetcher: typeof fetch = (url, init) => {
+    if (refusals > 0) {
+      refusals -= 1;
+      return Promise.reject(refused());
+    }
+    return client.fetcher(url, init);
+  };
+  const summary = await reconcileGithubSources({ ...client, fetcher }, limits);
+  assert.equal(summary.ok, true);
+  assert.equal(requests[0], "GET /v1/sources");
+});
+
+it("gives up once the connect window closes and names the cause", async () => {
+  const { client } = fixture("succeeded");
+  let attempts = 0;
+  const fetcher: typeof fetch = () => {
+    attempts += 1;
+    return Promise.reject(refused());
+  };
+  const failure = await reconcileGithubSources(
+    { ...client, fetcher },
+    limits
+  ).catch((error: unknown) => error);
+  // One attempt, then one every two seconds of the 30-second window.
+  assert.equal(attempts, 16);
+  assert.equal(
+    reconcileFailureReason(failure),
+    "ingest unreachable (ECONNREFUSED)"
+  );
+});
+
+it("an HTTP error is not retried and reports only its status", async () => {
+  const { client } = fixture("succeeded");
+  let attempts = 0;
+  const fetcher: typeof fetch = () => {
+    attempts += 1;
+    return Promise.resolve(Response.json({ secret: "body" }, { status: 503 }));
+  };
+  const failure = await reconcileGithubSources(
+    { ...client, fetcher },
+    limits
+  ).catch((error: unknown) => error);
+  assert.equal(attempts, 1);
+  assert.equal(reconcileFailureReason(failure), "ingest responded 503");
+  assert.equal(
+    reconcileFailureReason(
+      new TypeError("fetch failed", { cause: { code: "EHOSTUNREACH" } })
+    ),
+    "ingest unreachable (EHOSTUNREACH)"
+  );
+  assert.equal(
+    reconcileFailureReason(new Error("anything else")),
+    "invalid configuration or ingest response"
+  );
 });
