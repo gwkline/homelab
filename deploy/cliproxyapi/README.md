@@ -44,7 +44,13 @@ OpenCode Go and OpenRouter models need their prefix, such as `opencode-go/glm-5.
 
 ## Choose a profile
 
-In the provider settings of `t3code` and `t3code-desktop` add separate instances with these executable paths. Pick **Use existing CLI** for Codex. Select the matching instance for a new thread. The same paths work in a terminal. Existing CLI defaults stay intact.
+Run this once in `t3code` and `t3code-desktop` to add all four as T3 providers. It keeps every provider that is already there, and T3 picks the change up without a restart.
+
+```sh
+/opt/cliproxyapi/bin/t3-providers.mjs
+```
+
+Select the matching provider for a new thread. The same paths work in a terminal. Existing CLI defaults stay intact.
 
 | Profile | Claude Code | Codex |
 | --- | --- | --- |
