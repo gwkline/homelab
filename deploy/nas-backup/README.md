@@ -1,6 +1,6 @@
 # NAS offsite backup (restic → Backblaze B2)
 
-Encrypted, deduplicated, compressed offsite copy of everything under `/srv/nas` on gkline-desktop (~223 GiB: the Apple rescue archive with the Windows photos, voice/TTS corpora, email-classifier local state, app support). The NAS volume is a single unencrypted disk at home, so this is the loss-of-house / loss-of-disk copy. The volume is static, so ongoing runs are near-free.
+The `backup` namespace is declared in [deploy/namespaces](../namespaces/base/namespaces.yaml), with privileged Pod Security so these jobs can mount `hostPath`. Encrypted, deduplicated, compressed offsite copy of everything under `/srv/nas` on gkline-desktop (~223 GiB: the Apple rescue archive with the Windows photos, voice/TTS corpora, email-classifier local state, app support). The NAS volume is a single unencrypted disk at home, so this is the loss-of-house / loss-of-disk copy. The volume is static, so ongoing runs are near-free.
 
 ## Cost model (keep it boring)
 

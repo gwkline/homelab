@@ -8,6 +8,7 @@ labels:
       app.kubernetes.io/name: t3code
 resources:
   - t3state-pvc.yaml
+  - claude-oauth.yaml
   - configmap.yaml
   - executor.yaml
   - skills-sync.yaml

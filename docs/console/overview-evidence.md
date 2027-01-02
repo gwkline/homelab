@@ -2,6 +2,8 @@
 
 One short-lived publisher runs every minute from the signed Console image. It observes the allowlisted sources below, validates the JSON against [`OverviewEvidence`](../../packages/api/src/overview-evidence.ts), then replaces the single `overview-evidence.json` key of `agents/console-overview-evidence` with a merge patch. Both Console replicas read the same optional, read-only ConfigMap directory mount. No Pod restart is needed for a new snapshot; the kubelet refreshes each mount asynchronously. The viewer and the Console server gain no Kubernetes action permissions.
 
+The shared evidence RPC omits the Photos dataset even when the publisher includes it in the snapshot. Confirmed owners see Photos recovery from the separate owner-only capacity route, which reads its own recovery evidence.
+
 | Source | What the publisher can show | What remains unknown |
 | --- | --- | --- |
 | Work T3 | One conservative shared SSD value from the two agreeing kubelet series; the oldest actual scrape time; configured 25 GiB build and 22 GiB server floors; pod-local ephemeral usage from the agent-1 kubelet statistics, the observed main container ephemeral storage limit, and retained Kubernetes eviction evidence, when available | Eviction reason telemetry does not identify whether storage caused the eviction. Claim sizes, writable-layer usage and node storage are not substitutes for pod-local usage. |

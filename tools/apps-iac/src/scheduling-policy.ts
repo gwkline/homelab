@@ -39,6 +39,11 @@ const nas = policy("node-local-state", {
   pinnedException: "nas",
   trustBoundary: "nas-local",
 });
+const gpu = policy("node-local-state", {
+  ...general,
+  existingOnly: true,
+  pinnedException: "gpu",
+});
 const desktop = policy("desktop-only", {
   outsideCluster: true,
   pinnedException: "desktop-only-docker",
@@ -47,16 +52,15 @@ const desktop = policy("desktop-only", {
 export const homelabSchedulingPolicy: SchedulingPolicy = {
   schemaVersion: "1",
   workloads: {
-    "agents/Deployment/chat-model": policy("node-local-state", {
-      ...general,
-      existingOnly: true,
-      pinnedException: "gpu",
-    }),
+    "agents/Deployment/chat-model": gpu,
+    "agents/Deployment/cliproxyapi-personal": platform,
+    "agents/Deployment/cliproxyapi-work": platform,
     "agents/Deployment/console": platform,
     "agents/Deployment/console-actions": spread,
     "agents/Deployment/knowledge-embedder": spread,
     "agents/Deployment/knowledge-ingest": spread,
     "agents/Deployment/knowledge-retrieval": spread,
+    "backup/CronJob/knowledge-personal-publish": nas,
     "backup/CronJob/nas-backup": nas,
     "backup/CronJob/nas-backup-verify": nas,
     "backup/CronJob/nas-restore-drill": nas,
@@ -65,6 +69,7 @@ export const homelabSchedulingPolicy: SchedulingPolicy = {
     "photos/CronJob/photos-restore-drill": nas,
     "photos/Deployment/immich-cache": nas,
     "photos/Deployment/immich-db": nas,
+    "photos/Deployment/immich-machine-learning": gpu,
     "photos/Deployment/immich-server": nas,
     "work/ConfigMap/work-docker-endpoint": desktop,
     "work/Deployment/work-docker-vm": desktop,

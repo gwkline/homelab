@@ -85,8 +85,53 @@ test("Overview hides Photos storage without owner access", async ({
   await page.goto(console.url);
   const denied = await response;
   expect(denied.status()).toBe(403);
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "Photos capacity" })
+  ).toContainText("No access");
   await expect(page.locator(".overview-attention")).toBeVisible();
   await expect(
     page.getByRole("region", { exact: true, name: "Photos" })
   ).toHaveCount(0);
 });
+
+for (const width of [390, 1280]) {
+  for (const theme of ["light", "dark"]) {
+    test(`Photos loading, unavailable and denied in ${theme} at ${width}`, async ({
+      console,
+      page,
+    }, info) => {
+      await page.setViewportSize({ height: 900, width });
+      await page.clock.install();
+      let calls = 0;
+      await page.route("**/api/photos/capacity", async (route) => {
+        calls += 1;
+        if (calls === 1) {
+          await expect(
+            page.getByRole("listitem").filter({ hasText: "Photos capacity" })
+          ).toContainText("Waiting for updates");
+          await route.fulfill({ status: 503 });
+          return;
+        }
+        await route.fulfill({ json: { state: "denied" }, status: 403 });
+      });
+      await page.goto(console.url);
+      const shell = page.locator(".shell");
+      if ((await shell.getAttribute("data-theme")) !== theme) {
+        await page.getByRole("button", { name: /theme/iu }).click();
+      }
+      await expect(shell).toHaveAttribute("data-theme", theme);
+      const provenance = page.getByRole("region", { name: "Data provenance" });
+      const source = provenance.getByRole("listitem").filter({
+        hasText: "Photos capacity",
+      });
+      await expect(source).toContainText("Unavailable");
+      await provenance.screenshot({ path: info.outputPath("unavailable.png") });
+      await page.clock.fastForward(61_000);
+      await expect(source).toContainText("No access");
+      await expect(source).not.toContainText("Waiting for updates");
+      await provenance.screenshot({ path: info.outputPath("denied.png") });
+      await page.clock.fastForward(125_000);
+      expect(calls).toBe(2);
+    });
+  }
+}

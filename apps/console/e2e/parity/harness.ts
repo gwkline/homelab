@@ -35,7 +35,8 @@ export const startConsole = (
   logsDenied = false,
   ingressesDenied = false,
   knowledgeState: "available" | "denied" | "unconfigured" = "available",
-  modelsOffline = false
+  modelsOffline = false,
+  fleetSnapshotPath?: string
 ): Promise<ConsoleServer> =>
   // slop: node:child_process is callback-shaped; this promise is the spawn boundary
   // oxlint-disable-next-line promise/avoid-new
@@ -69,6 +70,9 @@ export const startConsole = (
           CONSOLE_PORT: "0",
           CONSOLE_TRUST_TAILNET_LOGIN: "true",
           CONSOLE_WEB_DIST: WEB_DIST,
+          ...(fleetSnapshotPath === undefined
+            ? {}
+            : { CONSOLE_FLEET_SNAPSHOT_PATH: fleetSnapshotPath }),
           ...(storageState === undefined
             ? {}
             : { CONSOLE_FIXTURE_STORAGE_STATE: storageState }),

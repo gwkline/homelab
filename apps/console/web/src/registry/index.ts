@@ -31,10 +31,14 @@ const OverviewPage = Component.lazy("Overview", () =>
     (module) => module.OverviewPageLive
   )
 );
-const Gallery = Component.lazy("Gallery", () =>
-  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
-  import("../gallery/route.ts").then((module) => module.GalleryLive)
-);
+// Spelled out rather than imported so the build can drop the gallery chunk.
+const Gallery =
+  import.meta.env.DEV || import.meta.env.VITE_CONSOLE_GALLERY === "true"
+    ? Component.lazy("Gallery", () =>
+        // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+        import("../gallery/route.ts").then((module) => module.GalleryLive)
+      )
+    : undefined;
 const MachinesPage = Component.lazy("Machines", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../machines/machines-page.ts").then(
@@ -141,6 +145,11 @@ const groupedChildren = (route: AppRoute) => ({
   training: route._tag === "Training" && Component.child(Training, {}),
 });
 
+const galleryChild = (route: AppRoute) =>
+  Gallery !== undefined &&
+  route._tag === "Gallery" &&
+  Component.child(Gallery, {});
+
 // The conversation stays mounted independently of the panel route.
 export const childrenOf = (
   route: AppRoute,
@@ -149,7 +158,7 @@ export const childrenOf = (
   ...groupedChildren(route),
   ask: Component.child(AskPage, {}),
   detail: machineDetail(route),
-  gallery: route._tag === "Gallery" && Component.child(Gallery, {}),
+  gallery: galleryChild(route),
   issues:
     route._tag === "Issues" &&
     Component.child(IssuesPage, { props: { route } }),

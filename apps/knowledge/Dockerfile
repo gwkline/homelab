@@ -20,8 +20,9 @@ RUN bun --cwd apps/knowledge run build
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 WORKDIR /app
 # git: ingest clones knowledge sources; ca-certificates serves https.
+# sqlite3: personal-publish reads the iMessage database copied onto the NAS.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git ca-certificates \
+  && apt-get install -y --no-install-recommends git ca-certificates sqlite3 \
   && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 COPY --from=build --chmod=0555 /src/apps/knowledge/dist/knowledge /usr/local/bin/knowledge
