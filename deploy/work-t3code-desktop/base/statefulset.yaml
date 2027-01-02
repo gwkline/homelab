@@ -17,6 +17,8 @@ spec:
       automountServiceAccountToken: false
       containers:
         - env:
+            - name: BOARD_URL
+              value: http://console-board.agents.svc:8905/api/board
             - name: DOCKER_VM_HOST
               valueFrom:
                 configMapKeyRef:

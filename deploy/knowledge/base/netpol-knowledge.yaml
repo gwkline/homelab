@@ -109,6 +109,9 @@ spec:
           podSelector:
             matchLabels:
               app: knowledge-personal-publish
+        - podSelector:
+            matchLabels:
+              app: victoriametrics
       ports:
         - port: 3100
           protocol: TCP

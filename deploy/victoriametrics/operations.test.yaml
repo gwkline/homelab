@@ -1,0 +1,62 @@
+rule_files: [operations.yaml]
+evaluation_interval: 1m
+tests:
+  - name: webhook Deployment alert survives zero replicas becoming absent
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics",instance="fixture:8080"}'
+        values: "1x8"
+      - series: 'kube_deployment_status_replicas_available{job="kube-state-metrics",instance="fixture:8080",namespace="cosign-system",deployment="policy-controller-webhook"}'
+        values: "0 0 0 0 stale _ _ _ 1"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ImageAdmissionWebhookDeploymentUnavailable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ImageAdmissionWebhookDeploymentUnavailable
+        exp_alerts:
+          - exp_labels:
+              {
+                namespace: cosign-system,
+                deployment: policy-controller-webhook,
+              }
+            exp_annotations:
+              summary: The image admission webhook Deployment is missing or has no available replicas
+      - eval_time: 8m
+        alertname: ImageAdmissionWebhookDeploymentUnavailable
+        exp_alerts: []
+  - name: zero ready Service endpoints are outside the Deployment rule's scope
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: "1x6"
+      - series: 'kube_deployment_status_replicas_available{job="kube-state-metrics",namespace="cosign-system",deployment="policy-controller-webhook"}'
+        values: "1x6"
+      - series: 'kube_endpoint_address_available{namespace="cosign-system",endpoint="webhook"}'
+        values: "0x6"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ImageAdmissionWebhookDeploymentUnavailable
+        exp_alerts: []
+  - name: rapid drop below 18 GB fires after two minutes without reaching 90 percent
+    interval: 1m
+    input_series:
+      - series: 'up{job="node-exporter",node="fixture"}'
+        values: "1x4"
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",mountpoint="/",node="fixture"}'
+        values: "18000000000 14000000000x3"
+      - series: 'node_filesystem_size_bytes{job="node-exporter",mountpoint="/",node="fixture"}'
+        values: "60000000000x4"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NodeRootFilesystemLowHeadroom
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: NodeRootFilesystemLowHeadroom
+        exp_alerts:
+          - exp_labels: { node: fixture }
+            exp_annotations:
+              summary: fixture root filesystem has less than 18 GB available
+      - eval_time: 3m
+        alertname: NodeRootFilesystemNearlyFull
+        exp_alerts: []

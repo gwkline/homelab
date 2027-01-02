@@ -1,3 +1,4 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
@@ -525,6 +526,7 @@ software-development/poteto-mode
             containers: [
               {
                 env: [
+                  agentBoard("hermes"),
                   {
                     name: "API_SERVER_HOST",
                     value: "0.0.0.0",
