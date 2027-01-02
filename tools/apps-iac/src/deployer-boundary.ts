@@ -29,6 +29,7 @@ export const deployerTargets = {
     "ExternalSecret",
   ],
   "deploy/cliproxyapi/base": [
+    "ConfigMap",
     "Deployment",
     "PersistentVolumeClaim",
     "Service",
@@ -37,7 +38,7 @@ export const deployerTargets = {
     "NetworkPolicy",
   ],
   "deploy/console/base": ["Deployment"],
-  "deploy/t3code/base": ["StatefulSet"],
+  "deploy/t3code/base": ["StatefulSet", "NetworkPolicy"],
   "deploy/t3code-desktop/base": ["StatefulSet", "ConfigMap", "NetworkPolicy"],
   "deploy/work-t3code/base": ["StatefulSet"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],

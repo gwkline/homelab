@@ -40,6 +40,7 @@ const byId = (objects: readonly KubeObject[]) =>
 
 const expectedDeployerTargets = {
   "deploy/cliproxyapi/base": [
+    "ConfigMap",
     "Deployment",
     "PersistentVolumeClaim",
     "Service",
@@ -71,7 +72,7 @@ const expectedDeployerTargets = {
     "ExternalSecret",
   ],
   "deploy/t3code-desktop/base": ["StatefulSet", "ConfigMap", "NetworkPolicy"],
-  "deploy/t3code/base": ["StatefulSet"],
+  "deploy/t3code/base": ["StatefulSet", "NetworkPolicy"],
   "deploy/work-t3code-desktop/base": ["StatefulSet", "ConfigMap"],
   "deploy/work-t3code/base": ["StatefulSet"],
 };
@@ -494,7 +495,6 @@ layer(Live, renderOptions)("app stack manifests", (test) => {
         expect(desktop.map(({ metadata }) => metadata.name).toSorted()).toEqual(
           [
             "allow-tailscale-to-t3code-desktop",
-            "cliproxyapi-tools",
             "t3code-desktop",
             "t3code-desktop-egress",
             "t3code-desktop-workspaces",

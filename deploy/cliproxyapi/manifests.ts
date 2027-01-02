@@ -4,8 +4,9 @@ import {
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { hubPort, hubTools } from "./clients.ts";
 
-const port = 8317;
+const port = hubPort;
 const store = { kind: "ClusterSecretStore", name: "onepassword" } as const;
 // A blank access list disables authentication. Fail the template instead.
 const accessKey =
@@ -170,7 +171,17 @@ const hub = (name: string) => {
                     matchLabels: { "kubernetes.io/metadata.name": "tailscale" },
                   },
                 },
-                { podSelector: { matchLabels: { app: "t3code-desktop" } } },
+                {
+                  podSelector: {
+                    matchExpressions: [
+                      {
+                        key: "app",
+                        operator: "In",
+                        values: ["t3code", "t3code-desktop"],
+                      },
+                    ],
+                  },
+                },
               ],
               ports: [{ port, protocol: "TCP" }],
             },
@@ -220,6 +231,14 @@ const hub = (name: string) => {
 const personal = hub("cliproxyapi-personal");
 const work = hub("cliproxyapi-work");
 export const manifests = {
+  "configmap.yaml": [
+    {
+      apiVersion: "v1",
+      data: hubTools,
+      kind: "ConfigMap",
+      metadata: { name: "cliproxyapi-tools", namespace: "agents" },
+    },
+  ],
   "deployment.yaml": [
     ...personal["deployment.yaml"],
     ...work["deployment.yaml"],
@@ -237,6 +256,7 @@ export const manifests = {
         },
       ],
       resources: [
+        "configmap.yaml",
         "externalsecret.yaml",
         "pvc.yaml",
         "netpol.yaml",

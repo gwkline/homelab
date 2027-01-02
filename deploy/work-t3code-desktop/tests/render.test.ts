@@ -264,6 +264,8 @@ assert.equal(
 );
 assert.deepEqual(deployerTargets["deploy/t3code-desktop/base"], [
   "StatefulSet",
+  "ConfigMap",
+  "NetworkPolicy",
 ]);
 assert.deepEqual(deployerTargets["deploy/work-t3code-desktop/base"], [
   "StatefulSet",

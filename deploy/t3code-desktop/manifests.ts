@@ -4,6 +4,7 @@ import {
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { hubClientMounts, hubClientVolumes } from "../cliproxyapi/clients.ts";
 
 const name = "t3code-desktop";
 const namespace = "agents";
@@ -14,31 +15,6 @@ const workspaces = `${name}-workspaces`;
 const opencode = `${name}-opencode`;
 const t3state = `t3state-${name}`;
 const port = 3773;
-const clients = (profile: "personal" | "work") => {
-  const hub = `http://cliproxyapi-${profile}.agents.svc.cluster.local:8317`;
-  const clientSetup = `#!/bin/sh
-set -eu
-key=$(cat /opt/cliproxyapi/${profile}/token)
-test -n "$key"
-`;
-  return {
-    [`claude-${profile}`]: `${clientSetup}export ANTHROPIC_BASE_URL="${hub}"
-export ANTHROPIC_AUTH_TOKEN="$key"
-unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
-exec /usr/local/bin/claude "$@"
-`,
-    [`codex-${profile}`]: String.raw`${clientSetup}export CLIPROXY_API_KEY="$key"
-exec /usr/local/bin/codex \
-  -c 'model_provider="cliproxy"' \
-  -c 'model_providers.cliproxy.name="CLIProxyAPI"' \
-  -c 'model_providers.cliproxy.base_url="${hub}/v1"' \
-  -c 'model_providers.cliproxy.wire_api="responses"' \
-  -c 'model_providers.cliproxy.env_key="CLIPROXY_API_KEY"' \
-  -c 'model_providers.cliproxy.requires_openai_auth=false' \
-  -c 'model_providers.cliproxy.supports_websockets=true' "$@"
-`,
-  };
-};
 const httpPorts = [{ name: "http", port, targetPort: "http" }];
 const labels = {
   "app.kubernetes.io/managed-by": "kustomize",
@@ -69,15 +45,6 @@ const toPods = (pods: string, podPort: number) =>
 
 export const manifests = {
   "configmap.yaml": [
-    {
-      apiVersion: "v1",
-      data: {
-        ...clients("personal"),
-        ...clients("work"),
-      },
-      kind: "ConfigMap",
-      metadata: metadata("cliproxyapi-tools"),
-    },
     {
       apiVersion: "v1",
       data: {
@@ -291,21 +258,7 @@ export const manifests = {
                   periodSeconds: 10,
                 },
                 volumeMounts: [
-                  {
-                    mountPath: "/opt/cliproxyapi/bin",
-                    name: "hub-tools",
-                    readOnly: true,
-                  },
-                  {
-                    mountPath: "/opt/cliproxyapi/personal",
-                    name: "hub-personal",
-                    readOnly: true,
-                  },
-                  {
-                    mountPath: "/opt/cliproxyapi/work",
-                    name: "hub-work",
-                    readOnly: true,
-                  },
+                  ...hubClientMounts,
                   { mountPath: "/data", name: "data" },
                   { mountPath: "/home/node", name: "home" },
                   { mountPath: "/home/node/.t3", name: "t3state" },
@@ -335,29 +288,7 @@ export const manifests = {
             serviceAccountName: "t3code-readonly",
             terminationGracePeriodSeconds: 60,
             volumes: [
-              // The deployer can roll the desktop before bootstrap provisions the hub.
-              {
-                configMap: {
-                  defaultMode: 365,
-                  name: "cliproxyapi-tools",
-                  optional: true,
-                },
-                name: "hub-tools",
-              },
-              {
-                name: "hub-personal",
-                secret: {
-                  optional: true,
-                  secretName: "cliproxyapi-personal-client",
-                },
-              },
-              {
-                name: "hub-work",
-                secret: {
-                  optional: true,
-                  secretName: "cliproxyapi-work-client",
-                },
-              },
+              ...hubClientVolumes,
               {
                 name: "github-token",
                 secret: { optional: true, secretName: "github-token" },

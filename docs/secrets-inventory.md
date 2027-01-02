@@ -99,8 +99,8 @@ The two items must hold the same desktop-only bearer, distinct from the legacy `
 | `hermes-console-api` (`token`) | agents | `hermes-console-api` → `token` | hermes, console-actions | **ExternalSecret omitted until the vault item exists** (#1074, as with `github-app` #490). Preserve live objects and any materialized Secret pending separate owner review. |
 | `cliproxyapi-personal` (`config.yaml`) | agents | `cliproxyapi-personal` → `access-key`, `management-key` | cliproxyapi-personal | Independent random keys for clients and management. |
 | `cliproxyapi-work` (`config.yaml`) | agents | `cliproxyapi-work` → `access-key`, `management-key` | cliproxyapi-work | Independent random keys for clients and management. |
-| `cliproxyapi-personal-client` (`token`) | agents | `cliproxyapi-personal` → `access-key` | t3code-desktop | Client access only. |
-| `cliproxyapi-work-client` (`token`) | agents | `cliproxyapi-work` → `access-key` | t3code-desktop | Client access only. |
+| `cliproxyapi-personal-client` (`token`) | agents | `cliproxyapi-personal` → `access-key` | t3code, t3code-desktop | Client access only. |
+| `cliproxyapi-work-client` (`token`) | agents | `cliproxyapi-work` → `access-key` | t3code, t3code-desktop | Client access only. |
 | `t3code-desktop-opencode` (`api_key`) | agents | `opencode-go` → `token` | t3code-desktop | Preserve the target key `api_key`. |
 | `work-cursor-api-key` (`token`) | work | `work-cursor` → `token` | work-t3code, work-t3code-desktop | Optional consumer references only; no ExternalSecret declared. |
 | `work-github-token` (`token`, `repos`) | work | `work-github-writer` → `token`, `repos` | work-t3code | PAT limited to the selected work repos (read+write); `repos` = clone URLs, kept out of this public repo. Never synced elsewhere |

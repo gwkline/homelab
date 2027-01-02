@@ -686,10 +686,12 @@ it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app 
   }
 });
 
-it("keeps each desktop proxy profile on its own client key, service and auth volume", () => {
+it("keeps each proxy profile on its own client key, service and auth volume", () => {
   const hub = bases.cliproxyapi;
-  const desktop = t3codeDesktop["statefulset.yaml"][0].spec.template.spec;
-  const scripts = t3codeDesktop["configmap.yaml"][0].data;
+  const instances = [bases.t3code, bases["t3code-desktop"]].map(
+    (base) => base["statefulset.yaml"][0].spec.template.spec
+  );
+  const scripts = hub["configmap.yaml"][0].data;
   for (const profile of ["personal", "work"]) {
     const name = `cliproxyapi-${profile}`;
     const client = `${name}-client`;
@@ -708,10 +710,12 @@ it("keeps each desktop proxy profile on its own client key, service and auth vol
     ).toEqual([
       { remoteRef: { key: `${name}/access-key` }, secretKey: "access" },
     ]);
-    expect(desktop.volumes).toContainEqual({
-      name: `hub-${profile}`,
-      secret: { optional: true, secretName: client },
-    });
+    for (const instance of instances) {
+      expect(instance.volumes).toContainEqual({
+        name: `hub-${profile}`,
+        secret: { optional: true, secretName: client },
+      });
+    }
     for (const tool of ["claude", "codex"]) {
       const script = Reflect.get(scripts, `${tool}-${profile}`);
       expect(script).toContain(`/opt/cliproxyapi/${profile}/token`);

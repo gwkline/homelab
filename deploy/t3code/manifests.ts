@@ -5,6 +5,11 @@ import {
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  hubClientMounts,
+  hubClientVolumes,
+  hubEgress,
+} from "../cliproxyapi/clients.ts";
 
 const t3codeImage = "ghcr.io/gwkline/homelab/t3code:latest";
 
@@ -103,6 +108,9 @@ https://github.com/gwkline/launchpad.git
         policyTypes: ["Ingress"],
       },
     },
+    // t3code runs agents on repo content, so its egress is an allowlist. The
+    // read-only Kubernetes API comes from t3code-kube-api in deploy/policies.
+    // No LAN, tailnet, link-local or other in-cluster services.
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
@@ -113,6 +121,7 @@ https://github.com/gwkline/launchpad.git
       spec: {
         egress: [
           dnsEgress,
+          ...hubEgress,
           {
             ports: [
               {
@@ -477,6 +486,7 @@ software-development/poteto-mode
                   periodSeconds: 10,
                 },
                 volumeMounts: [
+                  ...hubClientMounts,
                   {
                     mountPath: "/data",
                     name: "data",
@@ -602,6 +612,7 @@ exit 0
               },
             ],
             volumes: [
+              ...hubClientVolumes,
               {
                 name: "github-token",
                 secret: {

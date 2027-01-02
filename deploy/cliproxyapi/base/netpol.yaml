@@ -35,8 +35,12 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: tailscale
         - podSelector:
-            matchLabels:
-              app: t3code-desktop
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - t3code
+                  - t3code-desktop
       ports:
         - port: 8317
           protocol: TCP
@@ -84,8 +88,12 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: tailscale
         - podSelector:
-            matchLabels:
-              app: t3code-desktop
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - t3code
+                  - t3code-desktop
       ports:
         - port: 8317
           protocol: TCP

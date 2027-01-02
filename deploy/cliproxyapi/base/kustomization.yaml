@@ -7,6 +7,7 @@ labels:
     pairs:
       app.kubernetes.io/name: cliproxyapi
 resources:
+  - configmap.yaml
   - externalsecret.yaml
   - pvc.yaml
   - netpol.yaml

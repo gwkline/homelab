@@ -1,6 +1,6 @@
 # Personal and Work sign-in hubs
 
-Each profile has its own CLIProxyAPI instance, Tailscale HTTPS name, keys and persistent OAuth directory. Requests stay in the selected pool, with round-robin routing and one hour of session affinity. Both client keys are available to processes in the personal T3 desktop. These profiles separate account selection, not users or local chat history. Neither key is mounted in the work namespace.
+Each profile has its own CLIProxyAPI instance, Tailscale HTTPS name, keys and persistent OAuth directory. Requests stay in the selected pool, with round-robin routing and one hour of session affinity. Both client keys are available to processes in `t3code` and `t3code-desktop`. These profiles separate account selection, not users or local chat history. Neither key is mounted in the work namespace.
 
 ## Bootstrap
 
@@ -15,7 +15,7 @@ KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/policies/base -l homelab
 KUBECONFIG=~/kubeconfig-homelab kubectl apply -k deploy/deployer/base
 ```
 
-The regular deployer batch provisions the hub Services, Ingresses, claims, ExternalSecrets, network policies and Deployments. The desktop batch owns its ConfigMaps, network policies and StatefulSet during 03:00–06:00 America/New_York. Verify four Ready ExternalSecrets and two available Deployments after reconciliation. Retain both claims on upgrades to preserve OAuth grants.
+The regular deployer batch provisions the hub Services, Ingresses, claims, ExternalSecrets, network policies, launchers and Deployments, and the `t3code` network policies. The desktop batch owns its ConfigMaps, network policies and StatefulSet during 03:00–06:00 America/New_York. Verify four Ready ExternalSecrets and two available Deployments after reconciliation. Retain both claims on upgrades to preserve OAuth grants.
 
 From an authorized laptop, find the two HTTPS hostnames and check readiness without reading Secret data.
 
@@ -33,14 +33,14 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n agents port-forward deployment/clipro
 
 ## Choose a profile
 
-In the personal desktop's T3 provider settings add separate instances with these executable paths. Pick **Use existing CLI** for Codex. Select the matching instance for a new thread. The same paths work in a terminal. Existing CLI defaults stay intact.
+In the provider settings of `t3code` and `t3code-desktop` add separate instances with these executable paths. Pick **Use existing CLI** for Codex. Select the matching instance for a new thread. The same paths work in a terminal. Existing CLI defaults stay intact.
 
 | Profile | Claude Code | Codex |
 | --- | --- | --- |
 | Personal | `/opt/cliproxyapi/bin/claude-personal` | `/opt/cliproxyapi/bin/codex-personal` |
 | Work | `/opt/cliproxyapi/bin/claude-work` | `/opt/cliproxyapi/bin/codex-work` |
 
-The desktop uses cluster DNS over HTTP on port 8317. Other devices use the matching Tailscale HTTPS origin on port 443, with `/v1` appended for Codex. Only the desktop and Tailscale ingress can reach the pods. Keep the management key out of client settings.
+Both pods use cluster DNS over HTTP on port 8317. Other devices use the matching Tailscale HTTPS origin on port 443, with `/v1` appended for Codex. Only those two instances and the Tailscale ingress can reach the hubs. Keep the management key out of client settings.
 
 Check each pool from the desktop without logging keys or model names. An empty list means there are no models to use yet.
 
