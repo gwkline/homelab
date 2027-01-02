@@ -62,8 +62,14 @@ it("documents a controller-only pause and bounded quota attribution", () => {
 
   expect(recovery?.match(/^.* kubectl .* scale .*$/gmu)).toStrictEqual([
     "KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=0",
-    "KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=2",
+    "KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=<noted count>",
   ]);
+  expect(recovery).toContain(
+    "get deploy/external-secrets -o jsonpath='{.spec.replicas}"
+  );
+  expect(recovery).toContain(
+    "safe only on a controller running with `--enable-leader-election=true`"
+  );
   expect(recovery).toContain("target Secrets persist");
   expect(recovery).toContain(
     "`external-secrets-webhook` and `external-secrets-cert-controller` running"

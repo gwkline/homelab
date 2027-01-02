@@ -53,16 +53,17 @@ topk(10, increase(externalsecret_sync_calls_error[1h]))
 
 The first query counts ESO provider SDK operations by status, not billable 1Password account requests. The second ranks failing ExternalSecret syncs; use the returned labels to identify the objects, not to infer account-level quota use.
 
-If retries keep consuming quota while waiting for recovery, the authorized operator can pause only the ESO controller. Scaling it to zero stops its retry stream once the controller pods stop. Already-materialized target Secrets persist and consumers keep using them, but they will not refresh while paused. Leave `external-secrets-webhook` and `external-secrets-cert-controller` running.
+If retries keep consuming quota while waiting for recovery, the authorized operator can pause only the ESO controller. Scaling it to zero stops its retry stream once the controller pods stop. Already-materialized target Secrets persist and consumers keep using them, but they will not refresh while paused. Leave `external-secrets-webhook` and `external-secrets-cert-controller` running. Note the controller's replica count before pausing, because resuming restores it:
 
 ```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets get deploy/external-secrets -o jsonpath='{.spec.replicas}{"\n"}'
 KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=0
 ```
 
-After authoritative provider recovery, resume at the repo's two replicas in the approved operator window:
+After authoritative provider recovery, resume at the noted count in the approved operator window. The two replicas this repo declares are safe only on a controller running with `--enable-leader-election=true`; without that argument every replica reconciles every object, which doubles the provider calls.
 
 ```sh
-KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=2
+KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=<noted count>
 ```
 
 For recovery, the authorized operator must:
