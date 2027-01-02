@@ -4,6 +4,8 @@ import type { RpcClientError } from "effect/rpc";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { RpcWebSocketConstructor } from "../data/rpc-websocket.ts";
+
 export class ModelsClient extends Context.Service<
   ModelsClient,
   RpcClient.FromGroup<typeof ModelsRpcs, RpcClientError.RpcClientError>
@@ -23,7 +25,7 @@ export const ModelsClientLive = Layer.effect(
   Layer.provide(
     RpcClient.layerProtocolSocket().pipe(
       Layer.provide(Socket.layerWebSocket(socketUrl)),
-      Layer.provide(Socket.layerWebSocketConstructorGlobal),
+      Layer.provide(RpcWebSocketConstructor),
       Layer.provide(RpcSerialization.layerNdjson)
     )
   )
