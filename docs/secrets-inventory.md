@@ -15,17 +15,13 @@ Every runtime credential, where it comes from, and who consumes it. No secret va
 
 ## #1074 live coverage
 
-The Git diff changes **21 pointers in 15 non-trial definitions**. Gavin's read-only audit matched **9 of those pointers across 7 deployed objects**. **20 of 29 live ExternalSecrets** have matching Git definitions with a `24h` interval. A matching object identity is not permission to apply: see the [object allowlist and drift guard](../deploy/eso/README.md#1074-credential-only-rollout).
+Every ExternalSecret defined in Git reads the renamed vault items. A matching object identity is not permission to apply: see the [object allowlist and drift guard](../deploy/eso/README.md#1074-credential-only-rollout).
 
-Leave the nine live exceptions in place. Absence from Git says nothing about use or ownership and does not authorize adoption or deletion.
+Leave the live exceptions below in place. Absence from Git says nothing about use or ownership and does not authorize adoption or deletion.
 
 | Live exception | Blocker |
 | --- | --- |
-| `sandbox/factory-opencode-auth` | No matching definition. Confirm ownership and dependencies separately; do not reintroduce Factory. |
-| `agents/grafana-ntfy` | Work SSD warnings still reference the target; preserve the templated `url` key. Review the live contract and intended `ntfy-alerts` mapping with the owner before proposing a change. |
-| `work/work-cursor-api-key` | Both Work T3 variants reference the optional credential. Confirm the live target and final `token` key before reconciling to `work-cursor/token`; preserve the Work boundary. |
-| `database/pg-primary-b2` | Protected backup credential. Confirm the owner, namespaced store and live projected keys. Do not adopt it into `ClusterSecretStore/onepassword` or substitute the distinct `pg-backup-b2` item. |
-| `agents/hermes-console-api` | Intentionally omitted until the bearer is provisioned. Preserve the existing ExternalSecret, any materialized Secret and optional consumers in this rollout. |
+| `database/pg-primary-b2` | Protected backup credential for the live CNPG object store `b2-store`. It reads `pg-primary-b2/key_id` and `pg-primary-b2/secret_key` through the namespaced `database/onepassword` store and projects `ACCESS_KEY_ID` and `ACCESS_SECRET_KEY`. Do not adopt it into `ClusterSecretStore/onepassword` or substitute the distinct `pg-backup-b2` item. |
 | `sandbox/knowledge-api-token` | No matching sandbox definition. Do not substitute the agents object; confirm ownership and consumers separately. |
 | Three live Photos ExternalSecrets | Separate store; excluded from this rollout. See [Photos credentials](#photos-credentials). |
 
@@ -95,14 +91,14 @@ The two items must hold the same desktop-only bearer, distinct from the legacy `
 | `claude-oauth` (`token`) | agents | `claude-oauth` → `token` | t3code, t3code-desktop (`CLAUDE_CODE_OAUTH_TOKEN`) | From `claude setup-token`; optional; restart both after rotating. Never shared with Work, which has `work-claude-oauth` |
 | `github-token` (`token`) | agents, sandbox | `github-readonly` → `token` | hermes, t3code, knowledge-ingest, `tools/new-job/src/main.ts`, `tools/egress-smoke` | Fine-grained PAT. The scope still carries Contents, Issues and Pull requests write on the factory repos from the removed software factory; no remaining consumer writes, so the item is over-scoped and can be narrowed |
 | `github-app` (`app-id`, `installation-id`, `private-key`) | sandbox | `factory-github-app` → `app-id`, `installation-id`, `private-key` | none — **orphaned** since the factory collector was removed | **ExternalSecret removed until the vault item exists** (#490): the item was never created, the Secret never existed, and the red sync masked the ESO-overwrite trap. The only consumer was the removed factory collector, so this stays manifest-less unless the factory returns; bootstrap notes in [github-app.md](github-app.md) and #327. Short-lived installation tokens; a one-line key with `\n` escapes is expanded |
-| `hermes-openrouter` (`OPENROUTER_API_KEY`) | agents | `openrouter` → `token` | hermes | The legacy `sandbox/factory-opencode-auth` is tracked separately under [live coverage](#1074-live-coverage). |
-| `hermes-console-api` (`token`) | agents | `hermes-console-api` → `token` | hermes, console-actions | **ExternalSecret omitted until the vault item exists** (#1074, as with `github-app` #490). Preserve live objects and any materialized Secret pending separate owner review. |
+| `hermes-openrouter` (`OPENROUTER_API_KEY`) | agents | `openrouter` → `token` | hermes |  |
+| `hermes-console-api` (`token`) | agents | `hermes-console-api` → `token` | hermes, console-actions | **ExternalSecret omitted until the vault item exists** (#1074, as with `github-app` #490). No ExternalSecret or Secret exists on the cluster; both consumers treat the reference as optional. |
 | `cliproxyapi-personal` (`config.yaml`) | agents | `cliproxyapi-personal` → `access-key`, `management-key`; `opencode-go` → `token`; `openrouter` → `token` | cliproxyapi-personal | Independent random keys for clients and management, plus the two API-key providers. |
 | `cliproxyapi-work` (`config.yaml`) | agents | `cliproxyapi-work` → `access-key`, `management-key` | cliproxyapi-work | Independent random keys for clients and management. |
 | `cliproxyapi-personal-client` (`token`) | agents | `cliproxyapi-personal` → `access-key` | t3code, t3code-desktop | Client access only. |
 | `cliproxyapi-work-client` (`token`) | agents | `cliproxyapi-work` → `access-key` | t3code, t3code-desktop | Client access only. |
 | `t3code-desktop-opencode` (`api_key`) | agents | `opencode-go` → `token` | t3code-desktop | Preserve the target key `api_key`. |
-| `work-cursor-api-key` (`token`) | work | `work-cursor` → `token` | work-t3code, work-t3code-desktop | Optional consumer references only; no ExternalSecret declared. |
+| `work-cursor-api-key` (`token`) | work | `work-cursor` → `token` | work-t3code, work-t3code-desktop | Optional for both consumers. Declared in `deploy/work-t3code/base`; the deployer does not apply it. |
 | `work-github-token` (`token`, `repos`) | work | `work-github-writer` → `token`, `repos` | work-t3code | PAT limited to the selected work repos (read+write); `repos` = clone URLs, kept out of this public repo. Never synced elsewhere |
 | `work-claude-oauth` (`token`) | work | `work-claude-oauth` → `token` | work-t3code (`CLAUDE_CODE_OAUTH_TOKEN`) | From `claude setup-token`; restart work-t3code after rotating |
 | `work-depot-token` (`token`) | work | `work-depot-token` → `token` | work-t3code (`DEPOT_TOKEN`) | Optional |
@@ -119,7 +115,7 @@ The two items must hold the same desktop-only bearer, distinct from the legacy `
 | `console-training-release` (`token`) | agents | `console-training-release` → `token` (opt-in) | console only | Bearer credential for the approved email release controller only. |
 | `cloudbeaver-admin` (`username`, `password`) | agents | `cloudbeaver-admin` → `username`, `password` | none — **orphaned**: CloudBeaver was removed; no consumer syncs this Secret | Seeds the admin of an empty workspace only; delete or archive the vault item when convenient |
 | `grafana-admin` (`admin-password`) | agents | `grafana-admin` → `password` | none — **orphaned**: Grafana was removed; no consumer syncs this Secret | Delete or archive the vault item when convenient |
-| `grafana-ntfy` (`url`) | agents | `ntfy-alerts` → `url` | `work-ssd-headroom` CronJob; opt-in `backup-alerts` receiver | Retained target name; no ExternalSecret is declared. The topic is a credential. Do not print it, change destinations, or recreate the Secret during monitor adoption. |
+| `grafana-ntfy` (`url`) | agents | `ntfy-alerts` → `url` | `work-ssd-headroom` CronJob; opt-in `backup-alerts` receiver | Retained target name. Declared in `deploy/work-ssd-headroom/base`; the deployer does not apply it. The topic is a credential. Do not print it, change destinations, or recreate the Secret during monitor adoption. |
 | `grafana-ntfy` (`url`) | agents → media host (planned) | Retained Secret `grafana-ntfy` → `url` via approved host credential delivery | Optional Photos disk monitor, systemd credential `notify-url` | Inactive until a protected delivery path exists. No API permissions for the monitor. Refresh host credential on rotation. |
 | `operator-oauth` (`client_id`, `client_secret`) | tailscale | `tailscale-operator-oauth` → `client_id`, `client_secret` | tailscale-operator | OAuth client created with `tag:k8s-operator`; rotation in `deploy/tailscale/README.md` |
 | `executor-pat` (`token`) | agents | `executor-pat` → `token` | Executor MCP consumers: hermes Mac clients, the email-triage CronJob, homelab agent tooling | Org-scoped Executor personal access token (Bearer on `https://executor.<tailnet>/mcp`). Rotate only from the dashboard (Account settings → Tokens) then update the vault item; ESO picks it up on the next sync |
