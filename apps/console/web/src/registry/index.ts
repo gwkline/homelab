@@ -25,6 +25,12 @@ const AskPage = Component.lazy("Ask", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../ask/ask-page.ts").then((module) => module.AskPageLive)
 );
+const ExecutorPage = Component.lazy("Executor", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../executor/executor-page.ts").then(
+    (module) => module.ExecutorPageLive
+  )
+);
 const OverviewPage = Component.lazy("Overview", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../overview/overview-page.ts").then(
@@ -176,6 +182,7 @@ export const childrenOf = (
   ...personalChildren(route),
   ask: Component.child(AskPage, {}),
   detail: machineDetail(route),
+  executor: route._tag === "Executor" && Component.child(ExecutorPage, {}),
   gallery: galleryChild(route),
   issues:
     route._tag === "Issues" &&
