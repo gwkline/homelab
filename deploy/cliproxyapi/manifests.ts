@@ -8,10 +8,11 @@ import { hubPort, hubTools } from "./clients.ts";
 
 const port = hubPort;
 const store = { kind: "ClusterSecretStore", name: "onepassword" } as const;
-// A blank access list disables authentication. Fail the template instead.
+// A blank access list disables authentication. Fail the template instead:
+// External Secrets has no `fail`, so index past the end of an empty string.
 const accessKey =
-  '{{ if lt (len (.access | trim)) 32 }}{{ fail "invalid client key" }}{{ end }}';
-const config = `${accessKey}{{ if or (lt (len (.management | trim)) 32) (eq (.management | trim) (.access | trim)) }}{{ fail "invalid management key" }}{{ end }}config-version: 8
+  '{{ if lt (len (.access | trim)) 32 }}{{ index "" 0 }}{{ end }}';
+const config = `${accessKey}{{ if or (lt (len (.management | trim)) 32) (eq (.management | trim) (.access | trim)) }}{{ index "" 0 }}{{ end }}config-version: 8
 server:
   host: "0.0.0.0"
   port: ${port}
