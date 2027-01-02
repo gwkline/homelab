@@ -1,38 +1,46 @@
 // The grids: photos grouped by day, and albums as covers.
-import { mediaPath } from "@homelab/api/photos";
 import type { PhotoAlbum, PhotoAsset } from "@homelab/api/photos";
 import { EmptyState } from "@homelab/design/EmptyState";
 import type { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 import { byDay, dayLabel, takenLabel } from "./photos-format.ts";
+import { PhotoMedia } from "./photos-media.ts";
 
 const Tile = <M>(h: Html.H<M>, asset: PhotoAsset, onOpen: M) =>
-  // ui-button: the whole photograph is the control that opens it
-  h.button
+  h.div
     .key(asset.id)
-    .attrs({
-      "aria-label": `${asset.name}, ${takenLabel(asset.takenAt)}${asset.favorite ? ", favorite" : ""}`,
-      type: "button",
-    })
-    .class("button", "button-ghost", "button-md", "photos-tile")
-    .on("click", onOpen)
+    .class("photos-grid-item")
     .children(
-      h.img.class("photos-image").attrs({
-        alt: "",
-        decoding: "async",
-        loading: "lazy",
-        src: mediaPath(asset.id, "thumbnail"),
-      }),
-      asset.type === "video"
-        ? h.span.class("photos-flag").children("Video")
-        : null,
-      asset.favorite
-        ? h.span
-            .class("photos-flag", "photos-flag-favorite")
-            .attrs({ "aria-hidden": "true" })
-            .children("★")
-        : null
+      // ui-button: the whole photograph is the control that opens it
+      h.button
+        .key(asset.id)
+        .attrs({
+          "aria-label": `${asset.name}, ${takenLabel(asset.takenAt)}${asset.favorite ? ", favorite" : ""}`,
+          type: "button",
+        })
+        .class("button", "button-ghost", "button-md", "photos-tile")
+        .on("click", onOpen)
+        .children(
+          asset.type === "video"
+            ? h.span.class("photos-flag").children("Video")
+            : null,
+          asset.favorite
+            ? h.span
+                .class("photos-flag", "photos-flag-favorite")
+                .attrs({ "aria-hidden": "true" })
+                .children("★")
+            : null
+        ),
+      PhotoMedia(
+        h,
+        asset.id,
+        true,
+        h.img.class("photos-image").attrs({
+          alt: "",
+          decoding: "async",
+        })
+      )
     );
 
 export const Timeline = <M>(
@@ -67,27 +75,34 @@ export const Albums = <M>(h: Html.H<M>, albums: readonly PhotoAlbum[]) =>
     ? EmptyState(h, { icon: "layoutDashboard", reason: "No albums yet." })
     : h.ul.class("photos-albums").children(
         albums.map((album) =>
-          h.li.key(album.id).children(
-            h.a
-              .class("photos-album")
-              .attrs({
-                href: AppRoute.Photos.href({ search: { album: album.id } }),
-              })
-              .children(
-                album.coverId === null
-                  ? h.span
-                      .class("photos-album-placeholder")
-                      .attrs({ "aria-hidden": "true" })
-                  : h.img.class("photos-image").attrs({
-                      alt: "",
-                      loading: "lazy",
-                      src: mediaPath(album.coverId, "thumbnail"),
-                    }),
-                h.strong.children(album.name),
-                h.span.children(
-                  `${album.count} ${album.count === 1 ? "item" : "items"}`
-                )
-              )
-          )
+          h.li
+            .key(album.id)
+            .class("photos-album-item")
+            .children(
+              h.a
+                .class("photos-album")
+                .attrs({
+                  href: AppRoute.Photos.href({ search: { album: album.id } }),
+                })
+                .children(
+                  album.coverId === null
+                    ? h.span
+                        .class("photos-album-placeholder")
+                        .attrs({ "aria-hidden": "true" })
+                    : null,
+                  h.strong.children(album.name),
+                  h.span.children(
+                    `${album.count} ${album.count === 1 ? "item" : "items"}`
+                  )
+                ),
+              album.coverId === null
+                ? null
+                : PhotoMedia(
+                    h,
+                    album.coverId,
+                    true,
+                    h.img.class("photos-image").attrs({ alt: "" })
+                  )
+            )
         )
       );

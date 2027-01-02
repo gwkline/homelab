@@ -100,6 +100,25 @@ it.effect("shows the library to a key that may not read its user", () =>
   })
 );
 
+it.effect("does not fetch originals without an explicit edit state", () =>
+  Effect.gen(function* () {
+    const paths: string[] = [];
+    const { request } = yield* upstream((incoming, response) => {
+      paths.push(incoming.url ?? "");
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end('{"originalMimeType":"image/jpeg","type":"IMAGE"}');
+    });
+    const path = `${api}/assets/${asset}/original`;
+    for (const suffix of ["", "?preview=true"]) {
+      const response = yield* request(`${path}${suffix}`);
+      assert.strictEqual(response.status, 415);
+      assert.strictEqual(yield* body(response), "");
+    }
+    const metadata = `/api/assets/${asset}`;
+    assert.deepStrictEqual(paths, [metadata, metadata]);
+  })
+);
+
 it.effect("sends the key only upstream and follows no redirect", () =>
   Effect.gen(function* () {
     const seen: [string, IncomingHttpHeaders][] = [];
@@ -108,6 +127,11 @@ it.effect("sends the key only upstream and follows no redirect", () =>
       if (incoming.url === "/api/albums") {
         response.writeHead(200, { "content-type": "application/json" });
         response.end("[]");
+        return;
+      }
+      if (incoming.url === `/api/assets/${asset}`) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end('{"isEdited":false,"type":"IMAGE"}');
         return;
       }
       response.writeHead(302, { location: "/elsewhere" });
@@ -122,6 +146,7 @@ it.effect("sends the key only upstream and follows no redirect", () =>
       seen.map(([url, headers]) => [url, headers["x-api-key"]]),
       [
         ["/api/albums", fixtureApiKey],
+        [`/api/assets/${asset}`, fixtureApiKey],
         [`/api/assets/${asset}/original`, fixtureApiKey],
       ]
     );

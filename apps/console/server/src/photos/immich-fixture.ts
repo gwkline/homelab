@@ -5,98 +5,23 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import type { HttpClientRequest } from "effect/http";
 
 import { decodeFixtureBody } from "./immich-decode.ts";
+import {
+  albumBody,
+  albumMembers,
+  fixtureId,
+  fixtureUser,
+  makeAsset,
+  picture,
+} from "./immich-fixture-library.ts";
+import type { FixtureAsset } from "./immich-fixture-library.ts";
 import { ImmichUpstream } from "./immich-upstream.ts";
+
+export { fixtureId } from "./immich-fixture-library.ts";
 
 export const fixtureApiKey = "fixture-immich-key";
 
-export const fixtureId = (kind: "album" | "asset", n: number) =>
-  `${kind === "album" ? "a" : "b"}0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
-const fixtureUser = "c0000000-0000-4000-8000-000000000001";
-// Added to a shared album by someone else, so its owner alone may change it.
-const othersAsset = fixtureId("asset", 5);
-
-const subjects = [
-  ["beach-morning", "Lisbon", "Portugal", "Y3gKJZZ3eHePeIiFd3iHeYePdfdY"],
-  ["garden-lunch", "Utrecht", "Netherlands", "48gJNYx3eHePeIeFeHiHeYePhQin"],
-  ["mountain-trail", "Chamonix", "France", "o6cJTY53eHePd4iFeHiHeYhwigin"],
-  [
-    "birthday-candles",
-    "Austin",
-    "United States",
-    "oQkKPY53eHePd4eFeHiHeXePdfhY",
-  ],
-] as const;
-
-const days = ["2026-12-20", "2026-12-12", "2026-11-28", "2026-10-03"];
-
 // Enough items for a second page.
 const assetCount = 130;
-
-const makeAsset = (index: number) => {
-  const [subject, city, country, thumbhash] =
-    subjects[index % subjects.length] ?? subjects[0];
-  const video = index === 2;
-  const day = days[Math.min(Math.floor(index / 6), days.length - 1)];
-  const minute = String(59 - (index % 60)).padStart(2, "0");
-  return {
-    duration: video ? 12_000 : null,
-    exifInfo: {
-      city,
-      country,
-      description: index === 0 ? "First light over the water" : null,
-      exposureTime: "1/250",
-      fNumber: 1.8,
-      fileSizeInByte: 2_400_000 + index * 1000,
-      iso: 100,
-      make: "Fixture",
-      model: "Pocket 4",
-    },
-    height: 900,
-    id: fixtureId("asset", index + 1),
-    isFavorite: index % 7 === 0,
-    localDateTime: `${day}T10:${minute}:00.000Z`,
-    originalFileName: `${subject}-${index + 1}.${video ? "mp4" : "jpg"}`,
-    ownerId:
-      fixtureId("asset", index + 1) === othersAsset
-        ? "c0000000-0000-4000-8000-000000000002"
-        : fixtureUser,
-    thumbhash: video ? null : thumbhash,
-    type: video ? "VIDEO" : "IMAGE",
-    width: 1200,
-  };
-};
-
-const albumMembers = new Map([
-  [fixtureId("album", 1), [1, 2, 3, 5, 9].map((n) => fixtureId("asset", n))],
-  [fixtureId("album", 2), [4, 8].map((n) => fixtureId("asset", n))],
-  [fixtureId("album", 3), []],
-]);
-
-const albumNames = ["Family", "Summer trips", "New album"];
-
-const albumBody = (id: string) => {
-  const index = [...albumMembers.keys()].indexOf(id);
-  const members = albumMembers.get(id) ?? [];
-  return {
-    albumName: albumNames[index],
-    albumThumbnailAssetId: members[0] ?? null,
-    assetCount: members.length,
-    description: index === 0 ? "Pictures everyone added" : "",
-    id,
-    ...(members.length === 0
-      ? {}
-      : {
-          endDate: "2026-12-20T10:00:00.000Z",
-          startDate: "2026-10-03T10:00:00.000Z",
-        }),
-  };
-};
-
-const picture = (index: number) => {
-  const hue = (index * 47) % 360;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900"><rect width="1200" height="900" fill="hsl(${hue},55%,62%)"/><circle cx="900" cy="230" r="110" fill="hsl(${(hue + 40) % 360},80%,82%)"/><path d="M0 720 330 390l240 250 190-170 440 430H0z" fill="hsl(${(hue + 200) % 360},35%,32%)"/><text x="60" y="110" font-family="sans-serif" font-size="72" fill="#111">Fixture ${index + 1}</text></svg>`;
-};
 
 // Immich's ILIKE: % and _ are wildcards unless a backslash precedes them.
 const nameMatches = (name: string, like = "") => {
@@ -112,8 +37,6 @@ const nameMatches = (name: string, like = "") => {
 type Body = Effect.Success<ReturnType<typeof decodeFixtureBody>>;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
-
-type FixtureAsset = ReturnType<typeof makeAsset>;
 
 const bucketOf = (asset: FixtureAsset) =>
   `${asset.localDateTime.slice(0, 7)}-01`;
@@ -205,8 +128,28 @@ const update = (asset: FixtureAsset, body: Body) => {
   return json(asset);
 };
 
-// Each layer build gets its own library, so favorites never leak between
-// servers or tests.
+const fixtureMedia = (rendition: string, index: number, url: URL) => {
+  if (rendition === "original" && url.searchParams.has("edited")) {
+    return new Response(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=",
+        "base64"
+      ),
+      { headers: { "content-type": "image/png" } }
+    );
+  }
+  // The fixture video has no footage: players show their own empty state.
+  if (rendition === "video/playback") {
+    return new Response(new Uint8Array(), {
+      headers: { "content-type": "video/mp4" },
+    });
+  }
+  return new Response(picture(index), {
+    headers: { "content-type": "image/svg+xml" },
+  });
+};
+
+// Each layer build gets its own library, so favorites never leak between servers or tests.
 const fixtureClient = () => {
   const assets = Array.from({ length: assetCount }, (_, i) => makeAsset(i));
 
@@ -242,15 +185,7 @@ const fixtureClient = () => {
     if (method === "PATCH") {
       return update(asset, body);
     }
-    // The fixture video has no footage: players show their own empty state.
-    if (rest === "video/playback") {
-      return new Response(new Uint8Array(), {
-        headers: { "content-type": "video/mp4" },
-      });
-    }
-    return new Response(picture(index), {
-      headers: { "content-type": "image/svg+xml" },
-    });
+    return rest === undefined ? json(asset) : fixtureMedia(rest, index, url);
   };
 
   const respond = (method: string, url: URL, body: Body) => {
