@@ -35,7 +35,12 @@ it.skipIf(!hasLiveDb)(
         const retrieval = new PgRetrievalStore(query, { provider });
         const search = async (namespace: string, term: string) => {
           const found = await retrieval.search({
-            filters: { includeSuperseded: false, sourceIds: [], tags: [] },
+            filters: {
+              includeSuperseded: false,
+              pathPrefixes: [],
+              sourceIds: [],
+              tags: [],
+            },
             limitPerChannel: 10,
             namespace,
             query: term,
