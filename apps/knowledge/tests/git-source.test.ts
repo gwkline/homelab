@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -675,7 +676,7 @@ it("fixture repo: first sync ingests selected files with full provenance", async
   assert.equal(readme.namespace, NAMESPACE);
   assert.equal(readme.externalId, "README.md");
   assert.equal(readme.path, "README.md");
-  assert.equal(readme.title, "README.md");
+  assert.equal(readme.title, "Fixture repo");
   assert.equal(readme.repositoryUrl, fixture.repoDir);
   assert.equal(readme.ref, "main");
   assert.equal(readme.commitSha, commit);
@@ -1106,6 +1107,210 @@ it("clone failures are loud and never leak the token", async ({
   assert.equal(store.documents.size, 0);
 });
 
+const startGitHttpServer = (
+  projectRoot: string,
+  rejectAuthorization: boolean
+): Promise<{ close: () => Promise<void>; url: string }> =>
+  new Promise((resolve, reject) => {
+    const server = createServer((request, response) => {
+      if (rejectAuthorization && request.headers.authorization !== undefined) {
+        response.writeHead(401, {
+          "content-type": "text/plain",
+          "www-authenticate": 'Basic realm="git"',
+        });
+        response.end(
+          "Invalid username or token. Password authentication is not supported for Git operations.\n"
+        );
+        return;
+      }
+      const host = request.headers.host ?? "127.0.0.1";
+      const url = new URL(request.url ?? "/", `http://${host}`);
+      const child = spawn("git", ["http-backend"], {
+        env: {
+          ...process.env,
+          CONTENT_LENGTH: request.headers["content-length"] ?? "",
+          CONTENT_TYPE: request.headers["content-type"] ?? "",
+          GIT_HTTP_EXPORT_ALL: "1",
+          GIT_PROJECT_ROOT: projectRoot,
+          PATH_INFO: url.pathname,
+          QUERY_STRING: url.search.startsWith("?")
+            ? url.search.slice(1)
+            : url.search,
+          REQUEST_METHOD: request.method ?? "GET",
+        },
+      });
+      const chunks: Buffer[] = [];
+      child.stdout.on("data", (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      child.on("error", (error) => {
+        response.writeHead(500);
+        response.end(error.message);
+      });
+      child.on("close", () => {
+        const output = Buffer.concat(chunks);
+        const split = output.indexOf("\r\n\r\n");
+        if (split === -1) {
+          response.writeHead(500);
+          response.end("git http-backend produced no headers");
+          return;
+        }
+        const headers: Record<string, string> = {};
+        let status = 200;
+        for (const line of output
+          .subarray(0, split)
+          .toString("utf-8")
+          .split("\r\n")) {
+          const colon = line.indexOf(":");
+          if (colon === -1) {
+            continue;
+          }
+          const name = line.slice(0, colon).trim();
+          const value = line.slice(colon + 1).trim();
+          if (name.toLowerCase() === "status") {
+            status = Math.trunc(Number(value)) || 200;
+          } else {
+            headers[name] = value;
+          }
+        }
+        response.writeHead(status, headers);
+        response.end(output.subarray(split + 4));
+      });
+      request.pipe(child.stdin);
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        reject(new Error("git http server did not bind a TCP port"));
+        return;
+      }
+      resolve({
+        close: () =>
+          new Promise((done, fail) => {
+            server.close((error) => {
+              if (error) {
+                fail(error);
+              } else {
+                done();
+              }
+            });
+          }),
+        url: `http://127.0.0.1:${address.port}`,
+      });
+    });
+    server.on("error", reject);
+  });
+
+it(
+  "a rejected token still clones a repository that allows anonymous reads",
+  {
+    timeout: 15_000,
+  },
+  async ({ onTestFinished }) => {
+    const fixture = await createFixtureRepository();
+    onTestFinished(fixture.cleanup);
+    const exported = path.join(fixture.repoDir, "..", "export");
+    await mkdir(exported, { recursive: true });
+    execFileSync("git", [
+      "clone",
+      "--bare",
+      fixture.repoDir,
+      path.join(exported, "docs.git"),
+    ]);
+    const server = await startGitHttpServer(exported, true);
+    onTestFinished(() => server.close());
+    const token = "ghp_rejected-public-clone-token";
+    const previousFile = process.env.GIT_SOURCE_TOKEN_FILE;
+    const previousRaw = process.env.GIT_SOURCE_TOKEN;
+    process.env.GIT_SOURCE_TOKEN_FILE = "";
+    process.env.GIT_SOURCE_TOKEN = token;
+    onTestFinished(() => {
+      process.env.GIT_SOURCE_TOKEN_FILE = previousFile ?? "";
+      process.env.GIT_SOURCE_TOKEN = previousRaw ?? "";
+    });
+    const store = createInMemoryGitSourceStore();
+    await syncGitRepository(store, {
+      cacheDir: path.join(fixture.repoDir, "..", "public-cache"),
+      namespace: NAMESPACE,
+      ref: "main",
+      repositoryUrl: `${server.url}/docs.git`,
+    });
+    assert.ok(store.documents.size > 0);
+    assert.equal(
+      [...store.documents.values()].some((document) =>
+        document.text.includes(token)
+      ),
+      false
+    );
+  }
+);
+
+it(
+  "a rejected token still fails a repository that requires credentials",
+  {
+    timeout: 15_000,
+  },
+  async ({ onTestFinished }) => {
+    const root = await mkdtemp(path.join(tmpdir(), "git-source-private-"));
+    onTestFinished(() => rm(root, { force: true, recursive: true }));
+    const token = "ghp_rejected-private-clone-token";
+    const previousFile = process.env.GIT_SOURCE_TOKEN_FILE;
+    const previousRaw = process.env.GIT_SOURCE_TOKEN;
+    process.env.GIT_SOURCE_TOKEN_FILE = "";
+    process.env.GIT_SOURCE_TOKEN = token;
+    onTestFinished(() => {
+      process.env.GIT_SOURCE_TOKEN_FILE = previousFile ?? "";
+      process.env.GIT_SOURCE_TOKEN = previousRaw ?? "";
+    });
+    // Reject every request, including anonymous ones, the way a private GitHub
+    // repository answers a bad token and then a missing token.
+    const closed = createServer((_request, response) => {
+      response.writeHead(401, {
+        "content-type": "text/plain",
+        "www-authenticate": 'Basic realm="git"',
+      });
+      response.end(
+        "Invalid username or token. Password authentication is not supported for Git operations.\n"
+      );
+    });
+    await new Promise<void>((resolve, reject) => {
+      closed.listen(0, "127.0.0.1", () => resolve());
+      closed.on("error", reject);
+    });
+    onTestFinished(
+      () =>
+        new Promise<void>((done, fail) => {
+          closed.close((error) => {
+            if (error) {
+              fail(error);
+            } else {
+              done();
+            }
+          });
+        })
+    );
+    const address = closed.address();
+    assert.ok(address !== null && typeof address !== "string");
+    const store = createInMemoryGitSourceStore();
+    await assert.rejects(
+      () =>
+        syncGitRepository(store, {
+          cacheDir: path.join(root, "cache"),
+          namespace: NAMESPACE,
+          ref: "main",
+          repositoryUrl: `http://127.0.0.1:${address.port}/docs.git`,
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /git clone failed: authentication failed/u);
+        assert.equal(error.message.includes(token), false);
+        return true;
+      }
+    );
+    assert.equal(store.documents.size, 0);
+  }
+);
+
 it("documents convert to worker-shaped ingest jobs deterministically", async ({
   onTestFinished,
 }) => {
@@ -1135,7 +1340,7 @@ it("documents convert to worker-shaped ingest jobs deterministically", async ({
   assert.equal(payload["format"], "markdown");
   assert.equal(payload["namespace"], NAMESPACE);
   assert.equal(payload["source"], "git");
-  assert.equal(payload["title"], "README.md");
+  assert.equal(payload["title"], "Fixture repo");
   assert.equal(payload["url"], readme.url);
   assert.equal(payload["versionId"], `${readme.documentId}-v1`);
 

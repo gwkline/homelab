@@ -108,6 +108,27 @@ The summary is printed locally and optionally sent to `GAVIN_VOICE_BRIEFING_WEBH
 
 For a blind human comparison of the fine-tune against the Write-like-Gavin v1 RAG rewrite on synthetic data, see [its evaluation notes](../../apps/write-like-gavin/README.md#fine-tune-vs-v1-rag-synthetic).
 
+Promotion vs adapter v3 is the blind A/B in [../GOALS.md](../GOALS.md), not the glm-5.3 judge. Email and text are scored separately. Votes stay under `$GAVIN_VOICE_LOCAL`.
+
+```sh
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts prepare \
+  --holdout "$GAVIN_VOICE_LOCAL/evals/holdout.jsonl" \
+  --a "$GAVIN_VOICE_LOCAL/evals/results-candidate/generations.json" --a-arm ft \
+  --b "$GAVIN_VOICE_LOCAL/evals/results-v3/generations.json" --b-arm ft \
+  --out-dir "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3"
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts vote \
+  --pairs "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/pairs.json" \
+  --votes "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/votes.jsonl"
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts score \
+  --key "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/key.json" \
+  --votes "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/votes.jsonl"
+# real-vs-model detection:
+node --experimental-strip-types ../factory/src/blind-ab-cli.ts prepare --mode detect \
+  --holdout "$GAVIN_VOICE_LOCAL/evals/holdout.jsonl" \
+  --a "$GAVIN_VOICE_LOCAL/evals/results-candidate/generations.json" --a-arm ft \
+  --out-dir "$GAVIN_VOICE_LOCAL/evals/ab/candidate-detect"
+```
+
 ### Regenerate aggregate reports
 
 From the repository root, use Node 24 and the root `bun install --frozen-lockfile` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `~/git-dev/gavin-voice-local`).

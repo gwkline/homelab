@@ -286,6 +286,46 @@ export const createMemoryIngestStore = (
   };
 
   const store: IngestStore = {
+    applySourceInventory(
+      sourceId: string,
+      namespace: string,
+      externalIds: readonly string[]
+    ): Promise<{ kept: number; tombstoned: number }> {
+      const source = sources.get(sourceId);
+      if (source?.namespace !== namespace) {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
+      if (source.kind !== "file") {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
+      const keep = new Set(externalIds);
+      const live = new Set<string>();
+      for (const doc of documents.values()) {
+        if (doc.sourceId === sourceId && doc.namespace === namespace) {
+          live.add(doc.externalId);
+        }
+      }
+      let tombstoned = 0;
+      for (const [key, doc] of documents) {
+        if (
+          doc.sourceId === sourceId &&
+          doc.namespace === namespace &&
+          !keep.has(doc.externalId)
+        ) {
+          documents.delete(key);
+          tombstoned += 1;
+        }
+      }
+      const kept = [...live].filter((externalId) =>
+        keep.has(externalId)
+      ).length;
+      return Promise.resolve({ kept, tombstoned });
+    },
+
     backend: "memory",
 
     backlogMetrics(): Promise<BacklogMetrics> {

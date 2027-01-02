@@ -180,6 +180,7 @@ const renderInputs = ["clusters/home", "deploy/components", "deploy/console"];
 // The bases clusters/home renders, which Photos and TypeScript fixtures assert
 // on. The CI gate keeps this list equal to the kustomization.
 export const homeRenderBases = [
+  "cliproxyapi",
   "console",
   "coredns",
   "deployer",
@@ -268,6 +269,7 @@ const allFixtureSuiteInputs = [
 const shellFixturePath = /^(?:apps\/|deploy\/)[^/]+\/tests\/[^/]+\.test\.sh$/u;
 const manifestDriftInputs = [
   "chat-model",
+  "cliproxyapi",
   "coredns",
   "deployer",
   "email-classifier",
@@ -577,6 +579,49 @@ const commitShaPattern = /^[a-f0-9]{40}$/u;
 const mainRunEvents = new Set(["push", "schedule", "workflow_dispatch"]);
 const runsSchema = Schema.fromJsonString(Schema.Array(Schema.Unknown));
 
+const lookupLastGreenMainSha = Effect.fnUntraced(
+  function* lookupLastGreenMainSha(exec: Execute) {
+    const runs = yield* Effect.result(
+      exec("gh", [
+        "run",
+        "list",
+        "--workflow",
+        "ci.yaml",
+        "--branch",
+        "main",
+        "--status",
+        "success",
+        "--limit",
+        "10",
+        "--json",
+        "headSha,event",
+      ])
+    );
+    if (runs._tag === "Failure") {
+      yield* Console.warn(
+        "Last green main CI run lookup failed; running full workspace checks"
+      );
+      return null;
+    }
+    const list = yield* Effect.result(
+      Schema.decodeEffect(runsSchema)(runs.success || "[]")
+    );
+    if (list._tag === "Failure") {
+      yield* Console.warn(
+        "Last green main CI run output was invalid; running full workspace checks"
+      );
+      return null;
+    }
+    const match = list.success.find(
+      (run) =>
+        Predicate.hasProperty(run, "event") &&
+        typeof run.event === "string" &&
+        mainRunEvents.has(run.event)
+    );
+    return Predicate.hasProperty(match, "headSha") ? match.headSha : undefined;
+  }
+);
+
 export const resolveBaseCommit = Effect.fnUntraced(function* resolveBaseCommit(
   env: Environment,
   exec: Execute
@@ -589,46 +634,12 @@ export const resolveBaseCommit = Effect.fnUntraced(function* resolveBaseCommit(
   if (event !== "push" || env.GITHUB_REF !== "refs/heads/main") {
     return null;
   }
-  const runs = yield* Effect.result(
-    exec("gh", [
-      "run",
-      "list",
-      "--workflow",
-      "ci.yaml",
-      "--branch",
-      "main",
-      "--status",
-      "success",
-      "--limit",
-      "10",
-      "--json",
-      "headSha,event",
-    ])
-  );
-  if (runs._tag === "Failure") {
-    yield* Console.warn(
-      "Last green main CI run lookup failed; running full workspace checks"
-    );
+  const prefetched = env.CI_PREFETCHED_LAST_GREEN_SHA;
+  const base =
+    prefetched === undefined ? yield* lookupLastGreenMainSha(exec) : prefetched;
+  if (base === null) {
     return null;
   }
-  const list = yield* Effect.result(
-    Schema.decodeEffect(runsSchema)(runs.success || "[]")
-  );
-  if (list._tag === "Failure") {
-    yield* Console.warn(
-      "Last green main CI run output was invalid; running full workspace checks"
-    );
-    return null;
-  }
-  const match = list.success.find(
-    (run) =>
-      Predicate.hasProperty(run, "event") &&
-      typeof run.event === "string" &&
-      mainRunEvents.has(run.event)
-  );
-  const base = Predicate.hasProperty(match, "headSha")
-    ? match.headSha
-    : undefined;
   if (typeof base !== "string" || !commitShaPattern.test(base)) {
     yield* Console.warn(
       "No prior green main CI run found; running full workspace checks"
@@ -1033,6 +1044,9 @@ const runScoped = Effect.fnUntraced(function* runScoped(
   const projects: string[] = [];
   const native: string[] = [];
   for (const workspace of selected.success) {
+    if (workspace === "apps/photos" && options.env.CI_PHOTOS === "true") {
+      continue;
+    }
     if (workspace === "deploy/deployer") {
       // Its Node tests run in validate via scripts/verify.sh.
       continue;

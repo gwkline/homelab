@@ -154,7 +154,7 @@ it("documents convert to worker-shaped ingest jobs deterministically", async ({
   assert.equal(payload.format, "markdown");
   assert.equal(payload.namespace, NAMESPACE);
   assert.equal(payload.source, "git");
-  assert.equal(payload.title, "README.md");
+  assert.equal(payload.title, "Fixture repo");
   assert.equal(payload.url, readme.url);
   assert.equal(payload.versionId, `${readme.documentId}-v1`);
   assert.equal(payload.versionId, ingestVersionIdFor(readme));

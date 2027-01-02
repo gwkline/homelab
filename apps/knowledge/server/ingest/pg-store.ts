@@ -23,7 +23,10 @@ import {
   HEARTBEAT_SQL,
   JOB_BY_ID_SQL,
   LIST_BACKLOG_SQL,
+  LIVE_SOURCE_DOCUMENTS_SQL,
   PING_SQL,
+  SUPERSEDE_DOCUMENT_CHUNKS_SQL,
+  TOMBSTONE_DOCUMENT_SQL,
   PRUNE_FINISHED_SQL,
   PUBLISH_DOCUMENT_SQL,
   RECOVER_STALE_SQL,
@@ -640,6 +643,47 @@ export class PgIngestStore implements IngestStore {
       ...toSourceInput(decoded.success),
       namespace: decoded.success.namespace,
     };
+  }
+
+  async applySourceInventory(
+    sourceId: string,
+    namespace: string,
+    externalIds: readonly string[]
+  ): Promise<{ kept: number; tombstoned: number }> {
+    const source = await this.getSource(sourceId);
+    if (source === null || source.namespace !== namespace) {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    if (source.kind !== "file") {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    const keep = new Set(externalIds);
+    const rows = await runQuery(this.query, LIVE_SOURCE_DOCUMENTS_SQL, [
+      sourceId,
+      namespace,
+    ]);
+    let kept = 0;
+    let tombstoned = 0;
+    for (const row of rows) {
+      const { external_id: externalId, id } = row;
+      if (typeof id !== "string" || typeof externalId !== "string") {
+        throw new StoreUnavailableError({
+          message: "live source document row did not decode",
+        });
+      }
+      if (keep.has(externalId)) {
+        kept += 1;
+        continue;
+      }
+      // Sequential tombstones keep one inventory from opening a transaction
+      // per document while still dropping each missing path immediately.
+      // oxlint-disable-next-line no-await-in-loop -- each tombstone is independent
+      await runQuery(this.query, TOMBSTONE_DOCUMENT_SQL, [id]);
+      // oxlint-disable-next-line no-await-in-loop -- chunks leave search with the document
+      await runQuery(this.query, SUPERSEDE_DOCUMENT_CHUNKS_SQL, [id]);
+      tombstoned += 1;
+    }
+    return { kept, tombstoned };
   }
 
   async deleteSource(

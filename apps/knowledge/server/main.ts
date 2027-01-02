@@ -13,6 +13,10 @@ switch (process.argv[2]) {
     await import("./ingest.ts");
     break;
   }
+  case "personal-publish": {
+    await import("./personal-publish.ts");
+    break;
+  }
   case "reconcile": {
     await import("./reconcile.ts");
     break;
@@ -23,7 +27,7 @@ switch (process.argv[2]) {
   }
   default: {
     console.error(
-      "Usage: knowledge <backfill|backlog|ingest|reconcile|retrieval>"
+      "Usage: knowledge <backfill|backlog|ingest|personal-publish|reconcile|retrieval>"
     );
     process.exitCode = 1;
   }

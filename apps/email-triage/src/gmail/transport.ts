@@ -38,6 +38,7 @@ export interface GmailTransportService {
 
 export interface MessagePage {
   readonly coverage?: {
+    readonly backlogRemaining: boolean;
     readonly multiMessage: number;
     readonly returned: number;
     readonly skipped: number;
