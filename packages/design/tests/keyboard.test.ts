@@ -3,6 +3,7 @@
 // its description in the help overlay, and a declaration the kit cannot
 // bind stops construction instead of becoming a listener that never fires.
 import { it } from "@effect/vitest";
+import { KeyboardHelp } from "@homelab/design/Keyboard/Help";
 import { Effect, Layer, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -11,7 +12,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 import { assert, describe } from "vitest";
 
 import type { KeyboardShortcut } from "../src/keyboard/index.ts";
-import { bindShortcuts, KeyboardHelp } from "../src/keyboard/index.ts";
+import { bindShortcuts } from "../src/keyboard/index.ts";
 
 const REGISTRY: readonly KeyboardShortcut[] = [
   { description: "Go to Machines", key: "g m" },
