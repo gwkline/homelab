@@ -50,6 +50,8 @@ spec:
               value: /var/run/console-fleet/fleet-snapshot.json
             - name: CONSOLE_OVERVIEW_EVIDENCE_PATH
               value: /overview-evidence/overview-evidence.json
+            - name: CONSOLE_EXECUTOR_HEALTH_ENABLED
+              value: "false"
             - name: CONSOLE_TRUST_TAILNET_LOGIN
               value: "true"
             - name: CONSOLE_TAILNET_NAME

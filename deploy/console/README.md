@@ -36,6 +36,25 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
+## Executor integration health (off by default)
+
+Console → Personal → Executor integrations is an owner-only, on-demand view of the self-hosted Executor v2 inventory. It reads stored link and check evidence; it never runs tools, refreshes provider credentials, or starts a reconnect. “Credentials expired or rejected” means Executor reports a current credentials rejection, not that Console knows the expiry time. The last successful check timestamp is the time Console read all three endpoints, not a provider check time. Retained results after an outage are per Console replica and lost on restart.
+
+Leave the base Deployment off; it provisions no token or network access. For a separately reviewed operator opt-in, set these environment values on the Console server only:
+
+| Variable | Value |
+| --- | --- |
+| `CONSOLE_PERSONAL_OWNER` | One existing personal owner alias in `console-auth/users`; not a login or a shared owner alias |
+| `CONSOLE_EXECUTOR_HEALTH_ENABLED` | `true` only after the checks below |
+| `CONSOLE_EXECUTOR_ORG` | Exact organization ID of the personal-only Executor organization, not its display name or slug |
+| `CONSOLE_EXECUTOR_URL` | `http://executor.agents.svc:8080` (the only allowed API origin) |
+| `CONSOLE_EXECUTOR_DASHBOARD_URL` | `https://executor.<tailnet>`, exactly matching `CONSOLE_TAILNET_NAME`; no path or query |
+| `CONSOLE_EXECUTOR_TOKEN` | Server-side, operator-managed credential dedicated to these reads; never a ConfigMap, browser credential, or CLI argument |
+
+Do not enable for an organization that has work or mixed sources. Verify that the credential resolves to the expected personal organization and permits only the needed read endpoints. Executor beta.107 offers an organization-scoped PAT but does not expose per-method PAT permissions. A dedicated, expiring personal-org token is narrower than a full-account token but is not itself read-only. Keep the feature off until the operator has approved a genuinely read-only credential or an enforced endpoint restriction; do not substitute an instance key, full-account token, or an existing agent PAT. Before adding a Secret reference, document it in the [secrets inventory](../../docs/secrets-inventory.md).
+
+This change adds no egress rule. If the operator environment requires one, limit it to the Executor Service/backend on its API port; do not grant public egress or access to a work instance. To roll back, disable the adapter, remove its credential from Console and revoke the dedicated credential.
+
 ## Machines fleet publisher
 
 After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.
