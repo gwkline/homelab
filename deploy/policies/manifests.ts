@@ -535,6 +535,7 @@ export const manifests = {
                 "cliproxyapi-work",
                 "cloudbeaver",
                 "console-actions",
+                "console-board",
                 "email-triage",
                 "email-triage-health",
                 "executor",
