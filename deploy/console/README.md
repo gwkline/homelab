@@ -116,6 +116,10 @@ Do not enable for an organization that has work or mixed sources. Verify that th
 
 This change adds no egress rule. If the operator environment requires one, limit it to the Executor Service/backend on its API port; do not grant public egress or access to a work instance. To roll back, disable the adapter, remove its credential from Console and revoke the dedicated credential.
 
+## Wake-on-LAN (off by default)
+
+The action executor carries an owner-only `WakeMachine` action that asks a separate LAN sender to broadcast a magic packet for a named machine. The base Deployment sets none of its variables, mounts no `console-wol` Secret and allows no egress to a sender, so the action answers `unavailable` and nothing is sent. No manifest deploys the sender: it is the Console server binary started with `CONSOLE_WOL_SENDER_ONLY=true` on an always-on host on the target's wired network. [The Wake-on-LAN runbook](../../docs/runbook-wake-on-lan.md) lists the target preparation, the opt-in variables, the checks to run and the rollback.
+
 ## Machines fleet publisher
 
 After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.

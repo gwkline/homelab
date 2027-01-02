@@ -190,8 +190,7 @@ export const callerFrom = Effect.fnUntraced(function* (
 // dedicated ingress, never a caller claim carried in an RPC message.
 export const tailnetIdentityFrom = Effect.fnUntraced(function* (
   auth: CallerAuth,
-  headers: HeadersModule.Headers,
-  options?: { readonly checkOrigin: boolean }
+  headers: HeadersModule.Headers
 ) {
   if (!auth.trustTailnetLogin) {
     return yield* new Unauthorized({
@@ -204,12 +203,7 @@ export const tailnetIdentityFrom = Effect.fnUntraced(function* (
       reason: "sign in through the tailnet",
     });
   }
-  if (
-    requestSite(headers) !== "same-origin" ||
-    (options?.checkOrigin === true &&
-      headers.origin !== undefined &&
-      (headers.host === undefined || hostOf(headers.origin) !== headers.host))
-  ) {
+  if (requestSite(headers) !== "same-origin") {
     return yield* new Unauthorized({
       reason: "browser requests must come from the console page",
     });

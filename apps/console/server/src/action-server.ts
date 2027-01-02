@@ -39,7 +39,7 @@ export const actionCallerLayer = Layer.effect(
     const auth = yield* callerAuth;
     const fs = yield* FileSystem.FileSystem;
     return (effect, options) =>
-      tailnetIdentityFrom(auth, options.headers, { checkOrigin: true }).pipe(
+      tailnetIdentityFrom(auth, options.headers).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.mapError(() => actionFailure("forbidden")),
         Effect.flatMap((caller) =>

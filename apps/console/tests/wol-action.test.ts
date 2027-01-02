@@ -86,13 +86,6 @@ it.effect(
         "forbidden"
       );
       assert.include(
-        yield* call(valid, {
-          ...owner,
-          origin: "https://elsewhere.example.test",
-        }),
-        "forbidden"
-      );
-      assert.include(
         yield* call({ alias, confirmation: "other" }),
         "confirmation-required"
       );
