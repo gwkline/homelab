@@ -9,14 +9,6 @@ import { Icon } from "../icon/icon.ts";
 
 import "./select.css";
 
-export {
-  Menu,
-  MenuAction,
-  MenuEvents,
-  MenuMessage,
-  MenuProps,
-} from "./menu.ts";
-
 export const SelectOption = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
   label: Schema.String,
