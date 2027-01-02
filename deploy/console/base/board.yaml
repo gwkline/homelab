@@ -245,6 +245,14 @@ spec:
       labels:
         app: console-board
     spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - preference:
+                matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+              weight: 100
       automountServiceAccountToken: false
       containers:
         - image: ghcr.io/gwkline/homelab/console-board:latest
@@ -267,8 +275,6 @@ spec:
           volumeMounts:
             - mountPath: /data
               name: data
-      nodeSelector:
-        node-role.kubernetes.io/control-plane: "true"
       securityContext:
         fsGroup: 1000
         runAsNonRoot: true

@@ -76,6 +76,26 @@ export const boardManifests = [
       template: {
         metadata: { labels },
         spec: {
+          // The local-path claim binds for good to the node that runs the
+          // first pod. Prefer the control-plane node, the one that is
+          // always on, without making any other node ineligible.
+          affinity: {
+            nodeAffinity: {
+              preferredDuringSchedulingIgnoredDuringExecution: [
+                {
+                  preference: {
+                    matchExpressions: [
+                      {
+                        key: "node-role.kubernetes.io/control-plane",
+                        operator: "Exists",
+                      },
+                    ],
+                  },
+                  weight: 100,
+                },
+              ],
+            },
+          },
           automountServiceAccountToken: false,
           containers: [
             {
@@ -94,10 +114,6 @@ export const boardManifests = [
               volumeMounts: [{ mountPath: "/data", name: "data" }],
             },
           ],
-          // The local-path claim binds for good to the node that runs the
-          // first pod. Keep it off the desktop, which is powered down at
-          // times while every agent on the server still needs the board.
-          nodeSelector: { "node-role.kubernetes.io/control-plane": "true" },
           securityContext: {
             fsGroup: 1000,
             runAsNonRoot: true,
