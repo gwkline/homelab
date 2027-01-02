@@ -106,6 +106,18 @@ const Personal = Component.lazy("PersonalPage", () =>
   import("../personal/personal-page.ts").then((module) => module.PersonalPage)
 );
 
+const PersonalTasks = Component.lazy("PersonalTasksPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../personal/tasks-page.ts").then((module) => module.PersonalTasksPage)
+);
+
+const PersonalTracker = Component.lazy("PersonalTrackerPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../personal/tracker-page.ts").then(
+    (module) => module.PersonalTrackerPage
+  )
+);
+
 const Training = Component.lazy("TrainingPage", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../training/training-page.ts").then(
@@ -130,8 +142,13 @@ const machineList = (
 const uptimeChild = (route: AppRoute) =>
   route._tag === "Uptime" && Component.child(Uptime, { props: { route } });
 
-const personalChild = (route: AppRoute) =>
-  route._tag === "Personal" && Component.child(Personal, {});
+const personalChildren = (route: AppRoute) => ({
+  personal: route._tag === "Personal" && Component.child(Personal, {}),
+  personalTasks:
+    route._tag === "PersonalTasks" && Component.child(PersonalTasks, {}),
+  personalTracker:
+    route._tag === "PersonalTracker" && Component.child(PersonalTracker, {}),
+});
 
 const groupedChildren = (route: AppRoute) => ({
   activity:
@@ -156,6 +173,7 @@ export const childrenOf = (
   savedFilters: readonly MachineSavedFilter[]
 ) => ({
   ...groupedChildren(route),
+  ...personalChildren(route),
   ask: Component.child(AskPage, {}),
   detail: machineDetail(route),
   gallery: galleryChild(route),
@@ -173,7 +191,6 @@ export const childrenOf = (
   overview:
     route._tag === "Overview" &&
     Component.child(OverviewPage, { props: { title: "Overview" } }),
-  personal: personalChild(route),
   photos:
     route._tag === "Photos" &&
     Component.child(Photos, {

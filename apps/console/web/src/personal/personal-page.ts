@@ -8,6 +8,7 @@ import { Html } from "effect/ui/html";
 import { PersonalClientLive, PersonalRequest } from "./personal-client.ts";
 import { emptyDraft, Message, Model } from "./personal-model.ts";
 import type { DeskReading } from "./personal-model.ts";
+import { PersonalSections } from "./personal-sections.ts";
 import { AddForm, DeskNotice, Items } from "./personal-view.ts";
 
 import "./personal.css";
@@ -127,6 +128,7 @@ const PersonalPageComponent = Html.component({
       ),
       layout: "collection",
       title: "Personal",
+      toolbar: PersonalSections(h, "Personal"),
     });
   },
 });
