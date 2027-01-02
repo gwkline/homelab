@@ -5,6 +5,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Component } from "effect/ui";
 
 import { AppRoute } from "../registry/routes.ts";
+import { ConnectionFailure } from "./connection-failure.ts";
 import { Facts, Conditions, Load } from "./machine-detail.ts";
 import { MachineFleetDetails } from "./machine-fleet-details.ts";
 import {
@@ -64,9 +65,17 @@ const MachinePage = MachinePageDef.make({
         // unknown machine through its typed error.
         AsyncResult.match(h.queries.machines, {
           onFailure: () =>
-            h.p.attr("role", "alert").children("The cluster is unreachable."),
+            ConnectionFailure(
+              h,
+              "The cluster is unreachable.",
+              AppRoute.Machine.href({ params: { name: h.props.machine } })
+            ),
           onInitial: () => h.p.attr("role", "status").children("Connecting…"),
           onSuccess: ({ value }) => {
+            const status =
+              value.status === "live" && h.queries.machines.waiting
+                ? "reconnecting"
+                : value.status;
             const machine = machineOrNull(value, h.props.machine);
             if (machine === null) {
               return h.p
@@ -76,14 +85,19 @@ const MachinePage = MachinePageDef.make({
                 );
             }
             return [
-              value.status === "live"
+              status === "live"
                 ? null
                 : Freshness(h, {
                     staleAfter: Number.MAX_SAFE_INTEGER,
-                    status: sourceOf(value.status),
+                    status: sourceOf(status),
                   }),
               h.p.class("machine-health").children(healthText(machine)),
-              MachineFleetDetails(h, machine, value, model.offlinePreview),
+              MachineFleetDetails(
+                h,
+                machine,
+                { ...value, status },
+                model.offlinePreview
+              ),
               Load(
                 h,
                 h.props.machine,

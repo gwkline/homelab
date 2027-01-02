@@ -23,3 +23,4 @@ export type {
 export { ChunkError, ChunkErrorKindSchema } from "./errors.ts";
 export type { ChunkErrorKind } from "./errors.ts";
 export { chunkDocumentVersion, deriveChunkId, sha256Hex } from "./chunk.ts";
+export { firstMarkdownHeading } from "./layout.ts";

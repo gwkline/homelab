@@ -21,6 +21,10 @@
   "scripts": {
     "reconcile:email": "node --experimental-strip-types src/cli.ts",
     "smoke:worker": "node --experimental-strip-types src/smoke-cli.ts",
+    "paired-compare": "node --experimental-strip-types src/paired-compare-cli.ts",
+    "gate-v2": "node --experimental-strip-types src/gate-v2-cli.ts",
+    "blind-ab": "node --experimental-strip-types src/blind-ab-cli.ts",
+    "hand-label": "node --experimental-strip-types src/hand-label-cli.ts",
     "test": "vitest run",
     "typecheck": "effect-tsgo tsc -p . --noEmit"
   },

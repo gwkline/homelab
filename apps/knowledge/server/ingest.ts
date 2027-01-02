@@ -21,6 +21,7 @@ import {
   createPipelineHandler,
   pipelineConfigFromEnv,
 } from "./ingest/pipeline-worker.ts";
+import { startSourceScheduler } from "./ingest/scheduler.ts";
 import { startWorker } from "./ingest/worker.ts";
 import { sqlLayer, sqlQuery } from "./postgres.ts";
 
@@ -116,6 +117,13 @@ const program = Effect.gen(function* runIngest() {
         store,
       })
     : null;
+  const scheduler = config.workerEnabled
+    ? startSourceScheduler({
+        intervalMs: config.syncIntervalMs,
+        logger,
+        store,
+      })
+    : null;
 
   const closeServer = yield* startHttpServer(
     ingestRoutes({ config, logger, store }),
@@ -144,6 +152,7 @@ const program = Effect.gen(function* runIngest() {
   yield* Effect.tryPromise({
     catch: (cause) => startupError(messageOf(cause), received),
     try: async () => {
+      scheduler?.stop();
       await Promise.all([Effect.runPromise(closeServer), worker?.stop()]);
       await sql?.dispose();
     },

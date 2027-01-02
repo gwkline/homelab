@@ -9,6 +9,7 @@ import type { Machine } from "@homelab/domain/machine";
 import { AsyncResult } from "effect/reactivity";
 
 import { AppRoute } from "../registry/routes.ts";
+import { ConnectionFailure } from "./connection-failure.ts";
 import { MachineConditions } from "./machine-conditions.ts";
 import {
   MachineMessage,
@@ -125,9 +126,11 @@ export const Load = MachinePageDef.fragment(
                   .children(
                     `"${machine}" is not one of this cluster's machines — it may have been removed.`
                   )
-              : h.p
-                  .attr("role", "alert")
-                  .children("The load query failed; try again."),
+              : ConnectionFailure(
+                  h,
+                  "The load query failed.",
+                  AppRoute.Machine.href({ params: { name: machine } })
+                ),
           onInitial: () =>
             h.p.attr("role", "status").children("Reading this machine's load…"),
           onSuccess: ({ value }) => {
