@@ -2,7 +2,7 @@ import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
 const opsImage =
-  "ghcr.io/gwkline/homelab/ops@sha256:ec03429c6e77fd9ee1233f85e28438d9c0bedf8bd0bdf554e716a850265e89ea";
+  "ghcr.io/gwkline/homelab/ops@sha256:a1a197efc7b4e50e15be55b5c4912f4c9ba6a72904a179792082495efd8cba60";
 
 export const manifests = {
   "cronjob.yaml": [
