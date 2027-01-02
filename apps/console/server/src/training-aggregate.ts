@@ -5,66 +5,53 @@ import {
   TrainingOutcomes,
   TrainingShadowComparison,
 } from "@homelab/api/training";
+import {
+  AggregateGateResultSchema,
+  AggregateLineageSchema,
+  AggregatePairedBaselineSchema,
+  AggregateShadowComparisonSchema,
+  AggregateShadowModelSummarySchema,
+  EmailAggregateRunRecordSchema,
+} from "@homelab/model-factory/aggregate-contract";
 import type { Postgres } from "@homelab/pg/postgres";
 import { Effect, Schema } from "effect";
 
-const PublicId = Schema.String.check(Schema.isPattern(/^[\w][\w.-]{0,127}$/u));
+// Identifiers, versions and block reasons are the model factory's own
+// schemas, so every run its writer can publish decodes here. A narrower
+// copy would show a valid run as a failed reconciliation.
 const Provenance = {
-  sourceId: Schema.String.check(
-    Schema.isPattern(/^[a-z0-9][a-z0-9._:-]{1,63}$/u)
-  ),
-  sourceScope: Schema.Literal("dedicated-personal"),
+  sourceId: EmailAggregateRunRecordSchema.fields.sourceId,
+  sourceScope: EmailAggregateRunRecordSchema.fields.sourceScope,
 };
-const Digest = Schema.String.check(Schema.isPattern(/^sha256:[a-f0-9]{64}$/u));
 const Lineage = Schema.Struct({
   ...TrainingLineage.fields,
-  artifactId: PublicId,
-  datasetDigest: Digest,
-  gitSha: Schema.String.check(
-    Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u)
-  ),
-  modelVersion: PublicId,
-  parentArtifactId: Schema.NullOr(PublicId),
-  registryNamespace: Schema.Literal("personal-models/email-classifier"),
-  specDigest: Digest,
+  ...AggregateLineageSchema.fields,
 });
 const Side = Schema.Struct({
   ...TrainingShadowComparison.fields.current.fields,
-  artifactId: PublicId,
+  artifactId: AggregateShadowModelSummarySchema.fields.artifactId,
   lineage: Lineage,
-  modelVersion: PublicId,
+  modelVersion: AggregateShadowModelSummarySchema.fields.modelVersion,
 });
 const Gate = TrainingGate.mapFields((fields) => ({
   ...fields,
-  metric: Schema.Literal("respond-recall"),
+  metric: AggregateGateResultSchema.fields.metric,
 }));
 const Comparison = TrainingShadowComparison.mapFields((fields) => ({
   ...fields,
-  blockReasons: Schema.Array(
-    Schema.Literals([
-      "baseline",
-      "frozen-gates",
-      "invalid-lineage",
-      "invalid-transition",
-      "leakage-detected",
-      "rolling-gates",
-      "stage-samples",
-      "stage-window",
-      "unmatched-predictions",
-    ])
-  ),
+  blockReasons: AggregateShadowComparisonSchema.fields.blockReasons,
   candidate: Side,
   current: Side,
   pairedBaseline: Schema.Struct({
     ...fields.pairedBaseline.fields,
-    metric: Schema.Literal("respond-recall"),
+    metric: AggregatePairedBaselineSchema.fields.metric,
   }),
 }));
 const Run = Schema.Struct({
-  candidateVersion: Schema.NullOr(PublicId),
+  candidateVersion: EmailAggregateRunRecordSchema.fields.candidateVersion,
   completedAt: Schema.Natural,
   coverage: TrainingCoverage,
-  currentVersion: Schema.NullOr(PublicId),
+  currentVersion: EmailAggregateRunRecordSchema.fields.currentVersion,
   frozenGates: Schema.Array(Gate),
   horizonDays: Schema.Int.check(Schema.isBetween({ maximum: 365, minimum: 1 })),
   lineage: Schema.Struct({
@@ -76,7 +63,7 @@ const Run = Schema.Struct({
   mode: Schema.Literal("live"),
   outcomes: TrainingOutcomes,
   rollingGates: Schema.Array(Gate),
-  runId: PublicId,
+  runId: EmailAggregateRunRecordSchema.fields.runId,
   schemaVersion: Schema.Literal(1),
   shadowComparison: Schema.NullOr(Comparison),
   ...Provenance,
