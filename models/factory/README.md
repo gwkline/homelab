@@ -9,6 +9,85 @@ Rollout counts only reconciled outcomes linked to the candidate artifact and exp
 
 Offline tests: `npx vitest run --project @homelab/model-factory`.
 
+## Offline eval instruments
+
+These commands read and write private files under `$EMAIL_CLASSIFIER_HOME`, `$GAVIN_VOICE_LOCAL`, or `$GAVIN_REVIEW_LOCAL`. They do not train, serve, or deploy. Promotion bars live in [../GOALS.md](../GOALS.md). Factory rollout gates stay on live reconciled outcomes.
+
+### Gate v2 (email-classifier)
+
+Builds a new gate beside `data/gate_ids.json`. Never rewrites the v1 file. Splits by thread, drops any thread that touches v1 or the training set, records each row's date and era, and flags auto-clear rows that match a pluggable filter-sender list. Classes come from `classifier-classes.json`. Reply is taken from observed replies. Other rows stay pending until the hand-label CLI confirms a suggestion. Unsubscribe suggestions use List-Unsubscribe plus no engagement across N messages from that sender. The primary gate is a random sample of about 300 recent post-filter emails (`--sample-size`). If unused threads cannot supply that sample, the builder writes `data/train_excluding_gate_v2.jsonl` and leaves the original train file untouched. `reply-slice` writes a separate historical reply-heavy slice for reply recall.
+
+```sh
+export EMAIL_CLASSIFIER_HOME=~/git-dev/email-classifier-local
+node --experimental-strip-types models/factory/src/gate-v2-cli.ts build \
+  --home "$EMAIL_CLASSIFIER_HOME" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl" \
+  --v1-gate "$EMAIL_CLASSIFIER_HOME/data/gate_ids.json" \
+  --train "$EMAIL_CLASSIFIER_HOME/data/labeled_v3_train.jsonl" \
+  --filters "$EMAIL_CLASSIFIER_HOME/data/filter_senders.json"
+```
+
+`--filters` is JSON `{"senders":["noreply@example.test"],"patterns":["list-unsubscribe"]}`. Labeled rows may carry `filter_handled: true` for mail a Gmail filter would already have handled. `--exclude-filter-handled` drops those threads from the scored gate; otherwise they stay flagged and are reported separately. Headline auto-clear uses only the post-filter inbox stream. Confirm pending rows on the Mac:
+
+```sh
+node --experimental-strip-types models/factory/src/hand-label-cli.ts \
+  --home "$EMAIL_CLASSIFIER_HOME" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/labeled_v3.jsonl" \
+  --ids "$EMAIL_CLASSIFIER_HOME/data/label_ids.json" \
+  --seed 1
+```
+
+`--ids` is a JSON array or JSONL of message ids. The tool walks that list in seeded random order. Each email shows sender, subject, and snippet. Keys: `r` reply, `w` wait_for_gavin, `a` archive, `u` unsubscribe. Enter does not accept a label. `--no-suggestions` hides the suggested class. Votes stay under `$EMAIL_CLASSIFIER_HOME`. Append a prospective weekly slice without changing frozen rows:
+
+```sh
+node --experimental-strip-types models/factory/src/gate-v2-cli.ts append \
+  --home "$EMAIL_CLASSIFIER_HOME" \
+  --labeled "$EMAIL_CLASSIFIER_HOME/data/weekly.jsonl" \
+  --slice week-2026-11-03 \
+  --v1-gate "$EMAIL_CLASSIFIER_HOME/data/gate_ids.json" \
+  --train "$EMAIL_CLASSIFIER_HOME/data/train_excluding_gate_v2.jsonl"
+```
+
+### Paired bootstrap
+
+Compares two per-row prediction files on the same gate. Maps legacy v4 labels (`respond → reply`, `archive`/`mark-read` → `not-needed`). Reports needs-Gavin recall with a CI, auto-clear rate on the post-filter inbox stream, the recall/auto-clear curve, unsubscribe precision, per-class P/R/F1, paired deltas, era slices, the govdash slice, and the filter-handled slice. Pass `--reply-a` and `--reply-b` to score reply recall on the historical reply slice only.
+
+```sh
+node --experimental-strip-types models/factory/src/paired-compare-cli.ts \
+  --a "$EMAIL_CLASSIFIER_HOME/eval/predictions/candidate-v2.jsonl" \
+  --b "$EMAIL_CLASSIFIER_HOME/eval/predictions/incumbent-v2.jsonl"
+```
+
+Emit those prediction files with `models/email-classifier/src/emit_predictions.py`.
+
+### Blind A/B (gavin-voice and gavin-review)
+
+Randomized unlabeled pairs, votes on a local file, win rate with CI, and remaining votes to the goals. `--mode detect` scores real-vs-model detection. `--mode keep` rates only the candidate adapter generations, one unlabeled text per prompt. Endpoints must be loopback. Generation files may be the existing `generations.json` (`--a-arm ft`).
+
+```sh
+# voice: candidate vs v3, email and text scored separately
+node --experimental-strip-types models/factory/src/blind-ab-cli.ts prepare \
+  --holdout "$GAVIN_VOICE_LOCAL/evals/holdout.jsonl" \
+  --a "$GAVIN_VOICE_LOCAL/evals/results-candidate/generations.json" --a-arm ft \
+  --b "$GAVIN_VOICE_LOCAL/evals/results-v3/generations.json" --b-arm ft \
+  --out-dir "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3"
+node --experimental-strip-types models/factory/src/blind-ab-cli.ts vote \
+  --pairs "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/pairs.json" \
+  --votes "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/votes.jsonl"
+node --experimental-strip-types models/factory/src/blind-ab-cli.ts score \
+  --key "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/key.json" \
+  --votes "$GAVIN_VOICE_LOCAL/evals/ab/candidate-vs-v3/votes.jsonl"
+
+# review: adapter vs base, then keep ratings
+node --experimental-strip-types models/factory/src/blind-ab-cli.ts prepare \
+  --holdout "$GAVIN_REVIEW_LOCAL/evals/holdout.jsonl" \
+  --a "$GAVIN_REVIEW_LOCAL/evals/results-v1/generations.json" --a-arm ft \
+  --b "$GAVIN_REVIEW_LOCAL/evals/results-v1/generations.json" --b-arm base \
+  --out-dir "$GAVIN_REVIEW_LOCAL/evals/ab/v1-vs-base"
+```
+
+The write-like-gavin A/B commands stay on that app's rewrite path; this harness is the shared instrument for the two fine-tunes.
+
 ## Local model workers
 
 Nothing here enrolls hosts, deploys a worker service, discovers hardware, or enables remote execution. The old MLX/CUDA profiles are fixtures, not enrollment. To try the isolated fixture on an independent host, sign in to that host using your normal approved OS or SSH access and obtain a checkout through your normal repository access. With Node 24 and the repo dependencies installed, run:
