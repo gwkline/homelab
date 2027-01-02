@@ -685,6 +685,27 @@ it.effect("migrate is a no-op once every migration is recorded", () =>
   })
 );
 
+it.effect("startup on a migrated schema runs no ingest job index DDL", () =>
+  Effect.gen(function* run() {
+    const fake = fakePostgres(
+      ledgerResponder({
+        applied: KNOWLEDGE_MIGRATIONS.map((migration) => migration.id),
+      })
+    );
+    const applied = yield* migrateKnowledgeSchema.pipe(
+      Effect.provide(fakeLayer(fake))
+    );
+    assert.deepEqual(applied, []);
+    assert.notMatch(
+      fake
+        .queries()
+        .map((query) => query.text)
+        .join("\n"),
+      /CREATE INDEX[^;]*\bON ingest_job\b/iu
+    );
+  })
+);
+
 it.effect("a failing migration rolls back with its ledger row", () =>
   Effect.gen(function* run() {
     const fake = fakePostgres(

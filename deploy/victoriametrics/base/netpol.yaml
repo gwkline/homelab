@@ -1,6 +1,29 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: victoriametrics-egress-node-exporter
+  namespace: agents
+spec:
+  egress:
+    - ports:
+        - port: 9100
+          protocol: TCP
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: node-metrics
+          podSelector:
+            matchLabels:
+              app: node-exporter
+  podSelector:
+    matchLabels:
+      app: victoriametrics
+  policyTypes:
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: allow-backup-alerts-to-victoriametrics
   namespace: agents
 spec:
@@ -18,18 +41,12 @@ spec:
   policyTypes:
     - Ingress
 ---
-# Ingress: Console and the SSD monitor -> VictoriaMetrics;
-# VictoriaMetrics -> kube-state-metrics.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-console-to-victoriametrics
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: victoriametrics
-  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
@@ -39,8 +56,13 @@ spec:
             matchLabels:
               app: work-ssd-headroom
       ports:
-        - protocol: TCP
-          port: 8428
+        - port: 8428
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: victoriametrics
+  policyTypes:
+    - Ingress
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -48,33 +70,35 @@ metadata:
   name: allow-victoriametrics-to-kube-state-metrics
   namespace: agents
 spec:
-  podSelector:
-    matchLabels:
-      app: kube-state-metrics
-  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
             matchLabels:
               app: victoriametrics
       ports:
-        - protocol: TCP
-          port: 8080
+        - port: 8080
+          protocol: TCP
+  podSelector:
+    matchLabels:
+      app: kube-state-metrics
+  policyTypes:
+    - Ingress
 ---
-# Additive to agents-egress-default: the kubelet on each node's InternalIP.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: victoriametrics-egress-kubelet
   namespace: agents
 spec:
+  egress:
+    - ports:
+        - port: 10250
+          protocol: TCP
+      to:
+        - ipBlock:
+            cidr: 192.168.0.0/16
   podSelector:
     matchLabels:
       app: victoriametrics
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - ipBlock:
-            cidr: 192.168.0.0/16 # node/LAN
-      ports:
-        - { protocol: TCP, port: 10250 }
+  policyTypes:
+    - Egress
