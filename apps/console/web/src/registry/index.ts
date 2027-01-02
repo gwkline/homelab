@@ -172,6 +172,9 @@ const groupedChildren = (route: AppRoute) => ({
   training: route._tag === "Training" && Component.child(Training, {}),
 });
 
+const boardChild = (route: AppRoute) =>
+  route._tag === "Board" && Component.child(BoardPage, {});
+
 const galleryChild = (route: AppRoute) =>
   Gallery !== undefined &&
   route._tag === "Gallery" &&
@@ -185,7 +188,7 @@ export const childrenOf = (
   ...groupedChildren(route),
   ...personalChildren(route),
   ask: Component.child(AskPage, {}),
-  board: route._tag === "Board" && Component.child(BoardPage, {}),
+  board: boardChild(route),
   detail: machineDetail(route),
   executor: route._tag === "Executor" && Component.child(ExecutorPage, {}),
   gallery: galleryChild(route),
