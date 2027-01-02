@@ -9,6 +9,7 @@ import {
   coreModules,
   extraModules,
   knowledgeModule,
+  personalKnowledgeModule,
   renderModule,
 } from "./modules.ts";
 import { foundations, objectId, pinImages } from "./objects.ts";
@@ -30,6 +31,9 @@ export const renderApps = Effect.fnUntraced(function* renderApps({
   const modules = [
     ...coreModules,
     ...(includeDeployerTargets ? [knowledgeModule] : []),
+    ...(includeDeployerTargets && !includeExtras
+      ? [personalKnowledgeModule]
+      : []),
     ...(includeExtras ? extraModules : []),
   ];
   const rendered = yield* Effect.forEach(modules, (module) =>

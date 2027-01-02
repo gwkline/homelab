@@ -82,7 +82,7 @@ The [exact source/object allowlist](../../scripts/ci/eso-rollout.ts) covers only
 | Scope | Allowlisted objects |
 | --- | --- |
 | Cluster | `ClusterSecretStore/onepassword` |
-| agents | `console-auth`, `console-tool-auth`, `executor-backup-b2`, `executor-backup-restic`, `executor-oauth`, `executor-pat`, `github-token`, `hermes-openrouter`, `knowledge-api-token`, `knowledge-search-token`, `loki-backup-b2`, `loki-backup-restic`, `panel-auth`, `pvc-backup-b2`, `pvc-backup-restic`, `t3code-desktop-opencode`, `victoriametrics-backup-b2`, `victoriametrics-backup-restic`, `write-like-gavin-token` |
+| agents | `claude-oauth`, `console-auth`, `console-tool-auth`, `executor-backup-b2`, `executor-backup-restic`, `executor-oauth`, `executor-pat`, `github-token`, `hermes-openrouter`, `knowledge-api-token`, `knowledge-search-token`, `loki-backup-b2`, `loki-backup-restic`, `panel-auth`, `pvc-backup-b2`, `pvc-backup-restic`, `t3code-desktop-opencode`, `victoriametrics-backup-b2`, `victoriametrics-backup-restic`, `write-like-gavin-token` |
 | backup | `nas-backup-b2`, `nas-backup-restic` |
 | database | `pg-backup-b2`, `pg-offsite-b2`, `pg-offsite-restic`, `pg-primary-knowledge-owner` |
 | sandbox | `github-token` |

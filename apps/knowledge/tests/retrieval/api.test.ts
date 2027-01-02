@@ -131,6 +131,74 @@ it("v1 routes reject missing or invalid bearer tokens", async () => {
   assert.equal(sources.status, 401, "the passthrough routes are guarded too");
 });
 
+it("namespaces searches several corpora and keeps single-namespace calls", async () => {
+  const store = new MemoryStore({
+    documents: [
+      ...documents(),
+      {
+        documentId: "doc-personal",
+        namespace: "personal",
+        source: {
+          kind: "file",
+          path: "notes/idea.md",
+          sourceId: "personal",
+          url: null,
+        },
+        title: "Idea",
+        versions: [
+          version({
+            chunks: [
+              {
+                anchors: [{ end: 24, start: 0, type: "offset" }],
+                chunkId: "chunk-personal-1",
+                tags: [],
+                text: "Restart the postgres primary from personal notes.",
+              },
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+  const app = createApp({
+    config: baseConfig(TOKEN),
+    logger: noopLogger,
+    store,
+  });
+  const single = await app.request("/v1/search", {
+    body: JSON.stringify({
+      namespace: "default",
+      query: "restart postgres primary",
+    }),
+    headers: bearer(),
+    method: "POST",
+  });
+  assert.equal(single.status, 200);
+  const singleBody = (await single.json()) as {
+    namespace: string;
+    results: { namespace: string }[];
+  };
+  assert.equal(singleBody.namespace, "default");
+  assert.ok(singleBody.results.every((hit) => hit.namespace === "default"));
+
+  const multi = await app.request("/v1/search", {
+    body: JSON.stringify({
+      namespaces: ["default", "personal"],
+      query: "restart postgres primary",
+      topK: 5,
+    }),
+    headers: bearer(),
+    method: "POST",
+  });
+  assert.equal(multi.status, 200);
+  const multiBody = (await multi.json()) as {
+    results: { namespace: string }[];
+  };
+  const seen = new Set(multiBody.results.map((hit) => hit.namespace));
+  assert.ok(seen.has("default"));
+  assert.ok(seen.has("personal"));
+});
+
 it("hybrid search returns cited, ranked results", async () => {
   const h = harness();
   const { status, body } = await search(h, {

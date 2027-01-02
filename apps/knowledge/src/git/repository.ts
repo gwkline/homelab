@@ -9,6 +9,7 @@ import { Effect, FileSystem, Layer, Schema } from "effect";
 import {
   GitPlumbing,
   GitTokenSchema,
+  isGitAuthenticationFailure,
   normalizeRepositoryUrl,
 } from "./plumbing.ts";
 import {
@@ -18,7 +19,12 @@ import {
   resolveGitSourceConfig,
   syncGitSource,
 } from "./sync.ts";
-import type { GitRepository, GitSourceConfig, GitSourceStore } from "./sync.ts";
+import type {
+  GitRepository,
+  GitSourceConfig,
+  GitSourceError,
+  GitSourceStore,
+} from "./sync.ts";
 
 export const GitRepositoryLive = GitPlumbing.layer.pipe(
   Layer.provide(ProcessLive),
@@ -74,8 +80,10 @@ interface OpenGitRepositoryOptions {
   readonly token?: string | null;
 }
 
-const repositoryFailure = (operation: string) => () =>
-  gitSourceError("repository", `git ${operation} failed`);
+const repositoryFailure =
+  (operation: string) =>
+  (cause: { readonly message: string }): GitSourceError =>
+    gitSourceError("repository", `git ${operation} failed: ${cause.message}`);
 
 export const openGitRepository = Effect.fnUntraced(function* openRepository(
   options: OpenGitRepositoryOptions
@@ -100,14 +108,25 @@ export const openGitRepository = Effect.fnUntraced(function* openRepository(
   );
   const token = options.token ?? (yield* resolveGitSourceTokenFromEnv());
   const sshCommand = process.env["GIT_SSH_COMMAND"];
-  const context = {
+  // A rejected PAT makes GitHub refuse even a public clone. After that
+  // failure the rest of this open uses no token, including later blob reads
+  // from a partial clone.
+  let activeToken = token;
+  const contextFor = (auth: string | null) => ({
     directory,
     maxOutputBytes: 64 * 1024 * 1024,
     repositoryUrl,
     timeoutMs: 300_000,
-    ...(token === null ? {} : { token }),
+    ...(auth === null ? {} : { token: auth }),
     ...(sshCommand === undefined ? {} : { sshCommand }),
-  };
+  });
+  const clearCache = fs
+    .remove(directory, { force: true, recursive: true })
+    .pipe(
+      Effect.mapError(() =>
+        gitSourceError("repository", "cannot clear the git cache")
+      )
+    );
   const cloned = yield* fs
     .exists(path.join(directory, "HEAD"))
     .pipe(
@@ -116,10 +135,45 @@ export const openGitRepository = Effect.fnUntraced(function* openRepository(
       )
     );
   if (!cloned) {
-    yield* git.clone(context).pipe(Effect.mapError(repositoryFailure("clone")));
+    yield* git.clone(contextFor(activeToken)).pipe(
+      Effect.mapError(repositoryFailure("clone")),
+      Effect.catch((error) =>
+        clearCache.pipe(
+          Effect.andThen(
+            activeToken !== null && isGitAuthenticationFailure(error.message)
+              ? git.clone(contextFor(null)).pipe(
+                  Effect.mapError(repositoryFailure("clone")),
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      activeToken = null;
+                    })
+                  ),
+                  Effect.mapError(() => error)
+                )
+              : Effect.fail(error)
+          )
+        )
+      )
+    );
   } else if (options.refresh !== false) {
-    yield* git.fetch(context).pipe(Effect.mapError(repositoryFailure("fetch")));
+    yield* git.fetch(contextFor(activeToken)).pipe(
+      Effect.mapError(repositoryFailure("fetch")),
+      Effect.catch((error) =>
+        activeToken !== null && isGitAuthenticationFailure(error.message)
+          ? git.fetch(contextFor(null)).pipe(
+              Effect.mapError(repositoryFailure("fetch")),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  activeToken = null;
+                })
+              ),
+              Effect.mapError(() => error)
+            )
+          : Effect.fail(error)
+      )
+    );
   }
+  const context = contextFor(activeToken);
 
   const repository: GitRepository = {
     findBlob: (commitSha, filePath) =>
