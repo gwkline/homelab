@@ -6,6 +6,7 @@ import { Html } from "effect/ui/html";
 
 import { AppRoute } from "../registry/routes.ts";
 import { serviceOf } from "../service-catalog.ts";
+import { observedAt, RouteDetails, RouteStatuses } from "./route-checks.ts";
 import { Message } from "./uptime-message.ts";
 
 export const statuses = {
@@ -31,11 +32,19 @@ export const currentStatuses = [
   "scaled-to-zero",
 ] as const;
 
-const serviceKey = (service: UptimeService) => `${service.kind}/${service.id}`;
-
 const hasAppLink = ({ kind, currentStatus }: UptimeService) =>
-  kind !== "DaemonSet" ||
-  (currentStatus !== "outage" && currentStatus !== "unknown");
+  currentStatus !== "unknown" &&
+  (kind !== "DaemonSet" || currentStatus !== "outage");
+
+const historyOnly = { kind: "neutral", label: "Not running" } as const;
+
+const lastSeen = ({ lastObservedAt }: UptimeService) =>
+  lastObservedAt === null
+    ? "No replica samples in this window"
+    : `Last replica sample ${observedAt(lastObservedAt)}`;
+
+const workloadPath = ({ kind, name, namespace }: UptimeService) =>
+  `${namespace}/${kind}/${name}`;
 
 export const dayRef = (service: string, date: string) =>
   Html.ref(`${service}/${date}`, "button");
@@ -84,7 +93,10 @@ const HistoryDetails = (
     last;
   return h.div.class("uptime-details").children(
     h.div.class("uptime-inspection").children(
-      h.span.class("muted").children(service.id),
+      h.span.class("muted").children(`${service.namespace}/${service.name}`),
+      service.currentStatus === "unknown"
+        ? h.span.class("muted").children(lastSeen(service))
+        : null,
       h.span
         .class("muted")
         .children(
@@ -103,7 +115,7 @@ const HistoryDetails = (
     ),
     h.div
       .attrs({
-        "aria-label": `${service.id} daily history (UTC)`,
+        "aria-label": `${service.namespace}/${service.name} daily history (UTC)`,
         role: "group",
       })
       .class("uptime-history")
@@ -152,6 +164,7 @@ const HistoryDetails = (
         h.span.children(service.days[0] ? shortDate(service.days[0].date) : ""),
         h.span.children(last ? `${shortDate(last.date)} · UTC` : "")
       ),
+    service.membership === "current" ? RouteDetails(h, service) : null,
     h.div.class("uptime-inspection").children(
       selected
         ? h.div
@@ -171,9 +184,7 @@ const HistoryDetails = (
             .attrs({
               "aria-label": `View ${displayName} in Apps`,
               href: AppRoute.Workloads.href({
-                params: {
-                  "*": `${service.namespace}/${service.kind}/${service.name}`,
-                },
+                params: { "*": workloadPath(service) },
               }),
             })
             .children("View app")
@@ -188,19 +199,25 @@ export const ServiceHistory = (
   expandedService: string | null,
   selection: { readonly date: string; readonly service: string } | null
 ) => {
-  const key = serviceKey(service);
+  const key = service.id;
   const expanded = expandedService === key;
   const { displayName } = serviceOf(service);
   const label = service.name.startsWith("ts-")
-    ? `${displayName} · ${service.id}`
+    ? `${displayName} · ${service.namespace}/${service.name}`
     : displayName;
-  const status = statuses[service.currentStatus];
+  const current = service.membership === "current";
+  const status = current ? statuses[service.currentStatus] : historyOnly;
   return h.li
     .key(key)
     .class("uptime-service")
     .children(
       h.div.class("uptime-row").children(
-        h.h3.class("uptime-name").children(label),
+        h.div
+          .class("uptime-identity")
+          .children(
+            h.h3.class("uptime-name").children(label),
+            current ? RouteStatuses(h, service) : null
+          ),
         h.div
           .class("uptime-status")
           .children(StatusDot(h, status.kind, status.label)),
