@@ -82,25 +82,26 @@ export const personalApp = (
       )
     );
     yield* Effect.addFinalizer(() => Effect.promise(handler.dispose));
-    const request = (
+    const send = (
       route: string,
       init: RequestInit = {},
       login: string | null = owner,
       site = "same-origin"
-    ) =>
+    ) => {
+      const headers = new Headers(init.headers);
+      headers.set("host", new URL(origin).host);
+      headers.set("sec-fetch-site", site);
+      if (login !== null) {
+        headers.set("tailscale-user-login", login);
+      }
+      return handler.handler(
+        new Request(`${origin}${route}`, { ...init, headers }),
+        context
+      );
+    };
+    const request = (...args: Parameters<typeof send>) =>
       Effect.gen(function* () {
-        const headers = new Headers(init.headers);
-        headers.set("host", new URL(origin).host);
-        headers.set("sec-fetch-site", site);
-        if (login !== null) {
-          headers.set("tailscale-user-login", login);
-        }
-        const response = yield* Effect.promise(() =>
-          handler.handler(
-            new Request(`${origin}${route}`, { ...init, headers }),
-            context
-          )
-        );
+        const response = yield* Effect.promise(() => send(...args));
         expect(response.headers.get("cache-control")).toBe("no-store, private");
         expect(response.headers.get("pragma")).toBe("no-cache");
         expect(response.headers.get("vary")).toBe(
@@ -108,7 +109,7 @@ export const personalApp = (
         );
         return response;
       });
-    return { observedLogs, request };
+    return { observedLogs, request, send };
   });
 
 export const json = (method: "POST" | "PATCH", body: unknown): RequestInit => ({
