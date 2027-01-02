@@ -1,8 +1,14 @@
+import { reachabilityVerdict } from "@homelab/api/reachability";
 import type { UptimeService, UptimeStatus } from "@homelab/api/uptime";
 
 type ServiceReading = Pick<
   UptimeService,
-  "currentStatus" | "days" | "sloTargetPercent" | "uptimePercent"
+  | "checks"
+  | "currentStatus"
+  | "days"
+  | "membership"
+  | "sloTargetPercent"
+  | "uptimePercent"
 >;
 
 const overallStatusOf = (services: readonly ServiceReading[]): UptimeStatus => {
@@ -18,7 +24,22 @@ const overallStatusOf = (services: readonly ServiceReading[]): UptimeStatus => {
     : "unknown";
 };
 
-export const summarizeServices = (services: readonly ServiceReading[]) => {
+export const summarizeServices = (readings: readonly ServiceReading[]) => {
+  const services = readings.filter(
+    ({ membership }) => membership === "current"
+  );
+  let failingRouteCount = 0;
+  let unverifiedRouteCount = 0;
+  for (const { checks, currentStatus } of services) {
+    for (const { state } of checks) {
+      const verdict = reachabilityVerdict(currentStatus, state);
+      if (verdict === "route-failing" || verdict === "backend-unready") {
+        failingRouteCount += 1;
+      } else if (verdict === "unverified" || verdict === "auth-required") {
+        unverifiedRouteCount += 1;
+      }
+    }
+  }
   let downtimeMinutes = 0;
   let sampleCount = 0;
   let measuredCount = 0;
@@ -37,6 +58,7 @@ export const summarizeServices = (services: readonly ServiceReading[]) => {
   }
   const observedMinutes = sampleCount * 60;
   return {
+    failingRouteCount,
     measuredCount,
     meetingCount,
     overallStatus: overallStatusOf(services),
@@ -44,5 +66,6 @@ export const summarizeServices = (services: readonly ServiceReading[]) => {
       observedMinutes === 0
         ? null
         : ((observedMinutes - downtimeMinutes) / observedMinutes) * 100,
+    unverifiedRouteCount,
   };
 };

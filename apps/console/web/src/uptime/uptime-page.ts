@@ -4,7 +4,6 @@ import { EmptyState } from "@homelab/design/EmptyState";
 import { InlineAlert } from "@homelab/design/InlineAlert";
 import { PageLayout } from "@homelab/design/PageLayout";
 import { SkeletonRows } from "@homelab/design/Skeleton";
-import { StatusDot } from "@homelab/design/Status";
 import { Layer, Schema } from "effect";
 import { Command, Component, Router, UiRpc } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -12,17 +11,11 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { readQuery } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
 import { serviceOf } from "../service-catalog.ts";
-import {
-  currentStatuses,
-  dayRef,
-  percent,
-  ServiceHistory,
-  statuses,
-} from "./service-history.ts";
+import { currentStatuses, dayRef, ServiceHistory } from "./service-history.ts";
+import { StatusSummary } from "./status-summary.ts";
 import { UptimeClient, UptimeClientLive } from "./uptime-client.ts";
 import { UptimeFilters } from "./uptime-filters.ts";
 import { Message } from "./uptime-message.ts";
-import { summarizeServices } from "./uptime-summary.ts";
 
 import "./uptime.css";
 
@@ -60,30 +53,6 @@ const UptimePage = Html.component({
   },
 });
 
-const StatusSummary = UptimePage.fragment(
-  (h, services: readonly UptimeService[], sloTargetPercent: number) => {
-    const { measuredCount, meetingCount, overallStatus, overallUptimePercent } =
-      summarizeServices(services);
-    const status = statuses[overallStatus];
-    return h.section
-      .attrs({ "aria-label": "Service status" })
-      .class("uptime-summary")
-      .children(
-        StatusDot(h, status.kind, status.label),
-        h.span.children(
-          h.strong.children(percent(overallUptimePercent)),
-          " observed uptime"
-        ),
-        measuredCount === 0
-          ? h.span.children(`${sloTargetPercent}% target`)
-          : h.span.children(
-              h.strong.children(`${meetingCount} of ${measuredCount}`),
-              ` meet ${sloTargetPercent}% target`
-            )
-      );
-  }
-);
-
 const Services = UptimePage.fragment(
   (
     h,
@@ -98,19 +67,24 @@ const Services = UptimePage.fragment(
         reason: "No workload readiness metrics were found in this window.",
       });
     }
-    const { infra, q, sort, status } = h.props.route.search;
+    const { history, infra, q, sort, status } = h.props.route.search;
     const search = q?.trim().toLowerCase() ?? "";
     const activeStatus = currentStatuses.find((state) => state === status);
-    const matches = scopedServices.filter((service) => {
+    const found = scopedServices.filter((service) => {
       const { description, displayName } = serviceOf(service);
-      return (
-        (activeStatus === undefined ||
-          service.currentStatus === activeStatus) &&
-        `${service.id} ${service.kind} ${displayName} ${description ?? ""}`
-          .toLowerCase()
-          .includes(search)
-      );
+      return `${service.namespace}/${service.name} ${service.kind} ${displayName} ${description ?? ""}`
+        .toLowerCase()
+        .includes(search);
     });
+    const matches = found.filter(
+      (service) =>
+        service.membership === "current" &&
+        (activeStatus === undefined || service.currentStatus === activeStatus)
+    );
+    const retired =
+      history === "shown"
+        ? found.filter((service) => service.membership === "history")
+        : [];
     let services = matches;
     if (sort === "name") {
       services = matches.toSorted((a, b) =>
@@ -121,6 +95,33 @@ const Services = UptimePage.fragment(
         (a, b) => (a.uptimePercent ?? 101) - (b.uptimePercent ?? 101)
       );
     }
+    const collection = (
+      id: string,
+      title: string,
+      statusHeading: string,
+      listed: readonly UptimeService[]
+    ) =>
+      h.section
+        .attrs({ "aria-labelledby": id })
+        .class("uptime-collection")
+        .children(
+          h.div
+            .class("uptime-row", "uptime-collection-head")
+            .children(
+              h.h2.attrs({ id }).children(`${title} (${listed.length})`),
+              h.span.class("uptime-status").children(statusHeading),
+              h.span.class("uptime-preview-label").children("Daily history"),
+              h.span.class("uptime-value").children("Uptime")
+            ),
+          h.ul
+            .attrs({ role: "list" })
+            .class("uptime-list")
+            .children(
+              listed.map((service) =>
+                ServiceHistory(h, service, expandedService, selection)
+              )
+            )
+        );
     return h.div.class("uptime-services").children(
       UptimeFilters(h, h.props.route.search),
       services.length === 0
@@ -135,31 +136,15 @@ const Services = UptimePage.fragment(
             icon: "search",
             reason: "No matching services.",
           })
-        : h.section
-            .attrs({ "aria-labelledby": "uptime-coverage" })
-            .class("uptime-collection")
-            .children(
-              h.div
-                .class("uptime-row", "uptime-collection-head")
-                .children(
-                  h.h2
-                    .attrs({ id: "uptime-coverage" })
-                    .children(`Services (${services.length})`),
-                  h.span.class("uptime-status").children("Current status"),
-                  h.span
-                    .class("uptime-preview-label")
-                    .children("Daily history"),
-                  h.span.class("uptime-value").children("Uptime")
-                ),
-              h.ul
-                .attrs({ role: "list" })
-                .class("uptime-list")
-                .children(
-                  services.map((service) =>
-                    ServiceHistory(h, service, expandedService, selection)
-                  )
-                )
-            )
+        : collection("uptime-coverage", "Services", "Current status", services),
+      history === "shown"
+        ? collection(
+            "uptime-history-only",
+            "History",
+            "Not counted above",
+            retired
+          )
+        : null
     );
   }
 );
@@ -170,6 +155,7 @@ export const UptimePageLive = UptimePage.make({
     ClearedFilters: ($) =>
       $.run(
         Router.patchSearch(AppRoute, $.props.route, {
+          history: undefined,
           infra: undefined,
           q: undefined,
           status: undefined,
@@ -199,6 +185,12 @@ export const UptimePageLive = UptimePage.make({
       $.evolve({ selection: null }).run(
         Router.patchSearch(AppRoute, $.props.route, {
           days: days === 7 ? "7" : undefined,
+        }).pipe(Command.asNoop)
+      ),
+    ToggledHistory: ($, { checked }) =>
+      $.run(
+        Router.patchSearch(AppRoute, $.props.route, {
+          history: checked ? "shown" : undefined,
         }).pipe(Command.asNoop)
       ),
     ToggledInfrastructure: ($, { checked }) =>

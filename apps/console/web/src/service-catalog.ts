@@ -16,6 +16,11 @@ const catalog = (
   );
 
 const apps = catalog("app", [
+  [
+    "chat-model",
+    "Chat Model",
+    "Answer Console's Ask questions with a locally hosted model.",
+  ],
   ["cloudbeaver", "CloudBeaver", "Browse and query databases in your browser."],
   [
     "console",
@@ -23,6 +28,7 @@ const apps = catalog("app", [
     "See what is running in the homelab and investigate issues.",
   ],
   ["email-classifier", "Email Classifier", "Sort incoming email by category."],
+  ["executor", "Executor", "Run isolated commands for homelab agents."],
   ["factory", "Factory", "Run automated software development jobs."],
   [
     "factory-collector",
@@ -98,6 +104,7 @@ const apps = catalog("app", [
 
 const plumbing = catalog("infrastructure", [
   ["alloy", "Grafana Alloy", "Collect cluster logs and send them to Loki."],
+  ["backup-alerts", "Backup Alerts", "Warn when a backup is late or failed."],
   ["cert-manager", "cert-manager", "Issue and renew cluster certificates."],
   [
     "cnpg-controller-manager",
@@ -121,7 +128,6 @@ const plumbing = catalog("infrastructure", [
     "Egress Canary",
     "Check that outbound network restrictions work as intended.",
   ],
-  ["executor", "Executor", "Run isolated commands for homelab agents."],
   [
     "external-secrets",
     "External Secrets Operator",

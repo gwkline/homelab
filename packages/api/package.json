@@ -24,6 +24,8 @@
     "./personal": "./src/personal.ts",
     "./photos": "./src/photos.ts",
     "./pod-logs": "./src/pod-logs.ts",
+    "./reachability": "./src/reachability.ts",
+    "./service-identity": "./src/service-identity.ts",
     "./services": "./src/services.ts",
     "./storage": "./src/storage.ts",
     "./training": "./src/training.ts",

@@ -34,6 +34,7 @@ import { LogSearchFixture } from "./logs/log-search-fixture.ts";
 import { modelsFixture } from "./models-fixture.ts";
 import { OverviewEvidenceFixture } from "./overview-evidence-fixture.ts";
 import { fixtureImmich } from "./photos/immich-fixture.ts";
+import { ReachabilityStoreFixture } from "./reachability-fixture.ts";
 import { consoleServer } from "./server.ts";
 import { TrainingSourceLive } from "./training-live.ts";
 
@@ -83,6 +84,7 @@ const server = Layer.unwrap(
         config.trainingEnabled ? TrainingSourceLive : Layer.empty
       ),
       fixtureImmich(),
+      ReachabilityStoreFixture,
       hermesAgentRoutes(makeAgentFixture())
     ).pipe(Layer.provide(devFleetDefaults()));
     if (Option.isNone(config.shotsNow)) {

@@ -40,7 +40,7 @@ export const startFleetConsole = (path: string) =>
     false,
     "available",
     false,
-    path
+    { fleetSnapshotPath: path }
   );
 
 export const link = (page: Page, name: string) =>
