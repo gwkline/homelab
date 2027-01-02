@@ -267,6 +267,8 @@ spec:
           volumeMounts:
             - mountPath: /data
               name: data
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: "true"
       securityContext:
         fsGroup: 1000
         runAsNonRoot: true
