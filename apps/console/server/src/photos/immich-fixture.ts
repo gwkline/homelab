@@ -1,6 +1,6 @@
 // A small in-memory Immich for dev and tests. It answers the v4 routes the
 // proxy calls, so the real proxy code runs unchanged against it.
-import { Effect, Layer, Redacted } from "effect";
+import { DateTime, Effect, Layer, Redacted } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type { HttpClientRequest } from "effect/http";
 
@@ -17,10 +17,15 @@ const fixtureUser = "c0000000-0000-4000-8000-000000000001";
 const othersAsset = fixtureId("asset", 5);
 
 const subjects = [
-  ["beach-morning", "Lisbon", "Portugal"],
-  ["garden-lunch", "Utrecht", "Netherlands"],
-  ["mountain-trail", "Chamonix", "France"],
-  ["birthday-candles", "Austin", "United States"],
+  ["beach-morning", "Lisbon", "Portugal", "Y3gKJZZ3eHePeIiFd3iHeYePdfdY"],
+  ["garden-lunch", "Utrecht", "Netherlands", "48gJNYx3eHePeIeFeHiHeYePhQin"],
+  ["mountain-trail", "Chamonix", "France", "o6cJTY53eHePd4iFeHiHeYhwigin"],
+  [
+    "birthday-candles",
+    "Austin",
+    "United States",
+    "oQkKPY53eHePd4eFeHiHeXePdfhY",
+  ],
 ] as const;
 
 const days = ["2026-12-20", "2026-12-12", "2026-11-28", "2026-10-03"];
@@ -29,7 +34,7 @@ const days = ["2026-12-20", "2026-12-12", "2026-11-28", "2026-10-03"];
 const assetCount = 130;
 
 const makeAsset = (index: number) => {
-  const [subject, city, country] =
+  const [subject, city, country, thumbhash] =
     subjects[index % subjects.length] ?? subjects[0];
   const video = index === 2;
   const day = days[Math.min(Math.floor(index / 6), days.length - 1)];
@@ -58,6 +63,7 @@ const makeAsset = (index: number) => {
       fixtureId("asset", index + 1) === othersAsset
         ? "c0000000-0000-4000-8000-000000000002"
         : fixtureUser,
+    thumbhash: video ? null : thumbhash,
     type: video ? "VIDEO" : "IMAGE",
     width: 1200,
   };
@@ -110,6 +116,87 @@ type Body = Effect.Success<ReturnType<typeof decodeFixtureBody>>;
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 type FixtureAsset = ReturnType<typeof makeAsset>;
+
+const bucketOf = (asset: FixtureAsset) =>
+  `${asset.localDateTime.slice(0, 7)}-01`;
+
+const timelineAssets = (
+  assets: readonly FixtureAsset[],
+  params: URLSearchParams
+) => {
+  const album = params.get("albumId");
+  const members = album === null ? null : (albumMembers.get(album) ?? []);
+  const favorite = params.get("isFavorite");
+  return assets.filter(
+    (asset) =>
+      (members ? members.includes(asset.id) : asset.ownerId === fixtureUser) &&
+      (favorite === null || asset.isFavorite === (favorite === "true"))
+  );
+};
+
+const bucketCounts = (assets: readonly FixtureAsset[]) =>
+  [...Map.groupBy(assets, bucketOf)]
+    .toSorted(([a], [b]) => b.localeCompare(a))
+    .map(([timeBucket, items]) => ({ count: items.length, timeBucket }));
+
+const fixtureOffset = (asset: FixtureAsset) =>
+  asset.id === fixtureId("asset", 1) ? 12.75 : 0;
+
+const bucketColumns = (assets: readonly FixtureAsset[]) => {
+  const fileCreatedAt = assets.map((asset) =>
+    DateTime.formatIso(
+      DateTime.subtract(DateTime.makeUnsafe(asset.localDateTime), {
+        minutes: fixtureOffset(asset) * 60,
+      })
+    ).slice(0, -1)
+  );
+  return {
+    city: assets.map((asset) => asset.exifInfo.city),
+    country: assets.map((asset) => asset.exifInfo.country),
+    createdAt: fileCreatedAt,
+    duration: assets.map((asset) => asset.duration),
+    fileCreatedAt,
+    id: assets.map((asset) => asset.id),
+    isFavorite: assets.map(
+      (asset) => asset.ownerId === fixtureUser && asset.isFavorite
+    ),
+    isImage: assets.map((asset) => asset.type === "IMAGE"),
+    isTrashed: assets.map(() => false),
+    livePhotoVideoId: assets.map(() => null),
+    localOffsetHours: assets.map(fixtureOffset),
+    ownerId: assets.map((asset) => asset.ownerId),
+    projectionType: assets.map(() => null),
+    ratio: assets.map(
+      (asset) => Math.round((asset.width / asset.height) * 1000) / 1000
+    ),
+    thumbhash: assets.map((asset) => asset.thumbhash),
+    visibility: assets.map(() => "timeline"),
+  };
+};
+
+const timelineResponse = (
+  method: string,
+  url: URL,
+  assets: readonly FixtureAsset[]
+) => {
+  if (method !== "GET") {
+    return null;
+  }
+  if (url.pathname === "/api/timeline/buckets") {
+    return json(bucketCounts(timelineAssets(assets, url.searchParams)));
+  }
+  if (url.pathname === "/api/timeline/bucket") {
+    const key = url.searchParams.get("timeBucket");
+    return json(
+      bucketColumns(
+        timelineAssets(assets, url.searchParams).filter(
+          (asset) => `${bucketOf(asset)}T00:00:00.000Z` === key
+        )
+      )
+    );
+  }
+  return null;
+};
 
 // Immich answers 400 to a change of someone else's asset.
 const update = (asset: FixtureAsset, body: Body) => {
@@ -194,7 +281,9 @@ const fixtureClient = () => {
     if (albumMembers.has(album)) {
       return json(albumBody(album));
     }
-    return assetRoute(method, url, body);
+    return (
+      timelineResponse(method, url, assets) ?? assetRoute(method, url, body)
+    );
   };
 
   return HttpClient.make((request: HttpClientRequest.HttpClientRequest, url) =>

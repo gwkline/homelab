@@ -13,14 +13,14 @@ import { callerAuth, isPhotosOwner } from "../auth/caller.ts";
 import { photosCapacityRoute, photosTailnet } from "../photos-capacity.ts";
 import {
   Album,
-  Me,
   photoAlbum,
   photoAsset,
   SearchResponse,
 } from "./immich-decode.ts";
 import { ImmichFailure } from "./immich-failure.ts";
 import { media, privateHeaders } from "./immich-media.ts";
-import { ImmichUpstream, readJson, send } from "./immich-upstream.ts";
+import { timeBucket, timeBuckets } from "./immich-timeline.ts";
+import { ImmichUpstream, me, readJson, send } from "./immich-upstream.ts";
 import type { ImmichConnection, ImmichLive } from "./immich-upstream.ts";
 
 const pageSize = 100;
@@ -65,16 +65,6 @@ const searchFilter = (query: typeof AssetQuery.Type) => ({
     ? { albumIds: { any: [query.album] } }
     : { visibility: { eq: "timeline" } }),
 });
-
-// Null when the key lacks `user.read`: ownership is then unknown, and Immich
-// itself still refuses a change to someone else's photo.
-const me = (immich: ImmichConnection) =>
-  readJson(immich, HttpClientRequest.get("/users/me"), Me).pipe(
-    Effect.catchIf(
-      (failure) => failure.state === "rejected",
-      () => Effect.succeed(null)
-    )
-  );
 
 const search = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
   readJson(
@@ -201,6 +191,24 @@ const immichRoutes = Layer.unwrap(
               HttpServerRequest.schemaSearchParams(AssetQuery).pipe(
                 Effect.flatMap((query) => assets(connection, query))
               )
+            )
+          )
+        );
+        yield* router.add(
+          "GET",
+          `${photosApi}/buckets`,
+          owned((connection) =>
+            guarded(
+              Effect.map(timeBuckets(connection), (result) => reply(result))
+            )
+          )
+        );
+        yield* router.add(
+          "GET",
+          `${photosApi}/bucket`,
+          owned((connection) =>
+            guarded(
+              Effect.map(timeBucket(connection), (result) => reply(result))
             )
           )
         );

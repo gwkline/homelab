@@ -8,6 +8,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
+import { Me } from "./immich-decode.ts";
 import { ImmichFailure } from "./immich-failure.ts";
 
 export interface ImmichConnection {
@@ -89,5 +90,15 @@ export const readJson = <S extends Schema.Top>(
         Effect.timeout("10 seconds"),
         Effect.mapError(() => new ImmichFailure({ state: "unreachable" }))
       )
+    )
+  );
+
+// Null when the key lacks `user.read`: ownership is then unknown, and Immich
+// itself still refuses a change to someone else's photo.
+export const me = (immich: ImmichConnection) =>
+  readJson(immich, HttpClientRequest.get("/users/me"), Me).pipe(
+    Effect.catchIf(
+      (failure) => failure.state === "rejected",
+      () => Effect.succeed(null)
     )
   );
