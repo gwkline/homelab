@@ -33,7 +33,8 @@ const protectionReading = <M>(
   h: Html.H<M>,
   state: ProtectionState,
   time: string | null,
-  note: string | null
+  note: string | null,
+  current: boolean
 ) =>
   h.dd.children(
     StatusBadge(
@@ -41,14 +42,19 @@ const protectionReading = <M>(
       state === "failed" || state === "overdue"
         ? protectionTone[state]
         : "neutral",
-      protectionStatus[state]
+      !current && (state === "ok" || state === "verified")
+        ? `Last reported: ${protectionStatus[state]}`
+        : protectionStatus[state]
     ),
     time ? checkedAt(h, time) : null,
     note ? h.span.class("evidence-muted").children(note) : null
   );
 
-export const protectionPanel = <M>(h: Html.H<M>, view: OverviewIncidents) =>
-  panel(h, "overview-protection").children(
+export const protectionPanel = <M>(h: Html.H<M>, view: OverviewIncidents) => {
+  const current = view.freshness.some(
+    ({ id, state }) => id === "backups" && state === "live"
+  );
+  return panel(h, "overview-protection").children(
     h.div
       .class("overview-panel-heading")
       .children(
@@ -86,7 +92,8 @@ export const protectionPanel = <M>(h: Html.H<M>, view: OverviewIncidents) =>
                           h,
                           backup.state,
                           backup.lastCompletedAt,
-                          backup.note
+                          backup.note,
+                          current
                         )
                       ),
                       h.div.children(
@@ -95,7 +102,8 @@ export const protectionPanel = <M>(h: Html.H<M>, view: OverviewIncidents) =>
                           h,
                           restore.state,
                           restore.lastVerifiedAt,
-                          restore.note
+                          restore.note,
+                          current
                         )
                       )
                     )
@@ -104,3 +112,4 @@ export const protectionPanel = <M>(h: Html.H<M>, view: OverviewIncidents) =>
         )
       : h.p.class("evidence-muted").children("No dataset evidence received.")
   );
+};
