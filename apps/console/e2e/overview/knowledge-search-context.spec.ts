@@ -3,8 +3,21 @@ import path from "node:path";
 
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
+import type { Page } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+
+// A width or a contrast ratio read while a CSS transition is still running is
+// an in-between value, so each reading waits for the running ones to end.
+const transitionsSettled = (page: Page) =>
+  page.evaluate(async () => {
+    await Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((animation) => animation instanceof CSSTransition)
+        .map((animation) => animation.finished)
+    );
+  });
 
 test("Knowledge search has no overflow and passes axe across themes and widths", async ({
   console,
@@ -38,20 +51,10 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
       expect(size.body).toBeLessThanOrEqual(size.viewport);
       if (width === 1280) {
         await page.getByRole("button", { exact: true, name: "Panel" }).click();
-        await page
-          .locator(".workspace.workspace-chat-collapsed")
-          .evaluate(async (workspace) => {
-            await Promise.all(
-              workspace
-                .getAnimations()
-                .filter(
-                  (animation) =>
-                    animation instanceof CSSTransition &&
-                    animation.transitionProperty === "grid-template-columns"
-                )
-                .map((animation) => animation.finished)
-            );
-          });
+        await expect(
+          page.locator(".workspace.workspace-chat-collapsed")
+        ).toBeVisible();
+        await transitionsSettled(page);
         const viewport = page.locator(".knowledge-source-wide .table-viewport");
         await expect(viewport).toBeVisible();
         const table = await viewport.evaluate((element) => ({
@@ -69,6 +72,8 @@ test("Knowledge search has no overflow and passes axe across themes and widths",
       mkdirSync(path.dirname(screenshot), { mode: 0o700, recursive: true });
       await page.screenshot({ fullPage: true, path: screenshot });
       chmodSync(screenshot, 0o600);
+      await expect(page.locator(".shell")).toHaveAttribute("data-theme", theme);
+      await transitionsSettled(page);
       const accessibility = await new AxeBuilder({ page }).analyze();
       expect(accessibility.violations).toEqual([]);
       const input = page.getByRole("searchbox");
