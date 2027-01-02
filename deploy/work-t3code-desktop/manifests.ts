@@ -1,3 +1,4 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 
@@ -108,7 +109,6 @@ export const manifests = {
       kind: "Ingress",
       metadata: {
         annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
           "tailscale.com/tags": "tag:k8s-operator",
         },
         name: "work-t3code-desktop-0",
@@ -139,6 +139,7 @@ export const manifests = {
             containers: [
               {
                 env: [
+                  agentBoard("work-t3code-desktop"),
                   {
                     name: "DOCKER_VM_HOST",
                     valueFrom: {

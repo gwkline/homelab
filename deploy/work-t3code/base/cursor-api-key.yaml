@@ -1,0 +1,23 @@
+# Optional: without the work-cursor item this stays Ready=False and both Work
+# T3 Code runtimes boot without a Cursor key.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: work-cursor-api-key
+  namespace: work
+spec:
+  data:
+    - remoteRef:
+        key: work-cursor/token
+      secretKey: token
+  refreshInterval: 24h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: onepassword
+  target:
+    creationPolicy: Owner
+    name: work-cursor-api-key
+    template:
+      data:
+        token: "{{ .token | trim }}"
+      engineVersion: v2

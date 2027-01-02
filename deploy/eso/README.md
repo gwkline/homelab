@@ -44,6 +44,28 @@ The shared provider-client caching fix [#5894](https://github.com/external-secre
 
 For healthy migrated objects, `24h` schedules refreshes 24× less often than `1h`; that is not a traffic reduction guarantee, especially during provider errors. The 15-minute successful-read cache can reduce duplicate reads in a reconciliation burst, but it cannot reuse values across daily refreshes, and failures (including 429, missing items and ambiguous fields) are not cached. See the [secrets inventory](../../docs/secrets-inventory.md#contract) for on-demand reconciliation after rotation. Do not infer an hourly/daily quota or reset time from ESO's error wording, and do not claim an upgrade alone cures 429s.
 
+To measure the retry stream, run these instant queries in VictoriaMetrics over the preceding hour:
+
+```promql
+sum by (status) (increase(externalsecret_provider_api_calls_count[1h]))
+topk(10, increase(externalsecret_sync_calls_error[1h]))
+```
+
+The first query counts ESO provider SDK operations by status, not billable 1Password account requests. The second ranks failing ExternalSecret syncs; use the returned labels to identify the objects, not to infer account-level quota use.
+
+If retries keep consuming quota while waiting for recovery, the authorized operator can pause only the ESO controller. Scaling it to zero stops its retry stream once the controller pods stop. Already-materialized target Secrets persist and consumers keep using them, but they will not refresh while paused. Leave `external-secrets-webhook` and `external-secrets-cert-controller` running. Note the controller's replica count before pausing, because resuming restores it:
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets get deploy/external-secrets -o jsonpath='{.spec.replicas}{"\n"}'
+KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=0
+```
+
+After authoritative provider recovery, resume at the noted count in the approved operator window. The two replicas this repo declares are safe only on a controller running with `--enable-leader-election=true`; without that argument every replica reconciles every object, which doubles the provider calls.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl -n external-secrets scale deploy/external-secrets --replicas=<noted count>
+```
+
 For recovery, the authorized operator must:
 
 1. Inspect the existing service account's authoritative 1Password usage/quota and reset information in the account's administrative interface or obtain it from 1Password support. Capture the actual limit, window and reset time privately; repeated CLI probes also consume requests and are not a quota/reset authority.
@@ -61,14 +83,14 @@ The [exact source/object allowlist](../../scripts/ci/eso-rollout.ts) covers only
 | Scope | Allowlisted objects |
 | --- | --- |
 | Cluster | `ClusterSecretStore/onepassword` |
-| agents | `console-auth`, `console-tool-auth`, `executor-backup-b2`, `executor-backup-restic`, `executor-oauth`, `executor-pat`, `github-token`, `hermes-openrouter`, `knowledge-api-token`, `knowledge-search-token`, `loki-backup-b2`, `loki-backup-restic`, `panel-auth`, `pvc-backup-b2`, `pvc-backup-restic`, `t3code-desktop-opencode`, `victoriametrics-backup-b2`, `victoriametrics-backup-restic`, `write-like-gavin-token` |
+| agents | `claude-oauth`, `console-auth`, `console-tool-auth`, `executor-backup-b2`, `executor-backup-restic`, `executor-oauth`, `executor-pat`, `github-token`, `hermes-openrouter`, `knowledge-api-token`, `knowledge-search-token`, `loki-backup-b2`, `loki-backup-restic`, `panel-auth`, `pvc-backup-b2`, `pvc-backup-restic`, `t3code-desktop-opencode`, `victoriametrics-backup-b2`, `victoriametrics-backup-restic`, `write-like-gavin-token` |
 | backup | `nas-backup-b2`, `nas-backup-restic` |
 | database | `pg-backup-b2`, `pg-offsite-b2`, `pg-offsite-restic`, `pg-primary-knowledge-owner` |
 | sandbox | `github-token` |
 | tailscale | `operator-oauth` |
 | work | `work-backup-b2`, `work-backup-restic`, `work-claude-oauth`, `work-depot-token`, `work-github-token` |
 
-1. **Recover provider access first.** The read-only audit saw sync errors on all 29 live objects. Separate 429s from missing or ambiguous fields and permission errors; use the recovery procedure above. Require the store to be Ready and provider recovery to be independently established before touching any object. A different store, vault, target, template or output key is a stop, not an adoption. In particular, leave `agents/knowledge-db` deferred and leave the nine [live exceptions](../../docs/secrets-inventory.md#1074-live-coverage) untouched.
+1. **Recover provider access first.** The read-only audit saw sync errors on all 29 live objects. Separate 429s from missing or ambiguous fields and permission errors; use the recovery procedure above. Require the store to be Ready and provider recovery to be independently established before touching any object. A different store, vault, target, template or output key is a stop, not an adoption. In particular, leave `agents/knowledge-db` deferred and leave the [live exceptions](../../docs/secrets-inventory.md#1074-live-coverage) untouched.
 2. **Stage one canary.** For example, use `agents/hermes-openrouter` only with its owner and a known healthy consumer. Record the existing refresh timestamp, latest readiness condition and presence of the expected materialized key without reading it into logs. Save the live ExternalSecret in a private directory as the rollback reference. The guard selects the exact Git object and emits only a resource-version-tested JSON patch for `1h` → `24h`, reviewed pointer renames, or the shared cache. Any other spec drift blocks; `[]` means no change. Review the patch and server dry-run before seeking approval to submit it in the operator window. Never bypass resource-version conflicts or substitute a full-object apply.
 
    ```sh

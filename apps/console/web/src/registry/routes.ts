@@ -5,6 +5,7 @@ import { Route } from "effect/ui";
 
 import { AskRoute } from "../ask/ask-route.ts";
 import { EventsRoute } from "../events/events-route.ts";
+import { ExecutorRoute } from "../executor/executor-route.ts";
 import { GalleryRoute } from "../gallery/route-file.ts";
 import { HermesRoute } from "../hermes/hermes-route.ts";
 import { IssuesRoute } from "../issues/issues-route.ts";
@@ -18,7 +19,11 @@ import {
   NamespacesRoute,
 } from "../namespaces/namespaces-route.ts";
 import { OverviewRoute } from "../overview/overview-route.ts";
-import { PersonalRoute } from "../personal/personal-route.ts";
+import {
+  PersonalRoute,
+  PersonalTasksRoute,
+  PersonalTrackerRoute,
+} from "../personal/personal-route.ts";
 import { PhotosRoute } from "../photos/photos-route.ts";
 import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
 import { ServiceRoute, ServicesRoute } from "../services/services-route.ts";
@@ -32,6 +37,7 @@ import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 // oxlint-disable-next-line sort-keys -- route order is semantic here
 export const AppRoute = Route.union({
   Ask: AskRoute,
+  Board: Route.make("/board"),
   Gallery: GalleryRoute,
   Hermes: HermesRoute,
   Issues: IssuesRoute,
@@ -56,7 +62,10 @@ export const AppRoute = Route.union({
   Training: TrainingRoute,
   Uptime: UptimeRoute,
   Photos: PhotosRoute,
+  Executor: ExecutorRoute,
   Personal: PersonalRoute,
+  PersonalTasks: PersonalTasksRoute,
+  PersonalTracker: PersonalTrackerRoute,
   NotFound: Route.make("/*", {}),
 });
 export type AppRoute = typeof AppRoute.Type;

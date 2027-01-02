@@ -1,5 +1,14 @@
+import {
+  boardUrl,
+  consoleListener,
+} from "../../apps/console-board/listeners.ts";
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  consoleIngressProxyLabels,
+  coreIngressAnnotations,
+} from "../tailscale/manifests.ts";
+import { boardManifests } from "./board-manifests.ts";
 import { overviewEvidenceManifests } from "./overview-evidence-manifests.ts";
 
 const haScheduling = (app: "console" | "console-actions") =>
@@ -1061,12 +1070,17 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     value: "true",
                   },
                   {
+                    name: "CONSOLE_HERMES_URL",
+                    value:
+                      "http://hermes-desktop-api.hermes-desktop.svc.cluster.local:8642",
+                  },
+                  {
                     name: "CONSOLE_HERMES_API_KEY",
                     valueFrom: {
                       secretKeyRef: {
                         key: "token",
-                        name: "hermes-console-api",
-                        optional: true,
+                        name: "hermes-desktop-console-api",
+                        optional: false,
                       },
                     },
                   },
@@ -1284,6 +1298,18 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   },
                 },
               },
+              {
+                namespaceSelector: {
+                  matchLabels: {
+                    "kubernetes.io/metadata.name": "hermes-desktop",
+                  },
+                },
+                podSelector: {
+                  matchLabels: {
+                    app: "hermes-desktop",
+                  },
+                },
+              },
             ],
           },
           {
@@ -1341,6 +1367,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       },
     },
   ],
+  "board.yaml": boardManifests,
   "deployment.yaml": [
     {
       apiVersion: "apps/v1",
@@ -1373,6 +1400,10 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                       "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
                   },
                   {
+                    name: "CONSOLE_BOARD_URL",
+                    value: boardUrl(consoleListener.port),
+                  },
+                  {
                     name: "CONSOLE_AUTH_DIR",
                     value: "/secrets-console-auth",
                   },
@@ -1383,6 +1414,10 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   {
                     name: "CONSOLE_OVERVIEW_EVIDENCE_PATH",
                     value: "/overview-evidence/overview-evidence.json",
+                  },
+                  {
+                    name: "CONSOLE_EXECUTOR_HEALTH_ENABLED",
+                    value: "false",
                   },
                   {
                     name: "CONSOLE_TRUST_TAILNET_LOGIN",
@@ -1882,6 +1917,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         "action-admission.yaml",
         "fleet-publisher.yaml",
         "overview-evidence.yaml",
+        "board.yaml",
       ],
     }),
   ],
@@ -1904,10 +1940,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   },
                 },
                 podSelector: {
-                  matchLabels: {
-                    "tailscale.com/parent-resource": "homelab-ingress",
-                    "tailscale.com/parent-resource-type": "proxygroup",
-                  },
+                  matchLabels: consoleIngressProxyLabels("standalone"),
                 },
               },
             ],
@@ -2348,10 +2381,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "console",
         namespace: "agents",
       },

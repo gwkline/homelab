@@ -14,7 +14,7 @@ import {
   ModelFeedbackRpcs,
 } from "@homelab/api/actions";
 import type { AuditEntry } from "@homelab/api/actions";
-import { Clock, Config, Effect, FileSystem, Layer } from "effect";
+import { Clock, Effect, FileSystem, Layer } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
@@ -28,6 +28,7 @@ import { getDeployerStatus } from "./deployer-action-kube.ts";
 import { hermesActions } from "./hermes-actions.ts";
 import { hermesRuns } from "./hermes-runs.ts";
 import { storeEmailFeedback } from "./model-feedback-store.ts";
+import { operatorActors } from "./operator-actors.ts";
 import { getBackupStatus, getPvcStatus } from "./storage-action-kube.ts";
 import { wolActions } from "./wol-action.ts";
 import { UniqueActionActor } from "./wol-owner.ts";
@@ -52,13 +53,6 @@ export const actionCallerLayer = Layer.effect(
 );
 
 export const actionSerialization = withoutFrameHeaders(RpcSerialization.json);
-
-const operatorActors = Config.String("CONSOLE_ACTION_ACTORS").pipe(
-  Config.withDefault(""),
-  Config.map(
-    (configured) => new Set(configured.split(/[\s,]+/u).filter(Boolean))
-  )
-);
 
 const handlers = ActionRpcs.toLayer(
   Effect.gen(function* () {

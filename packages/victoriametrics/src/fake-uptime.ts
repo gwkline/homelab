@@ -31,6 +31,23 @@ const fixtures = [
     profile: "steady",
   },
   { desired: 3, label: "daemonset", name: "node-exporter", profile: "outage" },
+  { desired: 1, label: "deployment", name: "console", profile: "steady" },
+  { desired: 1, label: "statefulset", name: "executor", profile: "steady" },
+  { desired: 1, label: "statefulset", name: "t3code", profile: "steady" },
+  {
+    desired: 1,
+    label: "statefulset",
+    name: "t3code-desktop",
+    profile: "outage",
+  },
+  {
+    desired: 1,
+    label: "statefulset",
+    name: "work-t3code",
+    namespace: "work",
+    profile: "steady",
+  },
+  { desired: 1, label: "deployment", name: "grafana", profile: "retired" },
 ] as const;
 
 const families = [
@@ -50,6 +67,13 @@ const families = [
     ready: "kube_statefulset_status_replicas_ready",
   },
 ] as const;
+
+const namespaceOf = (fixture: (typeof fixtures)[number]) => {
+  if ("namespace" in fixture) {
+    return fixture.namespace;
+  }
+  return fixture.label === "daemonset" ? "kube-system" : "agents";
+};
 
 export const uptimeSeries = ({
   endSeconds,
@@ -71,6 +95,9 @@ export const uptimeSeries = ({
       const samples = [];
       for (let at = startSeconds; at <= endSeconds; at += stepSeconds) {
         const hoursAgo = (today - at) / HOUR;
+        if (fixture.profile === "retired" && hoursAgo < 5 * 24) {
+          continue;
+        }
         if (fixture.profile === "recent" && hoursAgo > 18 * 24) {
           continue;
         }
@@ -92,7 +119,7 @@ export const uptimeSeries = ({
       return {
         labels: {
           [family.label]: fixture.name,
-          namespace: family.label === "daemonset" ? "kube-system" : "agents",
+          namespace: namespaceOf(fixture),
         },
         samples,
       };

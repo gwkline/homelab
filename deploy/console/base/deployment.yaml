@@ -44,12 +44,16 @@ spec:
           env:
             - name: NODE_EXTRA_CA_CERTS
               value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            - name: CONSOLE_BOARD_URL
+              value: http://console-board.agents.svc:8900/api/board
             - name: CONSOLE_AUTH_DIR
               value: /secrets-console-auth
             - name: CONSOLE_FLEET_SNAPSHOT_PATH
               value: /var/run/console-fleet/fleet-snapshot.json
             - name: CONSOLE_OVERVIEW_EVIDENCE_PATH
               value: /overview-evidence/overview-evidence.json
+            - name: CONSOLE_EXECUTOR_HEALTH_ENABLED
+              value: "false"
             - name: CONSOLE_TRUST_TAILNET_LOGIN
               value: "true"
             - name: CONSOLE_TAILNET_NAME

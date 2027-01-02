@@ -4,7 +4,9 @@ export const isPodRoute = (route: AppRoute): boolean =>
   route._tag === "Pods" || route._tag === "Pod";
 
 export const standalonePages = {
+  Board: "board",
   Events: "activity",
+  Executor: "executor",
   Gallery: "gallery",
   Hermes: "apps",
   Issues: "issues",
@@ -12,6 +14,8 @@ export const standalonePages = {
   Logs: "activity",
   Machines: "list",
   Personal: "personal",
+  PersonalTasks: "personalTasks",
+  PersonalTracker: "personalTracker",
   Photos: "photos",
   Storage: "storage",
   T3Code: "apps",

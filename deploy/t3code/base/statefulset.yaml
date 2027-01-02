@@ -20,6 +20,8 @@ spec:
       automountServiceAccountToken: true
       containers:
         - env:
+            - name: BOARD_URL
+              value: http://console-board.agents.svc:8902/api/board
             - name: GITHUB_TOKEN_FILE
               value: /secrets/token
             - name: WORKSPACE_REPOS
@@ -42,6 +44,12 @@ spec:
                 secretKeyRef:
                   key: token
                   name: executor-client
+                  optional: true
+            - name: CLAUDE_CODE_OAUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: token
+                  name: claude-oauth
                   optional: true
             - name: PLAYWRIGHT_BROWSERS_PATH
               value: /home/node/.t3/tools/playwright
@@ -81,6 +89,15 @@ spec:
               path: /
               port: http
           volumeMounts:
+            - mountPath: /opt/cliproxyapi/bin
+              name: hub-tools
+              readOnly: true
+            - mountPath: /opt/cliproxyapi/personal
+              name: hub-personal
+              readOnly: true
+            - mountPath: /opt/cliproxyapi/work
+              name: hub-work
+              readOnly: true
             - mountPath: /data
               name: data
             - mountPath: /home/node
@@ -158,6 +175,19 @@ spec:
           operator: Exists
           tolerationSeconds: 30
       volumes:
+        - configMap:
+            defaultMode: 365
+            name: cliproxyapi-tools
+            optional: true
+          name: hub-tools
+        - name: hub-personal
+          secret:
+            optional: true
+            secretName: cliproxyapi-personal-client
+        - name: hub-work
+          secret:
+            optional: true
+            secretName: cliproxyapi-work-client
         - name: github-token
           secret:
             optional: true

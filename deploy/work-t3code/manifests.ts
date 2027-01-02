@@ -1,14 +1,19 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import {
   externalSecret,
   kustomization,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { coreIngressAnnotations } from "../tailscale/manifests.ts";
 
 const t3codeImage = "ghcr.io/gwkline/homelab/t3code:latest";
 
 export const manifests = {
   "claude-oauth.yaml": [
     externalSecret("work-claude-oauth", "work", "work-claude-oauth", ["token"]),
+  ],
+  "cursor-api-key.yaml": [
+    externalSecret("work-cursor-api-key", "work", "work-cursor", ["token"]),
   ],
   "depot-token.yaml": [
     externalSecret("work-depot-token", "work", "work-depot-token", ["token"]),
@@ -27,6 +32,7 @@ export const manifests = {
         "t3state-pvc.yaml",
         "ssd-storage.yaml",
         "claude-oauth.yaml",
+        "cursor-api-key.yaml",
         "depot-token.yaml",
         "netpol.yaml",
         "service.yaml",
@@ -119,10 +125,7 @@ export const manifests = {
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "work-t3code-0",
         namespace: "work",
       },
@@ -285,6 +288,7 @@ export const manifests = {
             containers: [
               {
                 env: [
+                  agentBoard("work-t3code"),
                   {
                     name: "WORK_RESOURCE_GUARD",
                     value: "1",

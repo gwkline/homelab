@@ -10,6 +10,7 @@ resources:
   - t3state-pvc.yaml # Retained original rollback claim; never prune it.
   - ssd-storage.yaml
   - claude-oauth.yaml
+  - cursor-api-key.yaml
   - depot-token.yaml
   - netpol.yaml
   - service.yaml

@@ -148,7 +148,21 @@ it.live(
       );
       assert.deepEqual(ingest?.ingress, [
         {
-          from: [peer("knowledge-retrieval"), peer("knowledge-reconcile")],
+          from: [
+            peer("knowledge-retrieval"),
+            peer("knowledge-reconcile"),
+            {
+              namespaceSelector: {
+                matchLabels: {
+                  "kubernetes.io/metadata.name": "backup",
+                },
+              },
+              podSelector: {
+                matchLabels: { app: "knowledge-personal-publish" },
+              },
+            },
+            peer("victoriametrics"),
+          ],
           ports: [ingestPort],
         },
       ]);

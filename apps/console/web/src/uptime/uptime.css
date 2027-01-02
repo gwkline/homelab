@@ -91,6 +91,21 @@
   font-weight: 600;
 }
 
+.uptime-identity {
+  min-inline-size: 0;
+}
+
+.uptime-route {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.uptime-checks {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
 .uptime-value {
   text-align: end;
   white-space: nowrap;

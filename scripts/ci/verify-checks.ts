@@ -103,6 +103,11 @@ export const checkKustomizeLayout = (
     }
     if (
       file === "deploy/hermes/trial/desktop/kustomization.yaml" ||
+      file === "deploy/hermes/trial/desktop-activated/kustomization.yaml" ||
+      file === "deploy/hermes/trial/desktop-backup-b2/kustomization.yaml" ||
+      file ===
+        "deploy/hermes/trial/desktop-standalone-ingress/kustomization.yaml" ||
+      file === "deploy/hermes/trial/protected-api/kustomization.yaml" ||
       file === "deploy/victoriametrics/notify/kustomization.yaml" ||
       /^deploy\/console\/trial(?:\/(?:egress-opt-in|photos))?\/kustomization\.yaml$/u.test(
         file
@@ -598,7 +603,8 @@ const isValidTailnetIngress = (
   );
   return (
     tags === "tag:k8s-operator" &&
-    hosts.some(
+    hosts.length > 0 &&
+    hosts.every(
       (host) => typeof host === "string" && TAILNET_HOSTNAME_PATTERN.test(host)
     ) &&
     hosts.every((host) => host !== "photos")
@@ -621,6 +627,13 @@ const isValidTailnetService = (
 export const isTailnetValid = (doc: K8sObject): boolean => {
   const annotations = asRecord(doc.metadata?.annotations);
   if (Object.hasOwn(annotations, "tailscale.com/funnel")) {
+    return false;
+  }
+  if (
+    doc.kind === "Ingress" &&
+    Object.hasOwn(annotations, "tailscale.com/proxy-group") &&
+    Object.hasOwn(annotations, "tailscale.com/proxy-class")
+  ) {
     return false;
   }
   const rawTags = annotations["tailscale.com/tags"];

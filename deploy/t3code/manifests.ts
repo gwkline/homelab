@@ -1,13 +1,24 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import {
   dnsEgress,
+  externalSecret,
   kustomization,
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  hubClientMounts,
+  hubClientVolumes,
+  hubEgress,
+} from "../cliproxyapi/clients.ts";
+import { coreIngressAnnotations } from "../tailscale/manifests.ts";
 
 const t3codeImage = "ghcr.io/gwkline/homelab/t3code:latest";
 
 export const manifests = {
+  "claude-oauth.yaml": [
+    externalSecret("claude-oauth", "agents", "claude-oauth", ["token"]),
+  ],
   "configmap.yaml": [
     {
       apiVersion: "v1",
@@ -51,6 +62,7 @@ https://github.com/gwkline/launchpad.git
       ],
       resources: [
         "t3state-pvc.yaml",
+        "claude-oauth.yaml",
         "configmap.yaml",
         "executor.yaml",
         "skills-sync.yaml",
@@ -98,6 +110,9 @@ https://github.com/gwkline/launchpad.git
         policyTypes: ["Ingress"],
       },
     },
+    // t3code runs agents on repo content, so its egress is an allowlist. The
+    // read-only Kubernetes API comes from t3code-kube-api in deploy/policies.
+    // No LAN, tailnet, link-local or other in-cluster services.
     {
       apiVersion: "networking.k8s.io/v1",
       kind: "NetworkPolicy",
@@ -108,6 +123,7 @@ https://github.com/gwkline/launchpad.git
       spec: {
         egress: [
           dnsEgress,
+          ...hubEgress,
           {
             ports: [
               {
@@ -288,10 +304,7 @@ https://github.com/gwkline/launchpad.git
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "t3code-0",
         namespace: "agents",
       },
@@ -363,6 +376,7 @@ software-development/poteto-mode
             containers: [
               {
                 env: [
+                  agentBoard("t3code"),
                   {
                     name: "GITHUB_TOKEN_FILE",
                     value: "/secrets/token",
@@ -400,6 +414,16 @@ software-development/poteto-mode
                       secretKeyRef: {
                         key: "token",
                         name: "executor-client",
+                        optional: true,
+                      },
+                    },
+                  },
+                  {
+                    name: "CLAUDE_CODE_OAUTH_TOKEN",
+                    valueFrom: {
+                      secretKeyRef: {
+                        key: "token",
+                        name: "claude-oauth",
                         optional: true,
                       },
                     },
@@ -462,6 +486,7 @@ software-development/poteto-mode
                   periodSeconds: 10,
                 },
                 volumeMounts: [
+                  ...hubClientMounts,
                   {
                     mountPath: "/data",
                     name: "data",
@@ -587,6 +612,7 @@ exit 0
               },
             ],
             volumes: [
+              ...hubClientVolumes,
               {
                 name: "github-token",
                 secret: {

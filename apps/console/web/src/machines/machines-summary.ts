@@ -49,23 +49,34 @@ const readinessKind = (unready: readonly Machine[], total: number) => {
   return unready.length > 0 || total === 0 ? "unknown" : "ok";
 };
 
-export const PendingEnrollment = <M>(
+const outsideLabels = {
+  disabled: "Disabled",
+  pending: "Pending enrollment",
+  unregistered: "Declared, not in the cluster",
+} as const;
+
+export const OutsideCluster = <M>(
   h: Html.H<M>,
   hosts: readonly MachineFleetHost[],
   machines: readonly Machine[]
 ) => {
   const registered = new Set(machines.map(({ name }) => name));
-  const pending = hosts.filter(
-    ({ enrollment, id }) => enrollment === "pending" && !registered.has(id)
-  );
-  return pending.length === 0
-    ? null
-    : h.p
-        .class("fleet-notice")
-        .children(
-          StatusDot(h, "info", "Pending enrollment"),
-          `: ${pending.map(({ id }) => id).join(", ")}`
-        );
+  return (["pending", "unregistered", "disabled"] as const).map((state) => {
+    const names = hosts
+      .filter(
+        ({ enrollment, id }) => enrollment === state && !registered.has(id)
+      )
+      .map(({ id }) => id);
+    return names.length === 0
+      ? null
+      : h.p
+          .key(state)
+          .class("fleet-notice")
+          .children(
+            StatusDot(h, "info", outsideLabels[state]),
+            `: ${names.join(", ")} · not counted in capacity`
+          );
+  });
 };
 
 export const MachinesSummary = <M>(

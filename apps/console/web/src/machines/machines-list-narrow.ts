@@ -6,16 +6,7 @@ import type { Machine } from "@homelab/domain/machine";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
 import { AppRoute } from "../registry/routes.ts";
-import {
-  availabilityOf,
-  drainingOf,
-  fleetRoleSummary,
-  gpuOf,
-  headroomOf,
-  lastSeenOf,
-  modelEligibilityOf,
-  storageOf,
-} from "./fleet-evidence.ts";
+import { fleetRoleSummary, listFacts, storageOf } from "./fleet-evidence.ts";
 import {
   MachinesMessage,
   MachinesPageDef,
@@ -39,6 +30,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
         string,
         MachinesWatch["usageIssues"][number]
       >;
+      readonly offline: (name: string) => string;
       readonly rows: readonly Machine[];
       readonly inventory: ReadonlyMap<string, MachineFleetHost> | undefined;
       readonly currentPage: number;
@@ -52,6 +44,7 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
       issues,
       rows,
       inventory,
+      offline,
       currentPage,
       pageSize,
       filter,
@@ -92,6 +85,12 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
             label: "Role",
             priority: 3,
           },
+          {
+            cell: (machine: Machine) => offline(machine.name),
+            key: "offline",
+            label: "If offline",
+            priority: 4,
+          },
           ...(["cpu", "memory", "disk"] as const).map((field, index) => ({
             cell: (machine: Machine) => {
               const issue = issues.get(`${machine.name}:${field}`);
@@ -116,20 +115,24 @@ export const MachinesNarrowList = MachinesPageDef.fragment(
         mode: "cards",
         rowDisclosure: (machine) => {
           const host = inventory?.get(machine.name);
-          const headroom = headroomOf(host);
-          const gpu = gpuOf(host);
+          const facts = listFacts(host);
           return [
-            { label: "Last seen", value: lastSeenOf(host) },
-            { label: "Drain", value: drainingOf(host) },
-            { label: "Availability", value: availabilityOf(host) },
-            { label: "Model eligibility", value: modelEligibilityOf(host) },
-            { label: "CPU (Allocatable / Requested)", value: headroom.cpu },
-            {
-              label: "Memory (Allocatable / Requested)",
-              value: headroom.memory,
-            },
-            { label: "GPU", value: `${gpu.installed} · VRAM ${gpu.vram}` },
-            ...storageOf(host),
+            ...[
+              ["Last seen", facts.seen],
+              ["Drain", facts.drain],
+              ["Availability", facts.availability],
+              ["Model eligibility", facts.model],
+              ["CPU (Allocatable / Requested)", facts.cpu],
+              ["Memory (Allocatable / Requested)", facts.memory],
+              ["GPU", facts.gpu],
+            ].flatMap(([label = "", value]) =>
+              value === undefined ? [] : [{ label, value }]
+            ),
+            ...(host === undefined
+              ? []
+              : storageOf(host).filter(
+                  ({ value }) => value !== "Not measured"
+                )),
             { label: "Address", value: machine.internalIp ?? "Unavailable" },
             {
               label: "Age",

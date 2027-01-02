@@ -1,5 +1,6 @@
 import { DateTime, Option, Result, Schema } from "effect";
 
+import { unverifiedQuorum } from "./machine-quorum.ts";
 import type { Machine } from "./machine.ts";
 
 const macAddress =
@@ -160,7 +161,9 @@ const expired = (timestamp: string, maxAgeSeconds: number, nowMs: number) =>
   nowMs - DateTime.toEpochMillis(DateTime.makeUnsafe(timestamp)) >
   maxAgeSeconds * 1000;
 
-const withoutExpiredSurvivors = (
+type OfflineImpact = typeof OfflineImpact.Type;
+
+const withoutExpiredClaims = (
   host: MachineFleetHost,
   maxAgeSeconds: number,
   nowMs: number
@@ -174,13 +177,14 @@ const withoutExpiredSurvivors = (
     offlineImpact: {
       ...offlineImpact,
       confirmedSurvivors: [],
+      quorumImpact: unverifiedQuorum(offlineImpact.quorumImpact),
       unknowns: [
         ...offlineImpact.unknowns,
         {
           kind: "unknown",
           name: "Stale offline assessment",
           reason:
-            "The assessment timestamp is older than the published age limit. Previously reported survivors are not confirmed.",
+            "The assessment timestamp is older than the published age limit. Previously reported survivors and quorum are not confirmed.",
         },
       ],
     },
@@ -206,31 +210,14 @@ export const evaluateFleetSnapshot = (
     snapshot: {
       ...snapshot,
       hosts: hosts.map((host) =>
-        withoutExpiredSurvivors(host, maxAgeSeconds, nowMs)
+        withoutExpiredClaims(host, maxAgeSeconds, nowMs)
       ),
     },
     status: "ok",
   };
 };
 
-type OfflineImpact = typeof OfflineImpact.Type;
 type LiveMachine = Pick<Machine, "name" | "ready">;
-
-const compoundQuorum = (
-  published: OfflineImpact["quorumImpact"]
-): OfflineImpact["quorumImpact"] => {
-  const knownRisk =
-    published.status === "quorum-loss" ||
-    published.status === "single-server-risk";
-  return {
-    ...published,
-    status: knownRisk ? published.status : "unknown",
-    summary: knownRisk
-      ? `Published assessment: ${published.summary} Quorum for current conditions has not been verified.`
-      : "Quorum for current conditions has not been verified.",
-    votingServersRemaining: "unknown",
-  };
-};
 
 export const simulateOfflineImpact = (
   host: MachineFleetHost,
@@ -281,7 +268,7 @@ export const simulateOfflineImpact = (
   return {
     ...published,
     confirmedSurvivors: [],
-    quorumImpact: compoundQuorum(published.quorumImpact),
+    quorumImpact: unverifiedQuorum(published.quorumImpact),
     unknowns: [
       ...unknowns,
       ...published.confirmedSurvivors.map((item) => ({

@@ -6,7 +6,7 @@ metadata:
   name: executor
   namespace: agents
   annotations:
-    tailscale.com/proxy-group: homelab-ingress
+    tailscale.com/proxy-class: homelab-core-standalone
     tailscale.com/tags: tag:k8s-operator
 spec:
   ingressClassName: tailscale

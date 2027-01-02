@@ -2,6 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect } from "playwright/test";
 
 import { test } from "../parity/harness.ts";
+import { transitionsSettled } from "./transitions.ts";
 
 test("Gallery keyboard focus rings name the owning primitive in both themes", async ({
   console,
@@ -257,6 +258,8 @@ test("Gallery data primitives stay axe-clean in both themes and viewport sizes",
           shell.dataset.theme = value;
           document.documentElement.dataset.theme = value;
         }, theme);
+        // The theme switch fades colours; axe must read where they end up.
+        await transitionsSettled(page);
         const result = await new AxeBuilder({ page })
           .include('main [aria-label="Design gallery"]')
           .analyze();

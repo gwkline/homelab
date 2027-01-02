@@ -4,7 +4,7 @@
 // shell's theme toggle repaints the keys and descriptions like the rest of
 // the page.
 import type { KeyboardShortcut } from "@homelab/design/Keyboard";
-import { KeyboardHelp } from "@homelab/design/Keyboard";
+import { KeyboardHelp } from "@homelab/design/Keyboard/Help";
 import type { Html } from "effect/ui/html";
 
 import { GalleryHeading } from "./heading.ts";

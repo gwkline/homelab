@@ -13,6 +13,7 @@ import path from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Effect } from "effect";
+import { isMap, parseAllDocuments } from "yaml";
 
 import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
 import { manifests as emailClassifier } from "../../deploy/email-classifier/manifests.ts";
@@ -34,7 +35,12 @@ import { manifests as workT3codeDesktop } from "../../deploy/work-t3code-desktop
 import { manifests as workT3code } from "../../deploy/work-t3code/manifests.ts";
 import { publicInternet } from "./manifest-schema.ts";
 import type { ManifestBundle } from "./manifest-schema.ts";
-import { bases, renderBase, renderManifests } from "./render-manifests.ts";
+import {
+  bases,
+  renderBase,
+  renderCoreRoute,
+  renderManifests,
+} from "./render-manifests.ts";
 
 it("registers every non-vendored deploy base for drift checks", () => {
   const deployDir = path.join(import.meta.dirname, "../../deploy");
@@ -226,6 +232,34 @@ it.live("committed YAML matches the typed manifests", () =>
     );
     expect(problems).toStrictEqual([]);
   }).pipe(Effect.provide(NodeServices.layer))
+);
+
+it.effect.each(["standalone", "ha"] as const)(
+  "preserves shared and base Kustomize labels on each %s core route resource",
+  (profile) =>
+    Effect.gen(function* verifyCoreRouteLabels() {
+      const routes = [
+        "console",
+        "email-classifier",
+        "executor",
+        "knowledge",
+        "t3code",
+        "work-t3code",
+      ] as const;
+      for (const route of routes) {
+        const yaml = yield* renderCoreRoute(profile, route);
+        const docs = parseAllDocuments(yaml);
+        expect(docs).toHaveLength(route === "console" ? 2 : 1);
+        for (const doc of docs) {
+          const labels = doc.getIn(["metadata", "labels"]);
+          expect(isMap(labels) ? labels.toJSON() : null).toMatchObject({
+            "app.kubernetes.io/managed-by": "kustomize",
+            "app.kubernetes.io/name": route,
+            "app.kubernetes.io/part-of": "homelab",
+          });
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer))
 );
 
 it.live("generated egress canary keeps its Renovate image tag comment", (t) => {
@@ -684,4 +718,58 @@ it("sets readOnlyRootFilesystem and writable emptyDir mounts on first-party app 
       value: "/home/node/.t3/cache/cargo",
     });
   }
+});
+
+it("keeps each proxy profile on its own client key, service and auth volume", () => {
+  const hub = bases.cliproxyapi;
+  const instances = [bases.t3code, bases["t3code-desktop"]].map(
+    (base) => base["statefulset.yaml"][0].spec.template.spec
+  );
+  const scripts = hub["configmap.yaml"][0].data;
+  for (const profile of ["personal", "work"]) {
+    const name = `cliproxyapi-${profile}`;
+    const client = `${name}-client`;
+    const deployment = hub["deployment.yaml"].find(
+      (item) => item.metadata.name === name
+    );
+    expect(deployment?.spec.template.spec.volumes).toEqual(
+      expect.arrayContaining([
+        { name: "state", persistentVolumeClaim: { claimName: name } },
+        { name: "config", secret: { secretName: name } },
+      ])
+    );
+    expect(
+      hub["externalsecret.yaml"].find((item) => item.metadata.name === client)
+        ?.spec.data
+    ).toEqual([
+      { remoteRef: { key: `${name}/access-key` }, secretKey: "access" },
+    ]);
+    for (const instance of instances) {
+      expect(instance.volumes).toContainEqual({
+        name: `hub-${profile}`,
+        secret: { optional: true, secretName: client },
+      });
+    }
+    for (const tool of ["claude", "codex"]) {
+      const script = Reflect.get(scripts, `${tool}-${profile}`);
+      expect(script).toContain(`/opt/cliproxyapi/${profile}/token`);
+      expect(script).toContain(`http://${name}.agents.svc.cluster.local:8317`);
+    }
+  }
+});
+
+it("allows API egress only for personal T3 instances in the shared T3 policy", () => {
+  const policy = policies["kube-api-egress.yaml"].find(
+    (item) => item.metadata.name === "t3code-kube-api"
+  );
+  expect(policy?.metadata.namespace).toBe("agents");
+  expect(policy?.spec.podSelector).toEqual({
+    matchExpressions: [
+      { key: "app", operator: "In", values: ["t3code", "t3code-desktop"] },
+    ],
+  });
+  expect(policy?.spec.egress[0]?.ports).toEqual([
+    { port: 443, protocol: "TCP" },
+    { port: 6443, protocol: "TCP" },
+  ]);
 });

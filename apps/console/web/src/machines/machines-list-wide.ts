@@ -5,15 +5,7 @@ import type { Machine } from "@homelab/domain/machine";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 
 import { AppRoute } from "../registry/routes.ts";
-import {
-  availabilityOf,
-  drainingOf,
-  fleetRoleSummary,
-  gpuOf,
-  headroomOf,
-  lastSeenOf,
-  modelEligibilityOf,
-} from "./fleet-evidence.ts";
+import { fleetRoleSummary, listFacts } from "./fleet-evidence.ts";
 import type { SortColumn } from "./machines-page-def.ts";
 import {
   MachinesMessage,
@@ -32,13 +24,14 @@ export const MachinesWideTable = MachinesPageDef.fragment(
         string,
         MachinesWatch["usageIssues"][number]
       >;
+      readonly offline: (name: string) => string;
       readonly rows: readonly Machine[];
       readonly inventory: ReadonlyMap<string, MachineFleetHost> | undefined;
       readonly sort: SortColumn;
       readonly dir: "asc" | "desc";
     }
   ) => {
-    const { usage, issues, rows, sort, dir, inventory } = props;
+    const { usage, issues, rows, sort, dir, inventory, offline } = props;
     return h.div.class("machines-wide").children(
       DataTable(h, {
         caption: "Machines in this cluster",
@@ -53,8 +46,13 @@ export const MachinesWideTable = MachinesPageDef.fragment(
         empty: "No machines match.",
         onSortColumn: (key) => MachinesMessage.PressedSort({ column: key }),
         row: (rowH, { activate, row: machine }) => {
-          const host = inventory?.get(machine.name);
-          const headroom = headroomOf(host);
+          const facts = listFacts(inventory?.get(machine.name));
+          const secondary = (label: string, value: string | undefined) =>
+            value === undefined
+              ? null
+              : rowH.span
+                  .class("fleet-secondary")
+                  .children(`${label}: ${value}`);
           const base = rowH.tr
             .key(machine.name)
             .attrs(activate === undefined ? {} : { "data-activate": "" });
@@ -72,37 +70,25 @@ export const MachinesWideTable = MachinesPageDef.fragment(
             ),
             rowH.td.children(
               Status(rowH, statusDataOf(machine), statusOf(machine)),
-              rowH.span
-                .class("fleet-secondary")
-                .children(`Seen: ${lastSeenOf(host)}`),
-              rowH.span
-                .class("fleet-secondary")
-                .children(`Drain: ${drainingOf(host)}`)
+              secondary("Seen", facts.seen),
+              secondary("Drain", facts.drain),
+              secondary("If offline", offline(machine.name))
             ),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "cpu")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "memory")),
             rowH.td.children(UsageCell(rowH, machine, usage, issues, "disk")),
             rowH.td.children(
               fleetRoleSummary(machine, inventory),
-              rowH.span
-                .class("fleet-secondary")
-                .children(
-                  `Availability: ${availabilityOf(host)} · Model: ${modelEligibilityOf(host)}`
-                ),
-              rowH.span
-                .class("fleet-secondary")
-                .children("Allocatable / Requested"),
-              rowH.span
-                .class("fleet-secondary")
-                .children(`CPU: ${headroom.cpu}`),
-              rowH.span
-                .class("fleet-secondary")
-                .children(`Memory: ${headroom.memory}`),
-              rowH.span
-                .class("fleet-secondary")
-                .children(
-                  `GPU: ${gpuOf(host).installed} · VRAM ${gpuOf(host).vram}`
-                )
+              secondary("Availability", facts.availability),
+              secondary("Model", facts.model),
+              facts.cpu === undefined && facts.memory === undefined
+                ? null
+                : rowH.span
+                    .class("fleet-secondary")
+                    .children("Allocatable / Requested"),
+              secondary("CPU", facts.cpu),
+              secondary("Memory", facts.memory),
+              secondary("GPU", facts.gpu)
             )
           );
         },

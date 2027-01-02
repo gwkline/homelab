@@ -4,11 +4,12 @@
 // escapes, and a disabled option is present
 // but cannot be picked. A Menu carries actions with the same mechanics.
 import { it } from "@effect/vitest";
+import { Menu } from "@homelab/design/Menu";
 import { Effect } from "effect";
 import { Locator, TestHost } from "effect/ui/testing";
 import { assert, describe } from "vitest";
 
-import { Menu, Select } from "../src/select/index.ts";
+import { Select } from "../src/select/index.ts";
 
 const OPTIONS = [
   { label: "System", value: "system" },

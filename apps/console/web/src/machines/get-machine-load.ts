@@ -1,13 +1,14 @@
 import { MachinesRpcs } from "@homelab/api/machines";
+import { Layer } from "effect";
 import { UiRpc } from "effect/ui";
 
-import { MachinesClient } from "../client.ts";
+import { MachineReads } from "./machine-reads.ts";
 
 // One machine's load for the detail header and charts.
 export class GetMachineLoad extends UiRpc.QueryService<GetMachineLoad>()(
   "machines/GetMachineLoad",
   {
-    client: MachinesClient,
+    client: MachineReads,
     group: MachinesRpcs,
     refetchInterval: "30 seconds",
     staleTime: "30 seconds",
@@ -15,4 +16,6 @@ export class GetMachineLoad extends UiRpc.QueryService<GetMachineLoad>()(
   }
 ) {}
 
-export const GetMachineLoadLayer = GetMachineLoad.layer;
+export const GetMachineLoadLayer = GetMachineLoad.layer.pipe(
+  Layer.provide(MachineReads.layer)
+);

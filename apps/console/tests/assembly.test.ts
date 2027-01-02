@@ -3,6 +3,7 @@
 // as production without reaching a cluster or the external metrics service.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
 
@@ -66,11 +67,22 @@ const websocketHandshake = (
     req.end();
   });
 
+// A port the system has just handed out and taken back. A fixed number
+// collides with whatever else is listening on the machine, such as another
+// run of this suite.
+const freePort = Effect.callback<number>((resume) => {
+  const probe = createServer();
+  probe.listen(0, () => {
+    const address = probe.address();
+    const port = typeof address === "object" ? (address?.port ?? 0) : 0;
+    probe.close(() => resume(Effect.succeed(port)));
+  });
+});
+
 // Boot the assembled server on a real port inside the test's scope.
 // Each boot takes its own port: a closed listener's port is not
 // instantly rebindable, and the tests share the process.
 const withServer = <A>(
-  port: number,
   kubernetes: "down" | "fake",
   run: (
     get: (
@@ -84,7 +96,8 @@ const withServer = <A>(
       },
       HttpClientError,
       HttpClient.HttpClient
-    >
+    >,
+    port: number
   ) => Effect.Effect<A, HttpClientError, HttpClient.HttpClient>
 ): Effect.Effect<
   A,
@@ -92,6 +105,7 @@ const withServer = <A>(
   HttpClient.HttpClient
 > =>
   Effect.gen(function* () {
+    const port = yield* freePort;
     const env = ConfigProvider.fromEnvRecord({
       CONSOLE_PORT: String(port),
       CONSOLE_WEB_DIST: distRoot,
@@ -115,12 +129,12 @@ const withServer = <A>(
             status: response.status,
           }))
       );
-    return yield* run(get);
+    return yield* run(get, port);
   }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer));
 
 describe("the assembled console server", () => {
   it.effect("serves assets and client routes with correct cache behavior", () =>
-    withServer(48_789, "fake", (get) =>
+    withServer("fake", (get) =>
       Effect.gen(function* () {
         const index = yield* get("/");
         assert.equal(
@@ -154,14 +168,14 @@ describe("the assembled console server", () => {
   it.live(
     "accepts allowed same-origin tailnet WebSocket handshakes and denies invalid ones",
     () =>
-      withServer(48_791, "fake", (get) =>
+      withServer("fake", (get, port) =>
         Effect.gen(function* () {
-          const accepted = yield* websocketHandshake(48_791, {
+          const accepted = yield* websocketHandshake(port, {
             "sec-fetch-site": "same-origin",
             "tailscale-user-login": "gavin@example.com",
           });
           assert.equal(accepted, 101);
-          assert.equal(yield* websocketHandshake(48_791, {}), 403);
+          assert.equal(yield* websocketHandshake(port, {}), 403);
           // Guarding every upgrade makes router path normalization irrelevant:
           // none of these spellings can reach a registered RPC without auth.
           for (const path of [
@@ -174,18 +188,18 @@ describe("the assembled console server", () => {
             "/rpc%2f",
           ]) {
             assert.equal(
-              yield* websocketHandshake(48_791, {}, path),
+              yield* websocketHandshake(port, {}, path),
               403,
               `unauthenticated upgrade was accepted for ${path}`
             );
           }
           assert.equal(
-            yield* websocketHandshake(48_791, { upgrade: "h2c, WebSocket" }),
+            yield* websocketHandshake(port, { upgrade: "h2c, WebSocket" }),
             403
           );
           assert.equal(
             yield* websocketHandshake(
-              48_791,
+              port,
               {
                 "sec-fetch-site": "same-origin",
                 "tailscale-user-login": "gavin@example.com",
@@ -196,7 +210,7 @@ describe("the assembled console server", () => {
           );
           assert.equal(
             yield* websocketHandshake(
-              48_791,
+              port,
               {
                 "sec-fetch-site": "same-origin",
                 "tailscale-user-login": "gavin@example.com",
@@ -206,34 +220,34 @@ describe("the assembled console server", () => {
             101
           );
           assert.equal(
-            yield* websocketHandshake(48_791, {
+            yield* websocketHandshake(port, {
               authorization: "Bearer anything",
             }),
             403
           );
           assert.equal(
-            yield* websocketHandshake(48_791, {
-              origin: "http://127.0.0.1:48791",
+            yield* websocketHandshake(port, {
+              origin: `http://127.0.0.1:${port}`,
               "tailscale-user-login": "gavin@example.com",
             }),
             101
           );
           assert.equal(
-            yield* websocketHandshake(48_791, {
+            yield* websocketHandshake(port, {
               origin: "https://attacker.invalid",
               "tailscale-user-login": "gavin@example.com",
             }),
             403
           );
           assert.equal(
-            yield* websocketHandshake(48_791, {
+            yield* websocketHandshake(port, {
               "sec-fetch-site": "cross-site",
               "tailscale-user-login": "gavin@example.com",
             }),
             403
           );
           assert.equal(
-            yield* websocketHandshake(48_791, {
+            yield* websocketHandshake(port, {
               "sec-fetch-site": "same-origin",
               "tailscale-user-login": "stranger@example.com",
             }),
@@ -256,7 +270,7 @@ describe("the assembled console server", () => {
   it.live("readiness fails when the fold's feed is permanently down", () =>
     Effect.gen(function* () {
       yield* Effect.provide(
-        withServer(48_790, "down", (get) =>
+        withServer("down", (get) =>
           Effect.gen(function* () {
             const live = yield* get("/healthz");
             assert.equal(live.status, 200);

@@ -8,17 +8,20 @@ Ingress is default-deny in `agents`, `sandbox`, `work`, `database`, the operator
 
 | Namespace | Egress |
 | --- | --- |
-| `agents` | `agents-egress-default`: kube-dns, the pod and service CIDRs, and the public internet; no LAN, tailnet or link-local. `agents-egress-kube-api` adds the API server for alloy, console, deployer, kube-state-metrics and victoriametrics, and `victoriametrics-egress-kubelet` adds TCP 10250 on the LAN for kubelet scrapes (`deploy/victoriametrics/base/netpol.yaml`). Workloads with a narrower policy are listed out of the default by `app` label |
+| `agents` | `agents-egress-default`: kube-dns, the pod and service CIDRs, and the public internet; no LAN, tailnet or link-local. `agents-egress-kube-api` adds the API server for alloy, console, deployer, kube-state-metrics, victoriametrics and the live work-ssd-headroom alarm, and `victoriametrics-egress-kubelet` adds TCP 10250 on the LAN for kubelet scrapes (`deploy/victoriametrics/base/netpol.yaml`). Workloads with a narrower policy are listed out of the default by `app` label |
 | `sandbox` | Default-deny plus `sandbox-egress-public-only`: kube-dns, then the public internet minus every private/special range (k8s API, pod/service CIDRs, RFC1918 LAN, link-local metadata, tailnet CGNAT). A new workload with no allowance fails closed |
 | `work` | Same public-minus-private baseline (`work-egress-public-only`); only work-t3code-desktop gets the isolated VM's Docker API/service relay and SSH allowance. No Kubernetes API, other LAN/tailnet or personal services |
 | `database` | Default-deny both ways with named allowances (`deploy/postgres/base/netpol.yaml`) |
+
+The personal `t3code-desktop` also receives `t3code-kube-api` for read-only cluster queries. It retains the agents baseline. Each CLIProxyAPI hub permits ingress from both personal T3 instances and the Tailscale namespace on TCP 8317.
 
 ## Exceptions narrower than the namespace baseline
 
 | Workload | Allowed egress | Where |
 | --- | --- | --- |
 | work-t3code-desktop | TCP 2376 (guest Docker mTLS API) and 2377 (mTLS fixed guest-service relay) at the configured pod-CIDR endpoints, and TCP 2222 (guest SSH) at the desktop endpoint, plus the public baseline | `deploy/work-docker-vm/base/desktop-egress.yaml`; independently enforced by the expiring pod-identity/VM-UID host filter |
-| hermes, t3code | DNS, Kubernetes API, Executor, knowledge retrieval, public internet (any port) | `deploy/hermes/base/netpol.yaml`, `deploy/t3code/base/netpol.yaml`, `hermes-kube-api`/`t3code-kube-api` in `deploy/policies/base/kube-api-egress.yaml` |
+| hermes, t3code | DNS, Kubernetes API, Executor, knowledge retrieval, public internet (any port); t3code also reaches both CLIProxyAPI hubs | `deploy/hermes/base/netpol.yaml`, `deploy/t3code/base/netpol.yaml`, `hermes-kube-api`/`t3code-kube-api` in `deploy/policies/base/kube-api-egress.yaml` |
+| cliproxyapi-personal, cliproxyapi-work | DNS and TCP 443 to public addresses | `deploy/cliproxyapi/base/netpol.yaml` and the exclusions in `agents-egress-default` |
 | knowledge, Executor | Their own allowlists | beside each workload |
 | CNPG instances | DNS, Kubernetes API, peers on 5432 | `allow-instance-egress` in `deploy/postgres/base/netpol.yaml`, `pg-primary-kube-api` in `deploy/policies/base/kube-api-egress.yaml` |
 

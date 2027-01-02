@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Data, Effect, Schema } from "effect";
 
+import { firstMarkdownHeading } from "../chunk/layout.ts";
 import {
   GitTokenSchema,
   GitTreeEntrySchema,
@@ -1235,7 +1236,7 @@ const buildGitDocument = (
       repositoryUrl: resolved.repositoryUrl,
       source: GIT_SOURCE_KIND,
       text: assessment.text,
-      title: path.basename(filePath),
+      title: firstMarkdownHeading(assessment.text) ?? path.basename(filePath),
       url,
       version,
     };

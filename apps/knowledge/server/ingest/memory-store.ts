@@ -13,6 +13,7 @@ import {
 import type {
   BacklogFilter,
   BacklogItem,
+  BacklogMetrics,
   ClaimedJob,
   ClaimRequest,
   DeleteSourceResult,
@@ -285,7 +286,84 @@ export const createMemoryIngestStore = (
   };
 
   const store: IngestStore = {
+    applySourceInventory(
+      sourceId: string,
+      namespace: string,
+      externalIds: readonly string[]
+    ): Promise<{ kept: number; tombstoned: number }> {
+      const source = sources.get(sourceId);
+      if (source?.namespace !== namespace) {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
+      if (source.kind !== "file") {
+        return Promise.reject(
+          new SourceNotFoundError(`unknown source: ${sourceId}`)
+        );
+      }
+      const keep = new Set(externalIds);
+      const live = new Set<string>();
+      for (const doc of documents.values()) {
+        if (doc.sourceId === sourceId && doc.namespace === namespace) {
+          live.add(doc.externalId);
+        }
+      }
+      let tombstoned = 0;
+      for (const [key, doc] of documents) {
+        if (
+          doc.sourceId === sourceId &&
+          doc.namespace === namespace &&
+          !keep.has(doc.externalId)
+        ) {
+          documents.delete(key);
+          tombstoned += 1;
+        }
+      }
+      const kept = [...live].filter((externalId) =>
+        keep.has(externalId)
+      ).length;
+      return Promise.resolve({ kept, tombstoned });
+    },
+
     backend: "memory",
+
+    backlogMetrics(): Promise<BacklogMetrics> {
+      let depth = 0;
+      let lastSuccessSeconds: number | null = null;
+      let oldestOutstandingSeconds: number | null = null;
+      for (const row of jobs.values()) {
+        if (
+          row.payload.kind !== "document-version" ||
+          row.namespace !== PERSONAL_NAMESPACE
+        ) {
+          continue;
+        }
+        if (
+          row.status === "pending" ||
+          row.status === "running" ||
+          row.status === "retryable"
+        ) {
+          depth += 1;
+          const enqueued = row.enqueuedAt.getTime() / 1000;
+          oldestOutstandingSeconds = Math.min(
+            oldestOutstandingSeconds ?? enqueued,
+            enqueued
+          );
+        } else if (row.status === "succeeded" && row.finishedAt !== null) {
+          const finished = row.finishedAt.getTime() / 1000;
+          lastSuccessSeconds = Math.max(
+            lastSuccessSeconds ?? finished,
+            finished
+          );
+        }
+      }
+      return Promise.resolve({
+        depth,
+        lastSuccessSeconds,
+        oldestOutstandingSeconds,
+      });
+    },
 
     claim(request: ClaimRequest): Promise<ClaimedJob[]> {
       const decoded = decodeClaimRequest(request);

@@ -3,7 +3,12 @@ import type { PhotoRendition } from "@homelab/api/photos";
 import { Effect } from "effect";
 import { HttpClientRequest, HttpServerResponse } from "effect/http";
 
-import { send } from "./immich-upstream.ts";
+import {
+  browserImage,
+  canPreviewOriginal,
+  OriginalPreviewAsset,
+} from "./immich-decode.ts";
+import { readJson, send } from "./immich-upstream.ts";
 import type { ImmichConnection } from "./immich-upstream.ts";
 
 export const privateHeaders = { "cache-control": "private, no-store" };
@@ -25,20 +30,27 @@ const mediaHeaders = {
   "x-content-type-options": "nosniff",
 };
 
-export const media = (
+const streamMedia = (
   immich: ImmichConnection,
   id: string,
   rendition: PhotoRendition,
-  range: string | undefined
+  range: string | undefined,
+  previewOriginal = false
 ) =>
   send(
     immich,
     HttpClientRequest.get(upstreamMedia[rendition](id)).pipe(
+      previewOriginal
+        ? HttpClientRequest.setUrlParam("edited", "true")
+        : (request) => request,
       range ? HttpClientRequest.setHeader("range", range) : (request) => request
     )
   ).pipe(
     Effect.map((response) => {
       const type = response.headers["content-type"] ?? "";
+      if (previewOriginal && !browserImage(type)) {
+        return HttpServerResponse.empty({ headers: mediaHeaders, status: 415 });
+      }
       const length = response.headers["content-length"];
       const forwarded = ["accept-ranges", "content-range"].flatMap((name) => {
         const value = response.headers[name];
@@ -58,3 +70,35 @@ export const media = (
       });
     })
   );
+
+export const media = (
+  immich: ImmichConnection,
+  id: string,
+  rendition: PhotoRendition,
+  range: string | undefined,
+  previewOriginal: boolean
+) => {
+  if (rendition !== "original") {
+    return streamMedia(immich, id, rendition, range);
+  }
+  return readJson(
+    immich,
+    HttpClientRequest.get(`/assets/${id}`),
+    OriginalPreviewAsset
+  ).pipe(
+    Effect.flatMap((asset) =>
+      asset.isEdited === false &&
+      (!previewOriginal || canPreviewOriginal(asset))
+        ? streamMedia(
+            immich,
+            id,
+            rendition,
+            previewOriginal ? undefined : range,
+            previewOriginal
+          )
+        : Effect.succeed(
+            HttpServerResponse.empty({ headers: mediaHeaders, status: 415 })
+          )
+    )
+  );
+};

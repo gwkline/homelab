@@ -69,6 +69,45 @@ const failWith = (
 const fromProcess = (error: ProcessError): GitPlumbingError =>
   gitPlumbingError("process", error.message, error.kind);
 
+// Git's stderr can echo the remote URL. Keep only a stable reason so a
+// rejected token never reaches lastError, logs, or a test assertion.
+const GIT_REMOTE_FAILURES: readonly (readonly [RegExp, string])[] = [
+  [
+    /authentication failed|invalid username or token|could not read username|terminal prompts disabled/iu,
+    "authentication failed",
+  ],
+  [
+    /repository\b.*\bnot found|does not appear to be a git repository/iu,
+    "repository not found",
+  ],
+  [/could not resolve host|name or service not known/iu, "DNS lookup failed"],
+  [
+    /failed to connect|connection timed out|network is unreachable|connection refused/iu,
+    "network failed",
+  ],
+  [
+    /ssl certificate problem|server certificate verification failed/iu,
+    "TLS failed",
+  ],
+];
+
+export const classifyGitRemoteFailure = (
+  stderr: string,
+  token?: string
+): string => {
+  const text =
+    token === undefined || token === "" ? stderr : stderr.split(token).join("");
+  for (const [pattern, reason] of GIT_REMOTE_FAILURES) {
+    if (pattern.test(text)) {
+      return reason;
+    }
+  }
+  return "remote git operation failed";
+};
+
+export const isGitAuthenticationFailure = (message: string): boolean =>
+  message.includes("authentication failed");
+
 // Bounds are policy, not readings: a caller may only ask for a positive
 // timeout or output cap, never a zero or negative one.
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -498,6 +537,20 @@ const runGit = (
     return yield* expectSuccess(result).pipe(Effect.mapError(fromProcess));
   });
 
+const succeedRemote = (
+  result: CommandResult,
+  token: string | undefined
+): Effect.Effect<CommandResult, GitPlumbingError> =>
+  result.exitCode === 0
+    ? Effect.succeed(result)
+    : Effect.fail(
+        gitPlumbingError(
+          "process",
+          classifyGitRemoteFailure(result.stderr, token),
+          "exit"
+        )
+      );
+
 /**
  * The git plumbing service. Each method validates its input, derives the
  * repository's transport and credentials, and hands argv to the process
@@ -560,7 +613,8 @@ export class GitPlumbing extends Context.Service<
           ];
           // The clone target need not exist yet, so git runs from the inherited
           // working directory rather than a directory it is about to create.
-          return yield* runGit(process, context, args, false);
+          const result = yield* runGit(process, context, args, true);
+          return yield* succeedRemote(result, context.token);
         });
 
         const fetch = Effect.fnUntraced(function* fetchOne(
@@ -586,13 +640,14 @@ export class GitPlumbing extends Context.Service<
             remote,
             ...refspecs,
           ];
-          return yield* runGit(
+          const result = yield* runGit(
             process,
             context,
             args,
-            false,
+            true,
             context.directory
           );
+          return yield* succeedRemote(result, context.token);
         });
 
         const diff = Effect.fnUntraced(function* diffOne(options: DiffOptions) {

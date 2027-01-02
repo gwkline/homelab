@@ -57,11 +57,15 @@ it.effect("refuses everyone but the Photos owner on every route", () =>
     for (const route of [
       "/status",
       "/assets",
+      `/assets/${asset}`,
+      "/buckets",
+      "/bucket?timeBucket=2026-12-01",
       "/albums",
       `/albums/${album}`,
       `/assets/${asset}/thumbnail`,
       `/assets/${asset}/preview`,
       `/assets/${asset}/original`,
+      `/assets/${asset}/original?preview=true`,
       `/assets/${asset}/video`,
     ]) {
       for (const login of [null, "other@example.invalid"]) {
@@ -109,7 +113,12 @@ it.effect("pages, searches and filters the library", () =>
     assert.strictEqual(first.nextCursor, "100");
     assert.strictEqual(first.items[0]?.camera, "Fixture Pocket 4");
     assert.strictEqual(first.items[0]?.place, "Lisbon, Portugal");
+    assert.strictEqual(
+      first.items[0]?.thumbhash,
+      "Y3gKJZZ3eHePeIiFd3iHeYePdfdY"
+    );
     assert.strictEqual(first.items[2]?.type, "video");
+    assert.isNull(first.items[2]?.thumbhash);
     const second = yield* list(`?cursor=${first.nextCursor}`);
     assert.strictEqual(second.items.length, 30);
     assert.strictEqual(second.nextCursor, null);

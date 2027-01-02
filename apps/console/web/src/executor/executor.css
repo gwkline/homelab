@@ -1,0 +1,36 @@
+.executor-health {
+  display: grid;
+  gap: var(--s4);
+}
+
+.executor-health p {
+  margin: 0;
+}
+
+.executor-wide th,
+.executor-wide td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.executor-narrow {
+  display: none;
+}
+
+.executor-narrow .data-table-card-title {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 48rem) {
+  .executor-wide {
+    display: none;
+  }
+
+  .executor-narrow {
+    display: block;
+  }
+
+  .executor-narrow .data-table-card-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

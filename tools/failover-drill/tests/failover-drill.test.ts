@@ -95,12 +95,26 @@ it("refuses pod mode without explicit deletion confirmation", () => {
   expect(result.stderr).toBe("FAIL: pod requires --confirm-delete\n");
 });
 
+it("reports missing local kubectl as an API error, not an unreachable API", () => {
+  const result = spawnSync(process.execPath, [bundle, "desktop-off"], {
+    encoding: "utf-8",
+    env: { ...process.env, KUBECONFIG: readableFile, PATH: bundleDir },
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toBe("");
+  expect(JSON.parse(result.stdout)).toEqual({
+    message: "cannot start kubectl; check that it is installed and on PATH",
+    status: "api-error",
+  });
+});
+
 it.each([
-  [["--help"], "{census,pod,node}"],
-  [["-h"], "{census,pod,node}"],
+  [["--help"], "{census,pod,node,desktop-off}"],
+  [["-h"], "{census,pod,node,desktop-off}"],
   [["census", "--help"], "failover-drill census"],
   [["pod", "--help"], "--confirm-delete"],
   [["node", "-h"], "<node> <namespace>"],
+  [["desktop-off", "--help"], "desktop-off [core-app ...]"],
 ] as const)("prints usage without a kubeconfig for %j", (args, usage) => {
   const result = runCli(bundle, "", ...args);
   expect(result.status).toBe(0);

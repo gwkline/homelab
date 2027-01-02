@@ -126,7 +126,14 @@ test("Storage shows backup evidence, capacity estimates and audited operator con
   await page.setViewportSize({ height: 900, width: 1280 });
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${console.url}/storage`);
-  const panel = page.getByRole("region", { name: "Backup & restore drill" });
+  const panel = page.getByRole("region", {
+    name: "Postgres (Knowledge DB): backup & restore drill",
+  });
+  await expect(
+    panel.getByRole("link", {
+      name: "View read-only backup and restore evidence for all datasets",
+    })
+  ).toHaveAttribute("href", "/#overview-protection");
   await expect(panel.getByText("Backup is overdue")).toBeVisible();
   await expect(panel.getByText("No completed drill recorded")).toBeVisible();
   const submit = async (label: string) => {
@@ -212,7 +219,9 @@ test("Backup volume controls remain reachable without current filesystem reading
   await expect(
     table.getByRole("link", { name: "database/pg-backup" })
   ).toHaveCount(0);
-  const panel = page.getByRole("region", { name: "Backup & restore drill" });
+  const panel = page.getByRole("region", {
+    name: "Postgres (Knowledge DB): backup & restore drill",
+  });
   const link = panel.getByRole("link", { name: "View backup volume" });
   await link.click();
   const detail = page.getByRole("region", { name: "database/pg-backup" });

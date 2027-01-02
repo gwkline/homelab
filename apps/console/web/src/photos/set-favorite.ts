@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { Command } from "effect/ui";
 
+import { PhotoBuckets } from "./photo-archive-data.ts";
 import { PhotoAssets } from "./photo-assets.ts";
 import { Message } from "./photos-message.ts";
 
@@ -11,7 +12,7 @@ export class SetFavorite extends Command.Service<SetFavorite>()(
   {
     args: { favorite: Schema.Boolean, id: Schema.String },
     error: Schema.Boolean,
-    invalidates: () => [PhotoAssets],
+    invalidates: () => [PhotoAssets, PhotoBuckets],
     success: Message,
   }
 ) {

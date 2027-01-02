@@ -215,7 +215,7 @@ export const reduceOverviewIncidents = (
     readings,
     connectivity?.collapsedNodes
   );
-  const models = overviewEvidenceModels(evidence, nowMs);
+  const models = overviewEvidenceModels(evidence, nowMs, live);
   const incidents = [
     ...(connectivity?.incidents ?? []),
     ...health.findings.map(liveIncident),

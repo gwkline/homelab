@@ -1,6 +1,19 @@
-import { Context, Effect, Schema } from "effect";
+import { Context, Effect, Schema, Stream } from "effect";
 import type { Redacted } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import type { HttpClientResponse } from "effect/http";
+
+import { discardBody } from "./upstream-body.ts";
+
+// The release controller may still be switching when its headers arrive, so
+// an accepted answer is read to its end rather than dropped, off to the side
+// so the caller hears "switched" as soon as it did before.
+const finishUnread = (response: HttpClientResponse.HttpClientResponse) =>
+  Stream.runDrain(response.stream).pipe(
+    Effect.timeout("3500 millis"),
+    Effect.ignore,
+    Effect.forkDetach
+  );
 
 const Ready = Schema.Struct({
   model_version: Schema.String.check(Schema.isPattern(/^[\w][\w.-]{0,127}$/u)),
@@ -29,6 +42,7 @@ const makeTrainingServingAdapter = (
     Effect.flatMap(
       Effect.fnUntraced(function* (response) {
         if (response.status !== 200) {
+          yield* discardBody(response);
           return yield* Effect.fail("unhealthy" as const);
         }
         return yield* response.json;
@@ -55,6 +69,11 @@ const makeTrainingServingAdapter = (
             HttpClientRequest.bodyJsonUnsafe({ expectedVersion, targetVersion })
           )
         ).pipe(
+          Effect.tap((response) =>
+            response.status >= 200 && response.status < 300
+              ? finishUnread(response)
+              : discardBody(response)
+          ),
           Effect.map((response) => {
             if (response.status === 409) {
               return "conflict" as const;

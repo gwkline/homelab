@@ -5,12 +5,14 @@ import { Schema } from "effect";
 
 export const PhotoAsset = Schema.Struct({
   camera: Schema.NullOr(Schema.String),
+  canPreviewOriginal: Schema.optional(Schema.Boolean),
   description: Schema.NullOr(Schema.String),
   durationMs: Schema.NullOr(Schema.Finite),
   exposure: Schema.NullOr(Schema.String),
   favorite: Schema.Boolean,
   height: Schema.NullOr(Schema.Finite),
   id: Schema.String,
+  isEdited: Schema.optional(Schema.Boolean),
   name: Schema.String,
   // Immich lets only a photo's owner change it, and lists other people's too.
   owned: Schema.Boolean,
@@ -18,6 +20,7 @@ export const PhotoAsset = Schema.Struct({
   sizeBytes: Schema.NullOr(Schema.Finite),
   // Capture time on the camera's own clock, so grouping never shifts days.
   takenAt: Schema.String,
+  thumbhash: Schema.NullOr(Schema.String),
   type: Schema.Literals(["image", "video", "other"]),
   width: Schema.NullOr(Schema.Finite),
 });
@@ -65,6 +68,36 @@ export const AssetPage = Schema.Struct({
   state: Schema.Literal("ready"),
 });
 export type AssetPage = typeof AssetPage.Type;
+
+export const TimeBucket = Schema.Struct({
+  count: Schema.Finite,
+  timeBucket: Schema.String,
+});
+
+export const TimeBucketsResponse = Schema.Struct({
+  buckets: Schema.Array(TimeBucket),
+  skippedBuckets: Schema.optionalKey(Schema.Natural),
+  state: Schema.Literal("ready"),
+});
+
+export const BucketAsset = Schema.Struct({
+  durationMs: Schema.NullOr(Schema.Finite),
+  favorite: Schema.Boolean,
+  id: Schema.String,
+  owned: Schema.Boolean,
+  place: Schema.NullOr(Schema.String),
+  ratio: Schema.Finite,
+  takenAt: Schema.String,
+  thumbhash: Schema.NullOr(Schema.String),
+  type: Schema.Literals(["image", "video", "other"]),
+});
+export type BucketAsset = typeof BucketAsset.Type;
+
+export const TimeBucketAssetsResponse = Schema.Struct({
+  items: Schema.Array(BucketAsset),
+  state: Schema.Literal("ready"),
+  timeBucket: Schema.String,
+});
 
 export const AlbumList = Schema.Struct({
   albums: Schema.Array(PhotoAlbum),

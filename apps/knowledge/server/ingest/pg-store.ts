@@ -14,6 +14,7 @@ import { deriveSourceKey, resolveGitSourceConfig } from "../../src/git/sync.ts";
 import type { SqlQuery } from "../postgres.ts";
 import {
   ACTIVE_SYNC_JOB_SQL,
+  BACKLOG_METRICS_SQL,
   CLAIM_SQL,
   COMPLETE_SQL,
   DELETE_SOURCE_SQL,
@@ -22,7 +23,10 @@ import {
   HEARTBEAT_SQL,
   JOB_BY_ID_SQL,
   LIST_BACKLOG_SQL,
+  LIVE_SOURCE_DOCUMENTS_SQL,
   PING_SQL,
+  SUPERSEDE_DOCUMENT_CHUNKS_SQL,
+  TOMBSTONE_DOCUMENT_SQL,
   PRUNE_FINISHED_SQL,
   PUBLISH_DOCUMENT_SQL,
   RECOVER_STALE_SQL,
@@ -42,6 +46,7 @@ import { githubSyncRepositoryUrl } from "./source-url.ts";
 import type {
   BacklogFilter,
   BacklogItem,
+  BacklogMetrics,
   ClaimedJob,
   ClaimRequest,
   DeleteSourceResult,
@@ -124,6 +129,12 @@ const PositiveCount = Schema.Union([
 // re-encoded here, so an ISO string stays exactly what the source reported.
 const Timestamp = Schema.Union([Schema.Date, Schema.String]);
 const NullableTimestamp = Schema.NullOr(Timestamp);
+
+const BacklogMetricsRow = Schema.Struct({
+  depth: Count,
+  last_success_seconds: Schema.NullOr(Schema.Finite),
+  oldest_outstanding_seconds: Schema.NullOr(Schema.Finite),
+});
 
 const JobRowSchema = Schema.Struct({
   attempts: Count,
@@ -634,6 +645,47 @@ export class PgIngestStore implements IngestStore {
     };
   }
 
+  async applySourceInventory(
+    sourceId: string,
+    namespace: string,
+    externalIds: readonly string[]
+  ): Promise<{ kept: number; tombstoned: number }> {
+    const source = await this.getSource(sourceId);
+    if (source === null || source.namespace !== namespace) {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    if (source.kind !== "file") {
+      throw new SourceNotFoundError(`unknown source: ${sourceId}`);
+    }
+    const keep = new Set(externalIds);
+    const rows = await runQuery(this.query, LIVE_SOURCE_DOCUMENTS_SQL, [
+      sourceId,
+      namespace,
+    ]);
+    let kept = 0;
+    let tombstoned = 0;
+    for (const row of rows) {
+      const { external_id: externalId, id } = row;
+      if (typeof id !== "string" || typeof externalId !== "string") {
+        throw new StoreUnavailableError({
+          message: "live source document row did not decode",
+        });
+      }
+      if (keep.has(externalId)) {
+        kept += 1;
+        continue;
+      }
+      // Sequential tombstones keep one inventory from opening a transaction
+      // per document while still dropping each missing path immediately.
+      // oxlint-disable-next-line no-await-in-loop -- each tombstone is independent
+      await runQuery(this.query, TOMBSTONE_DOCUMENT_SQL, [id]);
+      // oxlint-disable-next-line no-await-in-loop -- chunks leave search with the document
+      await runQuery(this.query, SUPERSEDE_DOCUMENT_CHUNKS_SQL, [id]);
+      tombstoned += 1;
+    }
+    return { kept, tombstoned };
+  }
+
   async deleteSource(
     sourceId: string,
     namespace?: string
@@ -703,6 +755,19 @@ export class PgIngestStore implements IngestStore {
       sources.push(source.success);
     }
     return sources;
+  }
+
+  async backlogMetrics(): Promise<BacklogMetrics> {
+    const [row] = await runQuery(this.query, BACKLOG_METRICS_SQL, []);
+    const result = decode(BacklogMetricsRow, row, "row", "backlog metrics");
+    if (Result.isFailure(result)) {
+      throw result.failure;
+    }
+    return {
+      depth: result.success.depth,
+      lastSuccessSeconds: result.success.last_success_seconds,
+      oldestOutstandingSeconds: result.success.oldest_outstanding_seconds,
+    };
   }
 
   async listBacklog(filter: BacklogFilter): Promise<BacklogItem[]> {

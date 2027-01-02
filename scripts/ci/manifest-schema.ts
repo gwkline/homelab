@@ -418,6 +418,7 @@ const Container = Struct({
         mountPath: String,
         name: String,
         readOnly: optional(Boolean),
+        recursiveReadOnly: optional(Literal("Enabled")),
         subPath: optional(String),
       })
     )
@@ -429,6 +430,22 @@ const PodMetadata = Struct({
   labels: StringMap,
 });
 const PodSpec = Struct({
+  // Only a soft node preference: a required term would stop a workload
+  // moving to another node when its usual one is lost.
+  affinity: optional(
+    Struct({
+      nodeAffinity: Struct({
+        preferredDuringSchedulingIgnoredDuringExecution: List(
+          Struct({
+            preference: Struct({
+              matchExpressions: selectorRequirements(labelRequirements),
+            }),
+            weight: Int,
+          })
+        ),
+      }),
+    })
+  ),
   automountServiceAccountToken: optional(Boolean),
   containers: Schema.NonEmptyArray(Container),
   enableServiceLinks: optional(Boolean),
@@ -586,6 +603,20 @@ const CronJob = resource("batch/v1", "CronJob", {
       spec: Struct({
         activeDeadlineSeconds: optional(Int),
         backoffLimit: optional(Int),
+        podFailurePolicy: optional(
+          Struct({
+            rules: List(
+              Struct({
+                action: Literal("FailJob"),
+                onExitCodes: Struct({
+                  containerName: String,
+                  operator: Literal("In"),
+                  values: List(Int),
+                }),
+              })
+            ),
+          })
+        ),
         template: Struct({ metadata: optional(PodMetadata), spec: PodSpec }),
         ttlSecondsAfterFinished: optional(Int),
       }),
@@ -594,6 +625,7 @@ const CronJob = resource("batch/v1", "CronJob", {
     startingDeadlineSeconds: optional(Int),
     successfulJobsHistoryLimit: optional(Int),
     suspend: optional(Boolean),
+    timeZone: optional(String),
   }),
 });
 const cnpgApi = "postgresql.cnpg.io";
@@ -890,15 +922,13 @@ export const externalSecret = (
 
 export const tailnetIngress = (
   name: string,
-  namespace: string
+  namespace: string,
+  annotations: Readonly<Record<string, string>>
 ): typeof Ingress.Type => ({
   apiVersion: "networking.k8s.io/v1",
   kind: "Ingress",
   metadata: {
-    annotations: {
-      "tailscale.com/proxy-group": "homelab-ingress",
-      "tailscale.com/tags": "tag:k8s-operator",
-    },
+    annotations,
     name,
     namespace,
   },
