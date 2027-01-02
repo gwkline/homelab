@@ -685,14 +685,17 @@ it.effect("migrate is a no-op once every migration is recorded", () =>
   })
 );
 
-it.effect("startup on schema v4 runs no ingest job index DDL", () =>
+it.effect("startup on a migrated schema runs no ingest job index DDL", () =>
   Effect.gen(function* run() {
-    const fake = fakePostgres(ledgerResponder({ applied: [1, 2, 3, 4] }));
+    const fake = fakePostgres(
+      ledgerResponder({
+        applied: KNOWLEDGE_MIGRATIONS.map((migration) => migration.id),
+      })
+    );
     const applied = yield* migrateKnowledgeSchema.pipe(
       Effect.provide(fakeLayer(fake))
     );
     assert.deepEqual(applied, []);
-    assert.equal(KNOWLEDGE_SCHEMA_VERSION, 4);
     assert.notMatch(
       fake
         .queries()
