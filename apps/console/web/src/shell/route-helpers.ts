@@ -6,6 +6,7 @@ export const isPodRoute = (route: AppRoute): boolean =>
 export const standalonePages = {
   Board: "board",
   Events: "activity",
+  Executor: "executor",
   Gallery: "gallery",
   Hermes: "apps",
   Issues: "issues",

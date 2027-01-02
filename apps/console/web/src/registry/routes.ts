@@ -5,6 +5,7 @@ import { Route } from "effect/ui";
 
 import { AskRoute } from "../ask/ask-route.ts";
 import { EventsRoute } from "../events/events-route.ts";
+import { ExecutorRoute } from "../executor/executor-route.ts";
 import { GalleryRoute } from "../gallery/route-file.ts";
 import { HermesRoute } from "../hermes/hermes-route.ts";
 import { IssuesRoute } from "../issues/issues-route.ts";
@@ -61,6 +62,7 @@ export const AppRoute = Route.union({
   Training: TrainingRoute,
   Uptime: UptimeRoute,
   Photos: PhotosRoute,
+  Executor: ExecutorRoute,
   Personal: PersonalRoute,
   PersonalTasks: PersonalTasksRoute,
   PersonalTracker: PersonalTrackerRoute,
