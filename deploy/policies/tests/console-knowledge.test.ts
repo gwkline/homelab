@@ -161,6 +161,7 @@ it.live(
                 matchLabels: { app: "knowledge-personal-publish" },
               },
             },
+            peer("victoriametrics"),
           ],
           ports: [ingestPort],
         },
