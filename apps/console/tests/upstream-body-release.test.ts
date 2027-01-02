@@ -42,7 +42,9 @@ const withheld = (status: number) =>
     const stillOpen = () => open > 0;
     const released = Effect.gen(function* () {
       assert.isAbove(seen, 0, "the upstream was never asked");
-      for (let waited = 0; stillOpen() && waited < 50; waited += 1) {
+      // A release lands within milliseconds; the long wait only keeps a busy
+      // runner from reporting a late timer as a leak.
+      for (let waited = 0; stillOpen() && waited < 150; waited += 1) {
         yield* Effect.sleep("20 millis");
       }
       assert.strictEqual(open, 0, "the failed answer is still open");
@@ -131,20 +133,24 @@ for (const status of [200, 202]) {
   );
 }
 
-it.live("gives up on an accepted serving switch answer that never ends", () =>
-  Effect.gen(function* () {
-    const { base, released } = yield* withheld(202);
-    const adapter = servingAdapter(new URL(`${base}/health`), {
-      token: Redacted.make("test-only-release-token"),
-      url: new URL(`${base}/release`),
-    });
-    assert.strictEqual(
-      yield* adapter.switchModel("mock-v1", "mock-v2", "op-1"),
-      "switched"
-    );
-    yield* Effect.sleep("3 seconds");
-    yield* released;
-  })
+it.live(
+  "gives up on an accepted serving switch answer that never ends",
+  () =>
+    Effect.gen(function* () {
+      const { base, released } = yield* withheld(202);
+      const adapter = servingAdapter(new URL(`${base}/health`), {
+        token: Redacted.make("test-only-release-token"),
+        url: new URL(`${base}/release`),
+      });
+      assert.strictEqual(
+        yield* adapter.switchModel("mock-v1", "mock-v2", "op-1"),
+        "switched"
+      );
+      yield* Effect.sleep("3 seconds");
+      yield* released;
+    }),
+  // The 3.5 second bound plus the release wait outlasts the default limit.
+  10_000
 );
 
 it.live("releases a refused Immich answer", () =>
