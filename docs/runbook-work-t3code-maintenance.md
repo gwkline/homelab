@@ -12,7 +12,7 @@ Do this as one operator cutover, **only in an approved maintenance window**. Mer
    cosign verify \
      --certificate-identity 'https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main' \
      --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-     'ghcr.io/gwkline/homelab/ops@sha256:ec03429c6e77fd9ee1233f85e28438d9c0bedf8bd0bdf554e716a850265e89ea'
+     'ghcr.io/gwkline/homelab/ops@sha256:a1a197efc7b4e50e15be55b5c4912f4c9ba6a72904a179792082495efd8cba60'
    ```
 
 2. **Suspend and drain both workers.** Set `spec.suspend: true` on `agents/deployer` and `agents/deployer-rollback` and wait for their existing Jobs to finish. Confirm both schedules are suspended and neither owns an active Job before changing the pins.

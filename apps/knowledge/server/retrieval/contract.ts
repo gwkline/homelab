@@ -101,6 +101,9 @@ export const buildContract = (config: RetrievalConfig) => {
     filters: Schema.optionalKey(
       Schema.Struct({
         includeSuperseded: Schema.optionalKey(Schema.Boolean),
+        pathPrefixes: Schema.optionalKey(
+          Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(20))
+        ),
         sourceIds: Schema.optionalKey(
           Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(50))
         ),
@@ -112,6 +115,13 @@ export const buildContract = (config: RetrievalConfig) => {
     mode: Schema.optionalKey(RetrievalModeSchema),
     namespace: Schema.optionalKey(
       Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u))
+    ),
+    namespaces: Schema.optionalKey(
+      Schema.Array(
+        Schema.String.check(
+          Schema.isPattern(/^(?:\*|(?<namespace>[a-z0-9][a-z0-9-]{0,63}))$/u)
+        )
+      ).check(Schema.isMinLength(1), Schema.isMaxLength(20))
     ),
     query: Schema.NonEmptyString.check(
       Schema.isMaxLength(config.maxQueryLength)

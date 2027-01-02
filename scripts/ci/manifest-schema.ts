@@ -594,6 +594,7 @@ const CronJob = resource("batch/v1", "CronJob", {
     startingDeadlineSeconds: optional(Int),
     successfulJobsHistoryLimit: optional(Int),
     suspend: optional(Boolean),
+    timeZone: optional(String),
   }),
 });
 const cnpgApi = "postgresql.cnpg.io";

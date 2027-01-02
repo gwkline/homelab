@@ -39,7 +39,7 @@ spec:
                 - name: LOG_SINK
                   value: stdout
                 - name: MAX_PER_RUN
-                  value: "40"
+                  value: "16"
                 - name: RUNS_DIR
                   value: /var/lib/triage/runs
                 - name: TRIAGE_HEALTH_DIR

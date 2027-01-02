@@ -677,6 +677,28 @@ const summary = (raw: unknown) => {
   };
 };
 
+const scanCheckpoint = (
+  full: boolean,
+  oldestInRange: number | null,
+  before: number | null,
+  gap: boolean
+) => {
+  if (!full) {
+    return { incomplete: gap, next: null };
+  }
+  if (oldestInRange === null) {
+    // Thread summaries do not reveal the matching older message's time.
+    // End this incomplete sweep rather than inventing a checkpoint.
+    return { incomplete: true, next: null };
+  }
+  const second = Math.floor(oldestInRange / 1000);
+  const saturated = before !== null && second + 1 >= before;
+  // Without a tie-break, crossing a saturated second leaves a coverage gap.
+  const incomplete = gap || saturated;
+  const boundary = saturated ? second : second + 1;
+  return { incomplete, next: `${boundary}:${incomplete ? "partial" : "scan"}` };
+};
+
 const pageFromSearch = (
   logs: readonly JsonObject[],
   cap: number,
@@ -693,48 +715,43 @@ const pageFromSearch = (
   }
   const seen = new Set<string>();
   const messages = new Map<string, GmailMessage>();
-  let oldest: number | null = null;
-  let partial = gap;
+  let previous: number | null = null;
+  let oldestInRange: number | null = null;
   let multiMessage = 0;
   for (const thread of threads) {
     const row = summary(thread);
     if (
       !row ||
       seen.has(row.id) ||
-      (before !== null && row.time >= before * 1000) ||
-      (oldest !== null && row.time > oldest)
+      (previous !== null && row.time > previous)
     ) {
       return null;
     }
+    const overlap = before !== null && row.time >= before * 1000;
+    if (overlap && !row.multiMessage) {
+      return null;
+    }
+    if (!overlap) {
+      oldestInRange = row.time;
+    }
     seen.add(row.id);
-    oldest = row.time;
+    previous = row.time;
     multiMessage += Number(row.multiMessage);
     if (row.message !== null) {
       messages.set(row.id, row.message);
     }
   }
-  let next = null;
-  if (oldest !== null && threads.length === cap) {
-    const second = Math.floor(oldest / 1000);
-    let boundary = second + 1;
-    if (before !== null && boundary >= before) {
-      // No tie-break exists in the search contract. Make progress, but
-      // retain the coverage gap caused by crossing a saturated second.
-      boundary = second;
-      partial = true;
-    }
-    next = `${boundary}:${partial ? "partial" : "scan"}`;
-  }
+  const full = threads.length === cap;
   const page: MessagePage = {
     coverage: {
+      backlogRemaining: full,
       multiMessage,
       returned: threads.length,
       skipped: threads.length - messages.size,
     },
     dedupe: true,
     ids: [...messages.keys()],
-    incomplete: partial,
-    next,
+    ...scanCheckpoint(full, oldestInRange, before, gap),
   };
   return { messages, page };
 };

@@ -14,6 +14,7 @@ configMapGenerator:
     namespace: hermes-desktop
     files:
       - check-ready.py
+      - check-rehearsal.py
       - profile-env.py
   - name: hermes-desktop-snapshot
     namespace: hermes-desktop
