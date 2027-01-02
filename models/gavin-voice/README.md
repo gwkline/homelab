@@ -129,6 +129,14 @@ node --experimental-strip-types ../factory/src/blind-ab-cli.ts prepare --mode de
   --out-dir "$GAVIN_VOICE_LOCAL/evals/ab/candidate-detect"
 ```
 
+### Build the private blind split
+
+Run `python3 scripts/build_pairs.py` with the personal Gmail Sent batches in `$GAVIN_VOICE_LOCAL/corpus/email_batches` and the monthly chat.db transcripts in `~/git-dev/personal-knowledge/imessage`. The script reads local exports only. It pairs the first quoted email with the reply above it, skips GovDash and automated mail, and uses adjacent text turns within two hours after the last `texts_raw.jsonl` timestamp.
+
+Both outputs use `channel`, `prompt` (including the incoming message) and `real` (the cleaned reply). Keep `data/pairs-v2.jsonl` for training and pass `evals/blind-v1.jsonl` to the factory commands above with generations for that same split. The script prints counts and SHA-256 hashes and refuses to replace a different blind split. Run the synthetic tests with `python3 -m unittest discover -s scripts -p test_build_pairs.py`.
+
+The split excludes existing corpus turns and frozen examples, checks both sides of each blind pair against saved training and validation content, and keeps email topics selected for blind evaluation out of the new training file. Older training sets can still cover the same topic. The email sample skews short because the original corpus already includes most longer replies.
+
 ### Regenerate aggregate reports
 
 From the repository root, use Node 24 and the root `bun install --frozen-lockfile` install. Set `GAVIN_VOICE_LOCAL` to the existing local eval directory (the scorecard defaults to `~/git-dev/gavin-voice-local`).
