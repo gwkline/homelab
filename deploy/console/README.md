@@ -63,6 +63,40 @@ Keep the filled-in config out of git. If every check fails to connect, the run r
 
 After the collector's first run, open Uptime and confirm: a sleeping desktop reads "Backend not ready" on its T3 route, Work T3 reads "Reachable", a broken route over a ready pod reads "Failing", and retired services appear only under "Show history".
 
+## Overview evidence publisher activation
+
+Stage only the Overview publisher resources and the one shared policy that excludes it from broad egress. Do not apply a whole base or the home overlay for this rollout. The deployer handles the Console Deployment.
+
+Gavin supplies the approved signed Console image reference ending in `@sha256:<digest>` and agrees the reserved agent-1 LAN address with the node's IPv4 `InternalIP`. Read the address with the pinned kubeconfig (if multiple addresses are returned, select the approved LAN IPv4 address; do not guess):
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get node agent-1 \
+  -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'
+```
+
+Set `AGENT_1_IP` to that address without a prefix and `CONSOLE_IMAGE` to the signed digest reference. Render offline, stage into a private temporary directory, and stop if staging fails. agent-1 is server 1, so the home overlay resolves the publisher's kubelet destination to the `ip` address in [`clusters/home/node/node.yaml`](../../clusters/home/node/node.yaml) and an ordinary home render carries the same `/32`. The helper stops unless that `/32` is the live address in `AGENT_1_IP`, and rejects unresolved API peers, placeholder digests and tagged images. Only the signed image digest is specific to the staged copy.
+
+```sh
+set -o pipefail
+stage_dir=$(mktemp -d)
+KUBECONFIG=~/kubeconfig-homelab kubectl kustomize clusters/home |
+  AGENT_1_IP="${AGENT_1_IP:?Set the approved agent-1 InternalIP}" \
+    node deploy/console/stage-overview-evidence.ts "${CONSOLE_IMAGE:?Set the signed Console image digest reference}" \
+    > "$stage_dir/overview-evidence.yaml"
+```
+
+Read back the live objects and review the server-side diff before applying. The shared policy's selector is owned by the `alchemy` field manager that the deployer and the app stack apply with, so diff and apply as that manager; any other manager stops on a conflict. If the shared policy has additional live exclusions (for example, from backup alert delivery), stop and reconcile the staged policy with the current repo source before proceeding; do not remove existing exclusions.
+
+```sh
+KUBECONFIG=~/kubeconfig-homelab kubectl get --ignore-not-found -o name -f "$stage_dir/overview-evidence.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl diff --server-side --field-manager=alchemy --force-conflicts -f "$stage_dir/overview-evidence.yaml"
+# Only after reviewing the diff (exit 1 means there are differences):
+KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side --field-manager=alchemy --force-conflicts -f "$stage_dir/overview-evidence.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl get -n agents cronjob/console-overview-evidence
+```
+
+Verify the snapshot timestamp advances per the [Overview evidence runbook](../../docs/console/overview-evidence.md). If rollout fails, suspend the publisher rather than reopening its broad egress. Optional NAS and Photos RBAC is installed separately only where those workloads are already active.
+
 ## Executor integration health (off by default)
 
 Console → Personal → Executor integrations is an owner-only, on-demand view of the self-hosted Executor v2 inventory. It reads stored link and check evidence; it never runs tools, refreshes provider credentials, or starts a reconnect. “Credentials expired or rejected” means Executor reports a current credentials rejection, not that Console knows the expiry time. The last successful check timestamp is the time Console read all three endpoints, not a provider check time. Retained results after an outage are per Console replica and lost on restart.
@@ -98,6 +132,8 @@ KUBECONFIG=~/kubeconfig-homelab kubectl get externalsecrets.external-secrets.io 
 ## Machines fleet publisher
 
 After the approved signed Console image is published, prepare a reviewed copy of [`fleet-publisher.yaml`](base/fleet-publisher.yaml) for the ConfigMap, ServiceAccount, RBAC and CronJob. Apply only that copy and the individual `agents/console-kube-api` NetworkPolicy. The [base NetworkPolicy file](base/networkpolicy.yaml) also contains unrelated policies and placeholder addresses; extract only the API policy from the home render so it includes the home overlay replacements. Never apply the whole Console base, the whole NetworkPolicy file, or the home overlay for this change. Leave the Console Deployment rollout to the deployer.
+
+Before activating fleet, verify the shared `agents-egress-default` policy already excludes `console-fleet-snapshot-publisher` in its `app: NotIn` selector. The scoped Overview staging procedure above includes that policy; the fleet API policy alone does not remove the baseline grant.
 
 From the repo root in Bash with Node 24 and repo dependencies installed:
 

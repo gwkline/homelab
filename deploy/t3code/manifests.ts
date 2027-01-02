@@ -11,6 +11,7 @@ import {
   hubClientVolumes,
   hubEgress,
 } from "../cliproxyapi/clients.ts";
+import { coreIngressAnnotations } from "../tailscale/manifests.ts";
 
 const t3codeImage = "ghcr.io/gwkline/homelab/t3code:latest";
 
@@ -303,10 +304,7 @@ https://github.com/gwkline/launchpad.git
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "t3code-0",
         namespace: "agents",
       },

@@ -12,6 +12,7 @@ import { BrowserRouter, BrowserHost } from "effect/ui/html";
 import { App } from "./app.ts";
 import { MachinesClient } from "./client.ts";
 import { CredentialSyncQueries } from "./credentials/credential-sync-queries.ts";
+import { RpcWebSocketConstructor } from "./data/rpc-websocket.ts";
 import { loadMachineSavedFilters } from "./machines/saved-filters.ts";
 import { WatchMachinesLayer } from "./machines/watch-machines.ts";
 import { PodsQueries } from "./pods/queries.ts";
@@ -31,7 +32,7 @@ const Transport = RpcClient.layerProtocolSocket({
   retryTransientErrors: true,
 }).pipe(
   Layer.provide(Socket.layerWebSocket(wsUrl)),
-  Layer.provide(Socket.layerWebSocketConstructorGlobal),
+  Layer.provide(RpcWebSocketConstructor),
   Layer.provide(RpcSerialization.layerNdjson)
 );
 

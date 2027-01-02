@@ -147,7 +147,7 @@ Use this opt-in only on a clean rebuild, not against an active deployer: without
 
 ### 3.7 Tailscale operator
 
-After the core set, which syncs Secret `operator-oauth`. Complete the [tailnet policy and OAuth prerequisites](../deploy/tailscale/README.md#tailnet-policy-for-ha-ingress) first. OAuth values are never passed to helm:
+After the core set, which syncs Secret `operator-oauth`. Complete the [standalone operator prerequisites](../deploy/tailscale/README.md#install-the-operator) first. OAuth values are never passed to helm:
 
 ```sh
 helm repo add tailscale https://pkgs.tailscale.com/helmcharts
@@ -155,8 +155,7 @@ helm upgrade --install tailscale-operator tailscale/tailscale-operator \
   --version 1.104.7 -n tailscale --create-namespace \
   -f deploy/tailscale/values.yaml
 kubectl apply -f deploy/tailscale/proxyclass.yaml
-kubectl apply -f deploy/tailscale/proxygroup.yaml
-kubectl wait --for=condition=ProxyGroupAvailable proxygroup/homelab-ingress --timeout=180s
+kubectl wait --for=condition=ProxyClassReady proxyclass/homelab-core-standalone --timeout=180s
 kubectl get ingress -A   # every UI gets <host>.<tailnet>.ts.net
 ```
 

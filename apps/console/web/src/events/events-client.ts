@@ -4,6 +4,8 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { RpcWebSocketConstructor } from "../data/rpc-websocket.ts";
+
 export type EventsClientShape = RpcClient.FromGroup<
   typeof EventsRpcs,
   RpcClientError.RpcClientError
@@ -25,7 +27,7 @@ const EventsTransport = RpcClient.layerProtocolSocket({
   retryTransientErrors: true,
 }).pipe(
   Layer.provide(Socket.layerWebSocket(eventsWsUrl)),
-  Layer.provide(Socket.layerWebSocketConstructorGlobal),
+  Layer.provide(RpcWebSocketConstructor),
   Layer.provide(RpcSerialization.layerNdjson)
 );
 export const EventsClientLive = EventsClient.layer.pipe(

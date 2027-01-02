@@ -1,4 +1,5 @@
 import {
+  externalSecret,
   kustomization,
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
@@ -78,7 +79,12 @@ export const manifests = {
         { includeSelectors: false, pairs: { "app.kubernetes.io/name": name } },
       ],
       namespace,
-      resources: ["rbac.yaml", "netpol.yaml", "cronjob.yaml"],
+      resources: [
+        "rbac.yaml",
+        "netpol.yaml",
+        "notify-secret.yaml",
+        "cronjob.yaml",
+      ],
     }),
   ],
   "netpol.yaml": [
@@ -132,6 +138,9 @@ export const manifests = {
         policyTypes: ["Egress"],
       },
     },
+  ],
+  "notify-secret.yaml": [
+    externalSecret("grafana-ntfy", namespace, "ntfy-alerts", ["url"]),
   ],
   "rbac.yaml": [
     { apiVersion: "v1", kind: "ServiceAccount", metadata },

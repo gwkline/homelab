@@ -629,6 +629,13 @@ export const isTailnetValid = (doc: K8sObject): boolean => {
   if (Object.hasOwn(annotations, "tailscale.com/funnel")) {
     return false;
   }
+  if (
+    doc.kind === "Ingress" &&
+    Object.hasOwn(annotations, "tailscale.com/proxy-group") &&
+    Object.hasOwn(annotations, "tailscale.com/proxy-class")
+  ) {
+    return false;
+  }
   const rawTags = annotations["tailscale.com/tags"];
   const tags = isNullish(rawTags) || rawTags === false ? "" : rawTags;
   const spec = asRecord(doc.spec);
