@@ -11,6 +11,7 @@ export const Message = UiSchema.TaggedEnum({
   SelectedSort: { sort: Schema.optionalKey(UptimeSort) },
   SelectedStatus: { status: Schema.String },
   SelectedWindow: { days: UptimeWindow },
+  ToggledHistory: { checked: Schema.Boolean },
   ToggledInfrastructure: { checked: Schema.Boolean },
   ToggledService: { service: Schema.String },
   UpdatedSearch: { value: Schema.String },

@@ -1,6 +1,9 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 
+import { ReachabilityEvidence } from "./reachability.ts";
+import { WorkloadKind } from "./service-identity.ts";
+
 export const UptimeWindow = Schema.Literals([7, 30]);
 export type UptimeWindow = typeof UptimeWindow.Type;
 
@@ -22,12 +25,17 @@ const UptimeDay = Schema.Struct({
 export type UptimeDay = typeof UptimeDay.Type;
 
 const UptimeService = Schema.Struct({
+  checks: Schema.Array(ReachabilityEvidence),
   currentStatus: Schema.Union([UptimeStatus, Schema.Literal("scaled-to-zero")]),
   days: Schema.Array(UptimeDay),
   downtimeMinutes: Schema.NullOr(Schema.Finite),
   errorBudgetRemainingPercent: Schema.NullOr(Schema.Finite),
   id: Schema.String,
-  kind: Schema.Literals(["Deployment", "StatefulSet", "DaemonSet"]),
+  kind: WorkloadKind,
+  // When a replica sample was last seen; null if none in the window.
+  lastObservedAt: Schema.NullOr(Schema.String),
+  // "history" is reported by nothing now and is not an expected workload.
+  membership: Schema.Literals(["current", "history"]),
   name: Schema.String,
   namespace: Schema.String,
   sloTargetPercent: Schema.Finite,
