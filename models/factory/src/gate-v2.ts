@@ -50,6 +50,9 @@ export interface GateRow {
   readonly govdash: boolean;
   readonly suggested_label: ClassifierLabel;
   readonly label_source: "behavior" | "hand" | "pending";
+  readonly from: string;
+  readonly subject: string;
+  readonly snippet: string;
 }
 
 export interface GateSlice {
@@ -88,6 +91,8 @@ interface LabeledRow {
   readonly label: string;
   readonly d: number;
   readonly from: string;
+  readonly subject: string;
+  readonly snippet: string;
   readonly lu: boolean;
   readonly govdash: boolean;
   readonly filter_handled: boolean;
@@ -163,6 +168,8 @@ const loadLabeled = async (path: string): Promise<LabeledRow[]> => {
       id: row.id,
       label: row.label,
       lu: row.lu === true || row.lu === 1,
+      snippet: typeof row.snippet === "string" ? row.snippet : "",
+      subject: typeof row.subject === "string" ? row.subject : "",
       thread,
     });
   }
@@ -309,10 +316,13 @@ const toGateRow = (
         unsubscribeHeuristic: { minMessages: 5 },
       }) && matchesFilter(row.from, filters),
     filter_handled: row.filter_handled || matchesFilter(row.from, filters),
+    from: row.from,
     govdash: row.govdash,
     id: row.id,
     label,
     label_source: sourceOf(confirmed, behavioral),
+    snippet: row.snippet,
+    subject: row.subject,
     suggested_label: suggested,
     thread: row.thread,
   };
@@ -803,12 +813,15 @@ const applyLabelsToRows = (
         row.filter_archive === true || row.filter_handled === true,
       filter_handled:
         row.filter_handled === true || row.filter_archive === true,
+      from: String(row.from ?? ""),
       govdash: row.govdash === true,
       id: row.id,
       label,
       label_source: already
         ? (row.label_source as GateRow["label_source"])
         : sourceOf(confirmed, behavioral),
+      snippet: String(row.snippet ?? ""),
+      subject: String(row.subject ?? ""),
       suggested_label: String(row.suggested_label ?? label),
       thread: row.thread,
     };
@@ -976,6 +989,7 @@ const loadFrozenRows = async (path: string): Promise<GateRow[]> => {
         row.filter_archive === true || row.filter_handled === true,
       filter_handled:
         row.filter_handled === true || row.filter_archive === true,
+      from: String(row.from ?? ""),
       govdash: row.govdash === true,
       id: row.id,
       label: String(row.label),
@@ -985,6 +999,8 @@ const loadFrozenRows = async (path: string): Promise<GateRow[]> => {
         row.label_source === "pending"
           ? row.label_source
           : "hand",
+      snippet: String(row.snippet ?? ""),
+      subject: String(row.subject ?? ""),
       suggested_label: String(row.suggested_label ?? row.label),
       thread: row.thread,
     };

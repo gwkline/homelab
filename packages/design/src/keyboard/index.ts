@@ -2,15 +2,10 @@
 // typed message per match out. The kit owns the listener and the sequence
 // timing; this module only turns the caller's vocabulary into the kit's
 // rows and proves every declaration is concrete before anything listens.
-// The help overlay renders the very same registry, so a key cannot be
-// bound without also being documented.
 import { Result } from "effect";
 import type { Subscription } from "effect/ui";
-import type { Html, HtmlKeyboard } from "effect/ui/html";
+import type { HtmlKeyboard } from "effect/ui/html";
 import { HtmlSubscription } from "effect/ui/html";
-
-import type { DialogCloseReason } from "../dialog/index.ts";
-import { Dialog } from "../dialog/index.ts";
 
 // One row of the registry: the key as the caller writes it, and the words
 // the help overlay shows beside it. The layer never reads the description;
@@ -198,44 +193,4 @@ export const bindShortcuts = <M>(
     }
   );
   return HtmlSubscription.keySequences(rows);
-};
-
-export interface KeyboardHelpOptions<M> {
-  readonly onClose?: ((reason: DialogCloseReason) => M | undefined) | undefined;
-  readonly open: boolean;
-  readonly shortcuts: readonly KeyboardShortcut[];
-  readonly title?: string | undefined;
-  // The gallery shows the overlay in place beside the rest of the page;
-  // a page leaves this out so the kit's modal focus trap holds.
-  readonly topLayer?: boolean | undefined;
-}
-
-// The registry as a definition list inside the landed Dialog, so Escape,
-// focus and the close request behave exactly as they do in every dialog.
-export const KeyboardHelp = <M>(
-  h: Html.H<M>,
-  options: KeyboardHelpOptions<M>
-) => {
-  if (!options.open) {
-    return null;
-  }
-  return Dialog(h, {
-    children: h.dl
-      .class("keyboard-help-list")
-      .children(
-        options.shortcuts.flatMap((shortcut) => [
-          h.dt
-            .key(shortcut.key)
-            .class("keyboard-help-key")
-            .children(h.kbd.children(shortcut.key)),
-          h.dd
-            .class("keyboard-help-description")
-            .children(shortcut.description),
-        ])
-      ),
-    onClose: options.onClose,
-    open: true,
-    title: options.title ?? "Keyboard shortcuts",
-    topLayer: options.topLayer,
-  });
 };
