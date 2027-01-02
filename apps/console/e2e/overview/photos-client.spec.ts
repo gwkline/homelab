@@ -1,12 +1,11 @@
 import { expect } from "playwright/test";
 
+import { ownerAccessLost } from "./photos-access-cases.ts";
 import { archiveRegressions } from "./photos-archive-checks.ts";
-import { test } from "./photos-fixture.ts";
+import { fixturePhoto, test } from "./photos-fixture.ts";
+import { testPhotoMedia } from "./photos-media-cases.ts";
 import { exerciseScaleArchive } from "./photos-scale-journey.ts";
 import { anchorOnHydration, crossMonthViewer } from "./photos-scale.ts";
-
-const fixturePhoto = (id: number) =>
-  `[data-photo-id="b0000000-0000-4000-8000-${String(id).padStart(12, "0")}"]`;
 
 test("browses, views, favorites and searches the library", async ({
   library,
@@ -76,6 +75,7 @@ test("browses, views, favorites and searches the library", async ({
 
 for (const width of [390, 1440]) {
   archiveRegressions(width);
+  ownerAccessLost(width);
   test(`scrolling for older photos recovers from a failed page at ${width}`, async ({
     library,
     page,
@@ -133,47 +133,6 @@ for (const width of [390, 1440]) {
     });
   });
 }
-
-test("losing owner access clears the open photo and stops library requests", async ({
-  library,
-  page,
-}) => {
-  await page.clock.install();
-  let owner = true;
-  let statusCalls = 0;
-  let deniedRequests = 0;
-  await page.route("**/api/photos/immich/**", (route) => {
-    if (route.request().url().endsWith("/status")) {
-      statusCalls += 1;
-      return owner ? route.fallback() : route.fulfill({ status: 403 });
-    }
-    if (!owner) {
-      deniedRequests += 1;
-    }
-    return route.fallback();
-  });
-  await page.goto(`${library.url}/photos`);
-  await page.locator(fixturePhoto(2)).click();
-  const viewer = page.getByRole("dialog");
-  await expect(viewer).toHaveAccessibleName("garden-lunch-2.jpg");
-  await expect
-    .poll(() =>
-      viewer
-        .locator(".photos-media")
-        .evaluate((image: HTMLImageElement) => image.naturalWidth)
-    )
-    .toBeGreaterThan(0);
-  owner = false;
-  await page.clock.fastForward(61_000);
-  await expect(
-    page.getByText("This account is not the Photos owner.")
-  ).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.locator(".photos-tile")).toHaveCount(0);
-  await page.clock.fastForward(125_000);
-  expect(statusCalls).toBe(2);
-  expect(deniedRequests).toBe(0);
-});
 
 test("an owner gets a next step when Immich is unreachable", async ({
   library,
@@ -237,6 +196,13 @@ for (const width of [390, 1440]) {
     await expect(month.locator(".photos-tile").first()).toBeVisible();
     await expect(month.getByRole("button", { name: "Retry" })).toHaveCount(0);
     expect(requests).toBe(2);
+  });
+}
+
+for (const width of [390, 1440]) {
+  test.describe(`Photos media at ${width}`, () => {
+    test.use({ viewport: { height: 900, width } });
+    testPhotoMedia(test);
   });
 }
 

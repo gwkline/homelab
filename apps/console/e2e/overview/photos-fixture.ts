@@ -22,3 +22,6 @@ export const test = base.extend<object, { readonly library: ConsoleServer }>({
     { scope: "worker" },
   ],
 });
+
+export const fixturePhoto = (id: number) =>
+  `[data-photo-id="b0000000-0000-4000-8000-${String(id).padStart(12, "0")}"]`;

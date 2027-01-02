@@ -66,21 +66,25 @@ export const crossMonthViewer = async (page: Page, url: string) => {
     const items = photosByMonth.get(timeBucket) ?? [];
     return route.fulfill({ json: { items, state: "ready", timeBucket } });
   });
+  // The viewer shows a fetched copy, so the photo on screen is known by the
+  // preview it last asked for.
+  const previews: (string | undefined)[] = [];
+  await page.route("**/api/photos/immich/assets/*/preview", (route) => {
+    previews.push(new URL(route.request().url()).pathname.split("/").at(-2));
+    return route.fulfill({ body: artwork(200), contentType: "image/svg+xml" });
+  });
+  const shown = () => previews.at(-1);
   await page.goto(`${url}/photos`);
   await page.locator(".photos-tile").first().click();
   const dialog = page.getByRole("dialog");
   const next = dialog.getByRole("button", { name: "Next" });
   const previous = dialog.getByRole("button", { name: "Previous" });
-  const media = dialog.locator(".photos-media");
   await expect(previous).toBeDisabled();
   for (const asset of first.slice(1)) {
     // oxlint-disable-next-line no-await-in-loop -- Each step depends on the preceding photo.
     await next.click();
     // oxlint-disable-next-line no-await-in-loop -- Wait for this photo before stepping again.
-    await expect(media).toHaveAttribute(
-      "src",
-      `/api/photos/immich/assets/${asset.id}/preview`
-    );
+    await expect.poll(shown).toBe(asset.id);
   }
   expect(requests).toEqual([newest]);
   await next.click();
@@ -89,16 +93,10 @@ export const crossMonthViewer = async (page: Page, url: string) => {
   );
   expect(requests).toEqual([newest, empty, older]);
   await next.click();
-  await expect(media).toHaveAttribute(
-    "src",
-    `/api/photos/immich/assets/${last[0]?.id}/preview`
-  );
+  await expect.poll(shown).toBe(last[0]?.id);
   expect(requests).toEqual([newest, empty, older, older]);
   await previous.click();
-  await expect(media).toHaveAttribute(
-    "src",
-    `/api/photos/immich/assets/${first.at(-1)?.id}/preview`
-  );
+  await expect.poll(shown).toBe(first.at(-1)?.id);
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { exact: true, name: "Months" }).click();
   const date = page.getByRole("slider", { name: "Jump to date" });

@@ -47,6 +47,10 @@ it("checkKustomizeLayout validates bases, components, and approved trials", () =
       "resources: [../desktop]\n",
     ],
     [
+      "deploy/hermes/trial/desktop-backup-b2/kustomization.yaml",
+      "resources: [backup-b2.yaml, restore-drill-b2.yaml]\n",
+    ],
+    [
       "deploy/hermes/trial/desktop-standalone-ingress/kustomization.yaml",
       "resources: [../desktop]\n",
     ],

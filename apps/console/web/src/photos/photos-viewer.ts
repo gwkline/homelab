@@ -11,6 +11,7 @@ import type { Html } from "effect/ui/html";
 import { hydrateMonth } from "./photo-archive-data.ts";
 import type { ArchiveState } from "./photos-archive.ts";
 import { factsOf } from "./photos-format.ts";
+import { PhotoMedia } from "./photos-media.ts";
 import { Message } from "./photos-message.ts";
 
 export interface ViewerState {
@@ -55,24 +56,28 @@ export const ViewerMonthRequest = (
 };
 
 const Media = <M>(h: Html.H<M>, asset: PhotoAsset) =>
-  asset.type === "video"
-    ? h.video
-        .key(asset.id)
-        .class("photos-media")
-        .attrs({
-          "aria-label": asset.name,
-          controls: "",
-          poster: mediaPath(asset.id, "preview"),
-          preload: "metadata",
-          src: mediaPath(asset.id, "video"),
-        })
-    : h.img
-        .key(asset.id)
-        .class("photos-media")
-        .attrs({
-          alt: asset.description ?? asset.name,
-          src: mediaPath(asset.id, "preview"),
-        });
+  PhotoMedia(
+    h,
+    asset.id,
+    false,
+    asset.type === "video"
+      ? h.video
+          .key(asset.id)
+          .class("photos-media")
+          .attrs({
+            "aria-label": asset.name,
+            controls: "",
+            preload: "metadata",
+            src: mediaPath(asset.id, "video"),
+          })
+      : h.img
+          .key(asset.id)
+          .class("photos-media")
+          .attrs({
+            alt: asset.description ?? asset.name,
+          }),
+    asset.canPreviewOriginal === true && asset.isEdited === false
+  );
 
 const Body = (h: Html.H<typeof Message.Type>, state: ViewerState) => {
   const { asset } = state;
@@ -88,10 +93,15 @@ const Body = (h: Html.H<typeof Message.Type>, state: ViewerState) => {
         onClick: Message.Stepped({ delta: -1 }),
         variant: "secondary",
       }),
-      h.a
-        .class("button", "button-ghost", "button-md")
-        .attrs({ download: asset.name, href: mediaPath(asset.id, "original") })
-        .children("Download original"),
+      asset.isEdited === false
+        ? h.a
+            .class("button", "button-ghost", "button-md")
+            .attrs({
+              download: asset.name,
+              href: mediaPath(asset.id, "original"),
+            })
+            .children("Download original")
+        : null,
       Button(h, {
         disabled: !state.hasNext,
         label: "Next",

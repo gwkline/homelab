@@ -5,12 +5,14 @@ import { Schema } from "effect";
 
 export const PhotoAsset = Schema.Struct({
   camera: Schema.NullOr(Schema.String),
+  canPreviewOriginal: Schema.optional(Schema.Boolean),
   description: Schema.NullOr(Schema.String),
   durationMs: Schema.NullOr(Schema.Finite),
   exposure: Schema.NullOr(Schema.String),
   favorite: Schema.Boolean,
   height: Schema.NullOr(Schema.Finite),
   id: Schema.String,
+  isEdited: Schema.optional(Schema.Boolean),
   name: Schema.String,
   // Immich lets only a photo's owner change it, and lists other people's too.
   owned: Schema.Boolean,

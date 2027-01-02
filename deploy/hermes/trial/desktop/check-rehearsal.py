@@ -9,6 +9,9 @@ from pathlib import Path
 
 
 CODEX_PROVIDER = "openai-codex"
+OPENCODE_PROVIDER = "opencode-go"
+OPENCODE_ENDPOINT = "https://opencode.ai/zen/go/v1"
+OPENCODE_SOURCE = "env:OPENCODE_GO_API_KEY"
 CODEX_ENDPOINT = "https://chatgpt.com/backend-api/codex"
 PROFILES = {"default", "homelab"}
 EMPTY_SETTINGS = (None, False, "", [], {})
@@ -190,11 +193,40 @@ def check_auth_values(value, allow_empty_providers=False):
             check_auth_values(item)
 
 
-def read_auth(path):
-    auth = read_json(path.read_text(encoding="utf-8"))
-    if not isinstance(auth, dict) or not auth:
-        raise ValueError("expected a non-empty auth object")
+def without_opencode_env(auth):
+    """Drop the reviewed OpenCode Go entry Hermes records for its environment key; nothing else."""
     pool = auth.get("credential_pool")
+    if not isinstance(pool, dict) or OPENCODE_PROVIDER not in pool:
+        return auth
+    entries = pool[OPENCODE_PROVIDER]
+    if not isinstance(entries, list) or any(
+        not isinstance(entry, dict)
+        or entry.get("source") != OPENCODE_SOURCE
+        or entry.get("base_url") != OPENCODE_ENDPOINT
+        or any(entry.get(field) for field in ("access_token", "refresh_token", "api_key"))
+        for entry in entries
+    ):
+        raise ValueError("opencode-go must come only from its environment key")
+    rest = {name: value for name, value in pool.items() if name != OPENCODE_PROVIDER}
+    return {**auth, "credential_pool": rest}
+
+
+def read_auth(path, optional=False):
+    original = read_json(path.read_text(encoding="utf-8"))
+    if not isinstance(original, dict) or not original:
+        raise ValueError("expected a non-empty auth object")
+    auth = without_opencode_env(original)
+    pool = auth.get("credential_pool")
+    if (
+        optional
+        and auth is not original
+        and not pool
+        and not auth.get("providers")
+        and not auth.get("provider")
+        and not auth.get("active_provider")
+    ):
+        check_auth_values(auth, allow_empty_providers=True)
+        return original
     entries = pool.get(CODEX_PROVIDER) if isinstance(pool, dict) else None
     has_codex_pool = isinstance(entries, list) and bool(entries)
     check_auth_values(auth, allow_empty_providers=has_codex_pool)
@@ -205,7 +237,7 @@ def read_auth(path):
         and not has_codex_pool
     ):
         raise ValueError("expected openai-codex auth")
-    return auth
+    return original
 
 
 def check_jobs(path, allowed_ids, seen_ids, active_ids):
@@ -307,7 +339,7 @@ def check_mcp_tokens(profile, directory, allowed):
 def check_profile(profile, directory, activation, active_ids, optional_auth=False):
     check_mcp_tokens(profile, directory, activation is not None and activation.get("allow_mcp_tokens", False))
     check_file(profile, directory, "config.yaml", check_config)
-    auth = check_file(profile, directory, "auth.json", read_auth, optional=optional_auth)
+    auth = check_file(profile, directory, "auth.json", lambda path: read_auth(path, optional_auth), optional=optional_auth)
     allowed_ids = None if activation is None else set(activation.get("allow_active_cron_ids", []))
     seen_ids = set()
 

@@ -65,6 +65,7 @@ it.effect("refuses everyone but the Photos owner on every route", () =>
       `/assets/${asset}/thumbnail`,
       `/assets/${asset}/preview`,
       `/assets/${asset}/original`,
+      `/assets/${asset}/original?preview=true`,
       `/assets/${asset}/video`,
     ]) {
       for (const login of [null, "other@example.invalid"]) {
