@@ -6,12 +6,16 @@ import { Postgres } from "@homelab/pg/postgres";
 import { Clock, Config, Effect, Layer, Option, Redacted } from "effect";
 import { isSqlError } from "effect/sql/SqlError";
 
-import { readTrainingAggregate } from "./training-aggregate.ts";
+import {
+  readTrainingAggregate,
+  reconciliationBlock,
+} from "./training-aggregate.ts";
 import type { AggregateLineage } from "./training-aggregate.ts";
 import {
   canRecoverRelease,
+  journaledRollback,
   pendingRelease,
-  previousVerified,
+  recoverableServing,
   verifiedServing,
 } from "./training-release-journal.ts";
 import { makeTrainingRelease, promotionBlock } from "./training-release.ts";
@@ -38,6 +42,25 @@ const toRun = (
   version: lineage.modelVersion,
 });
 
+const readReconciliation = (sql: Postgres["Service"]["sql"], now: number) =>
+  readTrainingAggregate(sql, now).pipe(
+    Effect.map(({ audit, freshness, run }) => ({
+      blocked: reconciliationBlock(audit, run),
+      freshness,
+      run,
+    })),
+    // oxlint-disable-next-line promise/prefer-await-to-then -- Effect error recovery.
+    Effect.catch((error) =>
+      isSqlError(error)
+        ? Effect.fail(error)
+        : Effect.succeed({
+            blocked: "failed" as const,
+            freshness: undefined,
+            run: null,
+          })
+    )
+  );
+
 // slop: the layer builds both the read snapshot and independently guarded releases.
 const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
   Layer.effect(
@@ -52,60 +75,71 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
         unknown
       > {
         const now = yield* Clock.currentTimeMillis;
-        const { audit, freshness, run } = yield* readTrainingAggregate(
-          sql,
-          now
-        );
-        if (
-          audit &&
-          audit.at >= (run?.completedAt ?? 0) &&
-          audit.status !== "succeeded"
-        ) {
-          return {
-            _tag: audit.status === "failed" ? "failed" : "pending",
-            freshness,
-          };
-        }
-        if (!run) {
-          return { _tag: "empty", freshness };
-        }
-        const { candidate, current } = run.lineage;
+        const { blocked, freshness, run } = yield* readReconciliation(sql, now);
+        const candidate = run?.lineage.candidate ?? null;
+        const current = run?.lineage.current ?? null;
         const actual = serving ? yield* serving.readHealth : null;
-        const active = yield* verifiedServing(sql, current, actual).pipe(
-          Effect.orElseSucceed(() => null)
-        );
-        const servingId = active?.artifactId ?? null;
         const pending = serving?.releaseConfigured
           ? yield* pendingRelease(sql)
           : null;
+        const rollback =
+          serving?.releaseConfigured && !pending
+            ? yield* journaledRollback(sql, actual)
+            : null;
+        const active =
+          rollback ??
+          (yield* verifiedServing(
+            sql,
+            current,
+            actual,
+            !serving?.releaseConfigured
+          ).pipe(
+            // oxlint-disable-next-line promise/prefer-await-to-then -- Effect error recovery.
+            Effect.catch((error) =>
+              isSqlError(error) ? Effect.fail(error) : Effect.succeed(null)
+            )
+          )) ??
+          recoverableServing(pending, actual);
+        const servingId = active?.artifactId ?? null;
         const recoverable =
           pending !== null &&
           pending.from_id === servingId &&
           canRecoverRelease(pending, actual);
-        let previous = null;
-        if (recoverable) {
-          previous = servingId;
-        } else if (servingId && serving?.releaseConfigured) {
-          previous = yield* previousVerified(sql, servingId).pipe(
-            Effect.orElseSucceed(() => null)
-          );
+        if (!active && !recoverable && (blocked || !run)) {
+          return {
+            _tag: blocked ?? "empty",
+            ...(freshness === undefined ? {} : { freshness }),
+          };
         }
-        let promoteReason = promotionBlock(run);
+        const previous = recoverable
+          ? servingId
+          : (rollback?.previousRunId ?? null);
+        let promoteReason = run
+          ? promotionBlock(run)
+          : "No completed reconciliation evidence is available.";
         if (recoverable) {
           promoteReason = "Resolve the pending release before promoting.";
+        } else if (blocked) {
+          promoteReason =
+            blocked === "failed"
+              ? "Email reconciliation did not complete successfully."
+              : "Waiting for email reconciliation to finish.";
+        } else if (freshness?.status === "stale") {
+          promoteReason = "Reconciliation evidence is stale.";
+        } else if (!actual) {
+          promoteReason =
+            "The classifier did not report a healthy serving version.";
         } else if (servingId && servingId !== current?.artifactId) {
           promoteReason =
             "Waiting for reconciliation of the current serving version.";
         }
         let releaseBlockedReason: string | undefined;
-        if (freshness.status === "stale" && !recoverable) {
-          releaseBlockedReason = "Reconciliation evidence is stale.";
-        } else if (!serving?.releaseConfigured) {
+        if (!serving?.releaseConfigured) {
           releaseBlockedReason = "Release controller is not configured.";
         } else if (pending && !recoverable) {
           releaseBlockedReason =
             "A release request is awaiting a verified outcome.";
-        } else if (!actual) {
+        } else if (!actual && !rollback) {
           releaseBlockedReason =
             "The classifier did not report a healthy serving version.";
         } else if (!servingId) {
@@ -130,6 +164,7 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
                     model: "email-classifier",
                     previousRunId: previous,
                     servingRunId: servingId,
+                    servingVerified: actual !== null,
                   },
                 ],
           runs: [
@@ -149,19 +184,23 @@ const trainingLive = (serving?: TrainingServingAdapter["Service"]) =>
               : []),
           ],
           samples: [],
-          snapshot: {
-            coverage: run.coverage,
-            freshness,
-            gateEvidence: {
-              frozen: run.frozenGates,
-              rolling: run.rollingGates,
-            },
-            lineage: run.lineage,
-            manualCorrectionsConsumed: run.manualCorrectionsConsumed,
-            outcomes: run.outcomes,
-            sampleCount: run.coverage.eligiblePredictions,
-            shadowComparison: run.shadowComparison,
-          },
+          ...(run && freshness
+            ? {
+                snapshot: {
+                  coverage: run.coverage,
+                  freshness,
+                  gateEvidence: {
+                    frozen: run.frozenGates,
+                    rolling: run.rollingGates,
+                  },
+                  lineage: run.lineage,
+                  manualCorrectionsConsumed: run.manualCorrectionsConsumed,
+                  outcomes: run.outcomes,
+                  sampleCount: run.coverage.eligiblePredictions,
+                  shadowComparison: run.shadowComparison,
+                },
+              }
+            : {}),
         };
       }).pipe(
         // oxlint-disable-next-line promise/prefer-await-to-then -- Effect error recovery.
