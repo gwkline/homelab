@@ -12,6 +12,7 @@
     "./console-action": "./src/console-action.ts",
     "./errors/catalogue": "./src/errors/catalogue.ts",
     "./events": "./src/events.ts",
+    "./executor-health": "./src/executor-health.ts",
     "./external-secrets": "./src/external-secrets.ts",
     "./live": "./src/live.ts",
     "./local-disk": "./src/local-disk.ts",

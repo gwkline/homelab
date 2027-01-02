@@ -19,6 +19,8 @@ import type { FixtureMachine } from "@homelab/fixtures/types";
 import { decodeNodeJson, machineFromNodeJson } from "@homelab/k8s/decode";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import { Effect, Stream } from "effect";
+import { RpcClientError } from "effect/rpc/RpcClientError";
+import { SocketCloseError } from "effect/socket/Socket";
 
 import type { MachinesClient } from "../../web/src/client.ts";
 
@@ -29,6 +31,10 @@ import type { MachinesClient } from "../../web/src/client.ts";
 // world carries per-machine readings, never zeroes), and the status
 // the scenario's flags name.
 interface MachineScenarioOptions {
+  // The snapshot and feed handlers crash, as a server defect would.
+  readonly crashed?: boolean;
+  // The socket closes after the first value, so the feed starts reconnecting.
+  readonly dropped?: boolean;
   readonly fleet?: FleetSnapshotResponse;
   readonly load?: MachineLoad;
   readonly machineOverrides?: Readonly<Record<string, Partial<Machine>>>;
@@ -39,6 +45,10 @@ interface MachineScenarioOptions {
   readonly usageTrend?: MachinesWatch["usageTrend"];
   readonly usageUnavailable?: boolean;
 }
+
+const socketClosed = Stream.fail(
+  new RpcClientError({ reason: new SocketCloseError({ code: 1006 }) })
+);
 
 const watchOf = (
   scenario: ScenarioName,
@@ -108,14 +118,16 @@ export const machinesClientOf = (
     // slop: the fake serves the plain call shape pages use
     return {
       GetMachineFleetSnapshot: () =>
-        Effect.succeed(
-          options.fleet ?? {
-            checkedAt: watch.lastUpdatedAt,
-            message: null,
-            snapshot: null,
-            status: "unconfigured",
-          }
-        ),
+        options.crashed
+          ? Effect.die("handler crashed")
+          : Effect.succeed(
+              options.fleet ?? {
+                checkedAt: watch.lastUpdatedAt,
+                message: null,
+                snapshot: null,
+                status: "unconfigured",
+              }
+            ),
       GetMachineLoad: () =>
         Effect.succeed(
           options.load ?? {
@@ -128,7 +140,14 @@ export const machinesClientOf = (
           }
         ),
       WatchMachines: () =>
-        Stream.succeed({ ...watch, status: options.status ?? watch.status }),
+        options.crashed
+          ? Stream.die("handler crashed")
+          : Stream.succeed({
+              ...watch,
+              status: options.status ?? watch.status,
+            }).pipe(
+              Stream.concat(options.dropped ? socketClosed : Stream.empty)
+            ),
       WatchMachinePods: () => Stream.succeed(pods),
     } as unknown as MachinesClient["Service"];
   });
