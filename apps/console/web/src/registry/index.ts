@@ -21,6 +21,10 @@ import { WorkloadsNav } from "../workloads/workloads-route.ts";
 import type { NavEntry } from "./page.ts";
 import { AppRoute } from "./routes.ts";
 
+const BoardPage = Component.lazy("BoardPage", () =>
+  // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
+  import("../board/board-page.ts").then((module) => module.BoardPage)
+);
 const AskPage = Component.lazy("Ask", () =>
   // oxlint-disable-next-line promise/prefer-await-to-then -- Component.lazy consumes a Promise of the loaded page.
   import("../ask/ask-page.ts").then((module) => module.AskPageLive)
@@ -157,6 +161,7 @@ export const childrenOf = (
 ) => ({
   ...groupedChildren(route),
   ask: Component.child(AskPage, {}),
+  board: route._tag === "Board" && Component.child(BoardPage, {}),
   detail: machineDetail(route),
   gallery: galleryChild(route),
   issues:
@@ -212,6 +217,13 @@ export const navEntries: readonly NavEntry[] = [
   { ...UptimeNav, href: () => AppRoute.Uptime.href() },
   { ...PhotosNav, href: () => AppRoute.Photos.href() },
   { ...PersonalNav, href: () => AppRoute.Personal.href() },
+  {
+    active: (route) => route._tag === "Board",
+    group: "Home",
+    href: () => AppRoute.Board.href(),
+    icon: "messageSquare",
+    label: "Agent board",
+  },
   {
     ...WorkloadsNav,
     href: () => AppRoute.Workloads.href({ params: { "*": "" } }),

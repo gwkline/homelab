@@ -32,6 +32,7 @@ import { WorkloadsRoute } from "../workloads/workloads-route.ts";
 // oxlint-disable-next-line sort-keys -- route order is semantic here
 export const AppRoute = Route.union({
   Ask: AskRoute,
+  Board: Route.make("/board"),
   Gallery: GalleryRoute,
   Hermes: HermesRoute,
   Issues: IssuesRoute,

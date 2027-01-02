@@ -1,5 +1,10 @@
+import {
+  boardUrl,
+  consoleListener,
+} from "../../apps/console-board/listeners.ts";
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import { boardManifests } from "./board-manifests.ts";
 import { overviewEvidenceManifests } from "./overview-evidence-manifests.ts";
 
 const haScheduling = (app: "console" | "console-actions") =>
@@ -1358,6 +1363,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       },
     },
   ],
+  "board.yaml": boardManifests,
   "deployment.yaml": [
     {
       apiVersion: "apps/v1",
@@ -1388,6 +1394,10 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     name: "NODE_EXTRA_CA_CERTS",
                     value:
                       "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+                  },
+                  {
+                    name: "CONSOLE_BOARD_URL",
+                    value: boardUrl(consoleListener.port),
                   },
                   {
                     name: "CONSOLE_AUTH_DIR",
@@ -1899,6 +1909,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
         "action-admission.yaml",
         "fleet-publisher.yaml",
         "overview-evidence.yaml",
+        "board.yaml",
       ],
     }),
   ],
