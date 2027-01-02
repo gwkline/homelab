@@ -1471,6 +1471,44 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                     value: "90",
                   },
                   {
+                    name: "CONSOLE_ASK_MAX_STEPS",
+                    value: "6",
+                  },
+                  {
+                    name: "CONSOLE_ASK_STEP_TIMEOUT_SECONDS",
+                    value: "45",
+                  },
+                  {
+                    name: "CONSOLE_ASK_TOOL_TIMEOUT_SECONDS",
+                    value: "20",
+                  },
+                  {
+                    name: "CONSOLE_ASK_EXECUTOR_TOOLS",
+                    value: "",
+                  },
+                  {
+                    name: "CONSOLE_ASK_MUTATING_TOOLS",
+                    value: "false",
+                  },
+                  {
+                    name: "EXECUTOR_MCP_URL",
+                    value: "http://executor.agents.svc:8080/mcp",
+                  },
+                  {
+                    name: "EXECUTOR_CLIENT_ID",
+                    value: "console",
+                  },
+                  {
+                    name: "EXECUTOR_CLIENT_TOKEN",
+                    valueFrom: {
+                      secretKeyRef: {
+                        key: "token",
+                        name: "console-executor-token",
+                        optional: true,
+                      },
+                    },
+                  },
+                  {
                     name: "CONSOLE_MODELS_EMAIL_URL",
                     value:
                       "http://email-classifier.email-agent.svc.cluster.local",
@@ -2229,6 +2267,41 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                 podSelector: {
                   matchLabels: {
                     app: "email-classifier",
+                  },
+                },
+              },
+            ],
+          },
+        ],
+        podSelector: {
+          matchLabels: {
+            app: "console",
+          },
+        },
+        policyTypes: ["Egress"],
+      },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: {
+        name: "console-to-executor",
+        namespace: "agents",
+      },
+      spec: {
+        egress: [
+          {
+            ports: [
+              {
+                port: 4400,
+                protocol: "TCP",
+              },
+            ],
+            to: [
+              {
+                podSelector: {
+                  matchLabels: {
+                    app: "executor",
                   },
                 },
               },

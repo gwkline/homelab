@@ -167,3 +167,23 @@ spec:
               app: email-classifier
       ports:
         - { protocol: TCP, port: 8080 }
+---
+# Executor MCP is optional. The Service port is 8080; kube-router matches the
+# pod port 4400 after DNAT, same as hermes-egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: console-to-executor
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels:
+      app: console
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: executor
+      ports:
+        - { protocol: TCP, port: 4400 }

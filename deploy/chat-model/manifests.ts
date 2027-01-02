@@ -36,6 +36,7 @@ export const manifests = {
                   "q8_0",
                   "--reasoning",
                   "off",
+                  "--jinja",
                   "--no-ui",
                 ],
                 image: LLAMA_CPP_IMAGE,

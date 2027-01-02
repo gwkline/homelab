@@ -17,8 +17,9 @@ import {
 import type { ModelReply } from "./decode.ts";
 import type { BackendConfig } from "./model-backend.ts";
 import { backendHealth, listBackend, makeBackend } from "./model-backend.ts";
-import type { ModelInput } from "./model-request.ts";
-import { makeAskModel } from "./model-request.ts";
+import type { AskLimits, ModelInput } from "./model-request.ts";
+import { defaultAskLimits, makeAskModel } from "./model-request.ts";
+import type { ToolStep } from "./tool.ts";
 
 type Selection = Pick<AskInput, "model"> & {
   readonly source?: "homelab" | "mac";
@@ -28,6 +29,7 @@ interface Answer {
   readonly model: string;
   readonly reply: ModelReply;
   readonly source: AskModelOption["source"];
+  readonly steps: readonly ToolStep[];
 }
 
 interface Registry {
@@ -53,7 +55,8 @@ export const makeAskModelRegistry = Effect.fnUntraced(function* (
   homelabConfig: BackendConfig,
   macConfig: BackendConfig,
   fetcher: typeof fetch = globalThis.fetch,
-  timeout?: Duration.Input
+  timeout?: Duration.Input,
+  limits: Partial<AskLimits> = {}
 ): Effect.fn.Return<Registry> {
   const homelab = yield* makeBackend(homelabConfig, "homelab", fetcher);
   const mac = yield* makeBackend(macConfig, "mac", fetcher);
@@ -80,10 +83,18 @@ export const makeAskModelRegistry = Effect.fnUntraced(function* (
           model,
           backend.config.apiKey,
           fetcher,
-          timeout
+          timeout,
+          limits
         );
-        const reply = ask === null ? null : yield* ask(input);
-        return reply ? { model, reply, source: backend.source } : null;
+        const result = ask === null ? null : yield* ask(input);
+        return result
+          ? {
+              model,
+              reply: result.reply,
+              source: backend.source,
+              steps: result.steps,
+            }
+          : null;
       }),
     configured,
     // Lists the homelab's models without the completion that health runs.
@@ -147,18 +158,37 @@ export const AskModelLive = Layer.effect(
       "CONSOLE_ASK_MAC_MODEL",
       "CONSOLE_ASK_MAC_API_KEY"
     );
+    const seconds = Schema.NumberFromString.check(
+      Schema.isInt(),
+      Schema.isGreaterThanOrEqualTo(1)
+    );
     const timeout = yield* Config.schema(
-      Schema.NumberFromString.check(
-        Schema.isInt(),
-        Schema.isGreaterThanOrEqualTo(1)
-      ),
+      seconds,
       "CONSOLE_ASK_TIMEOUT_SECONDS"
     ).pipe(Config.withDefault(25));
+    const maxSteps = yield* Config.schema(
+      seconds,
+      "CONSOLE_ASK_MAX_STEPS"
+    ).pipe(Config.withDefault(6));
+    const stepTimeout = yield* Config.schema(
+      seconds,
+      "CONSOLE_ASK_STEP_TIMEOUT_SECONDS"
+    ).pipe(Config.withDefault(45));
+    const toolTimeout = yield* Config.schema(
+      seconds,
+      "CONSOLE_ASK_TOOL_TIMEOUT_SECONDS"
+    ).pipe(Config.withDefault(20));
     const registry = yield* makeAskModelRegistry(
       homelab,
       mac,
       globalThis.fetch,
-      Duration.seconds(timeout)
+      Duration.seconds(timeout),
+      {
+        ...defaultAskLimits(Duration.seconds(timeout)),
+        maxSteps,
+        stepTimeout: Duration.seconds(stepTimeout),
+        toolTimeout: Duration.seconds(toolTimeout),
+      }
     );
     yield* Effect.forkScoped(registry.health(), { startImmediately: true });
     return registry;
@@ -201,7 +231,21 @@ export const AskModelFixture = Layer.succeed(AskModel, {
     );
     return Effect.succeed(
       model
-        ? { model: model.id, reply: fixtureReply(input), source: model.source }
+        ? {
+            model: model.id,
+            reply: fixtureReply(input),
+            source: model.source,
+            steps:
+              (input.tools?.length ?? 0) > 0
+                ? [
+                    {
+                      name: "search_knowledge",
+                      ok: true,
+                      summary: "Fixture knowledge lookup",
+                    },
+                  ]
+                : [],
+          }
         : null
     );
   },

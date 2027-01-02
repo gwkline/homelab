@@ -24,6 +24,21 @@ const answer = <M>(
     .class("ask-answer")
     .children(
       h.p.class("ask-answer-text").children(result.answer),
+      (result.steps?.length ?? 0) > 0 &&
+        h.details.children(
+          h.summary.children(`Tools used (${result.steps?.length ?? 0})`),
+          h.ul.children(
+            (result.steps ?? []).map(({ name, ok, summary }) =>
+              h.li.children(
+                h.strong.children(name),
+                h.span
+                  .class("ask-step-status")
+                  .children(ok ? " · done" : " · failed"),
+                summary ? h.p.children(summary) : null
+              )
+            )
+          )
+        ),
       (result.evidence.length > 0 || result.coverage.length > 0) &&
         h.details.children(
           h.summary.children(
