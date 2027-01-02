@@ -32,7 +32,7 @@ const answer = <M>(
               h.li.children(
                 h.strong.children(name),
                 h.span
-                  .class("ask-source-type")
+                  .class("ask-step-status")
                   .children(ok ? " · done" : " · failed"),
                 summary ? h.p.children(summary) : null
               )
