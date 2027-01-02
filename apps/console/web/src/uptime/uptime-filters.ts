@@ -8,6 +8,7 @@ import { Message } from "./uptime-message.ts";
 export const UptimeFilters = (
   h: Html.H<typeof Message.Type>,
   {
+    history,
     infra,
     q = "",
     sort,
@@ -23,6 +24,9 @@ export const UptimeFilters = (
         : []),
       ...(infra === "all"
         ? [{ id: "infra", label: "Infrastructure", value: "Shown" }]
+        : []),
+      ...(history === "shown"
+        ? [{ id: "history", label: "History", value: "Shown" }]
         : []),
     ],
     display: h.select
@@ -71,6 +75,18 @@ export const UptimeFilters = (
             Message.ToggledInfrastructure({ checked })
           ),
         "Show infrastructure"
+      ),
+      h.label.class("uptime-infra-toggle").children(
+        // ui-field: Filter chips target the native input by data-filter; checked binds its live state.
+        h.input
+          .attrs({
+            "aria-label": "Show history",
+            "data-filter": "history",
+            type: "checkbox",
+          })
+          .checked(history === "shown")
+          .on("change", ({ checked }) => Message.ToggledHistory({ checked })),
+        "Show history"
       )
     ),
     id: h.id("uptime-search"),
@@ -79,6 +95,9 @@ export const UptimeFilters = (
     onRemove: (id) => {
       if (id === "infra") {
         return Message.ToggledInfrastructure({ checked: false });
+      }
+      if (id === "history") {
+        return Message.ToggledHistory({ checked: false });
       }
       return id === "search"
         ? Message.UpdatedSearch({ value: "" })

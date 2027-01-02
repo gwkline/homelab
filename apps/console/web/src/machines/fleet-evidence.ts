@@ -1,9 +1,13 @@
 import type { FleetSnapshotResponse } from "@homelab/api/machines";
 import { StatusDot } from "@homelab/design/Status";
 import type { Machine } from "@homelab/domain/machine";
+import { simulateOfflineImpact } from "@homelab/domain/machine-fleet";
 import type { MachineFleetHost } from "@homelab/domain/machine-fleet";
 import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
+
+import { ReloadLink } from "../shell/reload-link.ts";
+import { offlineClaim } from "./offline-claim.ts";
 
 import "./machine-fleet.css";
 
@@ -14,6 +18,8 @@ export interface FleetEvidence {
   readonly notice: string | null;
   readonly snapshot: Snapshot | null;
 }
+
+const readFailed = "Fleet snapshot unavailable";
 
 const snapshotNotices = {
   malformed: "Fleet snapshot has an invalid format",
@@ -26,7 +32,7 @@ export const fleetEvidenceOf = <E>(
   result: AsyncResult.AsyncResult<FleetSnapshotResponse, E>
 ): FleetEvidence => {
   if (AsyncResult.isFailure(result)) {
-    return { notice: "Fleet snapshot unavailable", snapshot: null };
+    return { notice: readFailed, snapshot: null };
   }
   if (!AsyncResult.isSuccess(result)) {
     return { notice: null, snapshot: null };
@@ -37,7 +43,11 @@ export const fleetEvidenceOf = <E>(
     : { notice: snapshotNotices[status], snapshot: null };
 };
 
-export const FleetNotice = <M>(h: Html.H<M>, notice: string | null) =>
+export const FleetNotice = <M>(
+  h: Html.H<M>,
+  notice: string | null,
+  href: string
+) =>
   notice === null
     ? null
     : h.p
@@ -45,7 +55,9 @@ export const FleetNotice = <M>(h: Html.H<M>, notice: string | null) =>
         .class("fleet-notice")
         .children(
           StatusDot(h, "warn", notice),
-          " · Published signals are unknown."
+          " · Published signals are unknown.",
+          // A failed read reloads; the other notices describe the file itself.
+          ...(notice === readFailed ? [" ", ReloadLink(h, "Retry", href)] : [])
         );
 
 const roles = {
@@ -70,7 +82,8 @@ export const fleetRoleSummary = (
     return "Unregistered";
   }
   const actual = fleetRole(host.actualRole);
-  return host.declaredRole === host.actualRole
+  return host.declaredRole === host.actualRole ||
+    host.declaredRole === "unknown"
     ? actual
     : `${fleetRole(host.declaredRole)} (actual: ${actual})`;
 };
@@ -104,7 +117,9 @@ export const drainingOf = (host: MachineFleetHost | undefined) =>
   booleanLabel(host?.draining, "Draining", "Not draining");
 
 export const timeLabel = (date: string) =>
-  `${date.slice(0, 10)} ${date.slice(11)}`.replace("Z", " UTC");
+  `${date.slice(0, 10)} ${date.slice(11)}`
+    .replace(/\.\d+/u, "")
+    .replace("Z", " UTC");
 
 export const lastSeenOf = (host: MachineFleetHost | undefined) =>
   host?.lastSeenAt ? timeLabel(host.lastSeenAt) : "Unknown";
@@ -143,6 +158,25 @@ export const gpuOf = (host: MachineFleetHost | undefined) => {
   };
 };
 
+const bucketLabel = (bucket: MachineFleetHost["storage"]["system"]) => {
+  const parts = (
+    [
+      [bucket.usedBytes, "used"],
+      [bucket.freeBytes, "free"],
+      [bucket.capacityBytes, "capacity"],
+    ] as const
+  ).flatMap(([value, label]) =>
+    value === "unknown" ? [] : [`${bytesLabel(value)} ${label}`]
+  );
+  if (parts.length === 0) {
+    return "Not measured";
+  }
+  if (bucket.usedBytes === "unknown" && bucket.freeBytes === "unknown") {
+    parts.push("usage not measured");
+  }
+  return parts.join(" · ");
+};
+
 export const storageOf = (host: MachineFleetHost | undefined) =>
   (
     [
@@ -151,10 +185,56 @@ export const storageOf = (host: MachineFleetHost | undefined) =>
       ["Physical volumes", "physicalVolumes"],
       ["PVCs", "pvcs"],
     ] as const
-  ).map(([label, key]) => {
-    const bucket = host?.storage[key];
-    return {
-      label,
-      value: `${bytesLabel(bucket?.usedBytes)} used · ${bytesLabel(bucket?.freeBytes)} free · ${bytesLabel(bucket?.capacityBytes)} capacity`,
-    };
-  });
+  ).map(([label, key]) => ({
+    label,
+    value: host === undefined ? "Unknown" : bucketLabel(host.storage[key]),
+  }));
+
+// Published facts worth a list row. Unmeasured signals are explained once on
+// the machine page instead of repeating "Unknown" down the list.
+export const listFacts = (host: MachineFleetHost | undefined) => {
+  if (host === undefined) {
+    return {};
+  }
+  const { compute, draining, lastSeenAt, modelEligibility } = host;
+  const headroom = headroomOf(host);
+  const gpu = gpuOf(host);
+  return {
+    availability:
+      host.availability === "unknown" ? undefined : host.availability,
+    cpu:
+      compute.allocatableCpuCores === "unknown" &&
+      compute.requestedCpuCores === "unknown"
+        ? undefined
+        : headroom.cpu,
+    drain: draining === true ? drainingOf(host) : undefined,
+    gpu:
+      [
+        compute.gpu.installed === "unknown" ? null : gpu.installed,
+        compute.gpu.availableVramBytes === "unknown"
+          ? null
+          : `VRAM ${gpu.vram}`,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ") || undefined,
+    memory:
+      compute.allocatableMemoryBytes === "unknown" &&
+      compute.requestedMemoryBytes === "unknown"
+        ? undefined
+        : headroom.memory,
+    model:
+      modelEligibility.status === "unknown"
+        ? undefined
+        : modelEligibilityOf(host),
+    seen: lastSeenAt === null ? undefined : lastSeenOf(host),
+  };
+};
+
+export const offlineSummary = (
+  host: MachineFleetHost | undefined,
+  hosts: readonly MachineFleetHost[],
+  liveMachines: Parameters<typeof simulateOfflineImpact>[2]
+) =>
+  host === undefined
+    ? "Not assessed"
+    : offlineClaim(simulateOfflineImpact(host, hosts, liveMachines));
