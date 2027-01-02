@@ -10,7 +10,8 @@ export const PersonalNav: Omit<NavEntry, "href"> = {
   active: (route) =>
     route._tag === "Personal" ||
     route._tag === "PersonalTasks" ||
-    route._tag === "PersonalTracker",
+    route._tag === "PersonalTracker" ||
+    route._tag === "Executor",
   group: "Home",
   icon: "layoutDashboard",
   label: "Personal",
