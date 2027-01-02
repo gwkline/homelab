@@ -96,7 +96,7 @@ After replacing OAuth credentials, sync the ExternalSecret (`KUBECONFIG=~/kubeco
 
 ## How exposure works
 
-Console and the app Ingresses use the same ProxyGroup in front of their respective ClusterIP Services. Each Ingress creates a distinct Tailscale Service. The proxy terminates HTTPS and forwards requests (including WebSockets). The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
+Console and the app Ingresses use the same ProxyGroup in front of their respective ClusterIP Services. The two [CLIProxyAPI hubs](../cliproxyapi/README.md) are the exception: each uses a standalone proxy, so neither depends on the ProxyGroup being installed. Each Ingress in the group creates a distinct Tailscale Service. The proxy terminates HTTPS and forwards requests (including WebSockets). The first label is `spec.tls[0].hosts[0]`; Kubernetes Ingress status reports the full MagicDNS hostname.
 
 ```yaml
 apiVersion: networking.k8s.io/v1

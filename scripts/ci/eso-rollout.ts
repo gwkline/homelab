@@ -11,6 +11,15 @@ const sharedStore = "ClusterSecretStore/onepassword";
 
 const manifestSources: readonly (readonly [string, readonly string[]])[] = [
   [
+    "cliproxyapi/base/externalsecret.yaml",
+    [
+      "agents/cliproxyapi-personal",
+      "agents/cliproxyapi-personal-client",
+      "agents/cliproxyapi-work",
+      "agents/cliproxyapi-work-client",
+    ],
+  ],
+  [
     "console/base/externalsecret.yaml",
     ["agents/console-auth", "agents/console-tool-auth"],
   ],

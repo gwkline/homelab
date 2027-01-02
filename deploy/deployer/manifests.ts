@@ -95,6 +95,25 @@ export const manifests = {
           resources: ["configmaps"],
           verbs: ["get", "patch"],
         },
+        // First-time server-side apply checks create with the name from the PATCH URL.
+        {
+          apiGroups: [""],
+          resourceNames: ["cliproxyapi-tools", "t3code-desktop-workspaces"],
+          resources: ["configmaps"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: [""],
+          resourceNames: ["cliproxyapi-personal", "cliproxyapi-work"],
+          resources: ["persistentvolumeclaims", "services"],
+          verbs: ["get", "create", "patch"],
+        },
+        {
+          apiGroups: ["networking.k8s.io"],
+          resourceNames: ["cliproxyapi-personal", "cliproxyapi-work"],
+          resources: ["ingresses"],
+          verbs: ["get", "create", "patch"],
+        },
         {
           apiGroups: ["networking.k8s.io"],
           resources: ["networkpolicies"],

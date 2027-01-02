@@ -71,6 +71,17 @@ const PROXY_LABELS = {
   "tailscale.com/parent-resource-type": "proxygroup",
 };
 
+// These hubs use their own proxies so they work before the ProxyGroup is installed.
+const STANDALONE_INGRESSES: ReadonlySet<string> = new Set([
+  "agents/cliproxyapi-personal",
+  "agents/cliproxyapi-work",
+]);
+
+const expectedProxyGroup = ({ metadata }: K8sObject): string | undefined =>
+  STANDALONE_INGRESSES.has(`${metadata?.namespace}/${metadata?.name}`)
+    ? undefined
+    : PROXY_GROUP;
+
 const proxyGroupIngressViolations = (
   homeDocs: readonly K8sObject[]
 ): readonly string[] => {
@@ -86,11 +97,13 @@ const proxyGroupIngressViolations = (
     ingresses.some(
       (doc) =>
         doc.metadata?.annotations?.["tailscale.com/proxy-group"] !==
-          PROXY_GROUP ||
+          expectedProxyGroup(doc) ||
         doc.metadata?.annotations?.["tailscale.com/proxy-class"] !== undefined
     )
   ) {
-    return ["All home Tailscale Ingresses must use homelab-ingress"];
+    return [
+      "Home Tailscale Ingresses must use homelab-ingress unless listed as standalone",
+    ];
   }
   return [];
 };

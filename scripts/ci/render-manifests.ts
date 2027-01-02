@@ -7,6 +7,7 @@ import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 import type { Scalar } from "yaml";
 
 import { manifests as chatModel } from "../../deploy/chat-model/manifests.ts";
+import { manifests as cliproxyapi } from "../../deploy/cliproxyapi/manifests.ts";
 import { manifests as consoleManifests } from "../../deploy/console/manifests.ts";
 import { manifests as coredns } from "../../deploy/coredns/manifests.ts";
 import { manifests as deployer } from "../../deploy/deployer/manifests.ts";
@@ -49,6 +50,7 @@ import type { ManifestBundle } from "./manifest-schema.ts";
 
 export const bases = {
   "chat-model": chatModel,
+  cliproxyapi,
   console: consoleManifests,
   coredns,
   deployer,

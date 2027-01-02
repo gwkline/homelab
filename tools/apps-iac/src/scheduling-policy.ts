@@ -52,6 +52,8 @@ export const homelabSchedulingPolicy: SchedulingPolicy = {
       existingOnly: true,
       pinnedException: "gpu",
     }),
+    "agents/Deployment/cliproxyapi-personal": platform,
+    "agents/Deployment/cliproxyapi-work": platform,
     "agents/Deployment/console": platform,
     "agents/Deployment/console-actions": spread,
     "agents/Deployment/knowledge-embedder": spread,
