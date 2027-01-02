@@ -199,7 +199,7 @@ it.each(unsupportedRules)(
   }
 );
 
-it("leaves Console Actions on the legacy Hermes endpoint and bearer reference", () => {
+it("pairs the desktop endpoint with its required bearer for Console Actions", () => {
   const template = deployment.spec["template"] as {
     readonly spec: {
       readonly containers: readonly {
@@ -212,9 +212,14 @@ it("leaves Console Actions on the legacy Hermes endpoint and bearer reference", 
   const actions = template.spec.containers.find(
     ({ name }) => name === "console-actions"
   );
-  expect(actions?.env.map(({ name }) => name)).not.toContain(
-    "CONSOLE_HERMES_URL"
-  );
+  expect(
+    actions?.env.filter(({ name }) => name === "CONSOLE_HERMES_URL")
+  ).toStrictEqual([
+    {
+      name: "CONSOLE_HERMES_URL",
+      value: "http://hermes-desktop-api.hermes-desktop.svc.cluster.local:8642",
+    },
+  ]);
   expect(actions?.envFrom ?? []).toStrictEqual([]);
   expect(
     actions?.env.find(({ name }) => name === "CONSOLE_HERMES_API_KEY")
@@ -223,8 +228,8 @@ it("leaves Console Actions on the legacy Hermes endpoint and bearer reference", 
     valueFrom: {
       secretKeyRef: {
         key: "token",
-        name: "hermes-console-api",
-        optional: true,
+        name: "hermes-desktop-console-api",
+        optional: false,
       },
     },
   });

@@ -1,0 +1,149 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hermes-desktop-restore-drill-b2
+  namespace: hermes-desktop
+spec:
+  schedule: "15 2 * * *"
+  timeZone: Etc/UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 10800
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: hermes-desktop-restore-drill-b2
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10000
+            runAsGroup: 10000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: restic-restore
+              image: docker.io/restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a
+              command: [restic]
+              args:
+                [
+                  --no-lock,
+                  --password-file,
+                  /secrets/offsite/password,
+                  restore,
+                  latest,
+                  --host,
+                  hermes-desktop,
+                  --tag,
+                  "hermes-state,b2-only",
+                  --verify,
+                  --target,
+                  /restore,
+                ]
+              env:
+                - { name: RESTIC_CACHE_DIR, value: /tmp/cache }
+                - name: RESTIC_REPOSITORY
+                  valueFrom:
+                    secretKeyRef:
+                      name: hermes-backup-offsite
+                      key: repository
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: hermes-backup-offsite
+                      key: keyID
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: hermes-backup-offsite
+                      key: appKey
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 4Gi }
+                limits: { cpu: "2", memory: 1Gi, ephemeral-storage: 10Gi }
+              volumeMounts:
+                - { name: restore, mountPath: /restore }
+                - { name: scratch, mountPath: /tmp }
+                - {
+                    name: offsite-password,
+                    mountPath: /secrets/offsite,
+                    readOnly: true,
+                  }
+          containers:
+            - name: verify-restore
+              image: nousresearch/hermes-agent@sha256:9f8dd7b15c93167a77a9fc0b72eca822d1ff35c322f5cdd0381c3bb18ca3d312
+              command: [python, -B, /backup/verify-restore-b2.py]
+              args: [--restore-dir, /restore/snapshot/state]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 4Gi }
+                limits: { cpu: "1", memory: 512Mi, ephemeral-storage: 10Gi }
+              volumeMounts:
+                - { name: restore, mountPath: /restore, readOnly: true }
+                - { name: helper, mountPath: /backup, readOnly: true }
+          volumes:
+            - name: restore
+              emptyDir:
+                sizeLimit: 8Gi
+            - name: helper
+              configMap:
+                name: hermes-desktop-snapshot-b2
+            - name: scratch
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: offsite-password
+              secret:
+                secretName: hermes-backup-offsite
+                items:
+                  - { key: password, path: password }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-desktop-restore-drill-b2
+  namespace: hermes-desktop
+spec:
+  podSelector:
+    matchLabels:
+      app: hermes-desktop-restore-drill-b2
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              [
+                10.0.0.0/8,
+                127.0.0.0/8,
+                172.16.0.0/12,
+                192.168.0.0/16,
+                169.254.0.0/16,
+                100.64.0.0/10,
+              ]
+      ports:
+        - { protocol: TCP, port: 443 }

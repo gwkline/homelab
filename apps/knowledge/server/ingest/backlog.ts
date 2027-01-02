@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
+import { firstMarkdownHeading } from "../../src/chunk/layout.ts";
 import { classifyContent } from "../../src/git/sync.ts";
 import { PERSONAL_NAMESPACE } from "./queue.ts";
 import type { BacklogItem, EnqueueResult, IngestStore } from "./store.ts";
@@ -76,7 +77,7 @@ export const submitBacklogItem = async (
       namespace: PERSONAL_NAMESPACE,
       provenance: { contentHash, path: externalId },
       source: BACKLOG_SOURCE_LABEL,
-      title: path.basename(externalId),
+      title: firstMarkdownHeading(content) ?? path.basename(externalId),
       url: null,
       versionId: `${documentId}-c${contentHash.slice(0, 12)}${replaces}`,
     },
