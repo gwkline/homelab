@@ -6,8 +6,9 @@ import { EmptyState } from "@homelab/design/EmptyState";
 import { InlineAlert } from "@homelab/design/InlineAlert";
 import { SkeletonRows } from "@homelab/design/Skeleton";
 import { SearchField } from "@homelab/design/TextField";
-import { Option } from "effect";
+import { Effect, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
+import { Mount } from "effect/ui";
 
 import { AppRoute } from "../registry/routes.ts";
 import { PanelLinks } from "../shell/panel-links.ts";
@@ -15,6 +16,25 @@ import { albumListShown, PhotosPage } from "./photos-component.ts";
 import { problemReasons } from "./photos-format.ts";
 import { Message } from "./photos-message.ts";
 import { Albums, Timeline } from "./photos-views.ts";
+
+const loadNearEnd = Mount.make("LoadPhotosNearEnd", {}, (node: HTMLElement) =>
+  Effect.callback<ReturnType<typeof Message.LoadedMore>>((resume) => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          resume(Effect.succeed(Message.LoadedMore()));
+        }
+      },
+      {
+        root: node.closest(".workspace-panel"),
+        rootMargin: [0, 0, 800].map((distance) => `${distance}px`).join(" "),
+      }
+    );
+    observer.observe(node);
+    return Effect.sync(() => observer.disconnect());
+  })
+);
 
 const Failure = PhotosPage.fragment((h, state: PhotosProblem["state"]) =>
   EmptyState(h, {
@@ -49,20 +69,31 @@ const Assets = PhotosPage.fragment((h) =>
         Timeline(h, value.items, (asset, index) =>
           Message.OpenedPhoto({ asset, index })
         ),
+        value.more._tag === "Available"
+          ? h.div.attr("aria-hidden", "true").onMount(loadNearEnd({}))
+          : null,
+        value.more._tag === "End"
+          ? h.p.class("photos-end").children("End of photos")
+          : null,
+        h.p
+          .class("photos-page-status")
+          .attr("role", "status")
+          .children(
+            value.more._tag === "Loading" ? "Loading more photos…" : null
+          ),
         value.more._tag === "Failed"
           ? InlineAlert(h, {
               kind: "warn",
               reason: "More photos could not be loaded.",
             })
           : null,
-        value.more._tag === "End"
-          ? null
-          : Button(h, {
-              label: "Load more",
-              loading: value.more._tag === "Loading",
+        value.more._tag === "Failed"
+          ? Button(h, {
+              label: "Retry",
               onClick: Message.LoadedMore(),
               variant: "secondary",
             })
+          : null
       );
     },
   })
