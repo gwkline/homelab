@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 const profiles = ["personal", "work"] as const;
 export const hubPort = 8317;
 const clients = (profile: "personal" | "work") => {
@@ -32,7 +34,15 @@ exec /usr/local/bin/codex "$@"
   };
 };
 
-export const hubTools = { ...clients("personal"), ...clients("work") };
+export const hubTools = {
+  ...clients("personal"),
+  ...clients("work"),
+  // Indentation goes for the same folding reason as in the Codex launchers.
+  "t3-providers.mjs": readFileSync(
+    new URL("t3-providers.mjs", import.meta.url),
+    "utf-8"
+  ).replaceAll(/^ +/gmu, ""),
+};
 
 // Every personal T3 instance mounts the same launchers and client keys.
 export const hubClientMounts = [
