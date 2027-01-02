@@ -5,6 +5,7 @@ import { PageLayout } from "@homelab/design/PageLayout";
 
 import { readStream } from "../data/reading.ts";
 import { AppRoute } from "../registry/routes.ts";
+import { ConnectionFailure } from "./connection-failure.ts";
 import { FleetNotice, fleetEvidenceOf } from "./fleet-evidence.ts";
 import { listBodyFragment } from "./machines-list.ts";
 import { MachinesMessage, MachinesPageDef } from "./machines-page-def.ts";
@@ -181,6 +182,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
         (reading.data?.machines ?? []).flatMap((machine) => machine.roles)
       ),
     ].toSorted();
+    const retryHref = AppRoute.print(route);
     const title =
       capacity === undefined
         ? "Machines"
@@ -188,8 +190,10 @@ export const MachinesPageView = MachinesPageDef.fragment(
     if (reading.data === null) {
       return PageLayout(h, {
         body: h.div.children(
-          FleetNotice(h, fleet.notice),
-          h.p.attr("role", "status").children("Connecting to the cluster…")
+          FleetNotice(h, fleet.notice, retryHref),
+          reading.state === "down"
+            ? ConnectionFailure(h, "The cluster is unreachable.", retryHref)
+            : h.p.attr("role", "status").children("Connecting to the cluster…")
         ),
         layout: "collection",
         title,
@@ -197,6 +201,10 @@ export const MachinesPageView = MachinesPageDef.fragment(
     }
     return PageLayout(h, {
       body: h.div.class("machines-page").children(
+        // The stream ended for good, so only a reload brings it back.
+        reading.state === "down"
+          ? ConnectionFailure(h, "The cluster is unreachable.", retryHref)
+          : null,
         listBodyFragment(h, reading.data, reading, fleet, {
           capacity,
           dir,
@@ -204,6 +212,7 @@ export const MachinesPageView = MachinesPageDef.fragment(
           page,
           pageSize,
           readiness,
+          retryHref,
           role,
           sort,
           unhealthy: unhealthy === "true",

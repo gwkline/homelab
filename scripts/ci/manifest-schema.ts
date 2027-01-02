@@ -418,6 +418,7 @@ const Container = Struct({
         mountPath: String,
         name: String,
         readOnly: optional(Boolean),
+        recursiveReadOnly: optional(Literal("Enabled")),
         subPath: optional(String),
       })
     )

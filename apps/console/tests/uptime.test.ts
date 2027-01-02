@@ -1,11 +1,13 @@
 import { it } from "@effect/vitest";
+import { expectedServices } from "@homelab/api/service-identity";
 import { VictoriaMetricsDown } from "@homelab/victoriametrics/fake";
 import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import type { RangeQuery } from "@homelab/victoriametrics/victoriametrics";
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { assert } from "vitest";
 
+import { ReachabilityStoreFixture } from "../server/src/reachability-fixture.ts";
 import { getUptimeStatus } from "../server/src/uptime-rpc.ts";
 
 const midnight = DateTime.toEpochMillis(
@@ -38,6 +40,15 @@ const provideMetrics = (
       querySeries: () => Effect.succeed([]),
       querySeriesLabeled,
     })
+  );
+
+const latestOf = (promql: string) =>
+  Effect.succeed(
+    responseFor(promql).flatMap(({ labels, samples }) =>
+      samples
+        .filter(({ at }) => at === midnight + 2 * hour)
+        .map(({ value }) => ({ labels, value }))
+    )
   );
 
 const responseFor = (promql: string) => {
@@ -96,10 +107,17 @@ it.effect(
       yield* TestClock.setTime(midnight + 2.5 * hour);
       const requests: RangeQuery[] = [];
       const answer = yield* getUptimeStatus(7).pipe(
-        provideMetrics((query) => {
-          requests.push(query);
-          return Effect.succeed(responseFor(query.promql));
-        })
+        provideMetrics(
+          (query) => {
+            requests.push(query);
+            return Effect.succeed(responseFor(query.promql));
+          },
+          ({ promql }) => latestOf(promql)
+        ),
+        Effect.provide(ReachabilityStoreFixture)
+      );
+      const observed = answer.services.filter(
+        ({ lastObservedAt }) => lastObservedAt !== null
       );
       assert.equal(requests.length, 6);
       for (const query of requests) {
@@ -111,7 +129,7 @@ it.effect(
       assert.equal(answer.overallStatus, "degraded");
       assert.closeTo(answer.overallUptimePercent ?? -1, (100 * 5) / 6, 0.001);
       assert.deepEqual(
-        answer.services.map((service) => [service.name, service.currentStatus]),
+        observed.map((service) => [service.name, service.currentStatus]),
         [
           ["api", "degraded"],
           ["agent", "unknown"],
@@ -119,7 +137,7 @@ it.effect(
           ["idle", "scaled-to-zero"],
         ]
       );
-      const [api, , db, idle] = answer.services;
+      const [api, , db, idle] = observed;
       assert.equal(api?.days.length, 7);
       assert.deepEqual(api?.days.slice(-3), [
         {
@@ -170,7 +188,8 @@ it.effect("detects a mid-hour outage without changing hourly history", () =>
             }))
           );
         }
-      )
+      ),
+      Effect.provide(ReachabilityStoreFixture)
     );
     assert.equal(instantQueries.length, 6);
     assert.equal(answer.overallStatus, "outage");
@@ -187,24 +206,39 @@ it.effect("detects a mid-hour outage without changing hourly history", () =>
 it.effect("returns unknown uptime on a successful empty 30-day query", () =>
   Effect.gen(function* () {
     const answer = yield* getUptimeStatus().pipe(
-      provideMetrics(() => Effect.succeed([]))
+      provideMetrics(() => Effect.succeed([])),
+      Effect.provide(ReachabilityStoreFixture)
     );
     assert.equal(answer.windowDays, 30);
     assert.equal(answer.metricsAvailable, true);
     assert.equal(answer.overallStatus, "unknown");
     assert.equal(answer.overallUptimePercent, null);
-    assert.deepEqual(answer.services, []);
+    assert.equal(answer.services.length, expectedServices.length);
+    assert.ok(
+      answer.services.every(
+        ({ currentStatus, membership }) =>
+          currentStatus === "unknown" && membership === "current"
+      )
+    );
   })
 );
 
 it.effect("reports metrics unavailable instead of failing the RPC", () =>
   Effect.gen(function* () {
     const answer = yield* getUptimeStatus().pipe(
-      Effect.provide(VictoriaMetricsDown)
+      Effect.provide(
+        Layer.mergeAll(VictoriaMetricsDown, ReachabilityStoreFixture)
+      )
     );
     assert.equal(answer.metricsAvailable, false);
     assert.equal(answer.overallStatus, "unknown");
     assert.equal(answer.overallUptimePercent, null);
-    assert.deepEqual(answer.services, []);
+    assert.equal(answer.services.length, expectedServices.length);
+    assert.ok(
+      answer.services.every(
+        ({ currentStatus, membership }) =>
+          currentStatus === "unknown" && membership === "current"
+      )
+    );
   })
 );
