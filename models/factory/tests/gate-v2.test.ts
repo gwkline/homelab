@@ -143,8 +143,12 @@ describe("gate v2 builder", () => {
             filter_handled: boolean;
             id: string;
             label: string;
+            snippet: string;
+            subject: string;
           }
       );
+    expect(frozen[0]?.subject).toBe("synthetic");
+    expect(frozen[0]?.snippet).toBe("synthetic");
     expect(frozen.every((entry) => typeof entry.d === "number")).toBe(true);
     expect(
       frozen

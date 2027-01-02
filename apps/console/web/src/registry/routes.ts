@@ -18,7 +18,11 @@ import {
   NamespacesRoute,
 } from "../namespaces/namespaces-route.ts";
 import { OverviewRoute } from "../overview/overview-route.ts";
-import { PersonalRoute } from "../personal/personal-route.ts";
+import {
+  PersonalRoute,
+  PersonalTasksRoute,
+  PersonalTrackerRoute,
+} from "../personal/personal-route.ts";
 import { PhotosRoute } from "../photos/photos-route.ts";
 import { PodRoute, PodsRoute } from "../pods/pods-route.ts";
 import { ServiceRoute, ServicesRoute } from "../services/services-route.ts";
@@ -58,6 +62,8 @@ export const AppRoute = Route.union({
   Uptime: UptimeRoute,
   Photos: PhotosRoute,
   Personal: PersonalRoute,
+  PersonalTasks: PersonalTasksRoute,
+  PersonalTracker: PersonalTrackerRoute,
   NotFound: Route.make("/*", {}),
 });
 export type AppRoute = typeof AppRoute.Type;

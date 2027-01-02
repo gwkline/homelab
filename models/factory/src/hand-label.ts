@@ -12,6 +12,7 @@ import {
   GATE_V2_SLICES,
 } from "./gate-v2.ts";
 import {
+  appendPrivateSync,
   asRecord,
   gitRoot,
   parseJsonl,
@@ -21,6 +22,19 @@ import {
 import { shuffleRows as shuffleWithSeed } from "./stats.ts";
 
 export const shuffleRows = shuffleWithSeed;
+
+export interface HandLabelVote {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface HandLabelPrompt {
+  readonly id: string;
+  readonly from: string;
+  readonly subject: string;
+  readonly snippet: string;
+  readonly suggested: string;
+}
 
 const readOptional = async (path: string): Promise<string | null> => {
   try {
@@ -80,6 +94,26 @@ export const acceptLabel = (
   return config.keys[key] ?? mapLabel(key, config, key);
 };
 
+export const loadHandLabels = async (
+  path: string
+): Promise<HandLabelVote[]> => {
+  const text = await readOptional(path);
+  if (text === null || text.trim() === "") {
+    return [];
+  }
+  return parseJsonl(text, path).map((entry, index) => {
+    const row = asRecord(entry, `${path}[${index}]`);
+    return { id: String(row.id), label: String(row.label) };
+  });
+};
+
+export const appendHandLabel = async (
+  path: string,
+  vote: HandLabelVote
+): Promise<void> => {
+  await appendPrivateSync(path, `${JSON.stringify(vote)}\n`);
+};
+
 const loadPendingRows = async (
   home: string
 ): Promise<Record<string, unknown>[]> => {
@@ -110,6 +144,61 @@ const loadPendingRows = async (
   return rows;
 };
 
+export const runHandLabelSession = async (options: {
+  readonly prompts: readonly HandLabelPrompt[];
+  readonly votesPath: string;
+  readonly suggestions: boolean;
+  readonly classConfigPath?: string;
+  readonly ask: (prompt: HandLabelPrompt) => Promise<string | null>;
+  readonly write?: (text: string) => void;
+}): Promise<{
+  readonly votes: readonly HandLabelVote[];
+  readonly interrupted: boolean;
+}> => {
+  const config = await loadClassConfig(options.classConfigPath);
+  const write = options.write ?? ((text: string) => process.stdout.write(text));
+  const saved = await loadHandLabels(options.votesPath);
+  const done = new Set(saved.map((vote) => vote.id));
+  const votes = [...saved];
+  for (const prompt of options.prompts) {
+    if (done.has(prompt.id)) {
+      continue;
+    }
+    write(
+      `\n${prompt.id}\nFrom: ${prompt.from}\nSubject: ${prompt.subject}\n${prompt.snippet}\n${
+        options.suggestions && prompt.suggested !== ""
+          ? `suggested: ${prompt.suggested}\n`
+          : ""
+      }[r]eply [w]ait_for_gavin [a]rchive [u]nsubscribe\n`
+    );
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- labeling is sequential by design
+      const raw = await options.ask(prompt);
+      if (raw === null) {
+        return { interrupted: true, votes };
+      }
+      try {
+        const label = acceptLabel(
+          raw.trim().toLowerCase(),
+          prompt.suggested,
+          options.suggestions,
+          config
+        );
+        const vote = { id: prompt.id, label };
+        // oxlint-disable-next-line no-await-in-loop -- each vote is fsynced before the next prompt
+        await appendHandLabel(options.votesPath, vote);
+        votes.push(vote);
+        done.add(prompt.id);
+        break;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        write(`${message}\n`);
+      }
+    }
+  }
+  return { interrupted: false, votes };
+};
+
 export const runHandLabelCli = async (options: {
   readonly home: string;
   readonly labeledPath: string;
@@ -123,7 +212,6 @@ export const runHandLabelCli = async (options: {
   const repoRoot =
     options.repoRoot === undefined ? gitRoot(process.cwd()) : options.repoRoot;
   refuseRepoPath(home, repoRoot);
-  const config = await loadClassConfig(options.classConfigPath);
   const pending = await loadPendingRows(home);
   const labeled = new Map(
     parseJsonl(await readUtf8(options.labeledPath), options.labeledPath).map(
@@ -133,14 +221,9 @@ export const runHandLabelCli = async (options: {
       }
     )
   );
-  const prior = await readOptional(nodePath.join(home, "data", GATE_V2_HAND));
-  const done = new Set(
-    prior === null
-      ? []
-      : parseJsonl(prior, GATE_V2_HAND).map((entry, index) =>
-          String(asRecord(entry, `hand[${index}]`).id)
-        )
-  );
+  const votesPath = nodePath.join(home, "data", GATE_V2_HAND);
+  const prior = await loadHandLabels(votesPath);
+  const done = new Set(prior.map((vote) => vote.id));
   const wanted =
     options.idsPath === undefined
       ? null
@@ -152,40 +235,60 @@ export const runHandLabelCli = async (options: {
       (wanted === null || wanted.has(String(row.id)))
   );
   const todo = shuffleRows(pendingTodo, options.seed ?? 1);
-  const showSuggestions = options.suggestions !== false;
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const votes: { id: string; label: string }[] = [];
+  const prompts = todo.map((row) => {
+    const id = String(row.id);
+    const mail = labeled.get(id) ?? {};
+    return {
+      from: String(mail.from ?? row.from ?? ""),
+      id,
+      snippet: String(mail.snippet ?? row.snippet ?? ""),
+      subject: String(mail.subject ?? row.subject ?? ""),
+      suggested: String(row.suggested_label ?? ""),
+    };
+  });
+  const abort = new AbortController();
+  const onSigint = () => {
+    abort.abort();
+  };
+  process.on("SIGINT", onSigint);
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  let interrupted = false;
   try {
-    for (const row of todo) {
-      const id = String(row.id);
-      const mail = labeled.get(id) ?? {};
-      const suggested = String(row.suggested_label ?? "");
-      process.stdout.write(
-        `\n${id}\nFrom: ${String(mail.from ?? "")}\nSubject: ${String(mail.subject ?? "")}\n${String(mail.snippet ?? "")}\n${
-          showSuggestions && suggested !== "" ? `suggested: ${suggested}\n` : ""
-        }[r]eply [w]ait_for_gavin [a]rchive [u]nsubscribe\n`
-      );
-      // oxlint-disable-next-line no-await-in-loop -- labeling is sequential by design
-      const raw = await rl.question("> ");
-      votes.push({
-        id,
-        label: acceptLabel(
-          raw.trim().toLowerCase(),
-          suggested,
-          showSuggestions,
-          config
-        ),
-      });
-    }
+    const session = await runHandLabelSession({
+      ask: async () => {
+        if (abort.signal.aborted) {
+          return null;
+        }
+        try {
+          return await rl.question("> ", { signal: abort.signal });
+        } catch {
+          return null;
+        }
+      },
+      prompts,
+      suggestions: options.suggestions !== false,
+      votesPath,
+      ...(options.classConfigPath === undefined
+        ? {}
+        : { classConfigPath: options.classConfigPath }),
+    });
+    ({ interrupted } = session);
+    await applyHandLabels({
+      home,
+      labels: session.votes,
+      repoRoot,
+      ...(options.classConfigPath === undefined
+        ? {}
+        : { classConfigPath: options.classConfigPath }),
+    });
   } finally {
+    process.off("SIGINT", onSigint);
     rl.close();
   }
-  await applyHandLabels({
-    home,
-    labels: votes,
-    repoRoot,
-    ...(options.classConfigPath === undefined
-      ? {}
-      : { classConfigPath: options.classConfigPath }),
-  });
+  if (interrupted) {
+    process.stdout.write("saved labels and stopped\n");
+  }
 };

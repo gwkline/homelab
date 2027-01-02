@@ -122,17 +122,48 @@ class EmitPredictionsTest(unittest.TestCase):
         data.mkdir()
         (data / "gate_v2_frozen.jsonl").write_text(json.dumps({
             "id": "row-v2", "thread": "th-v2", "d": 1789435200000, "label": "archive",
+            "label_source": "hand", "from": "A <a@example.test>",
+            "subject": "Need this", "snippet": "Please read",
+        }) + "\n", encoding="utf-8")
+        (data / "labeled.jsonl").write_text("", encoding="utf-8")
+        with patch("emit_predictions.data_dir", return_value=data), \
+             patch("emit_predictions.labeled_path", return_value=data / "labeled.jsonl"):
+            rows = gate_rows("v2")
+        self.assertEqual(rows[0]["from"], "A <a@example.test>")
+        self.assertEqual(rows[0]["subject"], "Need this")
+        self.assertEqual(rows[0]["snippet"], "Please read")
+
+    def test_v2_text_falls_back_to_labeled_v3_not_labeled_jsonl(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        data = root / "data"
+        data.mkdir()
+        (data / "gate_v2_frozen.jsonl").write_text(json.dumps({
+            "id": "row-v2", "thread": "th-v2", "d": 1789435200000, "label": "archive",
             "label_source": "hand",
         }) + "\n", encoding="utf-8")
-        (data / "labeled.jsonl").write_text(json.dumps({
+        (data / "labeled.jsonl").write_text("", encoding="utf-8")
+        (data / "labeled_v3.jsonl").write_text(json.dumps({
             "id": "row-v2", "t": "th-v2", "d": 1789435200000, "label": "archive",
-            "from": "A <a@example.test>", "subject": "Need this", "snippet": "Please read",
+            "from": "A <a@example.test>", "subject": "From v3", "snippet": "Body v3",
         }) + "\n", encoding="utf-8")
         with patch("emit_predictions.data_dir", return_value=data), \
              patch("emit_predictions.labeled_path", return_value=data / "labeled.jsonl"):
             rows = gate_rows("v2")
-        self.assertEqual(rows[0]["subject"], "Need this")
-        self.assertEqual(rows[0]["snippet"], "Please read")
+        self.assertEqual(rows[0]["subject"], "From v3")
+        self.assertEqual(rows[0]["snippet"], "Body v3")
+
+    def test_missing_eval_ids_are_listed(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        eval_json = root / "eval.json"
+        eval_json.write_text(json.dumps({"ids": ["row-a"], "y_pred": ["archive"]}), encoding="utf-8")
+        rows = [{"id": "row-a"}, {"id": "row-missing"}]
+        with self.assertRaises(SystemExit) as raised:
+            preds_from_eval_json(eval_json, rows)
+        self.assertIn("row-missing", str(raised.exception))
 
     def test_v2_pending_rows_are_refused(self):
         folder = tempfile.TemporaryDirectory()
