@@ -15,7 +15,6 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   annotations:
-    tailscale.com/proxy-group: homelab-ingress
     tailscale.com/tags: tag:k8s-operator
   name: cliproxyapi-personal
   namespace: agents
@@ -47,7 +46,6 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   annotations:
-    tailscale.com/proxy-group: homelab-ingress
     tailscale.com/tags: tag:k8s-operator
   name: cliproxyapi-work
   namespace: agents

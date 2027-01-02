@@ -212,12 +212,10 @@ const hub = (name: string) => {
       {
         apiVersion: "networking.k8s.io/v1",
         kind: "Ingress",
+        // Standalone: the shared ingress ProxyGroup is not installed yet.
         metadata: {
           ...metadata,
-          annotations: {
-            "tailscale.com/proxy-group": "homelab-ingress",
-            "tailscale.com/tags": "tag:k8s-operator",
-          },
+          annotations: { "tailscale.com/tags": "tag:k8s-operator" },
         },
         spec: {
           defaultBackend: { service: { name, port: { number: port } } },
