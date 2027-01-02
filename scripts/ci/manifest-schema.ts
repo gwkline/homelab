@@ -418,6 +418,7 @@ const Container = Struct({
         mountPath: String,
         name: String,
         readOnly: optional(Boolean),
+        recursiveReadOnly: optional(Literal("Enabled")),
         subPath: optional(String),
       })
     )
@@ -429,6 +430,22 @@ const PodMetadata = Struct({
   labels: StringMap,
 });
 const PodSpec = Struct({
+  // Only a soft node preference: a required term would stop a workload
+  // moving to another node when its usual one is lost.
+  affinity: optional(
+    Struct({
+      nodeAffinity: Struct({
+        preferredDuringSchedulingIgnoredDuringExecution: List(
+          Struct({
+            preference: Struct({
+              matchExpressions: selectorRequirements(labelRequirements),
+            }),
+            weight: Int,
+          })
+        ),
+      }),
+    })
+  ),
   automountServiceAccountToken: optional(Boolean),
   containers: Schema.NonEmptyArray(Container),
   enableServiceLinks: optional(Boolean),

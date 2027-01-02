@@ -8,6 +8,7 @@ export const UptimeSort = Schema.Literals(["name", "uptime"]);
 export const UptimeRoute = Route.make("/uptime", {
   search: {
     days: Schema.optional(Schema.Literals(["7", "30"])),
+    history: Schema.optional(Schema.Literals(["shown"])),
     infra: Schema.optional(Schema.Literals(["all"])),
     q: Schema.optional(Schema.String),
     sort: Schema.optional(UptimeSort),

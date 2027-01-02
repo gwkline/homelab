@@ -1,28 +1,23 @@
 import { createServer } from "node:http";
-import nodePath from "node:path";
 
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node";
 import { PodLogsRpcs } from "@homelab/api/pod-logs";
 import type { KubernetesError } from "@homelab/k8s/errors";
 import type { Kubernetes } from "@homelab/k8s/kubernetes";
 import type { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
-import { Config, Effect, FileSystem, Layer } from "effect";
-import {
-  FetchHttpClient,
-  HttpMiddleware,
-  HttpRouter,
-  HttpServerResponse,
-} from "effect/http";
-import type { HttpClient, HttpServerRequest } from "effect/http";
+import { Config, Effect, Layer } from "effect";
+import type { FileSystem } from "effect";
+import { FetchHttpClient, HttpRouter } from "effect/http";
+import type { HttpClient } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import type { RpcSerialization as SerializationService } from "effect/rpc/RpcSerialization";
 
 import { actionProxy } from "./action-proxy.ts";
 import { AskModelLive } from "./ask/model.ts";
 import { askRoutes } from "./ask/rpc.ts";
-import { contentTypeOf } from "./assets.ts";
 import { tailnetHandshakeAuth } from "./auth/tailnet-handshake.ts";
-import { consoleRpc, uptimeRpc } from "./console-rpc.ts";
+import { boardRoutes } from "./board-route.ts";
+import { consoleRpc, uptimeRoutes } from "./console-rpc.ts";
 import { executorHealthRoutes } from "./executor/route.ts";
 import { timelineRpc } from "./feeds/events/timeline-rpc.ts";
 import { externalSecretsRpc } from "./feeds/external-secrets.ts";
@@ -54,69 +49,14 @@ import { personalTravelRoutes } from "./personal/travel-route.ts";
 import { photosRoutes } from "./photos/immich-route.ts";
 import { ImmichLive } from "./photos/immich-upstream.ts";
 import { PodLogsRpcHandlers } from "./pod-logs-rpc.ts";
+import { reachabilityLive } from "./reachability-store.ts";
+import type { ReachabilityStore } from "./reachability-store.ts";
+import { staticRoutes } from "./static-routes.ts";
 import { toolRoutes } from "./tools-route.ts";
 // oxfmt-ignore
 import { personalRoutes } from "./personal/personal-route.ts";
 
 const port = Config.Number("CONSOLE_PORT").pipe(Config.withDefault(8788));
-// Serve built assets and route misses through the client index.
-const staticRoutes = Layer.unwrap(
-  Effect.map(
-    Config.String("CONSOLE_WEB_DIST").pipe(Config.withDefault("web/dist")),
-    (root) =>
-      HttpRouter.use(
-        Effect.fnUntraced(function* (router) {
-          const serve = (request: HttpServerRequest.HttpServerRequest) =>
-            Effect.gen(function* () {
-              const fs = yield* FileSystem.FileSystem;
-              const requested = new URL(request.url, "http://fixture").pathname;
-              // Normalize inside the dist root: a request can never
-              // climb out of the asset directory it is served from.
-              const within = nodePath.posix
-                .normalize(requested)
-                .replace(/^\.\./u, "");
-              const file = nodePath.posix.join(root, within);
-              // Files answer as themselves; directories and misses
-              // fall back to the index so client routes resolve, and a
-              // read failure of even the index is an honest 404.
-              const stats = yield* Effect.orElseSucceed(
-                fs.stat(file),
-                () => null
-              );
-              const asset = requested.startsWith("/assets/");
-              if (asset && stats?.type !== "File") {
-                return HttpServerResponse.text("Asset not found", {
-                  status: 404,
-                });
-              }
-              const asFile =
-                stats !== null && stats.type === "File"
-                  ? file
-                  : nodePath.posix.join(root, "index.html");
-              const body = yield* Effect.orElseSucceed(
-                fs.readFile(asFile),
-                () => null
-              );
-              if (body === null) {
-                return HttpServerResponse.text("not found").pipe(
-                  HttpServerResponse.setStatus(404)
-                );
-              }
-              return HttpServerResponse.uint8Array(body, {
-                contentType: contentTypeOf(asFile),
-                headers: {
-                  "cache-control": asset
-                    ? "public, max-age=31536000, immutable"
-                    : "no-cache",
-                },
-              });
-            });
-          const compress = HttpMiddleware.compression({ algorithms: ["gzip"] });
-          yield* router.add("GET", "/*", (request) => compress(serve(request)));
-        })
-      ).pipe(HttpRouter.provideRequest(NodeHttpServer.layerHttpServices))
-  )
-);
 // Layer memoization lets health routes and RPC handlers share one MachinesState.
 const foldDependencies = (
   kubernetes: Layer.Layer<
@@ -180,7 +120,8 @@ const consoleLayer = (
   >,
   inference: typeof modelsLive,
   immich: typeof ImmichLive,
-  evidence: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>
+  evidence: Layer.Layer<OverviewEvidenceSource, never, FileSystem.FileSystem>,
+  reachability: Layer.Layer<ReachabilityStore, Config.ConfigError>
 ) =>
   Layer.mergeAll(
     healthRoutes(fold),
@@ -190,7 +131,9 @@ const consoleLayer = (
     staticRoutes,
     tailnetHandshakeAuth,
     services,
-    Layer.mergeAll(consoleRpc, uptimeRpc).pipe(Layer.provide(dependencies)),
+    Layer.mergeAll(consoleRpc, uptimeRoutes(reachability)).pipe(
+      Layer.provide(dependencies)
+    ),
     overviewEvidenceRpc(evidence).pipe(
       Layer.provide(
         Layer.mergeAll(NodeFileSystem.layer, RpcSerialization.layerNdjson)
@@ -210,6 +153,7 @@ const consoleLayer = (
         Layer.provide(NodeFileSystem.layer)
       )
     ),
+    boardRoutes,
     toolRoutes.pipe(Layer.provide(inference)),
     personalRoutes(),
     personalRecordRoutes,
@@ -257,7 +201,8 @@ export const consoleServer = (
     HttpRouter.HttpRouter | FileSystem.FileSystem
   > = actionProxy,
   inference = modelsLive,
-  immich = ImmichLive
+  immich = ImmichLive,
+  reachability = reachabilityLive(metrics)
 ) =>
   Layer.unwrap(
     Effect.map(port, (listenPort) => {
@@ -283,14 +228,13 @@ export const consoleServer = (
             actionRoutes,
             inference,
             immich,
-            evidence
+            evidence,
+            reachability
           )
         ),
         NodeHttpServer.layerServer(createServer, {
-          // WebSockets get a close frame (1001) and stragglers are
-          // ended after the wait; the default 20 seconds is longer
-          // than a browser client needs to notice and reconnect
-          // elsewhere.
+          // WebSockets get a close frame (1001); browsers reconnect
+          // elsewhere well before the default 20 seconds.
           gracefulShutdownTimeout: "10 seconds",
           port: listenPort,
         })

@@ -67,6 +67,7 @@ it.effect(
           };
         }),
       configured: true,
+      discovery: () => Effect.die("Unused in knowledge tool tests"),
       health: () =>
         Effect.succeed({ homelab: "healthy", mac: "unconfigured", ok: true }),
       listModels: () =>

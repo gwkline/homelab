@@ -1,3 +1,4 @@
+import { agentBoard } from "../../apps/console-board/listeners.ts";
 import {
   dnsEgress,
   kustomization,
@@ -202,6 +203,7 @@ export const manifests = {
             containers: [
               {
                 env: [
+                  agentBoard("t3code-desktop"),
                   { name: "GITHUB_TOKEN_FILE", value: "/secrets/token" },
                   configEnv("WORKSPACE_REPOS", workspaces, "repos"),
                   configEnv("EXECUTOR_MCP_URL", "t3code-executor", "mcp-url"),

@@ -90,6 +90,7 @@ export const setupAskHandlers = () => {
         Layer.succeed(AskModel, {
           ask,
           configured: true,
+          discovery: () => Effect.die("Unused in handler tests"),
           health: () => Effect.die("Unused in handler tests"),
           listModels: () =>
             Effect.succeed({

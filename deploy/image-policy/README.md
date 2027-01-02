@@ -36,6 +36,8 @@ The controller has cluster-critical priority and a disk-pressure toleration so i
 
 ## Verify
 
+The `ImageAdmissionWebhookDeploymentUnavailable` alert checks Deployment availability only. It cannot establish that the webhook Service has ready endpoints or that the API server can complete an admission call.
+
 To preview the hardened manifests without touching a cluster, render the pinned chart and pipe its output through the launcher. With Helm 3 you can also pass `--post-renderer ./deploy/image-policy/dist/post-renderer-main.mjs` to `helm template`; Helm 4's flag expects a plugin rather than an executable path.
 
 ```sh

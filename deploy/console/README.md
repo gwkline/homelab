@@ -36,6 +36,33 @@ Console must be able to resolve and route to the Mac's tailnet endpoint. Restric
 
 To enable agent bearer access, provision `console-tool-auth/tokens` in 1Password and have an operator apply the reviewed `console-tool-auth` ExternalSecret in `agents`. The deployer rolls out the Console Deployment but does not apply its ExternalSecrets. Agents must reach Console through its private Tailscale ingress. Until the optional Secret is synced, bearer calls are denied; allowlisted browser access is unchanged.
 
+## Reachability collector
+
+Uptime shows two separate things: replica readiness from kube-state-metrics, and whether each route answered an end-to-end check from a tailnet machine. Until a collector runs, every route reads "never checked"; results older than 10 minutes read "out of date".
+
+The checks and their paths are fixed in [`packages/api/src/reachability.ts`](../../packages/api/src/reachability.ts). The collector makes unauthenticated GETs (no model call of its own; `chat-inference` reads `/healthz/models`, which runs a one-token completion on the self-hosted backends), validates TLS, follows no redirects, and reports only check ID, outcome and latency to Console. Console stores them in VictoriaMetrics, so no new manifest, Secret or NetworkPolicy is needed. A new result appears after VictoriaMetrics' query delay (30 seconds by default).
+
+Run it on an always-on machine that is signed in to the tailnet as a user listed in Console's `users` file (tagged devices send no login, so their reports get 403). It needs this repo and Node 24:
+
+```sh
+bun install --frozen-lockfile
+mkdir -p ~/.config/homelab
+cp apps/console/collector/config.example.json ~/.config/homelab/reachability.json
+# Replace <tailnet> with your tailnet name. Remove checks you do not want.
+REACHABILITY_CONFIG=~/.config/homelab/reachability.json \
+  npm --prefix apps/console run probe:reachability
+```
+
+It prints one line per check and exits non-zero if the report is refused. Schedule it every two minutes, for example with cron (use the absolute path to `node`):
+
+```cron
+*/2 * * * * cd $HOME/homelab && REACHABILITY_CONFIG=$HOME/.config/homelab/reachability.json /usr/local/bin/node apps/console/collector/main.ts >/dev/null
+```
+
+Keep the filled-in config out of git. If every check fails to connect, the run reports the vantage as offline rather than each service as down.
+
+After the collector's first run, open Uptime and confirm: a sleeping desktop reads "Backend not ready" on its T3 route, Work T3 reads "Reachable", a broken route over a ready pod reads "Failing", and retired services appear only under "Show history".
+
 ## Executor integration health (off by default)
 
 Console → Personal → Executor integrations is an owner-only, on-demand view of the self-hosted Executor v2 inventory. It reads stored link and check evidence; it never runs tools, refreshes provider credentials, or starts a reconnect. “Credentials expired or rejected” means Executor reports a current credentials rejection, not that Console knows the expiry time. The last successful check timestamp is the time Console read all three endpoints, not a provider check time. Retained results after an outage are per Console replica and lost on restart.
@@ -135,7 +162,7 @@ Read the export with `EMAIL_CLASSIFIER_FEEDBACK`, or concatenate the one-time PV
 
 ## Email Training activation
 
-Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, reconciliation, and role migrations from #971 before enabling. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET. It requires Node and accepts a single-host Postgres URL with optional `sslmode`.
+Training is off unless the optional `console-training` ConfigMap supplies `CONSOLE_TRAINING_ENABLED=true` and the `console-training` Secret supplies `database-url`. Apply the model factory outcome, provenance-aware reconciliation, and role migrations from #971 before enabling. Console reads only live `dedicated-personal` aggregates and reads audit attempts from the same source as the selected run. Provision the URL through an approved ExternalSecret using the aggregate-only reader role. Restrict egress to the approved database and classifier readiness endpoint. Run `bash deploy/console/training-smoke.sh` with the read-only URL and `CONSOLE_TRAINING_HEALTH_URL` set; the smoke performs only SELECT and GET. It requires Node and accepts a single-host Postgres URL with optional `sslmode`.
 
 Release requires separate operator approval. Apply `training-releases.sql` as the database owner, grant the dedicated release role to the Console DB login, and supply the controller URL and release bearer token using the optional ConfigMap and `console-training-release` Secret. Without either setting the page is read-only for releases. `CONSOLE_TRAINING_HEALTH_URL` overrides the default classifier `/readyz` endpoint.
 
@@ -143,4 +170,19 @@ The release URL is an externally provisioned controller, not the classifier gate
 
 If Console stops mid-release, the durable `requested` journal row prevents a new switch. When readiness reports the previous artifact, confirm rollback to that serving version in Training to retry fenced compensation and record `rolled-back` without starting a new switch. Otherwise, after confirming the original Console operation has stopped, use the journal's operation ID and from/to artifacts to coordinate a fenced compensating request with the controller operator. Do not clear an unresolved request.
 
+After a completed promotion, an operator can roll back to the journaled previous artifact even if reconciliation is stale or failed or the new classifier is unready. The controller still compares the expected version before switching, and Console verifies that the restored artifact is ready.
+
 To disable releases, remove the controller URL/token and revoke the release role. To disable reads too, remove the enable flag and DB URL and revoke the reader login. Roll the Console pods after changing env-backed configuration. Manually apply the reviewed optional ConfigMap/ExternalSecrets and egress policy; image deployment alone does not provision them.
+
+## Self-hosted agent board
+
+Open **Agent board** at `/board` as an allowlisted Console operator. Home connects Hermes, T3 Code and T3 Code Desktop. Work connects the two Work T3 Code runtimes. Each board has its own SQLite database on the retained `agents/console-board` claim. Both Console replicas use the same internal service. The single Board pod uses Recreate to keep one writer. Allow a brief outage during rollouts. The volume survives pod replacement. It has no automatic off-host backup or pruning.
+
+Operators can review and confirm a new task or a reply. Refresh to see new activity. The page searches the latest 100 tasks and displays up to 100 replies per thread. Board records the operator alias or agent runtime and profile with each post. The agent images include the official `vb` CLI and get their board URL from the StatefulSet. See [agent instructions](../../AGENTS.md#shared-agent-tasks). Posting work does not start an agent or grant execution privileges.
+
+### Activation
+
+1. Review the home render before the first rollout. Apply the `agents/agents-egress-default` exclusion for `console-board`, then the NetworkPolicies, PVC and Service from [board.yaml](base/board.yaml) through the cluster's infrastructure workflow. The deployer handles Deployments and the agent StatefulSets. It does not install these prerequisites. Leave the other Console resources alone. Do this before merging: a board pod without its claim stays Pending, which fails every deployer pass.
+2. Verify NetworkPolicy enforcement before placing data on either board. Port 8900 accepts only Console pods. Ports 8901–8905 each trust a single namespace and pod selector to identify the caller. Do not expose the Service through ingress or broaden its policies. Board accepts no client-provided authentication identity and caps access at read, post, react and label. No Vercel account or new Secret is needed.
+3. When CI first publishes `ghcr.io/gwkline/homelab/console-board`, confirm the package is public. Until it is, the deployer cannot pin the image and its regular batch stops for every app.
+4. After the signed images roll out, check `vb whoami` in each runtime. Confirm a disposable Home task appears on the other Home clients and stays out of Work. Claim it, reply, and complete it, then refresh Console. If access fails, check the Console operator list, board pod readiness, volume and policies. Preserve the PVC when rolling back.
