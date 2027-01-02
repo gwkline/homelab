@@ -18,6 +18,10 @@ export const valkeyImage =
 export const immichServerImage =
   "ghcr.io/immich-app/immich-server:v4.0.0@sha256:88829492f94adbfd74200408039fb0be870ebeff1c374976a55a8bfdc7f90ed0";
 
+// renovate: datasource=docker depName=ghcr.io/immich-app/immich-machine-learning
+export const immichMachineLearningImage =
+  "ghcr.io/immich-app/immich-machine-learning:v4.0.0@sha256:bf48002b2d1a0e0a63fd4c9d9f43e554fc92c3f488bcf11952f3efe33fb5ca87";
+
 // renovate: datasource=docker depName=ghcr.io/immich-app/postgres
 export const immichPostgresImage =
   "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3";
@@ -383,6 +387,16 @@ export const manifests = {
             ],
           },
           {
+            ports: [{ port: 3003, protocol: "TCP" }],
+            to: [
+              {
+                podSelector: {
+                  matchLabels: { app: "immich-machine-learning" },
+                },
+              },
+            ],
+          },
+          {
             ports: [
               {
                 port: 6379,
@@ -477,6 +491,32 @@ export const manifests = {
           },
         },
         policyTypes: ["Ingress"],
+      },
+    },
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "server-to-machine-learning", namespace: "photos" },
+      spec: {
+        ingress: [
+          {
+            from: [{ podSelector: { matchLabels: { app: "immich-server" } } }],
+            ports: [{ port: 3003, protocol: "TCP" }],
+          },
+        ],
+        podSelector: { matchLabels: { app: "immich-machine-learning" } },
+        policyTypes: ["Ingress"],
+      },
+    },
+    // Models are fetched from Hugging Face on first use after each pod start.
+    {
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: "machine-learning-models", namespace: "photos" },
+      spec: {
+        egress: [dnsEgress, publicHttps],
+        podSelector: { matchLabels: { app: "immich-machine-learning" } },
+        policyTypes: ["Egress"],
       },
     },
     ...[backupName, drillName].map(
@@ -579,6 +619,23 @@ export const manifests = {
         selector: {
           app: "immich-cache",
         },
+        type: "ClusterIP",
+      },
+    },
+    {
+      apiVersion: "v1",
+      kind: "Service",
+      metadata: { name: "immich-machine-learning", namespace: "photos" },
+      spec: {
+        ports: [
+          {
+            name: "machine-learning",
+            port: 3003,
+            protocol: "TCP",
+            targetPort: 3003,
+          },
+        ],
+        selector: { app: "immich-machine-learning" },
         type: "ClusterIP",
       },
     },
@@ -981,6 +1038,65 @@ export const manifests = {
                 },
               },
             ],
+          },
+        },
+      },
+    },
+    {
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: {
+        labels: { "app.kubernetes.io/name": "immich-machine-learning" },
+        name: "immich-machine-learning",
+        namespace: "photos",
+      },
+      spec: {
+        replicas: 0,
+        selector: { matchLabels: { app: "immich-machine-learning" } },
+        strategy: { type: "Recreate" },
+        template: {
+          metadata: { labels: { app: "immich-machine-learning" } },
+          spec: {
+            automountServiceAccountToken: false,
+            containers: [
+              {
+                image: immichMachineLearningImage,
+                name: "immich-machine-learning",
+                ports: [{ containerPort: 3003, name: "ml" }],
+                readinessProbe: {
+                  periodSeconds: 10,
+                  tcpSocket: { port: 3003 },
+                },
+                resources: {
+                  limits: {
+                    cpu: "8",
+                    "ephemeral-storage": "10Gi",
+                    memory: "8Gi",
+                  },
+                  requests: {
+                    cpu: "500m",
+                    "ephemeral-storage": "2Gi",
+                    memory: "2Gi",
+                  },
+                },
+                securityContext: {
+                  allowPrivilegeEscalation: false,
+                  capabilities: { drop: ["ALL"] },
+                },
+                volumeMounts: [{ mountPath: "/cache", name: "models" }],
+              },
+            ],
+            enableServiceLinks: false,
+            securityContext: {
+              fsGroup: 1000,
+              fsGroupChangePolicy: "OnRootMismatch",
+              runAsGroup: 1000,
+              runAsNonRoot: true,
+              runAsUser: 1000,
+              seccompProfile: { type: "RuntimeDefault" },
+            },
+            terminationGracePeriodSeconds: 60,
+            volumes: [{ emptyDir: { sizeLimit: "8Gi" }, name: "models" }],
           },
         },
       },

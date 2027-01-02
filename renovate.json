@@ -117,6 +117,7 @@
       "matchPackageNames": [
         "!docker.io/valkey/valkey",
         "!ghcr.io/ggml-org/llama.cpp",
+        "!ghcr.io/immich-app/immich-machine-learning",
         "!ghcr.io/immich-app/immich-server",
         "!ghcr.io/immich-app/postgres",
         "!ghcr.io/usefulsoftwareco/executor-selfhost",
@@ -157,6 +158,7 @@
       "matchDatasources": ["docker"],
       "matchPackageNames": [
         "docker.io/valkey/valkey",
+        "ghcr.io/immich-app/immich-machine-learning",
         "ghcr.io/immich-app/immich-server",
         "ghcr.io/immich-app/postgres"
       ],

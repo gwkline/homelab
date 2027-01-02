@@ -68,6 +68,7 @@ export const homelabSchedulingPolicy: SchedulingPolicy = {
     "photos/CronJob/photos-restore-drill": nas,
     "photos/Deployment/immich-cache": nas,
     "photos/Deployment/immich-db": nas,
+    "photos/Deployment/immich-machine-learning": nas,
     "photos/Deployment/immich-server": nas,
     "work/ConfigMap/work-docker-endpoint": desktop,
     "work/Deployment/work-docker-vm": desktop,

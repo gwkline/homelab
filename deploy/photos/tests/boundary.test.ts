@@ -25,6 +25,7 @@ const ports: Readonly<Record<string, number>> = {
   "immich-server": 2283,
   "immich-db": 5432,
   "immich-cache": 6379,
+  "immich-machine-learning": 3003,
 };
 const credentialKeys: Readonly<Record<string, readonly string[]>> = {
   "photos-db-bootstrap": ["password"],
@@ -201,9 +202,13 @@ it("keeps Photos out of home and limits the base to dormant resource kinds", () 
       "Deployment",
       "Deployment",
       "Deployment",
+      "Deployment",
       "Service",
       "Service",
       "Service",
+      "Service",
+      "NetworkPolicy",
+      "NetworkPolicy",
       "NetworkPolicy",
       "NetworkPolicy",
       "NetworkPolicy",
@@ -235,6 +240,17 @@ it("keeps Photos out of home and limits the base to dormant resource kinds", () 
 });
 
 const featureConfig = Schema.decodeUnknownSync(Schema.fromJsonString(record));
+const assertFeatures = (json: string | undefined) => {
+  const config = featureConfig(json);
+  for (const [feature, enabled] of Object.entries({
+    machineLearning: true,
+    map: true,
+    newVersionCheck: false,
+    reverseGeocoding: true,
+  })) {
+    assert.equal(asRecord(config[feature]).enabled, enabled, feature);
+  }
+};
 
 it("keeps backup suspended until activation and restores only from offsite scratch data", () => {
   const jobs = byKind(input.base, "CronJob");
@@ -470,15 +486,11 @@ it("keeps workloads dormant, pinned, restricted and tied to their private storag
         asRecord(mounted("/etc/immich").configMap).name,
         settings.metadata.name
       );
-      const config = featureConfig(dataOf(settings.data)["config.json"]);
-      for (const feature of [
-        "machineLearning",
-        "map",
-        "reverseGeocoding",
-        "newVersionCheck",
-      ]) {
-        assert.isFalse(asRecord(config[feature]).enabled);
-      }
+      assertFeatures(dataOf(settings.data)["config.json"]);
+    } else if (name === "immich-machine-learning") {
+      assert.property(asRecord(mounted("/cache").emptyDir), "sizeLimit");
+      assert.lengthOf(pod.volumes, 1);
+      assert.notProperty(container, "env");
     } else {
       assert.equal(claim("/data"), "photos-queue");
       assert.equal(
@@ -524,7 +536,11 @@ const assertOnlyDependencyGrants = (base: readonly Resource[]) => {
   const drill = {
     matchLabels: { "app.kubernetes.io/name": "photos-restore-drill" },
   };
-  const dependencies = ["immich-db", "immich-cache"] as const;
+  const dependencies = [
+    "immich-db",
+    "immich-cache",
+    "immich-machine-learning",
+  ] as const;
   const tcp = (app: (typeof dependencies)[number]) => [
     { protocol: "TCP", port: ports[app] },
   ];
@@ -583,6 +599,11 @@ const assertOnlyDependencyGrants = (base: readonly Resource[]) => {
       },
       {
         podSelector: drill,
+        policyTypes: ["Egress"],
+        egress: [dnsRule, publicHttps],
+      },
+      {
+        podSelector: selector("immich-machine-learning"),
         policyTypes: ["Egress"],
         egress: [dnsRule, publicHttps],
       },
