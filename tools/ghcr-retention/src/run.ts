@@ -14,7 +14,7 @@ import { ownerFromRemote } from "./owner.ts";
 import { discoverPackages } from "./packages.ts";
 import { parsePinned, pinnedPattern } from "./pinned.ts";
 import type { PlanOutcome, PlannedRemoval } from "./plan.ts";
-import { planPackage } from "./plan.ts";
+import { planPackage, releaseRevision } from "./plan.ts";
 import { Registry } from "./registry.ts";
 import { formatDeletedLine, formatOutcomeLine } from "./report.ts";
 
@@ -98,7 +98,33 @@ export const runRetention = (
       ["grep", "-hoE", pinnedPattern(owner)],
       true
     );
-    const pinned = parsePinned(pinnedText, owner);
+    const pinned = [...parsePinned(pinnedText, owner)];
+    const listVersions = (packageName: string) =>
+      listContainerVersions({
+        maxPages: Number.POSITIVE_INFINITY,
+        owner,
+        ownerKind,
+        packageName,
+        perPage: 100,
+      }).pipe(Effect.mapError(githubFailure));
+    const opsPackage = "homelab/ops";
+    const ops = packages.includes(opsPackage)
+      ? yield* listVersions(opsPackage)
+      : undefined;
+    for (const version of ops?.items ?? []) {
+      const revisions = new Set(
+        version.metadata.container.tags
+          .map(releaseRevision)
+          .filter((revision) => revision !== undefined)
+      );
+      for (const revision of revisions) {
+        pinned.push(
+          ...(yield* registry
+            .releasePins(`${owner}/${opsPackage}`, version.name, revision)
+            .pipe(Effect.mapError(registryFailure)))
+        );
+      }
+    }
 
     const nowMillis = yield* Clock.currentTimeMillis;
     const lines: string[] = [];
@@ -107,13 +133,10 @@ export const runRetention = (
     // Every package is planned before the first delete, so a packaged
     // failure leaves GHCR untouched rather than half-pruned.
     for (const packageName of packages) {
-      const listed = yield* listContainerVersions({
-        maxPages: Number.POSITIVE_INFINITY,
-        owner,
-        ownerKind,
-        packageName,
-        perPage: 100,
-      }).pipe(Effect.mapError(githubFailure));
+      const listed =
+        packageName === opsPackage && ops
+          ? ops
+          : yield* listVersions(packageName);
       const packagePins = pinned
         .filter((entry) => entry.package === packageName)
         .map((entry) => entry.digest);

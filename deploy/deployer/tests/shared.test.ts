@@ -321,7 +321,8 @@ test("unchanged HEAD is rechecked within the anonymous API budget", () => {
     reset: Date.parse(previous.checked) / 1000 + 900,
   };
   assert.equal(due(60, low, "next"), false);
-  assert.equal(due(180, low, "next"), true);
+  assert.equal(due(180, low, "next"), false);
+  assert.equal(due(240, low, "next"), true);
 });
 
 test("a rebuilt image at the same commit is recorded again", () =>

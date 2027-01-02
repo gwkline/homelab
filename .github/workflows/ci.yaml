@@ -20,11 +20,9 @@ concurrency:
 permissions: {}
 
 env:
-  # BuildKit runs every build and holds the push credential on main.
+  # BuildKit runs every unsigned image build.
   # renovate: datasource=docker depName=moby/buildkit
   BUILDKIT_IMAGE: moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
-  # renovate: datasource=docker depName=docker/buildkit-syft-scanner
-  SBOM_GENERATOR: docker/buildkit-syft-scanner:1.12.1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
 
 jobs:
   check:
@@ -415,11 +413,7 @@ jobs:
 
   # The knowledge suites gated on DATABASE_URL (schema, channels, queue,
   # service lifecycle), against the cluster's Postgres extensions.
-  # Optional checks and images whose build inputs changed. Image inputs are
-  # the Dockerfile, its context inputs and the shared context rules.
-  # On main the diff starts at the
-  # last green run, so a failed build is retried by the next push. Scheduled
-  # and manual runs rebuild everything.
+  # Optional checks and unsigned image builds whose inputs changed.
   changes:
     runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -486,11 +480,10 @@ jobs:
           BASE: ${{ steps.scope.outputs.base }}
         run: bun scripts/ci/image-scope.ts --github-output "$BASE"
 
-  # Build alongside the checks. Only main pushes untagged digests and writes
-  # the shared cache; only publish can sign or tag the images.
+  # Build unsigned images alongside the checks; release builds and publishes on main.
   image:
     needs: [changes]
-    if: needs.changes.outputs.images != '[]'
+    if: needs.changes.outputs.images != '[]' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
     name: image ${{ matrix.image.name }}
     strategy:
       # One image failing must not cancel the others mid-build.
@@ -501,7 +494,6 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image.name }}
     steps:
@@ -512,129 +504,12 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: image=${{ env.BUILDKIT_IMAGE }}
-          # The runner is discarded; removing the builder costs 10–18s.
-          cleanup: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
         with:
           context: .
           file: ${{ matrix.image.dir }}/Dockerfile
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
-
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        id: meta
-        with:
-          images: ${{ env.IMAGE }}
-
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        id: push
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: "false"
-        with:
-          context: .
-          file: ${{ matrix.image.dir }}/Dockerfile
-          outputs: |
-            type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,compression=gzip,compression-level=1
-          labels: ${{ steps.meta.outputs.labels }}
-          sbom: generator=${{ env.SBOM_GENERATOR }}
-          provenance: mode=max
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache
-          # Keep only runtime layers for images with costly cache exports.
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache,mode=${{ contains(fromJSON('["hermes","t3code","ops","console","knowledge-embedder","email-classifier-gateway","email-triage"]'), matrix.image.name) && 'min' || 'max' }},image-manifest=true,oci-mediatypes=true
-
-      # Matrix jobs cannot hand outputs to their counterparts, so each digest
-      # travels as an artifact. A failed build uploads none.
-      - name: Record digest
-        id: record
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-          NAME: ${{ matrix.image.name }}
-        run: |
-          test -n "${DIGEST}"
-          echo "${DIGEST}" > "${RUNNER_TEMP}/digest"
-          echo "artifact=digest-${NAME//\//-}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        with:
-          name: ${{ steps.record.outputs.artifact }}
-          path: ${{ runner.temp }}/digest
-          if-no-files-found: error
-          overwrite: true
-
-  # Main only, after every check. The staged digest is signed before any tag
-  # points at it, so the deployer never resolves a tag to an image
-  # admission would reject. `latest` moves only while this run's commit is
-  # still main's head, so re-running an old run cannot roll it back.
-  publish:
-    needs: [changes, image, check, e2e, tests]
-    if: >-
-      always() && !cancelled() && needs.changes.result == 'success' && needs.check.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'skipped') && needs.tests.result == 'success' && needs.changes.outputs.images != '[]' && (needs.image.result == 'success' || needs.image.result == 'failure') && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    name: publish
-    # Keep the keyless signing identity off the homelab cluster.
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: write
-      id-token: write # keyless cosign signing via OIDC
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.github/bun-cli/package*.json
-            /scripts/ci/install-bun.sh
-            /scripts/ci/install-cosign.sh
-            /scripts/ci/publish.ts
-            /scripts/ci/gate-cli.ts
-            /package.json
-            /bun.lock
-            /bunfig.toml
-            /apps/*/package.json
-            /deploy/*/package.json
-            /models/*/package.json
-            /packages/*/package.json
-            /tools/*/package.json
-
-      # Bun runs publish.ts directly, so this job skips Node setup and overlaps
-      # Cosign download, GHCR login, and root-only Bun dependency install.
-      - name: Set up Bun, Cosign, and registry auth
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ./scripts/ci/install-cosign.sh &
-          cosign_pid=$!
-          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin &
-          login_pid=$!
-          status=0
-          ./scripts/ci/install-bun.sh &&
-            PATH="$RUNNER_TEMP/bun:$PATH" bun install --frozen-lockfile --ignore-scripts --filter homelab || status=$?
-          wait "$cosign_pid" || status=$?
-          wait "$login_pid" || status=$?
-          exit "$status"
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: digest-*
-          path: ${{ runner.temp }}/staged
-
-      - name: Sign, tag, and attest staged images
-        env:
-          IMAGES_JSON: ${{ needs.changes.outputs.images }}
-          GH_TOKEN: ${{ github.token }}
-        run: bun scripts/ci/publish.ts
 
   # PR branch protection requires this status; the deployer uses the workflow
   # conclusion on main, where a failed job already fails the run.
@@ -646,7 +521,6 @@ jobs:
       - tests
       - changes
       - image
-      - publish
     runs-on: ${{ vars.HOMELAB_RUNNERS == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && 'homelab-runner' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:

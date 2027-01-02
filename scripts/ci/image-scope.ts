@@ -25,6 +25,24 @@ export type Lock = Record<string, unknown> & {
 
 const rootManifest = "package.json";
 const lockfile = "bun.lock";
+const releaseWorkflow = ".github/workflows/release.yaml";
+const releaseTitle = /^release (?<sha>[a-f0-9]{40})$/u;
+const commitSha = /^[a-f0-9]{40}$/u;
+const releaseRuns = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      attempt: Schema.Int,
+      conclusion: Schema.String,
+      databaseId: Schema.Int,
+      displayTitle: Schema.String,
+      status: Schema.String,
+    })
+  )
+);
+const successfulCiRuns = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ event: Schema.String, headSha: Schema.String }))
+);
+const eligibleCiEvents = new Set(["push", "workflow_dispatch", "schedule"]);
 const imageSelection = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ dir: Schema.String, name: Schema.String }))
 );
@@ -257,7 +275,8 @@ export const selectImages = (
 const imageScope = Effect.fnUntraced(function* imageScope(
   cwd: string,
   base: string | undefined,
-  outputPath?: string
+  outputPath?: string,
+  release?: ReleaseBase
 ) {
   const git = (...args: string[]) => runCommand("git", args, { cwd });
   const paths = base
@@ -307,13 +326,27 @@ const imageScope = Effect.fnUntraced(function* imageScope(
       }
     }
   }
+  const withName = ({ dir }: Image) => ({
+    dir,
+    name: dir.replace(/^(?:apps|images)\//u, ""),
+  });
   const selected = selectImages(images, paths, (ref, path) =>
     manifests.get(`${ref}:${path}`)
-  ).map(({ dir }) => ({ dir, name: dir.replace(/^(?:apps|images)\//u, "") }));
+  ).map(withName);
   const json = yield* Schema.encodeEffect(imageSelection)(selected);
   yield* Console.log(json);
   if (outputPath !== undefined) {
     yield* fs.writeFileString(outputPath, `images=${json}\n`, { flag: "a" });
+    if (release) {
+      const all = yield* Schema.encodeEffect(imageSelection)(
+        images.map(withName)
+      );
+      yield* fs.writeFileString(
+        outputPath,
+        `all_images=${all}\nrelease_base=${base ?? ""}\nrelease_base_record=${release.record ?? ""}\n`,
+        { flag: "a" }
+      );
+    }
   }
 });
 
@@ -323,10 +356,122 @@ class MissingImageScopeOutput extends Data.TaggedError(
   readonly message: string;
 }> {}
 
+interface ReleaseBase {
+  readonly sha?: string | undefined;
+  readonly record?: string | undefined;
+}
+
+export const resolveReleaseBase = Effect.fnUntraced(
+  function* resolveReleaseBase<E, R>(
+    cwd: string,
+    event: string | undefined,
+    exec: (
+      command: string,
+      args: string[],
+      options: { cwd: string }
+    ) => Effect.Effect<string, E, R>
+  ) {
+    if (!eligibleCiEvents.has(event ?? "")) {
+      return yield* Effect.die(
+        "Image release must follow a trusted main CI event"
+      );
+    }
+    const git = (...args: string[]) => exec("git", args, { cwd });
+    const cutoff = (yield* git(
+      "log",
+      "--first-parent",
+      "-1",
+      "--diff-filter=A",
+      "--format=%H",
+      "HEAD",
+      "--",
+      releaseWorkflow
+    )).trim();
+    if (!commitSha.test(cutoff)) {
+      return yield* Effect.die("No release cutover found on this commit");
+    }
+    if (event !== "push") {
+      return {};
+    }
+    const githubRuns = (
+      workflow: string,
+      fields: string,
+      workflowEvent?: string
+    ) =>
+      exec(
+        "gh",
+        [
+          "run",
+          "list",
+          "--workflow",
+          workflow,
+          "--branch",
+          "main",
+          ...(workflowEvent
+            ? ["--event", workflowEvent]
+            : ["--status", "success"]),
+          "--limit",
+          "100",
+          "--json",
+          fields,
+        ],
+        { cwd }
+      );
+    const releases = yield* Schema.decodeEffect(releaseRuns)(
+      yield* githubRuns(
+        "release.yaml",
+        "attempt,conclusion,databaseId,displayTitle,status",
+        "workflow_run"
+      )
+    );
+    const successful = new Map<string, string>();
+    for (const run of releases.toSorted(
+      (a, b) => b.databaseId - a.databaseId || b.attempt - a.attempt
+    )) {
+      const sha = releaseTitle.exec(run.displayTitle)?.groups?.sha;
+      if (
+        sha &&
+        !successful.has(sha) &&
+        run.status === "completed" &&
+        run.conclusion === "success"
+      ) {
+        successful.set(sha, `release-${sha}-${run.databaseId}-${run.attempt}`);
+      }
+    }
+    const lineage = (yield* git("rev-list", "--first-parent", "HEAD"))
+      .trim()
+      .split("\n");
+    const cutoverIndex = lineage.indexOf(cutoff);
+    if (cutoverIndex === -1) {
+      return yield* Effect.die(
+        "Release cutover is not in first-parent history"
+      );
+    }
+    const base = lineage
+      .slice(0, cutoverIndex + 1)
+      .find((sha) => successful.has(sha));
+    if (base) {
+      return { record: successful.get(base), sha: base };
+    }
+    const legacy = yield* Schema.decodeEffect(successfulCiRuns)(
+      yield* githubRuns("ci.yaml", "headSha,event")
+    );
+    const legacyGreen = new Set(
+      legacy
+        .filter((run) => eligibleCiEvents.has(run.event))
+        .map(({ headSha }) => headSha)
+    );
+    return {
+      sha: lineage.slice(cutoverIndex + 1).find((sha) => legacyGreen.has(sha)),
+    };
+  }
+);
+
 export const runImageScope = Effect.fnUntraced(function* runImageScope(
   cwd: string,
   args: readonly string[],
-  outputPath: string | undefined
+  outputPath: string | undefined,
+  releaseEvent?: string
 ) {
   const [command, base] = args;
   if (command === "--github-output") {
@@ -334,6 +479,10 @@ export const runImageScope = Effect.fnUntraced(function* runImageScope(
       return yield* new MissingImageScopeOutput({
         message: "GITHUB_OUTPUT is required",
       });
+    }
+    if (base === "--release") {
+      const release = yield* resolveReleaseBase(cwd, releaseEvent, runCommand);
+      return yield* imageScope(cwd, release.sha, outputPath, release);
     }
     return yield* imageScope(cwd, base, outputPath);
   }
@@ -345,7 +494,8 @@ if (isMain(import.meta.url)) {
     runImageScope(
       process.cwd(),
       process.argv.slice(2),
-      process.env.GITHUB_OUTPUT
+      process.env.GITHUB_OUTPUT,
+      process.env.CI_EVENT
     ).pipe(Effect.provide(NodeServices.layer))
   );
 }

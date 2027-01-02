@@ -13,7 +13,64 @@ import { NodeServices } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import { Console, Effect } from "effect";
 
-import { runImageScope, selectImages } from "./image-scope.ts";
+import {
+  resolveReleaseBase,
+  runImageScope,
+  selectImages,
+} from "./image-scope.ts";
+
+it.effect(
+  "release scope retries from the nearest successful release ancestor, not the last green CI",
+  () => {
+    const [head, failed, released, cutoff, legacy, unrelated] = [
+      "a".repeat(40),
+      "b".repeat(40),
+      "c".repeat(40),
+      "d".repeat(40),
+      "e".repeat(40),
+      "f".repeat(40),
+    ] as const;
+    const run = (displayTitle: string) => ({
+      attempt: 1,
+      conclusion: "success",
+      databaseId: 10,
+      displayTitle,
+      status: "completed",
+      updatedAt: "2026-06-01T00:00:00Z",
+    });
+    const exec = (command: string, args: string[]) => {
+      if (command === "git") {
+        return Effect.succeed(
+          args[0] === "log"
+            ? cutoff
+            : [head, failed, released, cutoff, legacy].join("\n")
+        );
+      }
+      expect(args).not.toContain("--status");
+      expect(args).toContain("release.yaml");
+      return Effect.succeed(
+        JSON.stringify([
+          run(`release ${unrelated}`),
+          { ...run(`release ${head}`), conclusion: "", status: "in_progress" },
+          run("ignored CI run"),
+          run(`release ${failed}`),
+          {
+            ...run(`release ${failed}`),
+            conclusion: "failure",
+            updatedAt: "2026-06-01T01:00:00Z",
+          },
+          run(`release ${released}`),
+        ])
+      );
+    };
+    return Effect.gen(function* checkReleaseBase() {
+      expect(yield* resolveReleaseBase(".", "push", exec)).toEqual({
+        record: `release-${failed}-10-1`,
+        sha: failed,
+      });
+    });
+  }
+);
 
 const images = [
   {

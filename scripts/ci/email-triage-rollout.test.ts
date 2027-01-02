@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import nodePath from "node:path";
 
 import { expect, it, vi } from "vitest";
 import { parse, parseAllDocuments } from "yaml";
@@ -298,6 +300,71 @@ it("stages only triage objects after verifying the exact image and commit", () =
     })
   ).toThrow("signature failed");
 });
+
+it.each([
+  ["ci", revision, true],
+  ["release", revision, true],
+  ["release", "", false],
+  ["release", "f308d7d96fef140c781b20382bf4c5762718d9a2", false],
+  ["other", revision, false],
+] as const)(
+  "verifies %s signatures with OCI revision %s in both staging modes",
+  (workflow, label, accepted) => {
+    const dir = mkdtempSync(nodePath.join(tmpdir(), "triage-signature-"));
+    try {
+      writeFileSync(
+        nodePath.join(dir, "cosign"),
+        `#!/bin/sh
+set -eu
+[ "$#" -eq 6 ]
+[ "$1" = verify ]
+[ "$2" = --certificate-identity-regexp ]
+[ "$4" = --certificate-oidc-issuer ]
+[ "$5" = https://token.actions.githubusercontent.com ]
+[ "$6" = "$FIXTURE_IMAGE" ]
+printf '%s\n' "https://github.com/gwkline/homelab/.github/workflows/$FIXTURE_WORKFLOW.yaml@refs/heads/main" | grep -Eq "$3" || { echo 'fixture certificate identity rejected' >&2; exit 1; }
+`,
+        { mode: 0o755 }
+      );
+      writeFileSync(
+        nodePath.join(dir, "docker"),
+        `#!/bin/sh
+set -eu
+[ "$#" -eq 6 ]
+[ "$1 $2 $3" = "buildx imagetools inspect" ]
+[ "$4" = "$FIXTURE_IMAGE" ]
+[ "$5" = --format ]
+[ "$6" = '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}' ]
+printf '%s\n' "$FIXTURE_REVISION"
+`,
+        { mode: 0o755 }
+      );
+      for (const option of [[], ["--shadow"]]) {
+        const result = spawnSync(
+          process.execPath,
+          ["deploy/email-triage/stage.ts", image, revision, ...option],
+          {
+            encoding: "utf-8",
+            env: {
+              FIXTURE_IMAGE: image,
+              FIXTURE_REVISION: label,
+              FIXTURE_WORKFLOW: workflow,
+              PATH: `${dir}:${process.env.PATH}`,
+            },
+          }
+        );
+        expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
+        if (accepted) {
+          expect(result.stdout).toContain(image);
+        } else {
+          expect(result.stdout).toBe("");
+        }
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  }
+);
 
 it("opts into retained single-node local storage without exposing private state to the exporter", () => {
   const verify = vi.fn();

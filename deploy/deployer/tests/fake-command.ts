@@ -22,7 +22,7 @@ export const commits = [
   sha,
   "2".repeat(40),
   old,
-];
+] as const;
 const workWindow = "deployer.homelab/work-t3code-maintenance-window";
 const workConsumed = "deployer.homelab/work-t3code-maintenance-consumed";
 const hermesHold = "deployer.homelab/hermes-legacy-hold";
@@ -238,7 +238,22 @@ export const fakeCommand = (
       resourceVersion: "99",
       annotations: {
         ...(!hermesDeploy && hold !== undefined ? { [hermesHold]: hold } : {}),
-        [revision]: scenario === "e2e-head-green" ? commits[0] : sha,
+        [revision]: [
+          "e2e-head-green",
+          "release-success",
+          "release-not-needed",
+          "release-map-revert",
+          "release-map-failed-refresh",
+          "release-inherited-rerun-failed",
+          "release-rerun-failed",
+          "release-rerun-pending",
+          "release-rerun-cancelled",
+          "release-rerun-success",
+          "release-rerun-tied",
+          "release-rerun-tied-reversed",
+        ].includes(scenario)
+          ? commits[0]
+          : sha,
         [intent]: JSON.stringify(shape),
         [history]: JSON.stringify({
           good: { revision: sha, at: "now", template: template("current") },
@@ -406,6 +421,24 @@ export const fakeCommand = (
           stdout(`${commits.join("\n")}\n`);
           break;
         }
+        case "log": {
+          if (args.at(-1) === "scripts/ci/release-digests.ts") {
+            if (scenario.startsWith("release-map-")) {
+              stdout(`${commits[3]}\n`);
+            }
+            break;
+          }
+          if (scenario.startsWith("release-")) {
+            const cutover =
+              scenario === "release-inherited-rerun-failed" ? 3 : 1;
+            stdout(`${commits[cutover]}\n`);
+          }
+          break;
+        }
+        case "merge-base": {
+          exitCode = scenario === "e2e-head-cancelled" ? 1 : 0;
+          break;
+        }
         case "sparse-checkout":
         case "-c": {
           break;
@@ -534,6 +567,31 @@ export const fakeCommand = (
           break;
         }
         case "get": {
+          if (
+            [
+              "deployments,statefulsets",
+              "deployments",
+              "statefulsets",
+            ].includes(resource ?? "")
+          ) {
+            stdout(
+              JSON.stringify({
+                items:
+                  ns === "agents" && scenario === "e2e-head-cancelled"
+                    ? [
+                        {
+                          metadata: {
+                            annotations: {
+                              "deployer.homelab/revision": commits[0],
+                            },
+                          },
+                        },
+                      ]
+                    : [],
+              })
+            );
+            break;
+          }
           if (resource === "--ignore-not-found") {
             if (ns === "agents" && args.includes("statefulset/hermes")) {
               if (scenario === "hermes-deploy-read-error") {

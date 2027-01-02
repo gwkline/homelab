@@ -54,13 +54,13 @@ Check that the controller and listener pods are running and `homelab-runner` app
 gh variable set HOMELAB_RUNNERS --repo gwkline/homelab --body true
 ```
 
-Open a same-repo test PR and check the runner shown for each eligible job, and check that an approved, unmodified fork PR uses only `ubuntu-latest`. On the first image-producing `main` run, verify that `image` uses the homelab, `publish` remains GitHub-hosted, and admission accepts the signed image. Watch `kubectl -n arc-runners get pods -w` for pods to disappear after their jobs.
+Open a same-repo test PR and check the runner shown for each eligible job, and check that an approved, unmodified fork PR uses only `ubuntu-latest`. On the first image-producing `main` push, verify that the release `stage` uses the homelab, `publish` remains GitHub-hosted, and admission accepts the signed image. Watch `kubectl -n arc-runners get pods -w` for pods to disappear after their jobs.
 
 ## Isolation and capacity
 
 - ARC registers one ephemeral runner pod per job and scales to zero while idle, with at most three pods. `homelab-batch` is low priority and never preempts other workloads. Each pod requests 8 GiB of ephemeral storage across runner and Docker, and their combined limit is 22 GiB. Local Docker layers and workspaces are discarded, not stored in a PVC. These limits do not reserve disk I/O bandwidth: lower `maxRunners` if the nodes show eviction, DiskPressure, or slower platform services.
 - `e2e` and `image` talk over a pod-local socket to a privileged Docker-in-Docker sidecar; it is not the node's Docker socket. BuildKit and disposable test containers run inside that daemon; published ports are local to the shared pod network. The runner has no Kubernetes service-account token and the namespace denies ingress and allows only cluster DNS and public IPv4 egress, not regular pod traffic to cluster services, Postgres, LAN, or tailnet. These are mitigations, not a sandbox for untrusted code: DinD is privileged, shares the node kernel, and NetworkPolicy has [known enforcement limitations](../../docs/egress-policy.md#enforcement-and-the-start-up-window).
-- GitHub OIDC can issue tokens to self-hosted jobs, so keyless Cosign is not inherently limited to GitHub-hosted runners. Nevertheless `publish` stays on `ubuntu-latest`: the homelab builds staged digests but does not hold the job's signing identity. The workflow path, main ref, and cluster admission trust policy are unchanged.
+- GitHub OIDC can issue tokens to self-hosted jobs, so keyless Cosign is not inherently limited to GitHub-hosted runners. Nevertheless `publish` stays on `ubuntu-latest`: the homelab builds staged digests but does not hold the job's signing identity. New images are signed by `release.yaml@refs/heads/main`; [admission also accepts pre-cutover images signed by `ci.yaml`](../image-policy/README.md).
 
 ## What to measure
 

@@ -43,6 +43,7 @@ const jobSchema = Schema.Struct({
   ),
   outputs: Schema.optional(dictionary),
   permissions: Schema.optional(dictionary),
+  "runs-on": mutableOptional(Schema.String),
   steps: mutableOptional(Schema.mutable(Schema.Array(stepSchema))),
   strategy: Schema.optional(
     Schema.Struct({
@@ -53,7 +54,12 @@ const jobSchema = Schema.Struct({
   "timeout-minutes": Schema.optional(Schema.Unknown),
 });
 const jobsSchema = Schema.Record(Schema.String, jobSchema);
-const workflowSchema = Schema.Struct({ jobs: Schema.optional(jobsSchema) });
+const workflowSchema = Schema.Struct({
+  concurrency: mutableOptional(Schema.Unknown),
+  jobs: Schema.optional(jobsSchema),
+  on: Schema.optional(Schema.Unknown),
+  "run-name": Schema.optional(Schema.String),
+});
 type Step = typeof stepSchema.Type;
 type Job = typeof jobSchema.Type;
 type Jobs = typeof jobsSchema.Type;
@@ -1001,18 +1007,11 @@ const scopedUnitProblems = (unitJob: Job | undefined) => {
 };
 
 const imagesSelected = "needs.changes.outputs.images != '[]'";
-const mainOnly =
-  "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
 const buildOnly =
   "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'";
-const imageSettled =
-  "(needs.image.result == 'success' || needs.image.result == 'failure')";
-
-const successClause = (name: string) => `needs.${name}.result == 'success'`;
-const resultClause = (name: string) =>
-  name === e2eJob
-    ? `(${successClause(name)} || needs.${name}.result == 'skipped')`
-    : successClause(name);
+const stageSettled =
+  "(needs.stage.result == 'success' || needs.stage.result == 'failure')";
+const ciImageCondition = `${imagesSelected} && (${buildOnly})`;
 const resultTest = (name: string) => {
   const test = `test "\${{ needs.${name}.result }}"`;
   return name === e2eJob
@@ -1026,14 +1025,12 @@ const aggregateStep = (jobs: Jobs) =>
 const aggregateGuard = `test "\${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false`;
 const strictlyRequiredJobs = ["changes", ...coreJobs];
 const requiredJobs = [...strictlyRequiredJobs, e2eJob];
-const ciJobs = [...requiredJobs, "image", "publish", "ci"];
+const ciJobs = [...requiredJobs, "image", "ci"];
 const ciJobListProblems = (jobs: Jobs) =>
   Object.keys(jobs).length === ciJobs.length &&
   ciJobs.every((name) => Object.hasOwn(jobs, name))
     ? []
-    : [
-        "ci.yaml must have exactly changes, check, tests, e2e, image, publish, and ci",
-      ];
+    : ["ci.yaml must have exactly changes, check, tests, e2e, image, and ci"];
 const independentJobProblems = (jobs: Jobs) => {
   const problems = [];
   for (const name of strictlyRequiredJobs) {
@@ -1043,20 +1040,6 @@ const independentJobProblems = (jobs: Jobs) => {
     }
   }
   return problems;
-};
-const publishGateMatches = (clauses: readonly string[]) => {
-  const expectedClauses = [
-    "always()",
-    "!cancelled()",
-    ...requiredJobs.map(resultClause),
-    imagesSelected,
-    imageSettled,
-    ...mainOnly.split(" && "),
-  ];
-  return (
-    clauses.length === expectedClauses.length &&
-    expectedClauses.every((clause) => clauses.includes(clause))
-  );
 };
 const aggregateProblems = (
   jobs: Jobs,
@@ -1079,30 +1062,20 @@ const gateProblems = ({ jobs = {} }: Workflow) => {
     ...independentJobProblems(jobs),
     ...aggregateProblems(jobs, aggregate, aggregateTests),
   ];
-  for (const downstream of ["ci", "publish"]) {
-    const gate = jobs[downstream];
-    const clauses = String(gate?.if).split(/\s+&&\s+/u);
-    if (!dependencyList(gate?.needs).includes("image")) {
-      problems.push(`${downstream} must depend on image`);
+  const dependencies = dependencyList(jobs.ci?.needs);
+  for (const name of [...requiredJobs, "image"]) {
+    if (!dependencies.includes(name)) {
+      problems.push(`ci must depend on ${name}`);
     }
-    for (const name of requiredJobs) {
-      if (!dependencyList(gate?.needs).includes(name)) {
-        problems.push(`${downstream} must depend on ${name}`);
-      }
-      const requiresResult =
-        downstream === "ci"
-          ? aggregateTests.includes(resultTest(name))
-          : clauses.includes(resultClause(name));
-      if (!requiresResult) {
-        const skip = name === e2eJob ? " or be skipped" : "";
-        problems.push(`${downstream} must require ${name} to succeed${skip}`);
-      }
+  }
+  for (const name of requiredJobs) {
+    if (!aggregateTests.includes(resultTest(name))) {
+      const skip = name === e2eJob ? " or be skipped" : "";
+      problems.push(`ci must require ${name} to succeed${skip}`);
     }
-    if (downstream === "publish" && !publishGateMatches(clauses)) {
-      problems.push(
-        "publish must wait for image and explicitly gate release on scope and check results"
-      );
-    }
+  }
+  if (["stage", "publish"].some((name) => Object.hasOwn(jobs, name))) {
+    problems.push("ci must not allocate a runner for image release");
   }
   return problems;
 };
@@ -1141,6 +1114,7 @@ const publishReleaseProblems = (publish: Job | undefined) => {
     Object.hasOwn(release, "if") ||
     Object.hasOwn(release, "continue-on-error") ||
     release.env?.IMAGES_JSON !== `\${{ needs.changes.outputs.images }}` ||
+    release.env?.RELEASE_SHA !== `\${{ github.event.workflow_run.head_sha }}` ||
     release.env?.GH_TOKEN !== `\${{ github.token }}`
   ) {
     return [
@@ -1153,19 +1127,22 @@ const publishReleaseProblems = (publish: Job | undefined) => {
 const actionSteps = (steps: readonly Step[], action: string) =>
   steps.filter((step) => step.uses?.startsWith(`${action}@`));
 
-const imageJobProblems = (image: Job | undefined) => {
+const imageJobProblems = (image: Job | undefined, name: "image" | "stage") => {
+  const staging = name === "stage";
   const matrix = image?.strategy?.matrix;
   return Array.isArray(image?.needs) &&
     String(image.needs) === "changes" &&
-    image.if === imagesSelected &&
-    image.name === `image \${{ matrix.image.name }}` &&
+    image.if === (staging ? imagesSelected : ciImageCondition) &&
+    image.name === `${name} \${{ matrix.image.name }}` &&
     image.strategy?.["fail-fast"] === false &&
     matrix?.image === `\${{ fromJSON(needs.changes.outputs.images) }}` &&
     image.permissions?.contents === "read" &&
-    image.permissions.packages === "write" &&
+    (staging
+      ? image.permissions.packages === "write"
+      : !Object.hasOwn(image.permissions, "packages")) &&
     !Object.hasOwn(image, "continue-on-error")
     ? []
-    : ["image must run the scoped matrix alongside the checks, after changes"];
+    : [`${name} must run the scoped matrix after changes`];
 };
 
 const imageCacheRef = `type=registry,ref=\${{ env.IMAGE }}:buildcache`;
@@ -1173,42 +1150,46 @@ const imageDockerfile = `\${{ matrix.image.dir }}/Dockerfile`;
 const digestOutput = `type=image,name=\${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,compression=gzip,compression-level=1`;
 
 const imageBuildProblems = (steps: readonly Step[]) => {
-  const builds = actionSteps(steps, "docker/build-push-action");
-  const dry = builds.find((step) => step.if === buildOnly);
-  const push = builds.find((step) => step.id === "push");
-  const problems = [];
-  if (
-    builds.length !== 2 ||
-    dry?.with?.context !== "." ||
-    dry.with.file !== imageDockerfile ||
-    dry.with["cache-from"] !== imageCacheRef ||
-    Object.keys(dry.with).length !== 3 ||
-    Object.hasOwn(dry, "continue-on-error")
-  ) {
-    problems.push(
-      "image must build without push or cache export on PR and non-main runs"
-    );
-  }
-  if (
-    push?.if !== mainOnly ||
-    push.with?.context !== "." ||
-    String(push.with.outputs).trim() !== digestOutput ||
-    Object.hasOwn(push.with, "tags") ||
-    Object.hasOwn(push.with, "push") ||
-    push.with.file !== imageDockerfile ||
-    push.with["cache-from"] !== imageCacheRef ||
-    !String(push.with["cache-to"]).startsWith(`${imageCacheRef},`) ||
-    Object.hasOwn(push, "continue-on-error")
-  ) {
-    problems.push(
-      "image must push by digest without a tag and export build cache only on main"
-    );
-  }
-  return problems;
+  const [build, ...others] = actionSteps(steps, "docker/build-push-action");
+  return others.length === 0 &&
+    build?.with?.context === "." &&
+    build.with.file === imageDockerfile &&
+    build.with["cache-from"] === imageCacheRef &&
+    Object.keys(build.with).length === 3 &&
+    !Object.hasOwn(build, "if") &&
+    !Object.hasOwn(build, "continue-on-error") &&
+    [
+      "docker/login-action",
+      "docker/metadata-action",
+      "actions/upload-artifact",
+    ].every((action) => actionSteps(steps, action).length === 0)
+    ? []
+    : ["image must build without push or cache export on PR and non-main runs"];
 };
 
-const imageMainStep = (step: Step | undefined) =>
-  step?.if === mainOnly && !Object.hasOwn(step, "continue-on-error");
+const stageStep = (step: Step | undefined) =>
+  step !== undefined &&
+  !Object.hasOwn(step, "if") &&
+  !Object.hasOwn(step, "continue-on-error");
+
+const stageBuildProblems = (steps: readonly Step[]) => {
+  const [push, ...others] = actionSteps(steps, "docker/build-push-action");
+  const inputs = push?.with;
+  return stageStep(push) &&
+    others.length === 0 &&
+    push?.id === "push" &&
+    inputs?.context === "." &&
+    String(inputs.outputs).trim() === digestOutput &&
+    !Object.hasOwn(inputs, "tags") &&
+    !Object.hasOwn(inputs, "push") &&
+    inputs.file === imageDockerfile &&
+    inputs["cache-from"] === imageCacheRef &&
+    String(inputs["cache-to"]).startsWith(`${imageCacheRef},`)
+    ? []
+    : [
+        "stage must push by digest without a tag and export build cache only on main",
+      ];
+};
 
 const imageRegistryProblems = (steps: readonly Step[]) => {
   const [login, ...otherLogins] = actionSteps(steps, "docker/login-action");
@@ -1217,8 +1198,8 @@ const imageRegistryProblems = (steps: readonly Step[]) => {
     "docker/metadata-action"
   );
   const push = steps.findIndex((step) => step.id === "push");
-  return imageMainStep(login) &&
-    imageMainStep(metadata) &&
+  return stageStep(login) &&
+    stageStep(metadata) &&
     otherLogins.length === 0 &&
     otherMetadata.length === 0 &&
     login?.with?.registry === "ghcr.io" &&
@@ -1226,9 +1207,7 @@ const imageRegistryProblems = (steps: readonly Step[]) => {
     steps.indexOf(login) < push &&
     steps.indexOf(metadata) < push
     ? []
-    : [
-        "image must log in and generate metadata before the digest push, only on main",
-      ];
+    : ["stage must log in and generate metadata before the digest push"];
 };
 
 const imageArtifactProblems = (steps: readonly Step[]) => {
@@ -1240,31 +1219,121 @@ const imageArtifactProblems = (steps: readonly Step[]) => {
   );
   return push !== -1 &&
     record > push &&
-    imageMainStep(steps[record]) &&
+    stageStep(steps[record]) &&
     steps[record]?.env?.DIGEST === `\${{ steps.push.outputs.digest }}` &&
-    imageMainStep(upload) &&
+    stageStep(upload) &&
     upload?.with?.name === `\${{ steps.record.outputs.artifact }}` &&
     upload.with.path === `\${{ runner.temp }}/digest` &&
     upload.with["if-no-files-found"] === "error" &&
     steps.indexOf(upload) > record &&
     otherUploads.length === 0
     ? []
+    : ["stage must record and upload a digest artifact after the digest push"];
+};
+
+const releaseEventCondition =
+  "github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success' && contains(fromJSON('[\"push\",\"workflow_dispatch\",\"schedule\"]'), github.event.workflow_run.event)";
+const releaseConcurrency = {
+  group: `\${{ ${releaseEventCondition} && 'release-main' || format('release-ignored-{0}', github.run_id) }}`,
+  queue: "max",
+};
+const releaseTriggerProblems = (workflow: Workflow) => {
+  const problems = [];
+  if (
+    !isDeepStrictEqual(workflow.on, {
+      workflow_run: {
+        branches: ["main"],
+        types: ["completed"],
+        workflows: ["ci"],
+      },
+    }) ||
+    workflow["run-name"] !==
+      `\${{ ${releaseEventCondition} && format('release {0}', github.event.workflow_run.head_sha) || 'ignored CI run' }}`
+  ) {
+    problems.push("release must record the validated main CI commit");
+  }
+  if (workflow.jobs?.changes?.if !== releaseEventCondition) {
+    problems.push("release scope must run only after successful main CI");
+  }
+  if (!isDeepStrictEqual(workflow.concurrency, releaseConcurrency)) {
+    problems.push(
+      "release must queue eligible main CI without interference from ignored runs"
+    );
+  }
+  return problems;
+};
+const releaseStageRunner = `\${{ vars.HOMELAB_RUNNERS == 'true' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && 'homelab-runner' || 'ubuntu-latest' }}`;
+const releaseCheckoutProblems = (jobs: Jobs) =>
+  ["changes", "stage", "publish", "bind"].flatMap((job) =>
+    checkoutStep(jobs[job])?.with?.ref ===
+    `\${{ github.event.workflow_run.head_sha }}`
+      ? []
+      : [`release ${job} must check out the validated commit`]
+  );
+const releasePublishGateProblems = (jobs: Jobs) =>
+  String(jobs.publish?.needs) === "changes,stage" &&
+  jobs.publish?.if ===
+    `always() && !cancelled() && needs.changes.result == 'success' && ${imagesSelected} && ${stageSettled}` &&
+  !Object.hasOwn(jobs.publish, "continue-on-error")
+    ? []
+    : ["publish must wait for stage"];
+
+const bindReleaseProblems = ({ bind }: Jobs) => {
+  const steps = bind?.steps ?? [];
+  const commands = steps.filter(({ run }) =>
+    run?.includes("release-digests.ts")
+  );
+  const [command] = commands;
+  return String(bind?.needs) === "changes,stage,publish" &&
+    bind?.if ===
+      "always() && !cancelled() && needs.changes.result == 'success' && (needs.publish.result == 'success' || (needs.changes.outputs.images == '[]' && needs.stage.result == 'skipped' && needs.publish.result == 'skipped'))" &&
+    !Object.hasOwn(bind, "continue-on-error") &&
+    commands.length === 1 &&
+    command?.run === "node scripts/ci/release-digests.ts" &&
+    !Object.hasOwn(command, "if") &&
+    !Object.hasOwn(command, "continue-on-error") &&
+    isDeepStrictEqual(command.env, {
+      ALL_IMAGES_JSON: `\${{ needs.changes.outputs.all_images }}`,
+      GH_TOKEN: `\${{ github.token }}`,
+      IMAGES_JSON: `\${{ needs.changes.outputs.images }}`,
+      RELEASE_BASE: `\${{ needs.changes.outputs.release_base }}`,
+      RELEASE_BASE_RECORD: `\${{ needs.changes.outputs.release_base_record }}`,
+      RELEASE_SHA: `\${{ github.event.workflow_run.head_sha }}`,
+    })
+    ? []
     : [
-        "image must record and upload a digest artifact after the digest push, only on main",
+        "bind must record exact image digests only after publication or a no-image release",
       ];
 };
 
-const imageProblems = ({ jobs = {} }: Workflow) => {
-  const steps = jobs.image?.steps ?? [];
+const stagedImageProblems = (workflow: Workflow) => {
+  const { jobs = {} } = workflow;
+  const steps = jobs.stage?.steps ?? [];
   return [
-    ...imageJobProblems(jobs.image),
-    ...imageBuildProblems(steps),
+    ...releaseTriggerProblems(workflow),
+    ...releaseCheckoutProblems(jobs),
+    ...imageJobProblems(jobs.stage, "stage"),
+    ...stageBuildProblems(steps),
     ...imageRegistryProblems(steps),
     ...imageArtifactProblems(steps),
     ...releaseOutsidePublishProblems(jobs),
+    ...releasePublishGateProblems(jobs),
+    ...bindReleaseProblems(jobs),
     ...publishReleaseProblems(jobs.publish),
+    ...(jobs.stage?.["runs-on"] === releaseStageRunner
+      ? []
+      : ["stage must opt in only for trusted main pushes"]),
+    ...(jobs.publish?.["runs-on"] === "ubuntu-latest"
+      ? []
+      : ["publish must sign on a GitHub-hosted runner"]),
   ];
 };
+
+const imageProblems = ({ jobs = {} }: Workflow) => [
+  ...imageJobProblems(jobs.image, "image"),
+  ...imageBuildProblems(jobs.image?.steps ?? []),
+  ...releaseOutsidePublishProblems(jobs),
+];
 
 const historyProblems = {
   changes: "changes must fetch history for the scope comparison",
@@ -1583,9 +1652,7 @@ const missingUnitFixture = (workflow: Workflow) => {
 
 const missingUnitDependencyFixture = (workflow: Workflow) => {
   const copy = structuredClone(workflow);
-  jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
-    (job) => job !== "tests"
-  );
+  jobOf(copy, "ci").needs = depsOf(copy, "ci").filter((job) => job !== "tests");
   return copy;
 };
 
@@ -1614,13 +1681,6 @@ const missingNodeFixture = (workflow: Workflow) => {
   jobOf(copy, "check").steps = stepsOf(copy, "check").filter(
     (step) => !String(step.uses).startsWith("actions/setup-node@")
   );
-  return copy;
-};
-
-const missingE2eSuccessRequirementFixture = (workflow: Workflow) => {
-  const copy = structuredClone(workflow);
-  jobOf(copy, "publish").if =
-    "needs.changes.outputs.images != '[]' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
   return copy;
 };
 
@@ -2334,6 +2394,160 @@ const classifierDependencyFixtures = (
     stepOf(copy, "tests", installsClassifierDependencies).if = condition;
     return [copy, classifierDependenciesProblem];
   });
+const checkReleaseFixtures = (
+  workflow: Workflow,
+  release: Workflow,
+  workspaces: readonly string[]
+) => {
+  const misplacedJobMessage = "ci must not allocate a runner for image release";
+  for (const name of ["stage", "publish"]) {
+    const misplaced = { ...workflow, jobs: { ...workflow.jobs, [name]: {} } };
+    if (
+      !workflowProblems(misplaced, workspaces).includes(misplacedJobMessage)
+    ) {
+      throw new Error(`misplaced ${name} regression fixture was not caught`);
+    }
+  }
+  const stagePush = (copy: Workflow) =>
+    needed(
+      stepOf(copy, "stage", (step) => step.id === "push").with,
+      "stage push"
+    );
+  const stageChanges: readonly [(copy: Workflow) => unknown, string][] = [
+    [
+      (copy) => (jobOf(copy, "bind").if = "always()"),
+      "bind must record exact image digests only after publication",
+    ],
+    [
+      (copy) => (stagePush(copy).tags = "ghcr.io/example:latest"),
+      "stage must push by digest",
+    ],
+    [
+      (copy) => (stagePush(copy).outputs = "type=registry"),
+      "stage must push by digest",
+    ],
+    [
+      (copy) =>
+        (jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
+          (job) => job !== "stage"
+        )),
+      "publish must wait for stage",
+    ],
+    [
+      (copy) =>
+        (jobOf(copy, "publish").if = String(jobOf(copy, "publish").if).replace(
+          "needs.stage.result",
+          "x"
+        )),
+      "publish must wait for stage",
+    ],
+    [
+      (copy) => {
+        const sign = stepOf(
+          copy,
+          "publish",
+          (step) => step.run === publishCommand
+        );
+        sign.run = `${publishCommand} --dry-run`;
+      },
+      "publish must run the staged image release script",
+    ],
+    [
+      (copy) => (stepOf(copy, "stage", (step) => step.id === "push").if = true),
+      "stage must push by digest",
+    ],
+    [
+      (copy) => {
+        const login = stepOf(
+          copy,
+          "stage",
+          (step) => step.uses?.startsWith("docker/login-action@") === true
+        );
+        login.if = true;
+      },
+      "stage must log in and generate metadata",
+    ],
+    [
+      (copy) =>
+        (stepOf(copy, "stage", (step) => step.id === "record").if = buildOnly),
+      "stage must record and upload a digest artifact",
+    ],
+    [
+      (copy) =>
+        (stepOf(
+          copy,
+          "stage",
+          (step) => step.uses?.startsWith("actions/upload-artifact@") === true
+        ).if = buildOnly),
+      "stage must record and upload a digest artifact",
+    ],
+    [
+      (copy) => {
+        delete needed(
+          jobOf(copy, "publish").permissions,
+          "publish permissions"
+        )["id-token"];
+      },
+      "publish must run the staged image release script with the signing identity",
+    ],
+    [
+      (copy) => (jobOf(copy, "stage").needs = ["changes", "check"]),
+      "stage must run",
+    ],
+    [
+      (copy) =>
+        (needed(jobOf(copy, "stage").permissions, "image permissions")[
+          "id-token"
+        ] = "write"),
+      "stage must not hold a signing identity",
+    ],
+    [
+      (copy) => stepsOf(copy, "stage").push({ run: "cosign sign --yes image" }),
+      "stage must not sign, attest or tag",
+    ],
+    [
+      (copy) =>
+        stepsOf(copy, "stage").push({
+          run: "docker buildx imagetools create image",
+        }),
+      "stage must not sign, attest or tag",
+    ],
+    [
+      (copy) => stepsOf(copy, "stage").push({ run: publishCommand }),
+      "stage must not sign, attest or tag",
+    ],
+    [(copy) => (jobOf(copy, "stage").if = "always()"), "stage must run"],
+    [
+      (copy) => (jobOf(copy, "stage")["runs-on"] = "ubuntu-latest"),
+      "stage must opt in only for trusted main pushes",
+    ],
+    [
+      (copy) => (jobOf(copy, "publish")["runs-on"] = "homelab-runner"),
+      "publish must sign on a GitHub-hosted runner",
+    ],
+    [
+      (copy) => (jobOf(copy, "changes").if = "always()"),
+      "release scope must run only after successful main CI",
+    ],
+    [
+      (copy) => (copy.concurrency = { group: releaseConcurrency.group }),
+      "release must queue eligible main CI",
+    ],
+    [
+      (copy) => (copy.concurrency = { group: "release-main", queue: "max" }),
+      "release must queue eligible main CI",
+    ],
+  ];
+  for (const [change, expected] of stageChanges) {
+    const copy = structuredClone(release);
+    change(copy);
+    if (
+      !stagedImageProblems(copy).some((problem) => problem.includes(expected))
+    ) {
+      throw new Error(`missing release regression fixture: ${expected}`);
+    }
+  }
+};
 
 const checkWorkflowFixtures = (
   workflow: Workflow,
@@ -2363,14 +2577,10 @@ const checkWorkflowFixtures = (
   }
   const fixtures: [Workflow, string][] = [
     [missingUnitFixture(workflow), "Unit tests (including Console)"],
-    [missingUnitDependencyFixture(workflow), "publish must depend on tests"],
+    [missingUnitDependencyFixture(workflow), "ci must depend on tests"],
     [lateInstallFixture(workflow), "install dependencies before verify.sh"],
     [missingNodeFixture(workflow), "set up pinned Node 24"],
     ...typeScriptUnitFixtures(workflow),
-    [
-      missingE2eSuccessRequirementFixture(workflow),
-      "publish must require e2e to succeed or be skipped",
-    ],
     [missingGalleryAxeFixture(workflow), "Console Gallery keyboard and axe"],
     ...parallelStepFixtures(workflow),
     ...checkEnvFixtures(workflow),
@@ -2415,37 +2625,26 @@ const checkWorkflowFixtures = (
     const independent = structuredClone(workflow);
     delete jobOf(independent, name).needs;
     fixtures.push([independent, `${name} must depend only on changes`]);
-    for (const downstream of ["ci", "publish"]) {
-      const missing = structuredClone(workflow);
-      jobOf(missing, downstream).needs = depsOf(missing, downstream).filter(
-        (dependency) => dependency !== name
+    const missing = structuredClone(workflow);
+    jobOf(missing, "ci").needs = depsOf(missing, "ci").filter(
+      (dependency) => dependency !== name
+    );
+    fixtures.push([missing, `ci must depend on ${name}`]);
+    for (const keptResult of [0, 1]) {
+      const rejectedResult = structuredClone(workflow);
+      const step = needed(
+        aggregateStep(rejectedResult.jobs ?? {}),
+        "ci aggregate"
       );
-      fixtures.push([missing, `${downstream} must depend on ${name}`]);
-      for (const keptResult of [0, 1]) {
-        const rejectedResult = structuredClone(workflow);
-        if (downstream === "ci") {
-          const step = needed(
-            aggregateStep(rejectedResult.jobs ?? {}),
-            "ci aggregate"
-          );
-          const test = resultTest(name);
-          step.run = String(step.run).replace(
-            test,
-            needed(test.split(" || ")[keptResult], "aggregate result")
-          );
-        } else {
-          const gate = jobOf(rejectedResult, downstream);
-          const clause = resultClause(name);
-          gate.if = String(gate.if).replace(
-            clause,
-            needed(clause.slice(1, -1).split(" || ")[keptResult], "job result")
-          );
-        }
-        fixtures.push([
-          rejectedResult,
-          `${downstream} must require ${name} to succeed or be skipped`,
-        ]);
-      }
+      const test = resultTest(name);
+      step.run = String(step.run).replace(
+        test,
+        needed(test.split(" || ")[keptResult], "aggregate result")
+      );
+      fixtures.push([
+        rejectedResult,
+        `ci must require ${name} to succeed or be skipped`,
+      ]);
     }
   }
   const partialSmokeInstall = structuredClone(workflow);
@@ -2545,24 +2744,11 @@ const checkWorkflowFixtures = (
     missingScopeManifest,
     "changes sparse checkout must include apps/console/package.json",
   ]);
-  const imagePush = (copy: Workflow) =>
-    needed(
-      stepOf(copy, "image", (step) => step.id === "push").with,
-      "image push"
-    );
   const imageChanges: readonly [(copy: Workflow) => unknown, string][] = [
+    [(copy) => (jobOf(copy, "image").if = "always()"), "image must run"],
     [
       (copy) => (jobOf(copy, "image").needs = ["changes", "check"]),
       "image must run",
-    ],
-    [(copy) => (jobOf(copy, "image").if = "always()"), "image must run"],
-    [
-      (copy) => (imagePush(copy).tags = "ghcr.io/example:latest"),
-      "image must push by digest",
-    ],
-    [
-      (copy) => (imagePush(copy).outputs = "type=registry"),
-      "image must push by digest",
     ],
     [
       (copy) =>
@@ -2588,90 +2774,26 @@ const checkWorkflowFixtures = (
     ],
     [
       (copy) =>
-        (jobOf(copy, "publish").needs = depsOf(copy, "publish").filter(
-          (job) => job !== "image"
-        )),
-      "publish must depend on image",
-    ],
-    [
-      (copy) =>
-        (jobOf(copy, "publish").if = String(jobOf(copy, "publish").if).replace(
-          "needs.image.result",
-          "x"
-        )),
-      "publish must wait for image",
-    ],
-    [
-      (copy) => {
-        const release = stepOf(
-          copy,
-          "publish",
-          (step) => step.run === publishCommand
-        );
-        release.run = `${publishCommand} --dry-run`;
-      },
-      "publish must run the staged image release script",
-    ],
-    [
-      (copy) =>
         (jobOf(copy, "ci").needs = depsOf(copy, "ci").filter(
           (job) => job !== "image"
         )),
       "ci must depend on image",
     ],
     [
-      (copy) =>
-        (stepOf(copy, "image", (step) => step.id === "push").if = undefined),
-      "image must push by digest",
-    ],
-    [
       (copy) => {
         const step = stepOf(
           copy,
           "image",
-          (candidate) => candidate.if === buildOnly
+          (candidate) =>
+            candidate.uses?.startsWith("docker/build-push-action@") === true
         );
         needed(step.with, "build-only inputs").push = true;
       },
       "image must build without push",
     ],
     [
-      (copy) => {
-        const login = stepOf(
-          copy,
-          "image",
-          (step) => step.uses?.startsWith("docker/login-action@") === true
-        );
-        delete login.if;
-      },
-      "image must log in and generate metadata",
-    ],
-    [
-      (copy) =>
-        (stepOf(copy, "image", (step) => step.id === "record").if = buildOnly),
-      "image must record and upload a digest artifact",
-    ],
-    [
-      (copy) =>
-        (stepOf(
-          copy,
-          "image",
-          (step) => step.uses?.startsWith("actions/upload-artifact@") === true
-        ).if = buildOnly),
-      "image must record and upload a digest artifact",
-    ],
-    [
-      (copy) => {
-        delete needed(
-          jobOf(copy, "publish").permissions,
-          "publish permissions"
-        )["id-token"];
-      },
-      "publish must run the staged image release script with the signing identity",
-    ],
-    [
       (copy) => Object.assign(needed(copy.jobs, "CI jobs"), { build: {} }),
-      "ci.yaml must have exactly changes, check, tests, e2e, image, publish, and ci",
+      "ci.yaml must have exactly changes, check, tests, e2e, image, and ci",
     ],
   ];
   for (const [change, expected] of imageChanges) {
@@ -2746,8 +2868,10 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
       .readFileString(nodePath.join(repo, path))
       .pipe(Effect.flatMap((text) => parseWorkflow(path, text)));
   const ciPath = ".github/workflows/ci.yaml";
+  const releasePath = ".github/workflows/release.yaml";
   const e2ePath = ".github/workflows/e2e.yaml";
   const workflow = yield* readWorkflow(ciPath);
+  const release = yield* readWorkflow(releasePath);
   const e2e = yield* readWorkflow(e2ePath);
   const { scopeForPaths, workspaces } = yield* loadWorkspaceScope(repo);
   const directories = yield* kustomizedDirs(repo, "clusters/home");
@@ -2766,6 +2890,8 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
   );
   const problems = [
     ...jobTimeoutProblems(ciPath, workflow),
+    ...jobTimeoutProblems(releasePath, release),
+    ...stagedImageProblems(release),
     ...jobTimeoutProblems(e2ePath, e2e),
     ...workflowProblems(workflow, workspaces),
     ...kindSeparationProblems(workflow),
@@ -2792,6 +2918,7 @@ export const checkCiGates = Effect.fnUntraced(function* checkCiGates(
         );
       }
       checkWorkflowFixtures(workflow, workspaces, directories);
+      checkReleaseFixtures(workflow, release, workspaces);
       checkRuntimeFixtures(e2e);
     },
   });

@@ -16,7 +16,7 @@ The worker alone mounts its private state and audit at `/var/lib/triage`. The co
    TRIAGE_IMAGE="$repo@$digest"
    ```
 
-   The staging guard requires Cosign and checks the main CI signature for that exact full commit and digest; it rejects the known legacy digest, tags, and placeholders.
+   The staging guard uses Cosign to verify that exact digest against the main `release.yaml` or pre-cutover `ci.yaml` signer, with no configured end to dual trust. It checks the signed image's OCI revision label with Docker Buildx against the approved full commit, not the signing workflow's commit, which can differ on queued releases. An older signed digest with the same revision label also passes. The guard rejects the known legacy digest, tags, and placeholders.
 
 2. From the repo root, set `TRIAGE_IMAGE` and `TRIAGE_RELEASE_SHA` from that reviewed release. Stage only the triage objects:
 

@@ -39,10 +39,26 @@ const deployCases = [
   ["e2e-missing", 1, "has green ci and e2e"],
   ["e2e-newest-failed", 1, "has green ci and e2e"],
   ["e2e-head-green", 0, "deploying 5555555"],
-  ["e2e-head-cancelled", 0, "deploying 3333333"],
+  ["e2e-head-cancelled", 1, "does not advance live revision 5555555"],
   ["e2e-head-missing", 0, "deploying 3333333"],
   ["e2e-full-page", 0, "deploying 3333333"],
   ["e2e-truncated", 1, "cannot parse E2E runs"],
+  ["release-success", 0, "deploying 5555555"],
+  ["release-not-needed", 0, "deploying 5555555"],
+  ["release-map-revert", 0, "worker@sha256:2222222"],
+  ["release-map-missing", 1, "cannot read the release digest map"],
+  ["release-inherited-rerun-failed", 0, "worker:sha-3333333"],
+  ["release-pending", 1, "has no successful release"],
+  ["release-cancelled", 1, "has no successful release"],
+  ["release-failed", 1, "has no successful release"],
+  ["release-rerun-failed", 0, "deploying 5555555"],
+  ["release-rerun-pending", 0, "deploying 5555555"],
+  ["release-rerun-cancelled", 0, "deploying 5555555"],
+  ["release-rerun-success", 0, "deploying 5555555"],
+  ["release-rerun-tied", 0, "newest release run failure"],
+  ["release-rerun-tied-reversed", 0, "newest release run failure"],
+  ["release-missing", 1, "has no successful release"],
+  ["release-denied", 1, "cannot read RELEASE runs"],
   ["no-green", 1, "no commit in the last 100"],
   ["registry-denied", 1, "cannot list the tags"],
   ["no-image", 1, "no green build"],
@@ -308,9 +324,16 @@ const registerScenarios = () => {
           `${scenario}.json`
         );
         return runScenario(tmp, scenario, kind, t.signal).then((ts) => {
-          assert.equal(ts.status, status, ts.stderr);
+          assert.equal(ts.status, status, ts.stdout + ts.stderr);
           assert.ok((ts.stdout + ts.stderr + ts.trace).includes(expected));
           assert.deepEqual(ts, JSON.parse(readFileSync(goldenPath, "utf-8")));
+          if (scenario === "e2e-head-cancelled") {
+            assert.doesNotMatch(ts.trace, /"(?:checkout|apply|reconcile)"/u);
+          }
+          if (scenario === "release-map-revert") {
+            assert.match(ts.trace, /"reconcile"/u);
+            assert.doesNotMatch(ts.trace, /\/tags\/list|worker\/manifests\//u);
+          }
           if (kind === "deploy") {
             assert.doesNotMatch(ts.trace, /"tool":"(?:curl|jq)"/u);
           }
@@ -338,6 +361,11 @@ const registerScenarios = () => {
               "e2e-invalid",
               "e2e-missing",
               "e2e-newest-failed",
+              "release-pending",
+              "release-map-missing",
+              "release-cancelled",
+              "release-failed",
+              "release-missing",
               "no-green",
               "registry-denied",
               "no-image",
@@ -371,6 +399,22 @@ describe(
   { concurrency: Math.min(4, availableParallelism()) },
   registerScenarios
 );
+
+test("a failed full refresh cannot replace the successful release record", (t) => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "deployer-release-attempt-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  return runInProcess(
+    tmp,
+    "release-map-failed-refresh",
+    "deploy",
+    t.signal
+  ).then(({ status, stderr, stdout, trace }) => {
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /worker@sha256:2222222/u);
+    assert.match(trace, /"reconcile","regular"/u);
+    assert.doesNotMatch(trace, /worker@sha256:fffffff/u);
+  });
+});
 
 test("deployer accepts a workflow run with a null status", (t) => {
   const tmp = mkdtempSync(path.join(tmpdir(), "deployer-null-status-"));
@@ -1550,7 +1594,20 @@ const rolloutOf = (...names: string[]) => [
 const app = "deployment/app";
 const desktop = "statefulset/t3code-desktop";
 const workSet = "statefulset/work-t3code";
-const opened = ["get queue", "patch queue", "clone", `get ${app}`];
+// The forward-only check lists the live revisions of every namespace the
+// deployer writes workloads to, right after the clone.
+const liveRevisions = [
+  "get deployments,statefulsets",
+  "get statefulsets",
+  "get deployments",
+];
+const opened = [
+  "get queue",
+  "patch queue",
+  "clone",
+  ...liveRevisions,
+  `get ${app}`,
+];
 const regular = [...opened, "diff", "reconcile regular"];
 const batches = [...regular, `get ${desktop}`, "diff", "reconcile desktop"];
 const workRead = [...batches, `get ${workSet}`, "dry-run work"];

@@ -25,9 +25,9 @@ Platform:
 
 ## Images and deploys
 
-CI builds an image only when its inputs change: the image's directory plus whatever its Dockerfile copies. A weekly run rebuilds everything. Pull requests build without registry credentials. On `main`, CI pushes each image to `ghcr.io/gwkline/homelab/<image>` by digest and signs it with cosign, and only then tags it `sha-<short commit>` and, while that commit is still main's head, `latest`.
+Pull requests build affected images without registry credentials. On `main`, after green CI, the release workflow builds images whose inputs changed since the last successful release. A weekly run rebuilds everything. Release stages each image in `ghcr.io/gwkline/homelab/<image>` by digest, signs it with cosign, and then tags it `sha-<short commit>` and, while that commit is still main's head, `latest`.
 
-Manifests reference `:latest`. Every minute `deploy/deployer` checks for the newest `main` commit whose `ci` and `e2e` runs succeeded and pins each `:latest` in its targets to the `sha-` build of that commit's inputs. It then dry-runs those workloads through admission, applies them server-side, and waits for them to roll out ([deploy/deployer/README.md](deploy/deployer/README.md)). RBAC, Services and the deployer itself are applied by hand. To roll back, revert the commit. `kubectl rollout undo` holds only while the deployer is suspended.
+Manifests reference `:latest`. Every minute `deploy/deployer` checks for the newest `main` commit with successful CI, E2E, and release evidence, then pins each `:latest` in its targets to the newest eligible `sha-` build of that image. It then dry-runs those workloads through admission, applies them server-side, and waits for them to roll out ([deploy/deployer/README.md](deploy/deployer/README.md)). RBAC, Services and the deployer itself are applied by hand. To roll back, revert the commit. `kubectl rollout undo` holds only while the deployer is suspended.
 
 Every third-party image this repo deploys, and every Dockerfile base, is pinned by digest, and `scripts/verify.sh` rejects an unpinned image in a manifest. k3s's own add-ons in `kube-system` come with the pinned k3s version. Downloaded tools are pinned to a version and checksum-verified.
 

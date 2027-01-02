@@ -44,16 +44,31 @@ const verifyPublish = (image: string, revision: string) => {
     "cosign",
     [
       "verify",
-      "--certificate-identity",
-      "https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main",
+      "--certificate-identity-regexp",
+      String.raw`^https://github\.com/gwkline/homelab/\.github/workflows/(ci|release)\.yaml@refs/heads/main$`,
       "--certificate-oidc-issuer",
       "https://token.actions.githubusercontent.com",
-      "--certificate-github-workflow-sha",
-      revision,
       image,
     ],
     { stdio: "ignore" }
   );
+  const label = execFileSync(
+    "docker",
+    [
+      "buildx",
+      "imagetools",
+      "inspect",
+      image,
+      "--format",
+      '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}',
+    ],
+    { encoding: "utf-8" }
+  ).trim();
+  if (label !== revision) {
+    throw new Error(
+      "Signed image revision does not match the approved release commit."
+    );
+  }
 };
 
 const approvedCronJob = (
@@ -222,7 +237,7 @@ if (import.meta.main) {
     );
   } catch {
     process.stderr.write(
-      "Could not stage email-triage: require a non-legacy digest signed by main CI for the approved release commit. Use --local-path --node <hostname> for local storage, --shadow for activation, or no option for default staging.\n"
+      "Could not stage email-triage: require a non-legacy digest signed by main CI or release for the approved release commit. Use --local-path --node <hostname> for local storage, --shadow for activation, or no option for default staging.\n"
     );
     process.exitCode = 1;
   }

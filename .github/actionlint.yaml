@@ -1,0 +1,6 @@
+paths:
+  .github/workflows/release.yaml:
+    ignore:
+      # actionlint 1.7.12 predates GitHub Actions' concurrency queue.
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency
+      - '^unexpected key "queue" for "concurrency" section\.'

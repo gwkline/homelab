@@ -4,7 +4,7 @@
 
 ## Context
 
-CI signs every homelab image keylessly with cosign on push to `main` (`.github/workflows/ci.yaml`, `id-token: write` + `cosign sign`) and tags `sha-<short>` and `:latest` only after signing. Without admission enforcement, nothing stops a pod from running an unsigned or foreign-signed `ghcr.io/gwkline/homelab/**` image.
+The release workflow signs every homelab image keylessly with Cosign after green CI on `main` (`.github/workflows/release.yaml`, `id-token: write` + `cosign sign`) and tags `sha-<short>` and `:latest` only after signing. Pre-cutover images were signed by `ci.yaml`. Without admission enforcement, nothing stops a pod from running an unsigned or foreign-signed `ghcr.io/gwkline/homelab/**` image.
 
 Constraints: one k3s node whose memory is shared with agent workspaces, no GitOps controller (ADR-006), and a reluctance to add controllers and CRDs. GHCR packages may be private.
 
