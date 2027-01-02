@@ -1,6 +1,6 @@
 # NAS offsite backup (restic → Backblaze B2)
 
-Encrypted, deduplicated, compressed offsite copy of everything under `/srv/nas` on gkline-desktop (~223 GiB: the Apple rescue archive with the Windows photos, voice/TTS corpora, email-classifier local state, app support). The NAS volume is a single unencrypted disk at home, so this is the loss-of-house / loss-of-disk copy. The volume is static, so ongoing runs are near-free.
+The `backup` namespace is declared in [deploy/namespaces](../namespaces/base/namespaces.yaml), with privileged Pod Security so these jobs can mount `hostPath`. Encrypted, deduplicated, compressed offsite copy of everything under `/srv/nas` on gkline-desktop (~223 GiB: the Apple rescue archive with the Windows photos, voice/TTS corpora, email-classifier local state, app support). The NAS volume is a single unencrypted disk at home, so this is the loss-of-house / loss-of-disk copy. The volume is static, so ongoing runs are near-free.
 
 ## Cost model (keep it boring)
 
@@ -21,6 +21,16 @@ Encrypted, deduplicated, compressed offsite copy of everything under `/srv/nas` 
   - prune (sampled read stays inside the free egress allowance).
 - `nas-restore-drill`: Thursdays 03:30, restores one nonempty archive file up to 8 MiB from the latest snapshot and verifies its contents against the repository. Unlike the backup, it can run with the NAS or desktop offline.
 - To seed or retry an offsite backup, follow the [NAS backup recovery runbook](../../docs/runbook-nas-backup-recovery.md). It covers the read-only drift check, narrow schedule reconciliation and isolated restore evidence.
+
+## First-time NAS repository seed
+
+The NAS backup Job intentionally does not run `restic init`. If the NAS repository is uninitialized, the first backup attempt exits 1 and logs `NAS backup failed (restic exit 10)`. Restic exit 10 is not proof that the repository is empty.
+
+The NAS backup Job targets `b2:gwkline-homelab-nas:/restic-nas`. Its credential references are `backblaze-b2/key_id`, `backblaze-b2/secret_key`, and `restic-nas/password`.
+
+Verify in B2 that the exact `restic-nas/` prefix in `gwkline-homelab-nas` contains zero objects. Stop if you find any object, the listing is incomplete, or access fails.
+
+Separate operator approval is required for the one-time `restic init` before the first backup Job. Follow the [first-seed prerequisite](../../docs/runbook-nas-backup-recovery.md#initialize-only-a-known-empty-nas-repository) from a trusted operator session. Stop on unexpected repository errors against an existing repository; do not run `restic init` to recover it.
 
 ## Restore drills
 
