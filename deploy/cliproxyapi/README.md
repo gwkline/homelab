@@ -25,11 +25,22 @@ KUBECONFIG=~/kubeconfig-homelab kubectl -n agents get externalsecret,ingress,dep
 
 Open `https://<ingress-host>/management.html` on the tailnet. Use the matching management key and complete OAuth in the browser for each account in that profile. Use only authorized accounts for your own traffic. Subscription proxying can risk suspension. Keep Claude subscription traffic in Claude Code.
 
-If a browser callback needs localhost, forward only the callback port from the browser machine during login. For example, for Personal Claude use the following command. Codex browser login uses 1455 instead of 54545.
+| Provider    | Personal | Work | Credential                         |
+| ----------- | -------- | ---- | ---------------------------------- |
+| Claude      | yes      | yes  | Browser login, callback port 54545 |
+| Codex       | yes      | yes  | Browser login, callback port 1455  |
+| Grok        | yes      | yes  | Device code, no port               |
+| Antigravity | no       | yes  | Browser login, callback port 51121 |
+| OpenCode Go | yes      | no   | 1Password `opencode-go/token`      |
+| OpenRouter  | yes      | no   | 1Password `openrouter/token`       |
+
+A browser callback goes to localhost, so forward only that port from the browser machine during login. For example, for Personal Claude:
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl -n agents port-forward deployment/cliproxyapi-personal 54545:54545
 ```
+
+OpenCode Go and OpenRouter models need their prefix, such as `opencode-go/glm-5.4` or `openrouter/google/gemini-pro-latest`. Unprefixed names only use a signed-in account. OpenCode Go rejects requests without a session id, so the hub forwards the one that Claude Code, Codex or OpenCode sends. Both model lists live in [providers.ts](providers.ts).
 
 ## Choose a profile
 
