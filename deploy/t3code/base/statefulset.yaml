@@ -43,6 +43,12 @@ spec:
                   key: token
                   name: executor-client
                   optional: true
+            - name: CLAUDE_CODE_OAUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: token
+                  name: claude-oauth
+                  optional: true
             - name: PLAYWRIGHT_BROWSERS_PATH
               value: /home/node/.t3/tools/playwright
             - name: XDG_CACHE_HOME

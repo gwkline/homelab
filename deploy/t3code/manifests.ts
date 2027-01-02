@@ -1,5 +1,6 @@
 import {
   dnsEgress,
+  externalSecret,
   kustomization,
   publicInternet,
 } from "../../scripts/ci/manifest-schema.ts";
@@ -8,6 +9,9 @@ import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 const t3codeImage = "ghcr.io/gwkline/homelab/t3code:latest";
 
 export const manifests = {
+  "claude-oauth.yaml": [
+    externalSecret("claude-oauth", "agents", "claude-oauth", ["token"]),
+  ],
   "configmap.yaml": [
     {
       apiVersion: "v1",
@@ -51,6 +55,7 @@ https://github.com/gwkline/launchpad.git
       ],
       resources: [
         "t3state-pvc.yaml",
+        "claude-oauth.yaml",
         "configmap.yaml",
         "executor.yaml",
         "skills-sync.yaml",
@@ -400,6 +405,16 @@ software-development/poteto-mode
                       secretKeyRef: {
                         key: "token",
                         name: "executor-client",
+                        optional: true,
+                      },
+                    },
+                  },
+                  {
+                    name: "CLAUDE_CODE_OAUTH_TOKEN",
+                    valueFrom: {
+                      secretKeyRef: {
+                        key: "token",
+                        name: "claude-oauth",
                         optional: true,
                       },
                     },
