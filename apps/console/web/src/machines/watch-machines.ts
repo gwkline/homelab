@@ -1,7 +1,8 @@
 import { MachinesRpcs } from "@homelab/api/machines";
+import { Layer } from "effect";
 import { UiRpc } from "effect/ui";
 
-import { MachinesClient } from "../client.ts";
+import { MachineReads } from "./machine-reads.ts";
 
 // The whole live table as one query entry: every element is the whole
 // collection, UiRpc handles transport and reconnect, and persist lets a
@@ -10,7 +11,7 @@ import { MachinesClient } from "../client.ts";
 export class WatchMachines extends UiRpc.StreamService<WatchMachines>()(
   "machines/WatchMachines",
   {
-    client: MachinesClient,
+    client: MachineReads,
     group: MachinesRpcs,
     idleTimeToLive: "30 seconds",
     persist: true,
@@ -18,4 +19,6 @@ export class WatchMachines extends UiRpc.StreamService<WatchMachines>()(
   }
 ) {}
 
-export const WatchMachinesLayer = WatchMachines.layer;
+export const WatchMachinesLayer = WatchMachines.layer.pipe(
+  Layer.provide(MachineReads.layer)
+);

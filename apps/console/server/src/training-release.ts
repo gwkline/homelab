@@ -11,11 +11,11 @@ import { taskSpecs } from "@homelab/model-factory/tasks";
 import type { Postgres } from "@homelab/pg/postgres";
 import { Clock, Context, Effect, Result } from "effect";
 
-import { readTrainingAggregate } from "./training-aggregate.ts";
+import { freshEvidence, readTrainingAggregate } from "./training-aggregate.ts";
 import type { AggregateLineage, AggregateRun } from "./training-aggregate.ts";
 import {
+  journaledRollback,
   pendingRelease,
-  previousVerified,
   recoverRelease,
   verifiedServing,
 } from "./training-release-journal.ts";
@@ -96,6 +96,36 @@ export const promotionBlock = (run: AggregateRun): string | undefined => {
   return undefined;
 };
 
+const advance = (
+  run: AggregateRun | null,
+  moving: ArtifactRecord,
+  parent: ArtifactRecord,
+  now: number
+) => {
+  const incumbent = { artifact: parent };
+  if (!run) {
+    return advanceRollout(spec, moving, "rollback", {
+      candidate: [],
+      frozen: [],
+      incumbent: { ...incumbent, samples: [] },
+      now,
+    });
+  }
+  const shadow = run.shadowComparison;
+  return advanceRollout(spec, moving, "promote", {
+    aggregate: {
+      assessedAt: run.completedAt,
+      baselinePassed: shadow?.pairedBaseline.passed === true,
+      frozenPassed: gatesPass(run.frozenGates, spec.frozenGates, "frozen"),
+      matchedEligibleCount: shadow?.matchedEligibleCount ?? 0,
+      promotionEligible: shadow?.promotionEligible === true,
+      rollingPassed: gatesPass(run.rollingGates, spec.rollingGates, "rolling"),
+    },
+    incumbent,
+    now,
+  });
+};
+
 // slop: execution, compensation and commit share one bounded release operation.
 export const makeTrainingRelease = Effect.fnUntraced(function* (
   { sql, transaction }: Postgres["Service"],
@@ -141,38 +171,37 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
           : "conflict";
       }
       const now = yield* Clock.currentTimeMillis;
-      const { audit, freshness, run } = yield* readTrainingAggregate(sql, now);
-      if (
-        !run ||
-        freshness.status !== "fresh" ||
-        (audit?.at !== undefined &&
-          audit.at >= run.completedAt &&
-          audit.status !== "succeeded")
-      ) {
+      const run =
+        change.action === "promote"
+          ? freshEvidence(yield* readTrainingAggregate(sql, now))
+          : null;
+      if (change.action === "promote" && !run) {
         return "stale-evidence";
       }
-      const currentRef = run.lineage.current;
+      const currentRef = run?.lineage.current ?? null;
       const ready = yield* serving.readHealth;
-      if (ready === null) {
+      if (run && ready === null) {
         return "serving-unavailable";
       }
-      const active = yield* verifiedServing(sql, currentRef, ready);
+      const rollback = run ? null : yield* journaledRollback(sql, ready);
+      const active = run
+        ? yield* verifiedServing(sql, currentRef, ready)
+        : rollback;
       if (
         !active ||
         active.artifactId !== change.expectedServingRunId ||
-        (change.action === "promote" &&
+        (run &&
           (currentRef?.artifactId !== active.artifactId ||
             currentRef.modelVersion !== run.currentVersion))
       ) {
         return "conflict";
       }
-      const targetRef =
-        change.action === "promote" ? run.lineage.candidate : null;
+      const targetRef = run?.lineage.candidate ?? null;
       if (
-        change.action === "promote"
+        run
           ? targetRef?.artifactId !== change.runId ||
             promotionBlock(run) !== undefined
-          : change.runId !== (yield* previousVerified(sql, active.artifactId))
+          : change.runId !== rollback?.previousRunId
       ) {
         return "not-eligible";
       }
@@ -185,21 +214,18 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
         !current ||
         !target ||
         current.stage !== "promote" ||
-        current.modelVersion !== ready ||
+        current.modelVersion !== active.modelVersion ||
         (current.artifactId === currentRef?.artifactId &&
           !lineageMatches(current, currentRef))
       ) {
         return "conflict";
       }
-      const [moving, parent, stage] =
-        change.action === "promote"
-          ? ([target, current, "promote"] as const)
-          : ([current, target, "rollback"] as const);
+      const [moving, parent] = run ? [target, current] : [current, target];
       if (
         target.taskId !== spec.id ||
         parent.stage !== "promote" ||
         !validateLineage(spec, moving, parent) ||
-        (change.action === "promote" &&
+        (run &&
           (!lineageMatches(target, targetRef) ||
             run.candidateVersion !== target.modelVersion ||
             run.shadowComparison?.current.artifactId !== current.artifactId ||
@@ -208,23 +234,7 @@ export const makeTrainingRelease = Effect.fnUntraced(function* (
       ) {
         return "not-eligible";
       }
-      const shadow = run.shadowComparison;
-      const advanced = advanceRollout(spec, moving, stage, {
-        aggregate: {
-          assessedAt: run.completedAt,
-          baselinePassed: shadow?.pairedBaseline.passed === true,
-          frozenPassed: gatesPass(run.frozenGates, spec.frozenGates, "frozen"),
-          matchedEligibleCount: shadow?.matchedEligibleCount ?? 0,
-          promotionEligible: shadow?.promotionEligible === true,
-          rollingPassed: gatesPass(
-            run.rollingGates,
-            spec.rollingGates,
-            "rolling"
-          ),
-        },
-        incumbent: { artifact: parent },
-        now,
-      });
+      const advanced = advance(run, moving, parent, now);
       if (Result.isFailure(advanced)) {
         return "not-eligible";
       }
