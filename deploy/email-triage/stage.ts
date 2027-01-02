@@ -40,16 +40,20 @@ const localNodeSelector = (storage: string, node: string | undefined) => {
 };
 
 const verifyPublish = (image: string, revision: string) => {
-  execFileSync("cosign", [
-    "verify",
-    "--certificate-identity",
-    "https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main",
-    "--certificate-oidc-issuer",
-    "https://token.actions.githubusercontent.com",
-    "--certificate-github-workflow-sha",
-    revision,
-    image,
-  ]);
+  execFileSync(
+    "cosign",
+    [
+      "verify",
+      "--certificate-identity",
+      "https://github.com/gwkline/homelab/.github/workflows/ci.yaml@refs/heads/main",
+      "--certificate-oidc-issuer",
+      "https://token.actions.githubusercontent.com",
+      "--certificate-github-workflow-sha",
+      revision,
+      image,
+    ],
+    { stdio: "ignore" }
+  );
 };
 
 const approvedCronJob = (
@@ -77,7 +81,7 @@ const approvedCronJob = (
   return cronJob;
 };
 
-export const stageEmailTriage = (
+export const stagedTriageCronJob = (
   image: string,
   revision: string,
   verify = verifyPublish,
@@ -99,6 +103,19 @@ export const stageEmailTriage = (
       }
     }
   }
+  return cronJob;
+};
+
+export const stageEmailTriage = (
+  image: string,
+  revision: string,
+  verify = verifyPublish,
+  storage: "longhorn" | "local-path" = "longhorn",
+  node?: string
+) => {
+  const cronJob = stagedTriageCronJob(image, revision, verify, storage, node);
+  const placement = localNodeSelector(storage, node);
+  const isLocal = storage === "local-path";
   const [replicated] = manifests["storageclass.yaml"];
   const className = "email-triage-local";
   const local = {

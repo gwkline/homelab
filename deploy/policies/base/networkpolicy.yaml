@@ -17,6 +17,8 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  labels:
+    homelab.gwkline.io/desktop-bootstrap: "true"
   name: agents-egress-default
   namespace: agents
 spec:
@@ -25,6 +27,8 @@ spec:
       - key: app
         operator: NotIn
         values:
+          - cliproxyapi-personal
+          - cliproxyapi-work
           - cloudbeaver
           - console-actions
           - email-triage
@@ -40,6 +44,7 @@ spec:
           - loki-backup
           - t3code
           - victoriametrics-backup
+          - work-ssd-headroom
           - write-like-gavin
       - key: homelab.gwkline.io/ssd-headroom-managed
         operator: NotIn
