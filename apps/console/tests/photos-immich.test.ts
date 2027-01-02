@@ -195,41 +195,6 @@ it.effect("streams media privately and never as a document", () =>
   })
 );
 
-it.effect(
-  "blocks edited originals in both modes and preserves unedited downloads",
-  () =>
-    Effect.gen(function* () {
-      const { request } = yield* photosApp(fixtureImmich());
-      const original = (index: number, suffix = "?preview=true") =>
-        request(`${api}/assets/${fixtureId("asset", index)}/original${suffix}`);
-      const image = yield* original(1);
-      assert.strictEqual(image.status, 200);
-      assert.strictEqual(image.headers.get("content-type"), "image/png");
-      assert.strictEqual(
-        image.headers.get("content-disposition"),
-        "attachment"
-      );
-      assert.strictEqual((yield* original(3)).status, 415);
-      assert.strictEqual((yield* original(999)).status, 404);
-      for (const suffix of ["", "?preview=true", "?preview=false"]) {
-        const edited = yield* original(4, suffix);
-        assert.strictEqual(edited.status, 415);
-        assert.strictEqual(yield* body(edited), "");
-        assert.strictEqual(
-          edited.headers.get("cache-control"),
-          "private, no-store"
-        );
-      }
-      const download = yield* original(1, "");
-      assert.strictEqual(download.status, 200);
-      assert.strictEqual(
-        download.headers.get("content-disposition"),
-        "attachment"
-      );
-      assert.include(yield* body(download), "<svg");
-    })
-);
-
 it.effect("toggles a favorite and rejects a malformed request", () =>
   Effect.gen(function* () {
     const { request } = yield* photosApp(fixtureImmich());

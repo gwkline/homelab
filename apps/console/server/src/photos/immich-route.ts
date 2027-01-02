@@ -11,28 +11,16 @@ import {
 
 import { callerAuth, isPhotosOwner } from "../auth/caller.ts";
 import { photosCapacityRoute, photosTailnet } from "../photos-capacity.ts";
-import {
-  Album,
-  photoAlbum,
-  photoAsset,
-  SearchResponse,
-} from "./immich-decode.ts";
+import { Album, photoAlbum } from "./immich-decode.ts";
 import { ImmichFailure } from "./immich-failure.ts";
 import { media, privateHeaders } from "./immich-media.ts";
+import { AssetQuery, assetPage } from "./immich-search.ts";
 import { timeBucket, timeBuckets } from "./immich-timeline.ts";
-import { ImmichUpstream, me, readJson, send } from "./immich-upstream.ts";
+import { ImmichUpstream, readJson, send } from "./immich-upstream.ts";
 import type { ImmichConnection, ImmichLive } from "./immich-upstream.ts";
-
-const pageSize = 100;
 
 const Uuid = Schema.String.check(Schema.isUUID());
 const IdParams = Schema.Struct({ id: Uuid });
-const AssetQuery = Schema.Struct({
-  album: Schema.optional(Uuid),
-  cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
-  favorite: Schema.optional(Schema.Literal("true")),
-  q: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
-});
 
 const reply = (body: unknown, status = 200) =>
   HttpServerResponse.jsonUnsafe(body, { headers: privateHeaders, status });
@@ -49,49 +37,6 @@ const problem = (state: keyof typeof statusOf) =>
 
 const albums = (immich: ImmichConnection) =>
   readJson(immich, HttpClientRequest.get("/albums"), Schema.Array(Album));
-
-// The structured search shape: Immich pages only this one by cursor, rejects
-// it when mixed with the older flat fields, and includes trash unless told not.
-// Immich matches names with ILIKE, where these would otherwise be wildcards.
-const literal = (text: string) => text.replaceAll(/[\\%_]/gu, "\\$&");
-
-const searchFilter = (query: typeof AssetQuery.Type) => ({
-  trashedAt: { eq: null },
-  ...(query.q ? { originalFileName: { like: literal(query.q) } } : {}),
-  ...(query.favorite ? { isFavorite: { eq: true } } : {}),
-  // An album shows all of its members; elsewhere archived and hidden
-  // items stay out, as they do in Immich's own timeline.
-  ...(query.album
-    ? { albumIds: { any: [query.album] } }
-    : { visibility: { eq: "timeline" } }),
-});
-
-const search = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
-  readJson(
-    immich,
-    HttpClientRequest.post("/search/metadata").pipe(
-      HttpClientRequest.bodyJsonUnsafe({
-        filter: searchFilter(query),
-        // The order the grid groups days in, so the viewer steps through it.
-        orderBy: { direction: "desc", field: "localDateTime" },
-        size: pageSize,
-        withExif: true,
-        ...(query.cursor ? { cursor: query.cursor } : {}),
-      })
-    ),
-    SearchResponse
-  );
-
-const assets = (immich: ImmichConnection, query: typeof AssetQuery.Type) =>
-  Effect.all([search(immich, query), me(immich)], { concurrency: 2 }).pipe(
-    Effect.map(([{ assets: page }, user]) =>
-      reply({
-        items: page.items.map((asset) => photoAsset(asset, user)),
-        nextCursor: page.nextCursor,
-        state: "ready",
-      })
-    )
-  );
 
 const immichRoutes = Layer.unwrap(
   Effect.gen(function* () {
@@ -189,7 +134,8 @@ const immichRoutes = Layer.unwrap(
           owned((connection) =>
             guarded(
               HttpServerRequest.schemaSearchParams(AssetQuery).pipe(
-                Effect.flatMap((query) => assets(connection, query))
+                Effect.flatMap((query) => assetPage(connection, query)),
+                Effect.map((page) => reply(page))
               )
             )
           )
