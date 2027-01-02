@@ -129,6 +129,7 @@ export const ModelRelease = Schema.Struct({
   model: TrainedModel,
   previousRunId: Schema.NullOr(Schema.String),
   servingRunId: Schema.String,
+  servingVerified: Schema.optionalKey(Schema.Boolean),
 });
 export type ModelRelease = typeof ModelRelease.Type;
 

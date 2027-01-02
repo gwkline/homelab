@@ -301,7 +301,12 @@ const work = (options: TriageOptions, store: ReturnType<typeof workerStore>) =>
       return "scope" as const;
     }
     const state = yield* store.state;
-    if (state.binding !== null && state.binding !== binding) {
+    const messageState = yield* store.messages;
+    if (
+      (state.binding !== null && state.binding !== binding) ||
+      (messageState !== null &&
+        (messageState.binding !== binding || mode === "write"))
+    ) {
       return "scope" as const;
     }
     const limit = clamp(options.maxPerRun, 40);
@@ -314,7 +319,12 @@ const work = (options: TriageOptions, store: ReturnType<typeof workerStore>) =>
     return yield* workPage(options, limit, store, transport, state, binding);
   });
 
-export const runTriage = (options: TriageOptions) =>
+export const runWorker = <E, R>(
+  options: TriageOptions,
+  execute: (
+    store: ReturnType<typeof workerStore>
+  ) => Effect.Effect<Health["outcome"], E, R>
+) =>
   Effect.acquireUseRelease(
     acquireLease(options.stateDir),
     (fd) =>
@@ -331,7 +341,7 @@ export const runTriage = (options: TriageOptions) =>
           outcome: "error",
           version: 1,
         });
-        const result = yield* work(options, store).pipe(
+        const result = yield* execute(store).pipe(
           Effect.timeout("10 minutes"),
           Effect.catch((error) => Effect.succeed(failureOutcome(error))),
           Effect.exit
@@ -353,3 +363,6 @@ export const runTriage = (options: TriageOptions) =>
       }),
     releaseLease
   );
+
+export const runTriage = (options: TriageOptions) =>
+  runWorker(options, (store) => work(options, store));

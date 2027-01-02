@@ -8,12 +8,15 @@ import { ServiceHistory } from "../web/src/uptime/service-history.ts";
 import { Message } from "../web/src/uptime/uptime-message.ts";
 
 const proxy = (namespace: string, name: string): UptimeService => ({
+  checks: [],
   currentStatus: "outage",
   days: [],
   downtimeMinutes: null,
   errorBudgetRemainingPercent: null,
-  id: `${namespace}/${name}`,
+  id: `${namespace}/StatefulSet/${name}`,
   kind: "StatefulSet",
+  lastObservedAt: null,
+  membership: "current",
   name,
   namespace,
   sloTargetPercent: 99.9,

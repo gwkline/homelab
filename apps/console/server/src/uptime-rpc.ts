@@ -1,6 +1,7 @@
+import { checksFor, reachabilityVerdict } from "@homelab/api/reachability";
+import { expectedServices, serviceId } from "@homelab/api/service-identity";
 import { UptimeRpcs } from "@homelab/api/uptime";
 import type {
-  UptimeDay,
   UptimeService,
   UptimeSnapshot,
   UptimeWindow,
@@ -10,9 +11,21 @@ import { VictoriaMetrics } from "@homelab/victoriametrics/victoriametrics";
 import type { InstantSample } from "@homelab/victoriametrics/victoriametrics";
 import { DateTime, Effect } from "effect";
 
-const HOUR_SECONDS = 3600;
-const HOUR_MILLIS = HOUR_SECONDS * 1000;
-const DAY_MILLIS = 24 * HOUR_MILLIS;
+import { evidenceFor, ReachabilityStore } from "./reachability-store.ts";
+import type { LatestProbes } from "./reachability-store.ts";
+import {
+  counters,
+  DAY_MILLIS,
+  downtimeOf,
+  historyOf,
+  historySamples,
+  HOUR_MILLIS,
+  HOUR_SECONDS,
+  statusOf,
+  uptimeOf,
+} from "./uptime-history.ts";
+import type { Counters, SampleStatus } from "./uptime-history.ts";
+
 const SLO = 99.9;
 
 const workloads = [
@@ -37,14 +50,6 @@ const workloads = [
 ] as const;
 
 type Workload = (typeof workloads)[number];
-type SampleStatus = UptimeService["currentStatus"];
-interface Counters {
-  count: number;
-  degraded: number;
-  outage: number;
-}
-
-const counters = (): Counters => ({ count: 0, degraded: 0, outage: 0 });
 
 const index = <T extends Pick<MetricSeries, "labels">>(
   series: readonly T[],
@@ -66,85 +71,6 @@ const index = <T extends Pick<MetricSeries, "labels">>(
   return indexed;
 };
 
-const historySamples = (series?: MetricSeries) =>
-  new Map(series?.samples.map(({ at, value }) => [at, value]));
-
-const statusOf = (desired?: number, ready?: number): SampleStatus => {
-  if (
-    desired === undefined ||
-    ready === undefined ||
-    desired < 0 ||
-    ready < 0
-  ) {
-    return "unknown";
-  }
-  if (desired === 0) {
-    return ready === 0 ? "scaled-to-zero" : "unknown";
-  }
-  if (ready === 0) {
-    return "outage";
-  }
-  return ready < desired ? "degraded" : "operational";
-};
-
-const uptimeOf = ({ count, outage }: Counters) =>
-  count === 0 ? null : ((count - outage) / count) * 100;
-
-const downtimeOf = ({ count, outage }: Counters) =>
-  count === 0 ? null : outage * (HOUR_SECONDS / 60);
-
-const dayStatusOf = (tally: Counters): UptimeDay["status"] => {
-  if (tally.count === 0) {
-    return "no-data";
-  }
-  if (tally.outage > 0) {
-    return "outage";
-  }
-  return tally.degraded > 0 ? "degraded" : "operational";
-};
-
-const summariseDay = (at: number, tally: Counters): UptimeDay => ({
-  date: DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at)),
-  downtimeMinutes: downtimeOf(tally),
-  sampleCount: tally.count,
-  status: dayStatusOf(tally),
-  uptimePercent: uptimeOf(tally),
-});
-
-const addSample = (tally: Counters, status: SampleStatus) => {
-  if (status === "unknown" || status === "scaled-to-zero") {
-    return;
-  }
-  tally.count += 1;
-  if (status === "outage" || status === "degraded") {
-    tally[status] += 1;
-  }
-};
-
-const historyOf = (
-  desired: ReadonlyMap<number, number>,
-  ready: ReadonlyMap<number, number> | undefined,
-  start: number,
-  end: number,
-  overall: Counters
-) => {
-  const days: UptimeDay[] = [];
-  const total = counters();
-  for (let day = start; day <= end; day += DAY_MILLIS) {
-    const tally = counters();
-    for (let at = day; at < day + DAY_MILLIS && at <= end; at += HOUR_MILLIS) {
-      const status = statusOf(desired.get(at), ready?.get(at));
-      addSample(tally, status);
-    }
-    days.push(summariseDay(day, tally));
-    total.count += tally.count;
-    total.outage += tally.outage;
-  }
-  overall.count += total.count;
-  overall.outage += total.outage;
-  return { days, total };
-};
-
 interface WorkloadSamples {
   readonly workload: Workload;
   readonly desired: readonly MetricSeries[];
@@ -157,38 +83,63 @@ const servicesOf = (
   { workload, desired, ready, desiredNow, readyNow }: WorkloadSamples,
   start: number,
   end: number,
-  overall: Counters
-): UptimeService[] => {
+  now: number,
+  probes: LatestProbes | null
+): { service: UptimeService; total: Counters }[] => {
   const observed = index(ready, workload.label);
   const currentDesired = index(desiredNow, workload.label);
   const currentReady = index(readyNow, workload.label);
   const historicalDesired = index(desired, workload.label);
-  const known = index<MetricSeries | InstantSample>(
-    [...desired, ...desiredNow],
-    workload.label
-  );
-  return [...known].map(([id, entry]) => {
-    const wanted = historySamples(historicalDesired.get(id)?.item);
-    const available = historySamples(observed.get(id)?.item);
-    const { days, total } = historyOf(wanted, available, start, end, overall);
-    const latestDesired = currentDesired.get(id)?.item.value;
-    const latestReady = currentReady.get(id)?.item.value;
+  const expected = expectedServices
+    .filter(({ kind }) => kind === workload.kind)
+    .map(
+      ({ name, namespace }): [string, { name: string; namespace: string }] => [
+        `${namespace}/${name}`,
+        { name, namespace },
+      ]
+    );
+  const known = new Map<string, { name: string; namespace: string }>([
+    ...expected,
+    ...index<MetricSeries | InstantSample>(
+      [...desired, ...desiredNow],
+      workload.label
+    ),
+  ]);
+  const expectedKeys = new Set(expected.map(([key]) => key));
+  return [...known].map(([key, { name, namespace }]) => {
+    const wanted = historySamples(historicalDesired.get(key)?.item);
+    const available = historySamples(observed.get(key)?.item);
+    const { days, total } = historyOf(wanted, available, start, end);
+    const latestDesired = currentDesired.get(key)?.item.value;
+    const latestReady = currentReady.get(key)?.item.value;
+    const reported = latestDesired !== undefined || latestReady !== undefined;
+    const lastSample = Math.max(...wanted.keys(), ...available.keys());
+    const seenAt = reported ? now : lastSample;
+    const identity = { kind: workload.kind, name, namespace };
+    const id = serviceId(identity);
     const budget = total.count * ((100 - SLO) / 100);
     return {
-      currentStatus:
-        latestDesired === undefined && latestReady === undefined
-          ? statusOf(wanted.get(end), available.get(end))
-          : statusOf(latestDesired, latestReady),
-      days,
-      downtimeMinutes: downtimeOf(total),
-      errorBudgetRemainingPercent:
-        budget === 0 ? null : Math.max(0, (1 - total.outage / budget) * 100),
-      id,
-      kind: workload.kind,
-      name: entry.name,
-      namespace: entry.namespace,
-      sloTargetPercent: SLO,
-      uptimePercent: uptimeOf(total),
+      service: {
+        checks: checksFor(identity).map((check) =>
+          evidenceFor(check, probes, now)
+        ),
+        currentStatus: statusOf(latestDesired, latestReady),
+        days,
+        downtimeMinutes: downtimeOf(total),
+        errorBudgetRemainingPercent:
+          budget === 0 ? null : Math.max(0, (1 - total.outage / budget) * 100),
+        id,
+        kind: workload.kind,
+        lastObservedAt: Number.isFinite(seenAt)
+          ? DateTime.formatIso(DateTime.makeUnsafe(seenAt))
+          : null,
+        membership: reported || expectedKeys.has(key) ? "current" : "history",
+        name,
+        namespace,
+        sloTargetPercent: SLO,
+        uptimePercent: uptimeOf(total),
+      },
+      total,
     };
   });
 };
@@ -197,7 +148,11 @@ const priority = (service: UptimeService) => {
   if (service.currentStatus === "outage") {
     return 0;
   }
-  if (service.currentStatus === "degraded") {
+  const failingRoute = service.checks.some(({ state }) => {
+    const verdict = reachabilityVerdict(service.currentStatus, state);
+    return verdict === "route-failing" || verdict === "backend-unready";
+  });
+  if (service.currentStatus === "degraded" || failingRoute) {
     return 1;
   }
   return service.uptimePercent !== null && service.uptimePercent < SLO ? 2 : 3;
@@ -262,23 +217,44 @@ export const getUptimeStatus = Effect.fnUntraced(function* (
   const today = Math.floor(end / DAY_MILLIS) * DAY_MILLIS;
   const start = today - (windowDays - 1) * DAY_MILLIS;
   const result = yield* loadServices(metrics, start, end).pipe(Effect.option);
-  const overall = counters();
-  const services =
+  const store = yield* ReachabilityStore;
+  const probes = yield* store.latest.pipe(Effect.orElseSucceed(() => null));
+  // With metrics unreadable the expected workloads still list, as unknown.
+  const samples =
     result._tag === "Some"
       ? result.value
-          .flatMap((samples) => servicesOf(samples, start, end, overall))
-          .toSorted(
-            (a, b) =>
-              priority(a) - priority(b) ||
-              a.name.localeCompare(b.name) ||
-              a.namespace.localeCompare(b.namespace) ||
-              a.kind.localeCompare(b.kind)
-          )
-      : [];
+      : workloads.map((workload) => ({
+          desired: [],
+          desiredNow: [],
+          ready: [],
+          readyNow: [],
+          workload,
+        }));
+  const measured = samples.flatMap((entry) =>
+    servicesOf(entry, start, end, DateTime.toEpochMillis(now), probes)
+  );
+  const overall = counters();
+  for (const { service, total } of measured) {
+    if (service.membership === "current") {
+      overall.count += total.count;
+      overall.outage += total.outage;
+    }
+  }
+  const services = measured
+    .map(({ service }) => service)
+    .toSorted(
+      (a, b) =>
+        priority(a) - priority(b) ||
+        a.name.localeCompare(b.name) ||
+        a.namespace.localeCompare(b.namespace) ||
+        a.kind.localeCompare(b.kind)
+    );
   return {
     generatedAt: DateTime.formatIso(now),
     metricsAvailable: result._tag === "Some",
-    overallStatus: overallStatusOf(services),
+    overallStatus: overallStatusOf(
+      services.filter(({ membership }) => membership === "current")
+    ),
     overallUptimePercent: uptimeOf(overall),
     services,
     sloTargetPercent: SLO,

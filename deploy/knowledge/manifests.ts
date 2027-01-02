@@ -953,6 +953,7 @@ export const manifests = {
                   matchLabels: { app: "knowledge-personal-publish" },
                 },
               },
+              { podSelector: { matchLabels: { app: "victoriametrics" } } },
             ],
             ports: [
               {

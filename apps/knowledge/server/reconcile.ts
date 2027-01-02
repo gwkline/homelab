@@ -1,7 +1,10 @@
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 
-import { reconcileGithubSources } from "./ingest/reconcile.ts";
+import {
+  reconcileFailureReason,
+  reconcileGithubSources,
+} from "./ingest/reconcile.ts";
 
 const run = async () => {
   const { env } = process;
@@ -34,12 +37,13 @@ const run = async () => {
 
 try {
   process.exitCode = await run();
-} catch {
+} catch (error) {
   console.log(
     JSON.stringify({
       error:
         "reconciliation could not read the ingest sources or configuration",
       ok: false,
+      reason: reconcileFailureReason(error),
     })
   );
   process.exitCode = 1;

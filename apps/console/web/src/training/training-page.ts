@@ -82,7 +82,11 @@ const Page = TrainingPageDef.make({
     },
     Confirm: ($) => {
       const { pending, releaseBusy } = $.model;
-      if (releaseBusy || pending === null) {
+      if (
+        releaseBusy ||
+        pending === null ||
+        readQuery($.queries.training).state === "down"
+      ) {
         return $.model;
       }
       return $.evolve({
@@ -212,6 +216,7 @@ const Page = TrainingPageDef.make({
   },
   view: (h, model) => {
     const training = readQuery(h.queries.training);
+    const stale = training.state === "down";
     const registry = readQuery(h.queries.registry);
     const data = training.data?.data;
     const { pending } = model;
@@ -228,12 +233,12 @@ const Page = TrainingPageDef.make({
           };
     return PageLayout(h, {
       body: h.div.class("training-page").children(
-        training.state === "down"
+        stale
           ? h.p
               .attrs({ role: "status" })
               .children("Training data is unavailable.")
           : null,
-        training.data === null && training.state !== "down"
+        training.data === null && !stale
           ? h.p.attrs({ role: "status" }).children("Loading training data…")
           : null,
         data && data._tag !== "available"
@@ -241,12 +246,10 @@ const Page = TrainingPageDef.make({
           : null,
         data?._tag === "available"
           ? [
-              TrainingRuns(
-                h,
-                data,
-                model,
-                training.data?.releaseAllowed === true
-              ),
+              TrainingRuns(h, data, model, {
+                allowed: training.data?.releaseAllowed === true,
+                stale,
+              }),
               data.snapshot ? null : LabelQueue(h, data.queue, model),
             ]
           : null,
@@ -258,6 +261,7 @@ const Page = TrainingPageDef.make({
           ),
         pending &&
           ConfirmDialog(h, {
+            confirmDisabled: stale,
             confirmLabel:
               pending.action === "promote" ? "Promote" : "Roll back",
             description: `${modelNames[pending.model]} will serve ${version ?? pending.runId}.`,

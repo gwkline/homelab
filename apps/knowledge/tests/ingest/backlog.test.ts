@@ -22,6 +22,7 @@ import {
   bearer,
   createHarness,
   createTestClock,
+  makeIngestInput,
   makeWorkerConfig,
   noopLogger,
 } from "./helpers.ts";
@@ -73,6 +74,97 @@ const rig = () => {
   const contents = () => [...sink.documents.values()].map((d) => d.content);
   return { app, clock, contents, drain, list, sink, store, submit };
 };
+
+it("exports only actionable backlog depth and drain timestamps", async () => {
+  const { app, clock, store, submit } = rig();
+  const read = async () => {
+    const response = await app.request("/metrics");
+    assert.equal(response.status, 200);
+    assert.equal(
+      response.headers.get("content-type"),
+      "text/plain; version=0.0.4; charset=utf-8"
+    );
+    return (await response.text())
+      .trim()
+      .split("\n")
+      .filter((line) => !line.startsWith("#"));
+  };
+  const samples = (depth: number, oldest: number, latest: number) => [
+    `knowledge_backlog_depth ${depth}`,
+    `knowledge_backlog_oldest_outstanding_timestamp_seconds ${oldest}`,
+    `knowledge_backlog_last_success_timestamp_seconds ${latest}`,
+  ];
+  try {
+    assert.deepEqual(await read(), samples(0, 0, 0));
+    await submit("excluded dead");
+    const [failed] = await store.claim({ limit: 1, workerId: "worker" });
+    assert.ok(failed);
+    assert.equal(
+      await store.fail("worker", failed.jobId, "failed", 0),
+      "retryable"
+    );
+    const [retried] = await store.claim({ limit: 1, workerId: "worker" });
+    assert.ok(retried);
+    assert.equal(
+      await store.fail("worker", retried.jobId, "failed", 0),
+      "dead"
+    );
+    const { body: succeeded } = await submit("completed");
+    await submit("retryable");
+    await submit("running");
+    clock.advance(1500);
+    const claimed = await store.claim({
+      limit: 3,
+      workerId: "worker",
+    });
+    assert.equal(claimed.length, 3);
+    assert.equal(
+      await store.complete("worker", succeeded.jobId, {
+        chunksIngested: 1,
+        documentsIngested: 1,
+      }),
+      true
+    );
+    const outstanding = claimed.find((job) => job.jobId !== succeeded.jobId);
+    assert.ok(outstanding);
+    const expectedOldest = clock.now().getTime() / 1000 - 1.5;
+    const expectedLastSuccess = clock.now().getTime() / 1000;
+    assert.equal(
+      await store.fail("worker", outstanding.jobId, "retry", 60),
+      "retryable"
+    );
+    clock.advance(1000);
+    await submit("pending");
+    await store.enqueueIngest(makeIngestInput());
+    assert.deepEqual(await store.backlogMetrics(), {
+      depth: 3,
+      lastSuccessSeconds: expectedLastSuccess,
+      oldestOutstandingSeconds: expectedOldest,
+    });
+    assert.deepEqual(
+      await read(),
+      samples(3, expectedOldest, expectedLastSuccess)
+    );
+  } finally {
+    await app.dispose();
+  }
+});
+
+it("returns a failed scrape rather than zero depth when storage fails", async () => {
+  const { app } = createHarness({
+    store: {
+      ...createMemoryIngestStore(),
+      backlogMetrics: () => Promise.reject(new Error("private DB details")),
+    },
+  });
+  try {
+    const response = await app.request("/metrics");
+    assert.equal(response.status, 503);
+    assert.equal(await response.text(), "backlog metrics unavailable\n");
+  } finally {
+    await app.dispose();
+  }
+});
 
 it("queues into personal, drains, and does nothing for unchanged content", async () => {
   const { app, drain, list, sink, store, submit } = rig();
