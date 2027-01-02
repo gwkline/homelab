@@ -185,7 +185,12 @@ const evaluateQuery = async (
     throw new Error("query embedding unavailable");
   }
   const channels = await store.search({
-    filters: { includeSuperseded: false, sourceIds: [], tags: [] },
+    filters: {
+      includeSuperseded: false,
+      pathPrefixes: [],
+      sourceIds: [],
+      tags: [],
+    },
     limitPerChannel: CONFIG_DEFAULTS.channelWindowFactor * k,
     namespace,
     query: question,

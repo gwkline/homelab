@@ -1,0 +1,19 @@
+{
+  "autoClear": ["archive", "unsubscribe", "not-needed"],
+  "keys": {
+    "a": "archive",
+    "r": "reply",
+    "u": "unsubscribe",
+    "w": "wait_for_gavin"
+  },
+  "labels": ["reply", "wait_for_gavin", "archive", "unsubscribe"],
+  "legacyMap": {
+    "archive": "not-needed",
+    "mark-read": "not-needed",
+    "respond": "reply"
+  },
+  "needsGavin": ["reply", "wait_for_gavin"],
+  "unsubscribeHeuristic": {
+    "minMessages": 5
+  }
+}
