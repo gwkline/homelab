@@ -620,7 +620,7 @@ export const manifests = {
           template: {
             data: {
               databaseUrl:
-                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-pooler-rw.database.svc:5432/knowledge",
+                "postgresql://{{ .username | trim }}:{{ .password | trim }}@pg-primary-rw.database.svc:5432/knowledge",
               password: "{{ .password | trim }}",
               username: "{{ .username | trim }}",
             },
