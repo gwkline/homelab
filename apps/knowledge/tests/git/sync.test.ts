@@ -548,7 +548,7 @@ it("fixture repo: first sync ingests selected files with full provenance", async
   assert.equal(readme.namespace, NAMESPACE);
   assert.equal(readme.externalId, "README.md");
   assert.equal(readme.path, "README.md");
-  assert.equal(readme.title, "README.md");
+  assert.equal(readme.title, "Fixture repo");
   assert.equal(readme.repositoryUrl, fixture.repoDir);
   assert.equal(readme.ref, "main");
   assert.equal(readme.commitSha, commit);

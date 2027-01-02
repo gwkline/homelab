@@ -14,7 +14,7 @@ npm run lint && npm run format:check && npm run typecheck && npm test
 
 ## How a change reaches the cluster
 
-- Merging to `main` deploys. The deployer looks for a newer commit with green `ci` and `e2e` every minute and applies the kinds in its target list (`deploy/deployer/src/deploy.ts`) with the new images. Everything else, such as RBAC, Services and the deployer itself, waits for a human to apply it ([deploy/deployer/README.md](deploy/deployer/README.md)). Say in the PR which manual apply it needs.
+- Merging to `main` deploys. The deployer looks for a newer commit with green `ci` and `e2e` every minute and applies the kinds in its target list (`tools/apps-iac/src/deployer-boundary.ts`) with the new images. That list includes Namespaces, Knowledge ExternalSecrets, and the deployer's own CronJobs and RBAC. A new deployer image or a new grant still needs one apply of `deploy/deployer/base`, because the running deployer cannot install a binary or permission it does not already have ([deploy/deployer/README.md](deploy/deployer/README.md)). Say in the PR which manual apply it needs.
 - Change the cluster through git, not with `kubectl apply`, `edit` or `patch` on live objects: the next deployer pass or `kubectl apply -k clusters/home` overwrites them.
 
 ## Credentials

@@ -243,3 +243,69 @@ spec:
           secret:
             secretName: photos-cache
             defaultMode: 288
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/name: immich-machine-learning
+  name: immich-machine-learning
+  namespace: photos
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: immich-machine-learning
+  template:
+    metadata:
+      labels:
+        app: immich-machine-learning
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - image: ghcr.io/immich-app/immich-machine-learning:v4.0.0-cuda@sha256:32c589803e46cfbc8bab0994e4974a6d3266e79abf65c4ae7394d5efd58128d8
+          name: immich-machine-learning
+          ports:
+            - containerPort: 3003
+              name: ml
+          readinessProbe:
+            periodSeconds: 10
+            tcpSocket:
+              port: 3003
+          resources:
+            limits:
+              cpu: "8"
+              ephemeral-storage: 10Gi
+              memory: 8Gi
+            requests:
+              cpu: 500m
+              ephemeral-storage: 2Gi
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - mountPath: /cache
+              name: models
+      enableServiceLinks: false
+      # No device plugin: the image's NVIDIA_VISIBLE_DEVICES grants the GPU.
+      nodeSelector:
+        kubernetes.io/hostname: gkline-desktop
+      runtimeClassName: nvidia
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        runAsGroup: 1000
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 60
+      volumes:
+        - emptyDir:
+            sizeLimit: 8Gi
+          name: models
