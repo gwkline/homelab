@@ -195,6 +195,8 @@
 }
 
 .photos-media {
+  /* Block, so no baseline gap shows the wrapper's background under it. */
+  display: block;
   inline-size: 100%;
   max-block-size: 40vh;
   object-fit: contain;

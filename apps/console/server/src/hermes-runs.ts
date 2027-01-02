@@ -4,6 +4,7 @@ import { Config, Effect, Redacted, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { actionFailure } from "./action-kube-transport.ts";
+import { discardBody } from "./upstream-body.ts";
 
 const Timestamp = Schema.Finite.check(
   Schema.isGreaterThanOrEqualTo(0),
@@ -72,9 +73,11 @@ const transport = (
           )
         );
       if (response.status === 404 || response.status === 409) {
+        yield* discardBody(response);
         return yield* actionFailure("conflict");
       }
       if (response.status !== (writing ? 202 : 200)) {
+        yield* discardBody(response);
         return yield* actionFailure(
           writing && response.status >= 500 ? "unknown-outcome" : "unavailable"
         );

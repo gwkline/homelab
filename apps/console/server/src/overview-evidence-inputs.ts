@@ -5,6 +5,8 @@ import { isIPv4 } from "node:net";
 import { Effect, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { discardBody } from "./upstream-body.ts";
+
 export type InputFailure = "absent" | "denied" | "unavailable";
 type Read = <A>(
   path: string,
@@ -162,6 +164,7 @@ export const liveEvidenceInputs: EvidenceInputs = {
         .execute(HttpClientRequest.get(url))
         .pipe(Effect.mapError((): InputFailure => "unavailable"));
       if (reply.status !== 200) {
+        yield* discardBody(reply);
         return yield* Effect.fail(inputFailure(reply.status));
       }
       const raw = yield* reply.text.pipe(
