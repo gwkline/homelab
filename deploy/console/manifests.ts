@@ -4,6 +4,10 @@ import {
 } from "../../apps/console-board/listeners.ts";
 import { kustomization } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
+import {
+  consoleIngressProxyLabels,
+  coreIngressAnnotations,
+} from "../tailscale/manifests.ts";
 import { boardManifests } from "./board-manifests.ts";
 import { overviewEvidenceManifests } from "./overview-evidence-manifests.ts";
 
@@ -1936,24 +1940,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
                   },
                 },
                 podSelector: {
-                  matchLabels: {
-                    "tailscale.com/parent-resource": "homelab-ingress",
-                    "tailscale.com/parent-resource-type": "proxygroup",
-                  },
-                },
-              },
-              {
-                namespaceSelector: {
-                  matchLabels: {
-                    "kubernetes.io/metadata.name": "tailscale",
-                  },
-                },
-                podSelector: {
-                  matchLabels: {
-                    "tailscale.com/parent-resource": "console",
-                    "tailscale.com/parent-resource-ns": "agents",
-                    "tailscale.com/parent-resource-type": "ingress",
-                  },
+                  matchLabels: consoleIngressProxyLabels("standalone"),
                 },
               },
             ],
@@ -2394,10 +2381,7 @@ variables.expectedPodLabels.all(k, k in variables.podLabels && variables.podLabe
       apiVersion: "networking.k8s.io/v1",
       kind: "Ingress",
       metadata: {
-        annotations: {
-          "tailscale.com/proxy-group": "homelab-ingress",
-          "tailscale.com/tags": "tag:k8s-operator",
-        },
+        annotations: coreIngressAnnotations,
         name: "console",
         namespace: "agents",
       },

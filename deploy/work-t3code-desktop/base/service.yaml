@@ -32,7 +32,6 @@ metadata:
   name: work-t3code-desktop-0
   namespace: work
   annotations:
-    tailscale.com/proxy-group: homelab-ingress
     tailscale.com/tags: tag:k8s-operator
 spec:
   ingressClassName: tailscale

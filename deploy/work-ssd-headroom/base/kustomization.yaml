@@ -10,4 +10,5 @@ namespace: agents
 resources:
   - rbac.yaml
   - netpol.yaml
+  - notify-secret.yaml
   - cronjob.yaml

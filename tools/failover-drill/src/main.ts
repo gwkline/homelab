@@ -7,6 +7,9 @@ import { ProcessLive } from "@homelab/process/live";
 import { Console, Effect, Layer } from "effect";
 
 import { census } from "./census.ts";
+import { DesktopHttps } from "./desktop-https.ts";
+import { desktopOff, isCoreRoute } from "./desktop-off.ts";
+import type { CoreRoute } from "./desktop-off.ts";
 import { DrillError, invalidDataMessage } from "./errors.ts";
 import type { DrillArgs } from "./timeline.ts";
 import { drill, emit, HttpProbe } from "./timeline.ts";
@@ -15,18 +18,24 @@ const kubeconfigMessage =
   "set KUBECONFIG explicitly to a readable kubeconfig file for the intended cluster";
 const commands = {
   census: "census",
+  "desktop-off": "desktop-off [core-app ...]",
   node: "node <node> <namespace> <selector> <url> [--timeout SECONDS]",
   pod: "pod <namespace> <selector> <url> [--timeout SECONDS] --confirm-delete",
 };
-const usage = `expected ${commands.census}, ${commands.pod}, or ${commands.node}`;
+const usage = `expected ${commands.census}, ${commands.pod}, ${commands.node}, or ${commands["desktop-off"]}`;
 const isHelp = (argument: string | undefined) =>
   argument === "-h" || argument === "--help";
 
 const help = ([mode, ...args]: readonly string[]) => {
   if (isHelp(mode)) {
-    return "usage: failover-drill [-h|--help] {census,pod,node}";
+    return "usage: failover-drill [-h|--help] {census,pod,node,desktop-off}";
   }
-  if (mode !== "census" && mode !== "pod" && mode !== "node") {
+  if (
+    mode !== "census" &&
+    mode !== "pod" &&
+    mode !== "node" &&
+    mode !== "desktop-off"
+  ) {
     return null;
   }
   for (const arg of args) {
@@ -88,16 +97,10 @@ const positiveTimeout = (seconds: string) => {
     : null;
 };
 
-const decodeArgs = Effect.fnUntraced(function* decodeArgs(
-  argv: readonly string[]
-): Effect.fn.Return<DrillArgs | { readonly mode: "census" }, DrillError> {
-  const [mode, ...args] = argv;
-  if (mode === "census" && args.length === 0) {
-    return { mode };
-  }
-  if (mode !== "pod" && mode !== "node") {
-    return yield* new DrillError({ message: usage });
-  }
+const decodeDrillArgs = Effect.fnUntraced(function* decodeDrillArgs(
+  mode: "pod" | "node",
+  args: readonly string[]
+): Effect.fn.Return<DrillArgs, DrillError> {
   const { positionals, values } = yield* Effect.try({
     catch: () => new DrillError({ message: usage }),
     try: () => readOptions(mode, args),
@@ -139,9 +142,31 @@ const decodeArgs = Effect.fnUntraced(function* decodeArgs(
   return { mode, namespace, selector, timeout, url };
 });
 
-const runtime = Layer.merge(
+const decodeArgs = Effect.fnUntraced(function* decodeArgs([
+  mode,
+  ...args
+]: readonly string[]): Effect.fn.Return<
+  | DrillArgs
+  | { readonly mode: "census" }
+  | { readonly mode: "desktop-off"; readonly routes: readonly CoreRoute[] },
+  DrillError
+> {
+  if (mode === "census" && args.length === 0) {
+    return { mode };
+  }
+  if (mode === "desktop-off" && args.every(isCoreRoute)) {
+    return { mode, routes: [...new Set(args)] };
+  }
+  if (mode === "pod" || mode === "node") {
+    return yield* decodeDrillArgs(mode, args);
+  }
+  return yield* new DrillError({ message: usage });
+});
+
+const runtime = Layer.mergeAll(
   ProcessLive.pipe(Layer.provide(NodeServices.layer)),
-  HttpProbe.layer
+  HttpProbe.layer,
+  DesktopHttps.layer
 );
 
 const run = Effect.fnUntraced(function* run(
@@ -158,6 +183,14 @@ const run = Effect.fnUntraced(function* run(
     return 2;
   }
   const args = yield* decodeArgs(argv);
+  if (args.mode === "desktop-off") {
+    const result = yield* desktopOff(kubeconfig, args.routes);
+    yield* emit(result);
+    if (result.status === "healthy") {
+      return 0;
+    }
+    return result.status === "api-unreachable" ? 3 : 1;
+  }
   yield* args.mode === "census"
     ? census(kubeconfig).pipe(Effect.flatMap(emit))
     : drill(kubeconfig, args);

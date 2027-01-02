@@ -922,15 +922,13 @@ export const externalSecret = (
 
 export const tailnetIngress = (
   name: string,
-  namespace: string
+  namespace: string,
+  annotations: Readonly<Record<string, string>>
 ): typeof Ingress.Type => ({
   apiVersion: "networking.k8s.io/v1",
   kind: "Ingress",
   metadata: {
-    annotations: {
-      "tailscale.com/proxy-group": "homelab-ingress",
-      "tailscale.com/tags": "tag:k8s-operator",
-    },
+    annotations,
     name,
     namespace,
   },
