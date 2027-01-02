@@ -5,13 +5,19 @@ import {
 } from "../../scripts/ci/manifest-schema.ts";
 import type { ManifestBundle } from "../../scripts/ci/manifest-schema.ts";
 import { hubPort, hubTools } from "./clients.ts";
+import {
+  keyProviderConfig,
+  keyProviderRefs,
+  personalKeyProviders,
+} from "./providers.ts";
 
 const port = hubPort;
 const store = { kind: "ClusterSecretStore", name: "onepassword" } as const;
-// A blank access list disables authentication. Fail the template instead.
+// A blank access list disables authentication. Fail the template instead:
+// External Secrets has no `fail`, so index past the end of an empty string.
 const accessKey =
-  '{{ if lt (len (.access | trim)) 32 }}{{ fail "invalid client key" }}{{ end }}';
-const config = `${accessKey}{{ if or (lt (len (.management | trim)) 32) (eq (.management | trim) (.access | trim)) }}{{ fail "invalid management key" }}{{ end }}config-version: 8
+  '{{ if lt (len (.access | trim)) 32 }}{{ index "" 0 }}{{ end }}';
+const config = `${accessKey}{{ if or (lt (len (.management | trim)) 32) (eq (.management | trim) (.access | trim)) }}{{ index "" 0 }}{{ end }}config-version: 8
 server:
   host: "0.0.0.0"
   port: ${port}
@@ -27,6 +33,8 @@ oauth:
     aistudio:
       ws-auth: true
 routing:
+  # Unprefixed model names only ever use a signed-in account.
+  force-model-prefix: true
   strategy: round-robin
   session-affinity: true
   session-affinity-ttl: 1h
@@ -38,7 +46,10 @@ routing:
 // renovate: datasource=docker depName=eceasy/cli-proxy-api
 const image =
   "docker.io/eceasy/cli-proxy-api:v8.2.0@sha256:00fd104c159bf7b83825dce2256a39121eecc407088df3819a332b92a86562db";
-const hub = (name: string) => {
+const hub = (
+  name: string,
+  keyProviders: Parameters<typeof keyProviderConfig>[0] = []
+) => {
   const metadata = { name, namespace: "agents" };
   const selector = { app: name };
   const access = {
@@ -124,13 +135,19 @@ const hub = (name: string) => {
               remoteRef: { key: `${name}/management-key` },
               secretKey: "management",
             },
+            ...keyProviderRefs(keyProviders),
           ],
           refreshInterval: "1h",
           secretStoreRef: store,
           target: {
             creationPolicy: "Owner",
             name,
-            template: { data: { "config.yaml": config }, engineVersion: "v2" },
+            template: {
+              data: {
+                "config.yaml": `${config}${keyProviderConfig(keyProviders)}`,
+              },
+              engineVersion: "v2",
+            },
           },
         },
       },
@@ -226,7 +243,7 @@ const hub = (name: string) => {
     ],
   } satisfies ManifestBundle;
 };
-const personal = hub("cliproxyapi-personal");
+const personal = hub("cliproxyapi-personal", personalKeyProviders);
 const work = hub("cliproxyapi-work");
 export const manifests = {
   "configmap.yaml": [
