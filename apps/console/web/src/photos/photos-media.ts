@@ -82,8 +82,10 @@ const watchVisible = (
   run: () => void,
   pause: () => void
 ) => {
-  const observer = new IntersectionObserver(([entry]) => {
-    if (entry?.isIntersecting) {
+  // A busy page can deliver several changes at once; only the newest says
+  // whether the photo is on screen now.
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.at(-1)?.isIntersecting) {
       if (!host.dataset.state) {
         run();
       }
