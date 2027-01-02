@@ -57,6 +57,9 @@ export const manifests: ManifestBundle = {
                       allowPrivilegeEscalation: false,
                       capabilities: { drop: ["ALL"] },
                       readOnlyRootFilesystem: true,
+                      runAsGroup: 1000,
+                      runAsNonRoot: true,
+                      runAsUser: 1000,
                     },
                     volumeMounts: [
                       {
@@ -72,19 +75,39 @@ export const manifests: ManifestBundle = {
                     ],
                   },
                 ],
+                initContainers: [
+                  {
+                    args: [
+                      "mkdir -p /corpus/corpus /corpus/raw/imessage && chown -R 1000:1000 /corpus",
+                    ],
+                    command: ["/bin/sh", "-c"],
+                    image: "ghcr.io/gwkline/homelab/knowledge:latest",
+                    imagePullPolicy: "Always",
+                    name: "prepare-corpus",
+                    resources: {
+                      limits: { memory: "64Mi" },
+                      requests: { cpu: "10m", memory: "16Mi" },
+                    },
+                    securityContext: {
+                      allowPrivilegeEscalation: false,
+                      capabilities: { drop: ["ALL"] },
+                      runAsNonRoot: false,
+                      runAsUser: 0,
+                    },
+                    volumeMounts: [{ mountPath: "/corpus", name: "corpus" }],
+                  },
+                ],
                 nodeSelector: { "kubernetes.io/hostname": "gkline-desktop" },
                 restartPolicy: "Never",
                 securityContext: {
                   fsGroup: 1000,
-                  runAsNonRoot: true,
-                  runAsUser: 1000,
                   seccompProfile: { type: "RuntimeDefault" },
                 },
                 volumes: [
                   {
                     hostPath: {
                       path: "/srv/personal-knowledge",
-                      type: "Directory",
+                      type: "DirectoryOrCreate",
                     },
                     name: "corpus",
                   },

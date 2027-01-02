@@ -131,6 +131,8 @@ test.live("reports a missing server-to-db while the backends are Ready", () =>
       ready: 0,
     });
     assert.deepEqual(report.other_gaps.missing, [
+      "server-to-machine-learning",
+      "machine-learning-models",
       "photos-backup-egress",
       "photos-restore-drill-egress",
       "backup-to-db",
