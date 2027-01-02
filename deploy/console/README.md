@@ -85,13 +85,13 @@ KUBECONFIG=~/kubeconfig-homelab kubectl kustomize clusters/home |
     > "$stage_dir/overview-evidence.yaml"
 ```
 
-Read back the live objects and review the server-side diff before applying. If the shared policy has additional live exclusions (for example, from backup alert delivery), stop and reconcile the staged policy with the current repo source before proceeding; do not remove existing exclusions.
+Read back the live objects and review the server-side diff before applying. The shared policy's selector is owned by the `alchemy` field manager that the deployer and the app stack apply with, so diff and apply as that manager; any other manager stops on a conflict. If the shared policy has additional live exclusions (for example, from backup alert delivery), stop and reconcile the staged policy with the current repo source before proceeding; do not remove existing exclusions.
 
 ```sh
 KUBECONFIG=~/kubeconfig-homelab kubectl get --ignore-not-found -o name -f "$stage_dir/overview-evidence.yaml"
-KUBECONFIG=~/kubeconfig-homelab kubectl diff --server-side -f "$stage_dir/overview-evidence.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl diff --server-side --field-manager=alchemy --force-conflicts -f "$stage_dir/overview-evidence.yaml"
 # Only after reviewing the diff (exit 1 means there are differences):
-KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side -f "$stage_dir/overview-evidence.yaml"
+KUBECONFIG=~/kubeconfig-homelab kubectl apply --server-side --field-manager=alchemy --force-conflicts -f "$stage_dir/overview-evidence.yaml"
 KUBECONFIG=~/kubeconfig-homelab kubectl get -n agents cronjob/console-overview-evidence
 ```
 
