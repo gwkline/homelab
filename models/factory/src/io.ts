@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 // @effect-diagnostics asyncFunction:off -- local eval CLIs read private files
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { open, readFile, writeFile } from "node:fs/promises";
 import nodePath from "node:path";
 
 export const sha256Hex = (bytes: string | Uint8Array): string =>
@@ -15,6 +15,19 @@ export const writePrivate = async (
   contents: string
 ): Promise<void> => {
   await writeFile(path, contents, { encoding: "utf-8", mode: 0o600 });
+};
+
+export const appendPrivateSync = async (
+  path: string,
+  contents: string
+): Promise<void> => {
+  const handle = await open(path, "a", 0o600);
+  try {
+    await handle.write(contents);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
 };
 
 export const writePrivateNew = async (

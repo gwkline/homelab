@@ -5,6 +5,8 @@ import { ListNavigation, Positioning, Typeahead } from "effect/ui/kit";
 
 import { TrackMenuFocus, menuOverlayMessages } from "./menu-overlay.ts";
 
+import "./select.css";
+
 export const MenuAction = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
   label: Schema.String,
@@ -113,8 +115,7 @@ const pick = ($: Update, value: string | null) => {
   return $.set(closed).emit(MenuEvents.Picked({ action: item.value }));
 };
 
-// The design exposes a single trigger and a flat list of actions. Keep its
-// action state here and share the kit's smaller overlay and navigation pieces.
+// The menu owns action state and uses the kit for overlays and navigation.
 export const Menu = Html.component({
   events: MenuEvents,
   message: MenuMessage,
