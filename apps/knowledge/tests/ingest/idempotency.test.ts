@@ -188,6 +188,7 @@ it("source list reports counts, last sync, and active jobs", async () => {
   assert.equal(entry["documentCount"], 0, "nothing published yet");
   assert.equal(entry["chunkCount"], 0);
   assert.equal(entry["lastSyncAt"], null);
+  assert.equal(entry["stale"], true, "a source that never synced is stale");
   const currentJob = entry["currentJob"] as Record<string, unknown>;
   assert.equal(currentJob["status"], "running");
 });

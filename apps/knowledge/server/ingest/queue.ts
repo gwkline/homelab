@@ -421,3 +421,20 @@ ON CONFLICT (source_key) DO UPDATE SET
   updated_at = now()`;
 
 export const PING_SQL = "SELECT 1 AS ok";
+
+/** Live corpus documents published under one registered source. */
+export const LIVE_SOURCE_DOCUMENTS_SQL = `SELECT DISTINCT d.id, d.external_id
+FROM document d
+JOIN ${DOCUMENT_TABLE} i
+  ON i.namespace = d.namespace AND i.external_id = d.external_id
+WHERE i.source_id = $1 AND d.namespace = $2 AND d.deleted_at IS NULL
+ORDER BY d.external_id ASC, d.id ASC`;
+
+export const TOMBSTONE_DOCUMENT_SQL = `UPDATE document
+SET deleted_at = COALESCE(deleted_at, now()), updated_at = now()
+WHERE id = $1 AND deleted_at IS NULL
+RETURNING id`;
+
+export const SUPERSEDE_DOCUMENT_CHUNKS_SQL = `UPDATE chunks
+SET valid_to = now()
+WHERE document_id = $1 AND valid_to IS NULL`;

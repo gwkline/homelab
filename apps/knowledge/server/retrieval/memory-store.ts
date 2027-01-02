@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { Effect, Result, Schema } from "effect";
 
+import { pathMatchesPrefixes } from "../../src/search/path-prefix.ts";
 import { bm25TermScore, cosineSimilarity, tokenize } from "./rank.ts";
 import type {
   ChannelResults,
@@ -162,6 +163,12 @@ const chunkVisible = (chunk: ChunkRecord, filters: SearchFilters): boolean => {
   ) {
     return false;
   }
+  if (
+    chunk.source.path !== null &&
+    !pathMatchesPrefixes(chunk.source.path, filters.pathPrefixes ?? [])
+  ) {
+    return false;
+  }
   return true;
 };
 
@@ -305,9 +312,10 @@ export class MemoryStore implements RetrievalStore {
           storeError("decode", issue.message)
         )
       );
+      const namespaces = decoded.namespaces ?? [decoded.namespace];
       const visible = chunks.filter(
         (chunk) =>
-          chunk.namespace === decoded.namespace &&
+          (namespaces.length === 0 || namespaces.includes(chunk.namespace)) &&
           chunkVisible(chunk, decoded.filters)
       );
       return {
